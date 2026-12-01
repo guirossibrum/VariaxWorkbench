@@ -1,0 +1,3119 @@
+[
+  {
+    "id": "0x0002003d",
+    "kind": "Amp",
+    "name": "Line 6 Agro",
+    "midi_cc": 0,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": "0x0002003d",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 0 beside \"Line 6 Agro\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt static: NAMES entry \"Line 6 Agro\" 0x0002003d (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x00020004",
+    "kind": "Amp",
+    "name": "Line 6 Bayou",
+    "midi_cc": 1,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 1 beside \"Line 6 Bayou\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"CC-L6 Bayou\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0002003a",
+    "kind": "Amp",
+    "name": "Line 6 Big Bottom",
+    "midi_cc": 2,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 2 beside \"Line 6 Big Bottom\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"MS-L6 Big Bottom\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0002004c",
+    "kind": "Amp",
+    "name": "Line 6 Boutique #1",
+    "midi_cc": 3,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 3 beside \"Line 6 Boutique #1\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"L6 Boutique #1\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0002000a",
+    "kind": "Amp",
+    "name": "Line 6 Chemical X",
+    "midi_cc": 4,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 4 beside \"Line 6 Chemical X\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"Line 6 Chem X\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020039",
+    "kind": "Amp",
+    "name": "Line 6 Chunk Chunk",
+    "midi_cc": 5,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 5 beside \"Line 6 Chunk Chunk\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"MS-L6 Chunk Chunk\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020006",
+    "kind": "Amp",
+    "name": "Line 6 Class A",
+    "midi_cc": 6,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": "0x00020006",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 6 beside \"Line 6 Class A\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt static: NAMES entry \"Line 6 Class A\" 0x00020006 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x00020001",
+    "kind": "Amp",
+    "name": "Line 6 Clean",
+    "midi_cc": 7,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": "0x00020001",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 7 beside \"Line 6 Clean\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt static: NAMES entry \"Line 6 Clean\" 0x00020001 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x00020036",
+    "kind": "Amp",
+    "name": "Line 6 Crunch",
+    "midi_cc": 8,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 8 beside \"Line 6 Crunch\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"CC-L6 Crunch\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020038",
+    "kind": "Amp",
+    "name": "Line 6 Fuzz",
+    "midi_cc": 9,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 9 beside \"Line 6 Fuzz\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"MS-L6 Fuzz\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0002000c",
+    "kind": "Amp",
+    "name": "Line 6 Insane",
+    "midi_cc": 10,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": "0x0002000c",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 10 beside \"Line 6 Insane\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt static: NAMES entry \"Line 6 Insane\" 0x0002000c (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x00020005",
+    "kind": "Amp",
+    "name": "Line 6 JTS-45",
+    "midi_cc": 11,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": "0x00020005",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 11 beside \"Line 6 JTS-45\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt static: NAMES entry \"Line 6 JTS-45\" 0x00020005 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x0002003c",
+    "kind": "Amp",
+    "name": "Line 6 Lunatic",
+    "midi_cc": 12,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": "0x0002003c",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 12 beside \"Line 6 Lunatic\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt static: NAMES entry \"Line 6 Lunatic\" 0x0002003c (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x0002004b",
+    "kind": "Amp",
+    "name": "Line 6 Modern Hi Gain",
+    "midi_cc": 13,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 13 beside \"Line 6 Modern Hi Gain\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"L6 Modern Hi Gain\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020007",
+    "kind": "Amp",
+    "name": "Line 6 Mood",
+    "midi_cc": 14,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": "0x00020007",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 14 beside \"Line 6 Mood\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt static: NAMES entry \"Line 6 Mood\" 0x00020007 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x0002000d",
+    "kind": "Amp",
+    "name": "Line 6 Octone",
+    "midi_cc": 15,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 15 beside \"Line 6 Octone\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"MS-L6 Octone\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0002000f",
+    "kind": "Amp",
+    "name": "Line 6 Piezacoustic 2",
+    "midi_cc": 16,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 16 beside \"Line 6 Piezacoustic 2\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"Line 6 ACO 2\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0002000b",
+    "kind": "Amp",
+    "name": "Line 6 Purge",
+    "midi_cc": 17,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 17 beside \"Line 6 Purge\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"CC-L6 Purge\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020037",
+    "kind": "Amp",
+    "name": "Line 6 Smash",
+    "midi_cc": 18,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 18 beside \"Line 6 Smash\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"MS-L6 Smash\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020002",
+    "kind": "Amp",
+    "name": "Line 6 Sparkle",
+    "midi_cc": 19,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 19 beside \"Line 6 Sparkle\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"CC-L6 Sparkle\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020035",
+    "kind": "Amp",
+    "name": "Line 6 Sparkle Clean",
+    "midi_cc": 20,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 20 beside \"Line 6 Sparkle Clean\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"MS-L6 Sparkle Cln\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020008",
+    "kind": "Amp",
+    "name": "Line 6 Spinal Puppet",
+    "midi_cc": 21,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 21 beside \"Line 6 Spinal Puppet\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"Spinal Puppet\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020033",
+    "kind": "Amp",
+    "name": "Line 6 Super Clean",
+    "midi_cc": 22,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 22 beside \"Line 6 Super Clean\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"CC-L6 Super Cln\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020034",
+    "kind": "Amp",
+    "name": "Line 6 Super Sparkle",
+    "midi_cc": 23,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 23 beside \"Line 6 Super Sparkle\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"CC-L6 SuperSpark\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020009",
+    "kind": "Amp",
+    "name": "Line 6 Throttle",
+    "midi_cc": 24,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 24 beside \"Line 6 Throttle\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"MS-L6 Throttle\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0002003b",
+    "kind": "Amp",
+    "name": "Line 6 Treadplate",
+    "midi_cc": 25,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": "0x0002003b",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 25 beside \"Line 6 Treadplate\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt static: NAMES entry \"Line 6 Treadplate\" 0x0002003b (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x0002002e",
+    "kind": "Amp",
+    "name": "Line 6 Tube Preamp",
+    "midi_cc": 26,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 26 beside \"Line 6 Tube Preamp\" in the POD X3 Guitar Amp Models table. Duplicate firmware name assigned to the guitar table because the id high halfword is 0x0002. That family split is inferred. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"Tube Preamp\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020003",
+    "kind": "Amp",
+    "name": "Line 6 Twang",
+    "midi_cc": 27,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 27 beside \"Line 6 Twang\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"CC-L6 Twang\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020032",
+    "kind": "Amp",
+    "name": "Line 6 Variax Acoustic",
+    "midi_cc": 28,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 28 beside \"Line 6 Variax Acoustic\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"Variax Acoustic\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020031",
+    "kind": "Amp",
+    "name": "2002 Angel P-Ball",
+    "midi_cc": 29,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 29 beside \"2002 Angel P-Ball\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"MS-Angel P-Ball\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020014",
+    "kind": "Amp",
+    "name": "1964 Blackface 'Lux",
+    "midi_cc": 30,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 30 beside \"1964 Blackface \u2018Lux\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"Blackface Lux\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020042",
+    "kind": "Amp",
+    "name": "1963 Blackface Vibro",
+    "midi_cc": 31,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 31 beside \"1963 Blackface Vibro\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"CC-Blackface Vibro\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0002002f",
+    "kind": "Amp",
+    "name": "2002 Bomber Uber",
+    "midi_cc": 32,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 32 beside \"2002 Bomber Uber\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"MS-Bomber Uber\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020030",
+    "kind": "Amp",
+    "name": "2002 Bomber X-TC",
+    "midi_cc": 33,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 33 beside \"2002 Bomber X-TC\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"CC-Bomber X-TC\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0002001c",
+    "kind": "Amp",
+    "name": "1968 Brit Plexi Bass 100",
+    "midi_cc": 34,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 34 beside \"1968 Brit Plexi Bass 100\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"CC-Brit Bass\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0002004e",
+    "kind": "Amp",
+    "name": "Brit Gain 18",
+    "midi_cc": 35,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": "0x0002004e",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 35 beside \"Brit Gain 18\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt static: NAMES entry \"Brit Gain 18\" 0x0002004e (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x00020048",
+    "kind": "Amp",
+    "name": "2003 Brit Gain J-2000",
+    "midi_cc": 36,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 36 beside \"2003 Brit Gain J-2000\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"MS-Brit J-2000\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0002004f",
+    "kind": "Amp",
+    "name": "Brit J-2000 #2",
+    "midi_cc": 37,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": "0x0002004f",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 37 beside \"Brit J-2000 #2\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt static: NAMES entry \"Brit J-2000 #2\" 0x0002004f (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x00020020",
+    "kind": "Amp",
+    "name": "1990 Brit J-800",
+    "midi_cc": 38,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 38 beside \"1990 Brit J-800\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"Brit J-800\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020046",
+    "kind": "Amp",
+    "name": "1992 Brit J900 Cln",
+    "midi_cc": 39,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred. Inferred name alignment: firmware \"1992 Brit J900 Cln\" to printed \"1992 Brit J900 Clean\".",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models",
+      "printed_heading": "1992 Brit J-900 Cln"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI inferred: Value 39 is printed beside \"1992 Brit J900 Clean\", aligned to \"1992 Brit J900 Cln\" by punctuation, abbreviation, or spelling. Gallery inferred: section Guitar Amp Models, printed heading \"1992 Brit J-900 Cln\" aligned to \"1992 Brit J900 Cln\". PODxt unmatched by name. The same numeric id is present as \"MS-Brit J-900 Cln\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020047",
+    "kind": "Amp",
+    "name": "1992 Brit J900 Dist",
+    "midi_cc": 40,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models",
+      "printed_heading": "1992 Brit J-900 Dist"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 40 beside \"1992 Brit J900 Dist\" in the POD X3 Guitar Amp Models table. Gallery inferred: section Guitar Amp Models, printed heading \"1992 Brit J-900 Dist\" aligned to \"1992 Brit J900 Dist\". PODxt unmatched by name. The same numeric id is present as \"MS-Brit J-900 Dst\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020021",
+    "kind": "Amp",
+    "name": "1996 Brit JM Pre",
+    "midi_cc": 41,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 41 beside \"1996 Brit JM Pre\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"Brit JM Pre\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0002001f",
+    "kind": "Amp",
+    "name": "1969 Brit Plexi Lead 200",
+    "midi_cc": 42,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 42 beside \"1969 Brit Plexi Lead 200\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"CC-Brit Major\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020045",
+    "kind": "Amp",
+    "name": "1987 Brit Gain Slvr J",
+    "midi_cc": 43,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 43 beside \"1987 Brit Gain Slvr J\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"MS-Brit Silver\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020026",
+    "kind": "Amp",
+    "name": "1985 Cali Crunch",
+    "midi_cc": 44,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 44 beside \"1985 Cali Crunch\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"Cali Crunch\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0002004a",
+    "kind": "Amp",
+    "name": "Citrus D-30",
+    "midi_cc": 45,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": "0x0002004a",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 45 beside \"Citrus D-30\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt static: NAMES entry \"Citrus D-30\" 0x0002004a (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x0002002c",
+    "kind": "Amp",
+    "name": "1960 Class A-15",
+    "midi_cc": 46,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 46 beside \"1960 Class A-15\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"Class A-15\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0002004d",
+    "kind": "Amp",
+    "name": "Class A-30 Fawn",
+    "midi_cc": 47,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": "0x0002004d",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 47 beside \"Class A-30 Fawn\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt static: NAMES entry \"Class A-30 Fawn\" 0x0002004d (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x0002002d",
+    "kind": "Amp",
+    "name": "1967 Class A30 Top Boost",
+    "midi_cc": 48,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models",
+      "printed_heading": "1967 Class A-30 Top Boost"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 48 beside \"1967 Class A30 Top Boost\" in the POD X3 Guitar Amp Models table. Gallery inferred: section Guitar Amp Models, printed heading \"1967 Class A-30 Top Boost\" aligned to \"1967 Class A30 Top Boost\". PODxt unmatched by name. The same numeric id is present as \"Class A-30 TB\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0002003e",
+    "kind": "Amp",
+    "name": "2003 Connor 50",
+    "midi_cc": 49,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 49 beside \"2003 Connor 50\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"MS-Connor 50\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020049",
+    "kind": "Amp",
+    "name": "2002 Criminal",
+    "midi_cc": 50,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 50 beside \"2002 Criminal\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"MS-Criminal\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0002003f",
+    "kind": "Amp",
+    "name": "2003 Deity Crunch",
+    "midi_cc": 51,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 51 beside \"2003 Deity Crunch\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"CC-Deity Crunch\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020040",
+    "kind": "Amp",
+    "name": "2003 Deity Lead",
+    "midi_cc": 52,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 52 beside \"2003 Deity Lead\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"MS-Deity Lead\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020041",
+    "kind": "Amp",
+    "name": "2003 Deity's Son",
+    "midi_cc": 53,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 53 beside \"2003 Deity\u2019s Son\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"MS-Deity's Son\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020025",
+    "kind": "Amp",
+    "name": "2001 Diamond Plate",
+    "midi_cc": 54,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 54 beside \"2001 Diamond Plate\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"MS-Diamondplate\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020043",
+    "kind": "Amp",
+    "name": "1967 Double Show",
+    "midi_cc": 55,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred. Inferred name alignment: firmware \"1967 Double Show\" to printed \"1967 Double Showman\".",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI inferred: Value 55 is printed beside \"1967 Double Showman\", aligned to \"1967 Double Show\" by punctuation, abbreviation, or spelling. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"CC-Double Show\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020015",
+    "kind": "Amp",
+    "name": "1965 Double Verb",
+    "midi_cc": 56,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 56 beside \"1965 Double Verb\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"Double Verb\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020017",
+    "kind": "Amp",
+    "name": "1960 Gibtone Expo",
+    "midi_cc": 57,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 57 beside \"1960 Gibtone Expo\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"CC-Gibtone Expo\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020019",
+    "kind": "Amp",
+    "name": "1973 Hiway 100",
+    "midi_cc": 58,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 58 beside \"1973 Hiway 100\" in the POD X3 Guitar Amp Models table. Duplicate firmware name assigned to the guitar table because the id high halfword is 0x0002. That family split is inferred. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"Hiway 100\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020027",
+    "kind": "Amp",
+    "name": "1987 Jazz Clean",
+    "midi_cc": 59,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 59 beside \"1987 Jazz Clean\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"Jazz Clean\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020022",
+    "kind": "Amp",
+    "name": "1996 Match Chief",
+    "midi_cc": 60,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 60 beside \"1996 Match Chief\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"Match Chief\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020023",
+    "kind": "Amp",
+    "name": "1993 Match D-30",
+    "midi_cc": 61,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 61 beside \"1993 Match D-30\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"Match D-30\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020016",
+    "kind": "Amp",
+    "name": "1996 Mini Double",
+    "midi_cc": 62,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 62 beside \"1996 Mini Double\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"CC-Mini Double\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0002001a",
+    "kind": "Amp",
+    "name": "1965 Plexi 45",
+    "midi_cc": 63,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 63 beside \"1965 Plexi 45\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"Plexi 45\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0002001d",
+    "kind": "Amp",
+    "name": "1968 Plexi Jump Lead",
+    "midi_cc": 64,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 64 beside \"1968 Plexi Jump Lead\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"Plexi Jump Lead\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0002001b",
+    "kind": "Amp",
+    "name": "1968 Plexi Lead 100",
+    "midi_cc": 65,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 65 beside \"1968 Plexi Lead 100\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"Plexi Lead 100\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0002001e",
+    "kind": "Amp",
+    "name": "1968 Plexi Variac'd",
+    "midi_cc": 66,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 66 beside \"1968 Plexi Variac\u2019d\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"Plexi Variac\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020028",
+    "kind": "Amp",
+    "name": "1967 Silver Twelve",
+    "midi_cc": 67,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 67 beside \"1967 Silver Twelve\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"CC-Silver Twelve\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020044",
+    "kind": "Amp",
+    "name": "1972 Silverface Bass",
+    "midi_cc": 68,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 68 beside \"1972 Silverface Bass\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"CC-Silverface Bass\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020011",
+    "kind": "Amp",
+    "name": "1953 Small Tweed",
+    "midi_cc": 69,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 69 beside \"1953 Small Tweed\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"Small Tweed\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020029",
+    "kind": "Amp",
+    "name": "1993 Solo 100 Head",
+    "midi_cc": 70,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 70 beside \"1993 Solo 100 Head\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"Solo 100\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0002002a",
+    "kind": "Amp",
+    "name": "1960s Super O",
+    "midi_cc": 71,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred. Inferred name alignment: firmware \"1960s Super O\" to printed \"1960\u2019s Super O\".",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI inferred: Value 71 is printed beside \"1960\u2019s Super O\", aligned to \"1960s Super O\" by punctuation, abbreviation, or spelling. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"Super O\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0002002b",
+    "kind": "Amp",
+    "name": "1962 Super O Thunder",
+    "midi_cc": 72,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 72 beside \"1962 Super O Thunder\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"CC-Super O Thunder\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020013",
+    "kind": "Amp",
+    "name": "1960 Tiny Tweed",
+    "midi_cc": 73,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 73 beside \"1960 Tiny Tweed\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"Tiny Tweed\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020024",
+    "kind": "Amp",
+    "name": "2001 Treadplate Dual",
+    "midi_cc": 74,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 74 beside \"2001 Treadplate Dual\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"Treadplate Dual\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020012",
+    "kind": "Amp",
+    "name": "1958 Tweed B-Man",
+    "midi_cc": 75,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 75 beside \"1958 Tweed B-Man\" in the POD X3 Guitar Amp Models table. Duplicate firmware name assigned to the guitar table because the id high halfword is 0x0002. That family split is inferred. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"Tweed B-Man\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020018",
+    "kind": "Amp",
+    "name": "1960 Two-Tone",
+    "midi_cc": 76,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 76 beside \"1960 Two-Tone\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"Two-Tone\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020010",
+    "kind": "Amp",
+    "name": "2001 Zen Master",
+    "midi_cc": 77,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Guitar Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 77 beside \"2001 Zen Master\" in the POD X3 Guitar Amp Models table. Gallery static: heading in Guitar Amp Models. PODxt unmatched by name. The same numeric id is present as \"Zen Master\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00020000",
+    "kind": "Amp",
+    "name": "No Amp",
+    "midi_cc": 78,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202213, Guitar Amp Models (MIDI CC 11). midi_cc is the printed Value. Three-column grouping is inferred.",
+    "gallery": {
+      "present": false,
+      "section": null
+    },
+    "podxt_id": "0x00020000",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 78 beside \"No Amp\" in the POD X3 Guitar Amp Models table. Gallery unmatched: no heading in the section for this kind. PODxt static: NAMES entry \"No Amp\" 0x00020000 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x00030003",
+    "kind": "Amp",
+    "name": "Line 6 Brit Invader",
+    "midi_cc": 79,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 79 beside \"Line 6 Brit Invader\" in the POD X3 Bass Amp Models table. Gallery static: heading in Bass Amp Models. PODxt unmatched by name. The same numeric id is present as \"BX-L6 Brit Invader\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00030002",
+    "kind": "Amp",
+    "name": "Line 6 Classic Jazz",
+    "midi_cc": 80,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 80 beside \"Line 6 Classic Jazz\" in the POD X3 Bass Amp Models table. Gallery static: heading in Bass Amp Models. PODxt unmatched by name. The same numeric id is present as \"BX-L6 Classic Jazz\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00030007",
+    "kind": "Amp",
+    "name": "Line 6 Doppleganger",
+    "midi_cc": 81,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models",
+      "printed_heading": "Line 6 Doppelganger"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 81 beside \"Line 6 Doppleganger\" in the POD X3 Bass Amp Models table. Gallery inferred: section Bass Amp Models, printed heading \"Line 6 Doppelganger\" aligned to \"Line 6 Doppleganger\". PODxt unmatched by name. The same numeric id is present as \"BX-L6 Doppleganger\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00030006",
+    "kind": "Amp",
+    "name": "Line 6 Ebony Lux",
+    "midi_cc": 82,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 82 beside \"Line 6 Ebony Lux\" in the POD X3 Bass Amp Models table. Gallery static: heading in Bass Amp Models. PODxt unmatched by name. The same numeric id is present as \"BX-L6 Ebony Lux\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00030005",
+    "kind": "Amp",
+    "name": "Line 6 Frankenstein",
+    "midi_cc": 83,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 83 beside \"Line 6 Frankenstein\" in the POD X3 Bass Amp Models table. Gallery static: heading in Bass Amp Models. PODxt unmatched by name. The same numeric id is present as \"BX-L6 Frankenstein\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00030008",
+    "kind": "Amp",
+    "name": "Line 6 Sub Dub",
+    "midi_cc": 84,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 84 beside \"Line 6 Sub Dub\" in the POD X3 Bass Amp Models table. Gallery static: heading in Bass Amp Models. PODxt unmatched by name. The same numeric id is present as \"BX-L6 Sub Dub\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00030004",
+    "kind": "Amp",
+    "name": "Line 6 Super Thor",
+    "midi_cc": 85,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 85 beside \"Line 6 Super Thor\" in the POD X3 Bass Amp Models table. Gallery static: heading in Bass Amp Models. PODxt unmatched by name. The same numeric id is present as \"BX-L6 Super Thor\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00030001",
+    "kind": "Amp",
+    "name": "Line 6 Tube Preamp",
+    "midi_cc": 86,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models",
+      "printed_heading": "Line 6 Tube Preamp (Bass)"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 86 beside \"Line 6 Tube Preamp\" in the POD X3 Bass Amp Models table. Duplicate firmware name assigned to the bass table because the id high halfword is 0x0003. That family split is inferred. Gallery inferred: section Bass Amp Models, printed heading \"Line 6 Tube Preamp (Bass)\" aligned to \"Line 6 Tube Preamp\". PODxt unmatched by name. The same numeric id is present as \"BX-Tube Preamp\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0003000e",
+    "kind": "Amp",
+    "name": "1998 Adam and Eve",
+    "midi_cc": 87,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 87 beside \"1998 Adam and Eve\" in the POD X3 Bass Amp Models table. Gallery static: heading in Bass Amp Models. PODxt unmatched by name. The same numeric id is present as \"BX-Adam and Eve\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0003000b",
+    "kind": "Amp",
+    "name": "1975 Alchemist",
+    "midi_cc": 88,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 88 beside \"1975 Alchemist\" in the POD X3 Bass Amp Models table. Gallery static: heading in Bass Amp Models. PODxt unmatched by name. The same numeric id is present as \"BX-Alchemist\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00030009",
+    "kind": "Amp",
+    "name": "1972 Amp 360",
+    "midi_cc": 89,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 89 beside \"1972 Amp 360\" in the POD X3 Bass Amp Models table. Gallery static: heading in Bass Amp Models. PODxt unmatched by name. The same numeric id is present as \"BX-Amp 360\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00030016",
+    "kind": "Amp",
+    "name": "1968 Brit Bass",
+    "midi_cc": 90,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 90 beside \"1968 Brit Bass\" in the POD X3 Bass Amp Models table. Gallery static: heading in Bass Amp Models. PODxt unmatched by name. The same numeric id is present as \"BX-British Bass\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0003001c",
+    "kind": "Amp",
+    "name": "1965 Brit Class A 100",
+    "midi_cc": 91,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 91 beside \"1965 Brit Class A 100\" in the POD X3 Bass Amp Models table. Gallery static: heading in Bass Amp Models. PODxt unmatched by name. The same numeric id is present as \"BX-Brit Class A100\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00030015",
+    "kind": "Amp",
+    "name": "1969 British Major",
+    "midi_cc": 92,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 92 beside \"1969 British Major\" in the POD X3 Bass Amp Models table. Gallery static: heading in Bass Amp Models. PODxt unmatched by name. The same numeric id is present as \"BX-British Major\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00030017",
+    "kind": "Amp",
+    "name": "2003 California",
+    "midi_cc": 93,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 93 beside \"2003 California\" in the POD X3 Bass Amp Models table. Gallery static: heading in Bass Amp Models. PODxt unmatched by name. The same numeric id is present as \"BX-California\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00030011",
+    "kind": "Amp",
+    "name": "1964 Double Show",
+    "midi_cc": 94,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 94 beside \"1964 Double Show\" in the POD X3 Bass Amp Models table. Gallery static: heading in Bass Amp Models. PODxt unmatched by name. The same numeric id is present as \"BX-Double Show\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00030012",
+    "kind": "Amp",
+    "name": "1989 Eighties",
+    "midi_cc": 95,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 95 beside \"1989 Eighties\" in the POD X3 Bass Amp Models table. Gallery static: heading in Bass Amp Models. PODxt unmatched by name. The same numeric id is present as \"BX-Eighties\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0003000d",
+    "kind": "Amp",
+    "name": "1968 Flip Top",
+    "midi_cc": 96,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 96 beside \"1968 Flip Top\" in the POD X3 Bass Amp Models table. Gallery static: heading in Bass Amp Models. PODxt unmatched by name. The same numeric id is present as \"BX-Flip Top\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00030013",
+    "kind": "Amp",
+    "name": "1973 Hiway 100",
+    "midi_cc": 97,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 97 beside \"1973 Hiway 100\" in the POD X3 Bass Amp Models table. Duplicate firmware name assigned to the bass table because the id high halfword is 0x0003. That family split is inferred. Gallery static: heading in Bass Amp Models. PODxt unmatched by name. The same numeric id is present as \"BX-Hiway 100\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00030014",
+    "kind": "Amp",
+    "name": "1971 Hiway 200",
+    "midi_cc": 98,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 98 beside \"1971 Hiway 200\" in the POD X3 Bass Amp Models table. Gallery static: heading in Bass Amp Models. PODxt unmatched by name. The same numeric id is present as \"BX-Hiway 200\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0003000a",
+    "kind": "Amp",
+    "name": "2003 Jaguar",
+    "midi_cc": 99,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 99 beside \"2003 Jaguar\" in the POD X3 Bass Amp Models table. Gallery static: heading in Bass Amp Models. PODxt unmatched by name. The same numeric id is present as \"BX-Jaguar\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00030018",
+    "kind": "Amp",
+    "name": "1998 Jazz Tone",
+    "midi_cc": 100,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 100 beside \"1998 Jazz Tone\" in the POD X3 Bass Amp Models table. Gallery static: heading in Bass Amp Models. PODxt unmatched by name. The same numeric id is present as \"BX-Jazz Tone\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0003001b",
+    "kind": "Amp",
+    "name": "1967 Motor City",
+    "midi_cc": 101,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 101 beside \"1967 Motor City\" in the POD X3 Bass Amp Models table. Gallery static: heading in Bass Amp Models. PODxt unmatched by name. The same numeric id is present as \"BX-Motor City\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0003000c",
+    "kind": "Amp",
+    "name": "1974 Rock Classic",
+    "midi_cc": 102,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 102 beside \"1974 Rock Classic\" in the POD X3 Bass Amp Models table. Gallery static: heading in Bass Amp Models. PODxt unmatched by name. The same numeric id is present as \"BX-Rock Classic\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00030010",
+    "kind": "Amp",
+    "name": "1967 Silverface Bass",
+    "midi_cc": 103,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 103 beside \"1967 Silverface Bass\" in the POD X3 Bass Amp Models table. Gallery static: heading in Bass Amp Models. PODxt unmatched by name. The same numeric id is present as \"BX-Silverface Bass\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00030019",
+    "kind": "Amp",
+    "name": "1978 Stadium",
+    "midi_cc": 104,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 104 beside \"1978 Stadium\" in the POD X3 Bass Amp Models table. Gallery static: heading in Bass Amp Models. PODxt unmatched by name. The same numeric id is present as \"BX-Stadium\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0003001a",
+    "kind": "Amp",
+    "name": "2002 Studio Tone",
+    "midi_cc": 105,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 105 beside \"2002 Studio Tone\" in the POD X3 Bass Amp Models table. Gallery static: heading in Bass Amp Models. PODxt unmatched by name. The same numeric id is present as \"BX-Studio Tone\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0003000f",
+    "kind": "Amp",
+    "name": "1958 Tweed B-Man",
+    "midi_cc": 106,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Bass Amp Models (MIDI CC 11). midi_cc is the printed Value. The bass column was grouped out of a shared cab row, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Bass Amp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 106 beside \"1958 Tweed B-Man\" in the POD X3 Bass Amp Models table. Duplicate firmware name assigned to the bass table because the id high halfword is 0x0003. That family split is inferred. Gallery static: heading in Bass Amp Models. PODxt unmatched by name. The same numeric id is present as \"BX-Tweed B-Man\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x00040001",
+    "kind": "Preamp",
+    "name": "American Classic",
+    "midi_cc": 107,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Preamp Models (MIDI CC 11). midi_cc is the printed Value. The short right-hand list was grouped separately from the bass-amp column, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Preamp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 107 beside \"American Classic\" in the POD X3 Preamp Models table. Gallery static: heading in Preamp Models. PODxt unmatched: this id is not in models.rs NAMES, and the name is not an exact NAMES entry."
+  },
+  {
+    "id": "0x00040006",
+    "kind": "Preamp",
+    "name": "Console",
+    "midi_cc": 108,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Preamp Models (MIDI CC 11). midi_cc is the printed Value. The short right-hand list was grouped separately from the bass-amp column, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Preamp Models",
+      "printed_heading": "Line 6 Console"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 108 beside \"Console\" in the POD X3 Preamp Models table. Gallery inferred: section Preamp Models, printed heading \"Line 6 Console\" aligned to \"Console\". PODxt unmatched: this id is not in models.rs NAMES, and the name is not an exact NAMES entry."
+  },
+  {
+    "id": "0x00040003",
+    "kind": "Preamp",
+    "name": "Lo-Fi",
+    "midi_cc": 109,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Preamp Models (MIDI CC 11). midi_cc is the printed Value. The short right-hand list was grouped separately from the bass-amp column, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Preamp Models",
+      "printed_heading": "Line 6 Lo-Fi"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 109 beside \"Lo-Fi\" in the POD X3 Preamp Models table. Gallery inferred: section Preamp Models, printed heading \"Line 6 Lo-Fi\" aligned to \"Lo-Fi\". PODxt unmatched: this id is not in models.rs NAMES, and the name is not an exact NAMES entry."
+  },
+  {
+    "id": "0x00040005",
+    "kind": "Preamp",
+    "name": "Modern",
+    "midi_cc": 110,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Preamp Models (MIDI CC 11). midi_cc is the printed Value. The short right-hand list was grouped separately from the bass-amp column, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Preamp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 110 beside \"Modern\" in the POD X3 Preamp Models table. Gallery static: heading in Preamp Models. PODxt unmatched: this id is not in models.rs NAMES, and the name is not an exact NAMES entry."
+  },
+  {
+    "id": "0x00040004",
+    "kind": "Preamp",
+    "name": "Vintage",
+    "midi_cc": 111,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Preamp Models (MIDI CC 11). midi_cc is the printed Value. The short right-hand list was grouped separately from the bass-amp column, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Preamp Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 111 beside \"Vintage\" in the POD X3 Preamp Models table. Gallery static: heading in Preamp Models. PODxt unmatched: this id is not in models.rs NAMES, and the name is not an exact NAMES entry."
+  },
+  {
+    "id": "0x00040002",
+    "kind": "Preamp",
+    "name": "Vintage UK",
+    "midi_cc": 112,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202214, Preamp Models (MIDI CC 11). midi_cc is the printed Value. The short right-hand list was grouped separately from the bass-amp column, which is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Preamp Models",
+      "printed_heading": "Vintage U.K."
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 112 beside \"Vintage UK\" in the POD X3 Preamp Models table. Gallery inferred: section Preamp Models, printed heading \"Vintage U.K.\" aligned to \"Vintage UK\". PODxt unmatched: this id is not in models.rs NAMES, and the name is not an exact NAMES entry."
+  },
+  {
+    "id": "0x02000004",
+    "kind": "Dynamics",
+    "name": "Red Comp",
+    "midi_cc": 10,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models"
+    },
+    "podxt_id": "0x02000004",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 10 beside \"Red Comp\" in the POD X3 Stomp Models table. Gallery static: heading in Stompbox Effect Models. PODxt static: NAMES entry \"Red Comp\" 0x02000004 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02000002",
+    "kind": "Dynamics",
+    "name": "Blue Comp",
+    "midi_cc": 11,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models"
+    },
+    "podxt_id": "0x02000002",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 11 beside \"Blue Comp\" in the POD X3 Stomp Models table. Gallery static: heading in Stompbox Effect Models. PODxt static: NAMES entry \"Blue Comp\" 0x02000002 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02000003",
+    "kind": "Dynamics",
+    "name": "Blue Comp Treb",
+    "midi_cc": 12,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 12 beside \"Blue Comp Treb\" in the POD X3 Stomp Models table. Gallery static: heading in Stompbox Effect Models. PODxt unmatched by name. The same numeric id is present as \"FX-Blue Comp Treb\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x02000005",
+    "kind": "Dynamics",
+    "name": "Vetta Comp",
+    "midi_cc": 13,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models",
+      "printed_heading": "Line 6 Vetta Comp"
+    },
+    "podxt_id": "0x02000005",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 13 beside \"Vetta Comp\" in the POD X3 Stomp Models table. Gallery inferred: section Stompbox Effect Models, printed heading \"Line 6 Vetta Comp\" aligned to \"Vetta Comp\". PODxt static: NAMES entry \"Vetta Comp\" 0x02000005 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02000006",
+    "kind": "Dynamics",
+    "name": "Vetta Juice",
+    "midi_cc": 14,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models",
+      "printed_heading": "Line 6 Vetta Juice"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 14 beside \"Vetta Juice\" in the POD X3 Stomp Models table. Gallery inferred: section Stompbox Effect Models, printed heading \"Line 6 Vetta Juice\" aligned to \"Vetta Juice\". PODxt unmatched by name. The same numeric id is present as \"FX-Vetta Juice\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x02000007",
+    "kind": "Dynamics",
+    "name": "Auto Swell",
+    "midi_cc": 15,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models",
+      "printed_heading": "Line 6 Auto Swell"
+    },
+    "podxt_id": "0x02000007",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 15 beside \"Auto Swell\" in the POD X3 Stomp Models table. Gallery inferred: section Stompbox Effect Models, printed heading \"Line 6 Auto Swell\" aligned to \"Auto Swell\". PODxt static: NAMES entry \"Auto Swell\" 0x02000007 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02000009",
+    "kind": "Dynamics",
+    "name": "Female De-Esser",
+    "midi_cc": 16,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred. Inferred name alignment: firmware \"Female De-Esser\" to printed \"Femal De-Esser\".",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models",
+      "printed_heading": "Line 6 Female De-Esser"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI inferred: Value 16 is printed beside \"Femal De-Esser\", aligned to \"Female De-Esser\" by punctuation, abbreviation, or spelling. Gallery inferred: section Stompbox Effect Models, printed heading \"Line 6 Female De-Esser\" aligned to \"Female De-Esser\". PODxt unmatched: this id is not in models.rs NAMES, and the name is not an exact NAMES entry."
+  },
+  {
+    "id": "0x0200000a",
+    "kind": "Dynamics",
+    "name": "Male De-Esser",
+    "midi_cc": 17,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models",
+      "printed_heading": "Line 6 Male De-Esser"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 17 beside \"Male De-Esser\" in the POD X3 Stomp Models table. Gallery inferred: section Stompbox Effect Models, printed heading \"Line 6 Male De-Esser\" aligned to \"Male De-Esser\". PODxt unmatched: this id is not in models.rs NAMES, and the name is not an exact NAMES entry."
+  },
+  {
+    "id": "0x02020002",
+    "kind": "Delay",
+    "name": "Analog Delay",
+    "midi_cc": 0,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Delay Models (MIDI CC 88). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Delay Models"
+    },
+    "podxt_id": "0x02020002",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 0 beside \"Analog Delay\" in the POD X3 Delay Models table. Gallery static: heading in Delay Models. PODxt static: NAMES entry \"Analog Delay\" 0x02020002 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02020003",
+    "kind": "Delay",
+    "name": "Analog with Modulation",
+    "midi_cc": 1,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Delay Models (MIDI CC 88). midi_cc is the printed Value. Column grouping is inferred. Inferred name alignment: firmware \"Analog with Modulation\" to printed \"Analog w/Modulation\".",
+    "gallery": {
+      "present": true,
+      "section": "Delay Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI inferred: Value 1 is printed beside \"Analog w/Modulation\", aligned to \"Analog with Modulation\" by punctuation, abbreviation, or spelling. Gallery static: heading in Delay Models. PODxt unmatched by name. The same numeric id is present as \"Analog w/Mod\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x02020004",
+    "kind": "Delay",
+    "name": "Tube Echo",
+    "midi_cc": 2,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Delay Models (MIDI CC 88). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Delay Models"
+    },
+    "podxt_id": "0x02020004",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 2 beside \"Tube Echo\" in the POD X3 Delay Models table. Gallery static: heading in Delay Models. PODxt static: NAMES entry \"Tube Echo\" 0x02020004 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02020005",
+    "kind": "Delay",
+    "name": "Multi-Head Delay",
+    "midi_cc": 3,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Delay Models (MIDI CC 88). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Delay Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 3 beside \"Multi-Head Delay\" in the POD X3 Delay Models table. Gallery static: heading in Delay Models. PODxt unmatched by name. The same numeric id is present as \"Multi-Head\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x02020006",
+    "kind": "Delay",
+    "name": "Sweep Echo",
+    "midi_cc": 4,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Delay Models (MIDI CC 88). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Delay Models",
+      "printed_heading": "Line 6 Sweep Echo"
+    },
+    "podxt_id": "0x02020006",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 4 beside \"Sweep Echo\" in the POD X3 Delay Models table. Gallery inferred: section Delay Models, printed heading \"Line 6 Sweep Echo\" aligned to \"Sweep Echo\". PODxt static: NAMES entry \"Sweep Echo\" 0x02020006 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02020007",
+    "kind": "Delay",
+    "name": "Digital Delay",
+    "midi_cc": 5,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Delay Models (MIDI CC 88). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Delay Models",
+      "printed_heading": "Line 6 Digital Delay"
+    },
+    "podxt_id": "0x02020007",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 5 beside \"Digital Delay\" in the POD X3 Delay Models table. Gallery inferred: section Delay Models, printed heading \"Line 6 Digital Delay\" aligned to \"Digital Delay\". PODxt static: NAMES entry \"Digital Delay\" 0x02020007 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02020008",
+    "kind": "Delay",
+    "name": "Stereo Delay",
+    "midi_cc": 6,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Delay Models (MIDI CC 88). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Delay Models",
+      "printed_heading": "Line 6 Stereo Delay"
+    },
+    "podxt_id": "0x02020008",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 6 beside \"Stereo Delay\" in the POD X3 Delay Models table. Gallery inferred: section Delay Models, printed heading \"Line 6 Stereo Delay\" aligned to \"Stereo Delay\". PODxt static: NAMES entry \"Stereo Delay\" 0x02020008 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02020009",
+    "kind": "Delay",
+    "name": "Ping Pong Delay",
+    "midi_cc": 7,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Delay Models (MIDI CC 88). midi_cc is the printed Value. Column grouping is inferred. Inferred name alignment: firmware \"Ping Pong Delay\" to printed \"Ping-Pong Delay\".",
+    "gallery": {
+      "present": true,
+      "section": "Delay Models",
+      "printed_heading": "Line 6 Ping Pong Delay"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI inferred: Value 7 is printed beside \"Ping-Pong Delay\", aligned to \"Ping Pong Delay\" by punctuation, abbreviation, or spelling. Gallery inferred: section Delay Models, printed heading \"Line 6 Ping Pong Delay\" aligned to \"Ping Pong Delay\". PODxt unmatched by name. The same numeric id is present as \"Ping Pong\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0202000a",
+    "kind": "Delay",
+    "name": "Reverse Delay",
+    "midi_cc": 8,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Delay Models (MIDI CC 88). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Delay Models",
+      "printed_heading": "Line 6 Reverse Delay"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 8 beside \"Reverse Delay\" in the POD X3 Delay Models table. Gallery inferred: section Delay Models, printed heading \"Line 6 Reverse Delay\" aligned to \"Reverse Delay\". PODxt unmatched by name. The same numeric id is present as \"Reverse\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0202000c",
+    "kind": "Delay",
+    "name": "Echo Platter",
+    "midi_cc": 9,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Delay Models (MIDI CC 88). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Delay Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 9 beside \"Echo Platter\" in the POD X3 Delay Models table. Gallery static: heading in Delay Models. PODxt unmatched by name. The same numeric id is present as \"FX-Echo Platter\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0202000b",
+    "kind": "Delay",
+    "name": "Tape Echo",
+    "midi_cc": 10,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Delay Models (MIDI CC 88). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Delay Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 10 beside \"Tape Echo\" in the POD X3 Delay Models table. Gallery static: heading in Delay Models. PODxt unmatched by name. The same numeric id is present as \"FX-Tape Echo\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0202000d",
+    "kind": "Delay",
+    "name": "Low Rez Delay",
+    "midi_cc": 11,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Delay Models (MIDI CC 88). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Delay Models",
+      "printed_heading": "Line 6 Low Rez Delay"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 11 beside \"Low Rez Delay\" in the POD X3 Delay Models table. Gallery inferred: section Delay Models, printed heading \"Line 6 Low Rez Delay\" aligned to \"Low Rez Delay\". PODxt unmatched by name. The same numeric id is present as \"FX-Low Rez\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0202000e",
+    "kind": "Delay",
+    "name": "Phaze Eko",
+    "midi_cc": 12,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Delay Models (MIDI CC 88). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Delay Models",
+      "printed_heading": "Line 6 Phaze Eko"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 12 beside \"Phaze Eko\" in the POD X3 Delay Models table. Gallery inferred: section Delay Models, printed heading \"Line 6 Phaze Eko\" aligned to \"Phaze Eko\". PODxt unmatched by name. The same numeric id is present as \"FX-Phaze Eko\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0202000f",
+    "kind": "Delay",
+    "name": "Bubble Echo",
+    "midi_cc": 13,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Delay Models (MIDI CC 88). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Delay Models",
+      "printed_heading": "Line 6 Bubble Eko"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 13 beside \"Bubble Echo\" in the POD X3 Delay Models table. Gallery inferred: section Delay Models, printed heading \"Line 6 Bubble Eko\" aligned to \"Bubble Echo\". PODxt unmatched by name. The same numeric id is present as \"FX-Bubble Echo\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x02020029",
+    "kind": "Delay",
+    "name": "Dynamic Dly",
+    "midi_cc": null,
+    "midi_cc_source": null,
+    "gallery": {
+      "present": true,
+      "section": "Delay Models",
+      "printed_heading": "Dynamic Delay"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI unmatched: no POD X3 model-table row for this name. Gallery inferred: section Delay Models, printed heading \"Dynamic Delay\" aligned to \"Dynamic Dly\". PODxt unmatched: this id is not in models.rs NAMES, and the name is not an exact NAMES entry."
+  },
+  {
+    "id": "0x02030004",
+    "kind": "Mod",
+    "name": "Sine Chorus",
+    "midi_cc": 0,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Mod Models (MIDI CC 58). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models",
+      "printed_heading": "Line 6 Sine Chorus"
+    },
+    "podxt_id": "0x02030004",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 0 beside \"Sine Chorus\" in the POD X3 Mod Models table. Gallery inferred: section Modulation Effect Models, printed heading \"Line 6 Sine Chorus\" aligned to \"Sine Chorus\". PODxt static: NAMES entry \"Sine Chorus\" 0x02030004 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02030005",
+    "kind": "Mod",
+    "name": "Analog Chorus",
+    "midi_cc": 1,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Mod Models (MIDI CC 58). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models"
+    },
+    "podxt_id": "0x02030005",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 1 beside \"Analog Chorus\" in the POD X3 Mod Models table. Gallery static: heading in Modulation Effect Models. PODxt static: NAMES entry \"Analog Chorus\" 0x02030005 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02030006",
+    "kind": "Mod",
+    "name": "Line 6 Flanger",
+    "midi_cc": 2,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Mod Models (MIDI CC 58). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models"
+    },
+    "podxt_id": "0x02030006",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 2 beside \"Line 6 Flanger\" in the POD X3 Mod Models table. Gallery static: heading in Modulation Effect Models. PODxt static: NAMES entry \"Line 6 Flanger\" 0x02030006 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02030007",
+    "kind": "Mod",
+    "name": "Jet Flanger",
+    "midi_cc": 3,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Mod Models (MIDI CC 58). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models"
+    },
+    "podxt_id": "0x02030007",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 3 beside \"Jet Flanger\" in the POD X3 Mod Models table. Gallery static: heading in Modulation Effect Models. PODxt static: NAMES entry \"Jet Flanger\" 0x02030007 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02030008",
+    "kind": "Mod",
+    "name": "Phaser",
+    "midi_cc": 4,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Mod Models (MIDI CC 58). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models"
+    },
+    "podxt_id": "0x02030008",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 4 beside \"Phaser\" in the POD X3 Mod Models table. Gallery static: heading in Modulation Effect Models. PODxt static: NAMES entry \"Phaser\" 0x02030008 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02030009",
+    "kind": "Mod",
+    "name": "U-Vibe",
+    "midi_cc": 5,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Mod Models (MIDI CC 58). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models"
+    },
+    "podxt_id": "0x02030009",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 5 beside \"U-Vibe\" in the POD X3 Mod Models table. Gallery static: heading in Modulation Effect Models. PODxt static: NAMES entry \"U-Vibe\" 0x02030009 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x0203000a",
+    "kind": "Mod",
+    "name": "Opto Tremolo",
+    "midi_cc": 6,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Mod Models (MIDI CC 58). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 6 beside \"Opto Tremolo\" in the POD X3 Mod Models table. Gallery static: heading in Modulation Effect Models. PODxt unmatched by name. The same numeric id is present as \"Opto Trem\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0203000b",
+    "kind": "Mod",
+    "name": "Bias Tremolo",
+    "midi_cc": 7,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Mod Models (MIDI CC 58). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 7 beside \"Bias Tremolo\" in the POD X3 Mod Models table. Gallery static: heading in Modulation Effect Models. PODxt unmatched by name. The same numeric id is present as \"Bias Trem\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0203000c",
+    "kind": "Mod",
+    "name": "Rotary Drum + Horn",
+    "midi_cc": 8,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Mod Models (MIDI CC 58). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models",
+      "printed_heading": "Rotary Drum & Horn"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 8 beside \"Rotary Drum + Horn\" in the POD X3 Mod Models table. Gallery inferred: section Modulation Effect Models, printed heading \"Rotary Drum & Horn\" aligned to \"Rotary Drum + Horn\". PODxt unmatched by name. The same numeric id is present as \"RotaryDrum+Horn\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0203000d",
+    "kind": "Mod",
+    "name": "Rotary Drum",
+    "midi_cc": 9,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Mod Models (MIDI CC 58). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models"
+    },
+    "podxt_id": "0x0203000d",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 9 beside \"Rotary Drum\" in the POD X3 Mod Models table. Gallery static: heading in Modulation Effect Models. PODxt static: NAMES entry \"Rotary Drum\" 0x0203000d (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x0203000e",
+    "kind": "Mod",
+    "name": "Auto Pan",
+    "midi_cc": 10,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Mod Models (MIDI CC 58). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models",
+      "printed_heading": "Line 6 Auto Pan"
+    },
+    "podxt_id": "0x0203000e",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 10 beside \"Auto Pan\" in the POD X3 Mod Models table. Gallery inferred: section Modulation Effect Models, printed heading \"Line 6 Auto Pan\" aligned to \"Auto Pan\". PODxt static: NAMES entry \"Auto Pan\" 0x0203000e (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02030015",
+    "kind": "Mod",
+    "name": "Analog Square Chorus",
+    "midi_cc": 11,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Mod Models (MIDI CC 58). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 11 beside \"Analog Square Chorus\" in the POD X3 Mod Models table. Gallery static: heading in Modulation Effect Models. PODxt unmatched by name. The same numeric id is present as \"FX-Analog Square\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x02030012",
+    "kind": "Mod",
+    "name": "Stereo Square Chorus",
+    "midi_cc": 12,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Mod Models (MIDI CC 58). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models",
+      "printed_heading": "Line 6 Stereo Square Chorus"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 12 beside \"Stereo Square Chorus\" in the POD X3 Mod Models table. Gallery inferred: section Modulation Effect Models, printed heading \"Line 6 Stereo Square Chorus\" aligned to \"Stereo Square Chorus\". PODxt unmatched by name. The same numeric id is present as \"FX-Square Chorus\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0203001e",
+    "kind": "Mod",
+    "name": "Stereo Expo Chorus",
+    "midi_cc": 13,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Mod Models (MIDI CC 58). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models",
+      "printed_heading": "Line 6 Stereo Expo Chorus"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 13 beside \"Stereo Expo Chorus\" in the POD X3 Mod Models table. Gallery inferred: section Modulation Effect Models, printed heading \"Line 6 Stereo Expo Chorus\" aligned to \"Stereo Expo Chorus\". PODxt unmatched by name. The same numeric id is present as \"FX-Expo Chorus\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x02030014",
+    "kind": "Mod",
+    "name": "Random Chorus",
+    "midi_cc": 14,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Mod Models (MIDI CC 58). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models",
+      "printed_heading": "Line 6 Random Chorus"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 14 beside \"Random Chorus\" in the POD X3 Mod Models table. Gallery inferred: section Modulation Effect Models, printed heading \"Line 6 Random Chorus\" aligned to \"Random Chorus\". PODxt unmatched by name. The same numeric id is present as \"FX-Random Chorus\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0203001f",
+    "kind": "Mod",
+    "name": "Stereo Square Flange",
+    "midi_cc": 15,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Mod Models (MIDI CC 58). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models",
+      "printed_heading": "Line 6 Stereo Square Flange"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 15 beside \"Stereo Square Flange\" in the POD X3 Mod Models table. Gallery inferred: section Modulation Effect Models, printed heading \"Line 6 Stereo Square Flange\" aligned to \"Stereo Square Flange\". PODxt unmatched by name. The same numeric id is present as \"FX-Square Flange\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x02030013",
+    "kind": "Mod",
+    "name": "Expo Flange",
+    "midi_cc": 16,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Mod Models (MIDI CC 58). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models",
+      "printed_heading": "Line 6 Expo Flange"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 16 beside \"Expo Flange\" in the POD X3 Mod Models table. Gallery inferred: section Modulation Effect Models, printed heading \"Line 6 Expo Flange\" aligned to \"Expo Flange\". PODxt unmatched by name. The same numeric id is present as \"FX-Expo Flange\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x02030011",
+    "kind": "Mod",
+    "name": "Lumpy Phase",
+    "midi_cc": 17,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Mod Models (MIDI CC 58). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models",
+      "printed_heading": "Line 6 Lumpy Phase"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 17 beside \"Lumpy Phase\" in the POD X3 Mod Models table. Gallery inferred: section Modulation Effect Models, printed heading \"Line 6 Lumpy Phase\" aligned to \"Lumpy Phase\". PODxt unmatched by name. The same numeric id is present as \"FX-Lumpy Phase\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0203001a",
+    "kind": "Mod",
+    "name": "Hi Talk",
+    "midi_cc": 18,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Mod Models (MIDI CC 58). midi_cc is the printed Value. Column grouping is inferred. Inferred name alignment: firmware \"Hi Talk\" to printed \"Hi-Talk\".",
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models",
+      "printed_heading": "Line 6 Hi Talk"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI inferred: Value 18 is printed beside \"Hi-Talk\", aligned to \"Hi Talk\" by punctuation, abbreviation, or spelling. Gallery inferred: section Modulation Effect Models, printed heading \"Line 6 Hi Talk\" aligned to \"Hi Talk\". PODxt unmatched by name. The same numeric id is present as \"FX-Hi-Talk\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0203001b",
+    "kind": "Mod",
+    "name": "Sweeper",
+    "midi_cc": 19,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Mod Models (MIDI CC 58). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models",
+      "printed_heading": "Line 6 Sweeper"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 19 beside \"Sweeper\" in the POD X3 Mod Models table. Gallery inferred: section Modulation Effect Models, printed heading \"Line 6 Sweeper\" aligned to \"Sweeper\". PODxt unmatched by name. The same numeric id is present as \"FX-Sweeper\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x02030017",
+    "kind": "Mod",
+    "name": "POD Purple X",
+    "midi_cc": 20,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Mod Models (MIDI CC 58). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models",
+      "printed_heading": "Line 6 POD Purple X"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 20 beside \"POD Purple X\" in the POD X3 Mod Models table. Gallery inferred: section Modulation Effect Models, printed heading \"Line 6 POD Purple X\" aligned to \"POD Purple X\". PODxt unmatched by name. The same numeric id is present as \"FX-POD Purple X\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x02030018",
+    "kind": "Mod",
+    "name": "Random S and H",
+    "midi_cc": 21,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Mod Models (MIDI CC 58). midi_cc is the printed Value. Column grouping is inferred. Inferred name alignment: firmware \"Random S and H\" to printed \"Random S&H\".",
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models",
+      "printed_heading": "Line 6 Random S and H"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI inferred: Value 21 is printed beside \"Random S&H\", aligned to \"Random S and H\" by punctuation, abbreviation, or spelling. Gallery inferred: section Modulation Effect Models, printed heading \"Line 6 Random S and H\" aligned to \"Random S and H\". PODxt unmatched by name. The same numeric id is present as \"FX-Random S/H\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x02030019",
+    "kind": "Mod",
+    "name": "Tape Eater",
+    "midi_cc": 22,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Mod Models (MIDI CC 58). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models",
+      "printed_heading": "Line 6 Tape Eater"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 22 beside \"Tape Eater\" in the POD X3 Mod Models table. Gallery inferred: section Modulation Effect Models, printed heading \"Line 6 Tape Eater\" aligned to \"Tape Eater\". PODxt unmatched by name. The same numeric id is present as \"FX-Tape Eater\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0203001c",
+    "kind": "Mod",
+    "name": "Warble-Matic",
+    "midi_cc": 23,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Mod Models (MIDI CC 58). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models",
+      "printed_heading": "Line 6 Warble-Matic"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 23 beside \"Warble-Matic\" in the POD X3 Mod Models table. Gallery inferred: section Modulation Effect Models, printed heading \"Line 6 Warble-Matic\" aligned to \"Warble-Matic\". PODxt unmatched by name. The same numeric id is present as \"FX-Warble-Matic\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x0203004f",
+    "kind": "Mod",
+    "name": "Barberpole Phaser",
+    "midi_cc": null,
+    "midi_cc_source": null,
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI unmatched: no POD X3 model-table row for this name. Gallery static: heading in Modulation Effect Models. PODxt unmatched: this id is not in models.rs NAMES, and the name is not an exact NAMES entry."
+  },
+  {
+    "id": "0x02030051",
+    "kind": "Mod",
+    "name": "Pattern Tremolo",
+    "midi_cc": null,
+    "midi_cc_source": null,
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI unmatched: no POD X3 model-table row for this name. Gallery static: heading in Modulation Effect Models. PODxt unmatched: this id is not in models.rs NAMES, and the name is not an exact NAMES entry."
+  },
+  {
+    "id": "0x02030054",
+    "kind": "Mod",
+    "name": "Octisynth",
+    "midi_cc": null,
+    "midi_cc_source": null,
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI unmatched: no POD X3 model-table row for this name. Gallery static: heading in Modulation Effect Models. PODxt unmatched: this id is not in models.rs NAMES, and the name is not an exact NAMES entry."
+  },
+  {
+    "id": "0x0203004e",
+    "kind": "Mod",
+    "name": "Pitch Vibrato",
+    "midi_cc": null,
+    "midi_cc_source": null,
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI unmatched: no POD X3 model-table row for this name. Gallery static: heading in Modulation Effect Models. PODxt unmatched: this id is not in models.rs NAMES, and the name is not an exact NAMES entry."
+  },
+  {
+    "id": "0x02030050",
+    "kind": "Mod",
+    "name": "Dimension",
+    "midi_cc": null,
+    "midi_cc_source": null,
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI unmatched: no POD X3 model-table row for this name. Gallery static: heading in Modulation Effect Models. PODxt unmatched: this id is not in models.rs NAMES, and the name is not an exact NAMES entry."
+  },
+  {
+    "id": "0x02030052",
+    "kind": "Mod",
+    "name": "Script Phase",
+    "midi_cc": null,
+    "midi_cc_source": null,
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI unmatched: no POD X3 model-table row for this name. Gallery static: heading in Modulation Effect Models. PODxt unmatched: this id is not in models.rs NAMES, and the name is not an exact NAMES entry."
+  },
+  {
+    "id": "0x02030053",
+    "kind": "Mod",
+    "name": "Voice Box",
+    "midi_cc": null,
+    "midi_cc_source": null,
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI unmatched: no POD X3 model-table row for this name. Gallery static: heading in Modulation Effect Models. PODxt unmatched: this id is not in models.rs NAMES, and the name is not an exact NAMES entry."
+  },
+  {
+    "id": "0x02030055",
+    "kind": "Mod",
+    "name": "Vocoder",
+    "midi_cc": null,
+    "midi_cc_source": null,
+    "gallery": {
+      "present": true,
+      "section": "Modulation Effect Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI unmatched: no POD X3 model-table row for this name. Gallery static: heading in Modulation Effect Models. PODxt unmatched: this id is not in models.rs NAMES, and the name is not an exact NAMES entry."
+  },
+  {
+    "id": "0x02040003",
+    "kind": "Reverb",
+    "name": "Standard Spring",
+    "midi_cc": 1,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202216, Reverb Models (MIDI CC 37). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Reverb Models",
+      "printed_heading": "Line 6 Standard Spring"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 1 beside \"Standard Spring\" in the POD X3 Reverb Models table. Gallery inferred: section Reverb Models, printed heading \"Line 6 Standard Spring\" aligned to \"Standard Spring\". PODxt unmatched by name. The same numeric id is present as \"Std Spring\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x02040004",
+    "kind": "Reverb",
+    "name": "King Spring",
+    "midi_cc": 2,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202216, Reverb Models (MIDI CC 37). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Reverb Models",
+      "printed_heading": "Line 6 King Spring"
+    },
+    "podxt_id": "0x02040004",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 2 beside \"King Spring\" in the POD X3 Reverb Models table. Gallery inferred: section Reverb Models, printed heading \"Line 6 King Spring\" aligned to \"King Spring\". PODxt static: NAMES entry \"King Spring\" 0x02040004 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02040005",
+    "kind": "Reverb",
+    "name": "Small Room",
+    "midi_cc": 3,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202216, Reverb Models (MIDI CC 37). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Reverb Models",
+      "printed_heading": "Line 6 Small Room"
+    },
+    "podxt_id": "0x02040005",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 3 beside \"Small Room\" in the POD X3 Reverb Models table. Gallery inferred: section Reverb Models, printed heading \"Line 6 Small Room\" aligned to \"Small Room\". PODxt static: NAMES entry \"Small Room\" 0x02040005 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02040006",
+    "kind": "Reverb",
+    "name": "Tiled Room",
+    "midi_cc": 4,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202216, Reverb Models (MIDI CC 37). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Reverb Models",
+      "printed_heading": "Line 6 Tiled Room"
+    },
+    "podxt_id": "0x02040006",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 4 beside \"Tiled Room\" in the POD X3 Reverb Models table. Gallery inferred: section Reverb Models, printed heading \"Line 6 Tiled Room\" aligned to \"Tiled Room\". PODxt static: NAMES entry \"Tiled Room\" 0x02040006 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02040007",
+    "kind": "Reverb",
+    "name": "Brite Room",
+    "midi_cc": 5,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202216, Reverb Models (MIDI CC 37). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Reverb Models",
+      "printed_heading": "Line 6 Brite Room"
+    },
+    "podxt_id": "0x02040007",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 5 beside \"Brite Room\" in the POD X3 Reverb Models table. Gallery inferred: section Reverb Models, printed heading \"Line 6 Brite Room\" aligned to \"Brite Room\". PODxt static: NAMES entry \"Brite Room\" 0x02040007 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02040008",
+    "kind": "Reverb",
+    "name": "Dark Hall",
+    "midi_cc": 6,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202216, Reverb Models (MIDI CC 37). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Reverb Models",
+      "printed_heading": "Line 6 Dark Hall"
+    },
+    "podxt_id": "0x02040008",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 6 beside \"Dark Hall\" in the POD X3 Reverb Models table. Gallery inferred: section Reverb Models, printed heading \"Line 6 Dark Hall\" aligned to \"Dark Hall\". PODxt static: NAMES entry \"Dark Hall\" 0x02040008 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02040009",
+    "kind": "Reverb",
+    "name": "Medium Hall",
+    "midi_cc": 7,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202216, Reverb Models (MIDI CC 37). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Reverb Models",
+      "printed_heading": "Line 6 Medium Hall"
+    },
+    "podxt_id": "0x02040009",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 7 beside \"Medium Hall\" in the POD X3 Reverb Models table. Gallery inferred: section Reverb Models, printed heading \"Line 6 Medium Hall\" aligned to \"Medium Hall\". PODxt static: NAMES entry \"Medium Hall\" 0x02040009 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x0204000a",
+    "kind": "Reverb",
+    "name": "Large Hall",
+    "midi_cc": 8,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202216, Reverb Models (MIDI CC 37). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Reverb Models",
+      "printed_heading": "Line 6 Large Hall"
+    },
+    "podxt_id": "0x0204000a",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 8 beside \"Large Hall\" in the POD X3 Reverb Models table. Gallery inferred: section Reverb Models, printed heading \"Line 6 Large Hall\" aligned to \"Large Hall\". PODxt static: NAMES entry \"Large Hall\" 0x0204000a (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x0204000b",
+    "kind": "Reverb",
+    "name": "Rich Chamber",
+    "midi_cc": 9,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202216, Reverb Models (MIDI CC 37). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Reverb Models",
+      "printed_heading": "Line 6 Rich Chamber"
+    },
+    "podxt_id": "0x0204000b",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 9 beside \"Rich Chamber\" in the POD X3 Reverb Models table. Gallery inferred: section Reverb Models, printed heading \"Line 6 Rich Chamber\" aligned to \"Rich Chamber\". PODxt static: NAMES entry \"Rich Chamber\" 0x0204000b (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x0204000c",
+    "kind": "Reverb",
+    "name": "Chamber",
+    "midi_cc": 10,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202216, Reverb Models (MIDI CC 37). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Reverb Models",
+      "printed_heading": "Line 6 Chamber"
+    },
+    "podxt_id": "0x0204000c",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 10 beside \"Chamber\" in the POD X3 Reverb Models table. Gallery inferred: section Reverb Models, printed heading \"Line 6 Chamber\" aligned to \"Chamber\". PODxt static: NAMES entry \"Chamber\" 0x0204000c (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x0204000d",
+    "kind": "Reverb",
+    "name": "Cavernous",
+    "midi_cc": 11,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202216, Reverb Models (MIDI CC 37). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Reverb Models",
+      "printed_heading": "Line 6 Cavernous"
+    },
+    "podxt_id": "0x0204000d",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 11 beside \"Cavernous\" in the POD X3 Reverb Models table. Gallery inferred: section Reverb Models, printed heading \"Line 6 Cavernous\" aligned to \"Cavernous\". PODxt static: NAMES entry \"Cavernous\" 0x0204000d (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x0204000e",
+    "kind": "Reverb",
+    "name": "Slap Plate",
+    "midi_cc": 12,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202216, Reverb Models (MIDI CC 37). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Reverb Models",
+      "printed_heading": "Line 6 Slap Plate"
+    },
+    "podxt_id": "0x0204000e",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 12 beside \"Slap Plate\" in the POD X3 Reverb Models table. Gallery inferred: section Reverb Models, printed heading \"Line 6 Slap Plate\" aligned to \"Slap Plate\". PODxt static: NAMES entry \"Slap Plate\" 0x0204000e (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x0204000f",
+    "kind": "Reverb",
+    "name": "Vintage Plate",
+    "midi_cc": 13,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202216, Reverb Models (MIDI CC 37). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Reverb Models",
+      "printed_heading": "Line 6 Vintage Plate"
+    },
+    "podxt_id": "0x0204000f",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 13 beside \"Vintage Plate\" in the POD X3 Reverb Models table. Gallery inferred: section Reverb Models, printed heading \"Line 6 Vintage Plate\" aligned to \"Vintage Plate\". PODxt static: NAMES entry \"Vintage Plate\" 0x0204000f (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02040010",
+    "kind": "Reverb",
+    "name": "Large Plate",
+    "midi_cc": 14,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202216, Reverb Models (MIDI CC 37). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Reverb Models",
+      "printed_heading": "Line 6 Large Plate"
+    },
+    "podxt_id": "0x02040010",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 14 beside \"Large Plate\" in the POD X3 Reverb Models table. Gallery inferred: section Reverb Models, printed heading \"Line 6 Large Plate\" aligned to \"Large Plate\". PODxt static: NAMES entry \"Large Plate\" 0x02040010 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02050000",
+    "kind": "Distortion",
+    "name": "Facial Fuzz",
+    "midi_cc": 0,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models"
+    },
+    "podxt_id": "0x02050000",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 0 beside \"Facial Fuzz\" in the POD X3 Stomp Models table. Gallery static: heading in Stompbox Effect Models. PODxt static: NAMES entry \"Facial Fuzz\" 0x02050000 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02050002",
+    "kind": "Distortion",
+    "name": "Fuzz PI",
+    "midi_cc": 1,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models"
+    },
+    "podxt_id": "0x02050002",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 1 beside \"Fuzz Pi\" in the POD X3 Stomp Models table. Gallery static: heading in Stompbox Effect Models. PODxt static: NAMES entry \"Fuzz Pi\" 0x02050002 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02050003",
+    "kind": "Distortion",
+    "name": "Screamer",
+    "midi_cc": 2,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models"
+    },
+    "podxt_id": "0x02050003",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 2 beside \"Screamer\" in the POD X3 Stomp Models table. Gallery static: heading in Stompbox Effect Models. PODxt static: NAMES entry \"Screamer\" 0x02050003 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02050005",
+    "kind": "Distortion",
+    "name": "Classic Distortion",
+    "midi_cc": 3,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 3 beside \"Classic Distortion\" in the POD X3 Stomp Models table. Gallery static: heading in Stompbox Effect Models. PODxt unmatched by name. The same numeric id is present as \"Classic Dist\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x02050004",
+    "kind": "Distortion",
+    "name": "Octave Fuzz",
+    "midi_cc": 4,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models"
+    },
+    "podxt_id": "0x02050004",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 4 beside \"Octave Fuzz\" in the POD X3 Stomp Models table. Gallery static: heading in Stompbox Effect Models. PODxt static: NAMES entry \"Octave Fuzz\" 0x02050004 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02050006",
+    "kind": "Distortion",
+    "name": "Killer Z",
+    "midi_cc": 5,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 5 beside \"Killer Z\" in the POD X3 Stomp Models table. Gallery static: heading in Stompbox Effect Models. PODxt unmatched by name. The same numeric id is present as \"FX-Killer Z\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x02050001",
+    "kind": "Distortion",
+    "name": "Tube Drive",
+    "midi_cc": 6,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 6 beside \"Tube Drive\" in the POD X3 Stomp Models table. Gallery static: heading in Stompbox Effect Models. PODxt unmatched by name. The same numeric id is present as \"FX-Tube Drive\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x02050007",
+    "kind": "Distortion",
+    "name": "Boost + EQ",
+    "midi_cc": 7,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models",
+      "printed_heading": "Line 6 Boost + EQ"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 7 beside \"Boost + EQ\" in the POD X3 Stomp Models table. Gallery inferred: section Stompbox Effect Models, printed heading \"Line 6 Boost + EQ\" aligned to \"Boost + EQ\". PODxt unmatched by name. The same numeric id is present as \"FX-Boost + EQ\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x02050008",
+    "kind": "Distortion",
+    "name": "Bass Overdrive",
+    "midi_cc": 8,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models"
+    },
+    "podxt_id": "0x02050008",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 8 beside \"Bass Overdrive\" in the POD X3 Stomp Models table. Gallery static: heading in Stompbox Effect Models. PODxt static: NAMES entry \"Bass Overdrive\" 0x02050008 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02050009",
+    "kind": "Distortion",
+    "name": "Bronze Master",
+    "midi_cc": 9,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models"
+    },
+    "podxt_id": "0x02050009",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 9 beside \"Bronze Master\" in the POD X3 Stomp Models table. Gallery static: heading in Stompbox Effect Models. PODxt static: NAMES entry \"Bronze Master\" 0x02050009 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02060000",
+    "kind": "Wah",
+    "name": "Vetta Wah",
+    "midi_cc": 0,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202216, Wah Models (MIDI CC 44). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Wah Models",
+      "printed_heading": "Line 6 Vetta Wah"
+    },
+    "podxt_id": "0x02060000",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 0 beside \"Vetta Wah\" in the POD X3 Wah Models table. Gallery inferred: section Wah Models, printed heading \"Line 6 Vetta Wah\" aligned to \"Vetta Wah\". PODxt static: NAMES entry \"Vetta Wah\" 0x02060000 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02060003",
+    "kind": "Wah",
+    "name": "Fassel",
+    "midi_cc": 1,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202216, Wah Models (MIDI CC 44). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Wah Models"
+    },
+    "podxt_id": "0x02060003",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 1 beside \"Fassel\" in the POD X3 Wah Models table. Gallery static: heading in Wah Models. PODxt static: NAMES entry \"Fassel\" 0x02060003 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02060004",
+    "kind": "Wah",
+    "name": "Weeper",
+    "midi_cc": 2,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202216, Wah Models (MIDI CC 44). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Wah Models"
+    },
+    "podxt_id": "0x02060004",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 2 beside \"Weeper\" in the POD X3 Wah Models table. Gallery static: heading in Wah Models. PODxt static: NAMES entry \"Weeper\" 0x02060004 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02060005",
+    "kind": "Wah",
+    "name": "Chrome",
+    "midi_cc": 3,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202216, Wah Models (MIDI CC 44). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Wah Models"
+    },
+    "podxt_id": "0x02060005",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 3 beside \"Chrome\" in the POD X3 Wah Models table. Gallery static: heading in Wah Models. PODxt static: NAMES entry \"Chrome\" 0x02060005 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02060006",
+    "kind": "Wah",
+    "name": "Chrome Custom",
+    "midi_cc": 4,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202216, Wah Models (MIDI CC 44). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Wah Models"
+    },
+    "podxt_id": "0x02060006",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 4 beside \"Chrome Custom\" in the POD X3 Wah Models table. Gallery static: heading in Wah Models. PODxt static: NAMES entry \"Chrome Custom\" 0x02060006 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02060007",
+    "kind": "Wah",
+    "name": "Throaty",
+    "midi_cc": 5,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202216, Wah Models (MIDI CC 44). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Wah Models"
+    },
+    "podxt_id": "0x02060007",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 5 beside \"Throaty\" in the POD X3 Wah Models table. Gallery static: heading in Wah Models. PODxt static: NAMES entry \"Throaty\" 0x02060007 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02060008",
+    "kind": "Wah",
+    "name": "Conductor",
+    "midi_cc": 6,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202216, Wah Models (MIDI CC 44). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Wah Models"
+    },
+    "podxt_id": "0x02060008",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 6 beside \"Conductor\" in the POD X3 Wah Models table. Gallery static: heading in Wah Models. PODxt static: NAMES entry \"Conductor\" 0x02060008 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x02060009",
+    "kind": "Wah",
+    "name": "Colorful",
+    "midi_cc": 7,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202216, Wah Models (MIDI CC 44). midi_cc is the printed Value. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Wah Models"
+    },
+    "podxt_id": "0x02060009",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 7 beside \"Colorful\" in the POD X3 Wah Models table. Gallery static: heading in Wah Models. PODxt static: NAMES entry \"Colorful\" 0x02060009 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x020a0000",
+    "kind": "Filter",
+    "name": "Auto Wah",
+    "midi_cc": 18,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models"
+    },
+    "podxt_id": "0x020a0000",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 18 beside \"Auto Wah\" in the POD X3 Stomp Models table. Gallery static: heading in Stompbox Effect Models. PODxt static: NAMES entry \"Auto Wah\" 0x020a0000 (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x020a000a",
+    "kind": "Filter",
+    "name": "Dingo Tron",
+    "midi_cc": 19,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models",
+      "printed_heading": "Dingo-Tron"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 19 beside \"Dingo Tron\" in the POD X3 Stomp Models table. Gallery inferred: section Stompbox Effect Models, printed heading \"Dingo-Tron\" aligned to \"Dingo Tron\". PODxt unmatched by name. The same numeric id is present as \"FX-Dingo-Tron\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x020a000b",
+    "kind": "Filter",
+    "name": "Clean Sweep",
+    "midi_cc": 20,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models",
+      "printed_heading": "Line 6 Clean Sweep"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 20 beside \"Clean Sweep\" in the POD X3 Stomp Models table. Gallery inferred: section Stompbox Effect Models, printed heading \"Line 6 Clean Sweep\" aligned to \"Clean Sweep\". PODxt unmatched by name. The same numeric id is present as \"FX-Clean Sweep\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x020a000c",
+    "kind": "Filter",
+    "name": "Seismik Synth",
+    "midi_cc": 21,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models",
+      "printed_heading": "Line 6 Seismik Synth"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 21 beside \"Seismik Synth\" in the POD X3 Stomp Models table. Gallery inferred: section Stompbox Effect Models, printed heading \"Line 6 Seismik Synth\" aligned to \"Seismik Synth\". PODxt unmatched by name. The same numeric id is present as \"FX-Seismik Synth\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x020a0008",
+    "kind": "Filter",
+    "name": "Double Bass",
+    "midi_cc": 22,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models",
+      "printed_heading": "Line 6 Double Bass"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 22 beside \"Double Bass\" in the POD X3 Stomp Models table. Gallery inferred: section Stompbox Effect Models, printed heading \"Line 6 Double Bass\" aligned to \"Double Bass\". PODxt unmatched by name. The same numeric id is present as \"FX-Double Bass\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x020a0005",
+    "kind": "Filter",
+    "name": "Buzz Wave",
+    "midi_cc": 23,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models",
+      "printed_heading": "Line 6 Buzz Wave"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 23 beside \"Buzz Wave\" in the POD X3 Stomp Models table. Gallery inferred: section Stompbox Effect Models, printed heading \"Line 6 Buzz Wave\" aligned to \"Buzz Wave\". PODxt unmatched by name. The same numeric id is present as \"FX-Buzz Wave\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x020a0006",
+    "kind": "Filter",
+    "name": "Rez Synth",
+    "midi_cc": 24,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models",
+      "printed_heading": "Line 6 Rez Synth"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 24 beside \"Rez Synth\" in the POD X3 Stomp Models table. Gallery inferred: section Stompbox Effect Models, printed heading \"Line 6 Rez Synth\" aligned to \"Rez Synth\". PODxt unmatched by name. The same numeric id is present as \"FX-Rez Synth\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x020a0007",
+    "kind": "Filter",
+    "name": "Saturn 5 Ring Mod",
+    "midi_cc": 25,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models",
+      "printed_heading": "Line 6 Saturn 5 Ring Mod"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 25 beside \"Saturn 5 Ring Mod\" in the POD X3 Stomp Models table. Gallery inferred: section Stompbox Effect Models, printed heading \"Line 6 Saturn 5 Ring Mod\" aligned to \"Saturn 5 Ring Mod\". PODxt unmatched by name. The same numeric id is present as \"FX-Saturn 5 Ring M\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x020a0003",
+    "kind": "Filter",
+    "name": "Synth Analog",
+    "midi_cc": 26,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 26 beside \"Synth Analog\" in the POD X3 Stomp Models table. Gallery static: heading in Stompbox Effect Models. PODxt unmatched by name. The same numeric id is present as \"FX-Synth Analog\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x020a0004",
+    "kind": "Filter",
+    "name": "Synth FX",
+    "midi_cc": 27,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models",
+      "printed_heading": "Line 6 Synth FX"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 27 beside \"Synth FX\" in the POD X3 Stomp Models table. Gallery inferred: section Stompbox Effect Models, printed heading \"Line 6 Synth FX\" aligned to \"Synth FX\". PODxt unmatched by name. The same numeric id is present as \"FX-Synth FX\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x020a0009",
+    "kind": "Filter",
+    "name": "Synth Harmony",
+    "midi_cc": 28,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models",
+      "printed_heading": "Line 6 Synth Harmony"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 28 beside \"Synth Harmony\" in the POD X3 Stomp Models table. Gallery inferred: section Stompbox Effect Models, printed heading \"Line 6 Synth Harmony\" aligned to \"Synth Harmony\". PODxt unmatched by name. The same numeric id is present as \"FX-Synth Harmony\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x020a0001",
+    "kind": "Filter",
+    "name": "Synth Lead",
+    "midi_cc": 29,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 29 beside \"Synth Lead\" in the POD X3 Stomp Models table. Gallery static: heading in Stompbox Effect Models. PODxt unmatched by name. The same numeric id is present as \"FX-Synth Lead\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x020a0002",
+    "kind": "Filter",
+    "name": "Synth String",
+    "midi_cc": 30,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models",
+      "printed_heading": "Line 6 Synth String"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI static: printed Value 30 beside \"Synth String\" in the POD X3 Stomp Models table. Gallery inferred: section Stompbox Effect Models, printed heading \"Line 6 Synth String\" aligned to \"Synth String\". PODxt unmatched by name. The same numeric id is present as \"FX-Synth String\", which is a different string and is not used as podxt_id."
+  },
+  {
+    "id": "0x020a000d",
+    "kind": "Filter",
+    "name": "Sub Octaves",
+    "midi_cc": 31,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models",
+      "printed_heading": "Line 6 Sub Octaves"
+    },
+    "podxt_id": "0x020a000d",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 31 beside \"Sub Octaves\" in the POD X3 Stomp Models table. Gallery inferred: section Stompbox Effect Models, printed heading \"Line 6 Sub Octaves\" aligned to \"Sub Octaves\". PODxt static: NAMES entry \"Sub Octaves\" 0x020a000d (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x020a000e",
+    "kind": "Filter",
+    "name": "Bender",
+    "midi_cc": 32,
+    "midi_cc_source": "MIDI Continuous Controller Reference Rev F, POD X3 Model Tables, p.3\u202215, Stomp Models (MIDI CC 75). midi_cc is the printed Value. This printed table mixes distortion, dynamics and filter models. Column grouping is inferred.",
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models",
+      "printed_heading": "Line 6 Bender"
+    },
+    "podxt_id": "0x020a000e",
+    "podxt_source": "crates/line6-devices/src/family/podxt/models.rs",
+    "match_note": "MIDI static: printed Value 32 beside \"Bender\" in the POD X3 Stomp Models table. Gallery inferred: section Stompbox Effect Models, printed heading \"Line 6 Bender\" aligned to \"Bender\". PODxt static: NAMES entry \"Bender\" 0x020a000e (same numeric id). Case and apostrophes only were normalized."
+  },
+  {
+    "id": "0x020a0024",
+    "kind": "Filter",
+    "name": "Q Filter",
+    "midi_cc": null,
+    "midi_cc_source": null,
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI unmatched: no POD X3 model-table row for this name. Gallery static: heading in Stompbox Effect Models. PODxt unmatched: this id is not in models.rs NAMES, and the name is not an exact NAMES entry."
+  },
+  {
+    "id": "0x020a0023",
+    "kind": "Filter",
+    "name": "Frequency Shifter",
+    "midi_cc": null,
+    "midi_cc_source": null,
+    "gallery": {
+      "present": true,
+      "section": "Stompbox Effect Models"
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI unmatched: no POD X3 model-table row for this name. Gallery static: heading in Stompbox Effect Models. PODxt unmatched: this id is not in models.rs NAMES, and the name is not an exact NAMES entry."
+  },
+  {
+    "id": "0x020a0025",
+    "kind": "Filter",
+    "name": "V Tron",
+    "midi_cc": null,
+    "midi_cc_source": null,
+    "gallery": {
+      "present": false,
+      "section": null
+    },
+    "podxt_id": null,
+    "podxt_source": null,
+    "match_note": "MIDI unmatched: no POD X3 model-table row for this name. Gallery unmatched: no heading in the section for this kind. PODxt unmatched: this id is not in models.rs NAMES, and the name is not an exact NAMES entry."
+  }
+]
