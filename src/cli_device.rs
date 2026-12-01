@@ -3,6 +3,7 @@ use crate::outputln;
 use line6_devices::{
     family::{podxt, variax},
     transport::TEST_DEVICE_REFUSAL,
+    session::RouteClass,
 };
 use serde::Serialize;
 use std::{ffi::OsString, fmt::Write as _, path::PathBuf};
@@ -751,6 +752,30 @@ impl Location {
     }
 }
 
+#[cfg(target_os = "macos")]
+const DECLARED_ROUTES: [RouteClass; 3] = [
+    RouteClass::MacVariaxUsbInterface,
+    RouteClass::MacPodxtInterrupt,
+    RouteClass::MacVariaxViaPodxtUsb,
+];
+#[cfg(not(target_os = "macos"))]
+const DECLARED_ROUTES: [RouteClass; 3] = [
+    RouteClass::LinuxVariaxUsbInterface,
+    RouteClass::LinuxPodxtRawMidi,
+    RouteClass::LinuxVariaxViaPodxtUsb,
+];
+
+fn declared_route(profile: ProductProfile, standalone: bool) -> RouteClass {
+    let [interface, podxt, relayed] = DECLARED_ROUTES;
+    if standalone {
+        interface
+    } else if profile == ProductProfile::PodxtLive {
+        podxt
+    } else {
+        relayed
+    }
+}
+
 impl Bridge {
     fn report(&self, profile: ProductProfile) -> UnitReport {
         let family = family_id(profile.family());
@@ -764,19 +789,17 @@ impl Bridge {
                 "Variax 300/600"
             },
             firmware: None,
-            route: if self.standalone_variax {
-                if cfg!(target_os = "macos") {
+            route: match declared_route(profile, self.standalone_variax) {
+                RouteClass::MacVariaxUsbInterface => {
                     "macOS Variax USB Interface (hardware untested)"
-                } else {
+                }
+                RouteClass::LinuxVariaxUsbInterface => {
                     "Linux Variax USB Interface (hardware untested)"
                 }
-            } else {
-                match (cfg!(target_os = "macos"), pod) {
-                    (true, true) => "macOS USB interface 0",
-                    (true, false) => "macOS USB interface 1 via PODxt Live",
-                    (false, true) => "Linux ALSA raw MIDI via PODxt Live USB",
-                    (false, false) => "Linux USB interface 1 via PODxt Live",
-                }
+                RouteClass::MacPodxtInterrupt => "macOS USB interface 0",
+                RouteClass::MacVariaxViaPodxtUsb => "macOS USB interface 1 via PODxt Live",
+                RouteClass::LinuxPodxtRawMidi => "Linux ALSA raw MIDI via PODxt Live USB",
+                _ => "Linux USB interface 1 via PODxt Live",
             },
             state: if pod {
                 State::Observed

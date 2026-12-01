@@ -30,6 +30,30 @@ mod native;
 #[cfg(not(test))]
 pub(super) use native::platform_read;
 
+impl super::LivePanel {
+    #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+    pub(super) fn direct_transaction(
+        &self,
+        transaction: super::Transaction,
+        amp_defaults: bool,
+        log: &super::CommandLog,
+    ) -> Result<podxt::EditorBuffer, String> {
+        let device = self.device.as_ref().expect("direct edit has an attachment");
+        self.editor
+            .send_direct_edit(device, transaction, amp_defaults, &log.operation)
+    }
+
+    #[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
+    pub(super) fn direct_transaction(
+        &self,
+        _: super::Transaction,
+        _: bool,
+        _: &super::CommandLog,
+    ) -> Result<podxt::EditorBuffer, String> {
+        Err("Direct editing is unavailable on this route.".to_owned())
+    }
+}
+
 #[cfg(not(test))]
 fn verified_usb_location(
     device: &crate::editor::detection::DeviceKey,

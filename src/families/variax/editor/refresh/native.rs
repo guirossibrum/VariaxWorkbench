@@ -8,9 +8,19 @@ use line6_devices::session::{LibraryRefreshMode, RouteClass};
 use line6_devices::{device_lock::DeviceLock, transport::usb::UsbInterfaceLink};
 
 #[cfg(not(test))]
-pub(super) use line6_devices::transport::usb::variax_editor::EDITOR_ROUTE;
+use line6_devices::transport::usb::variax_editor::{EDITOR_ROUTE, STANDALONE_ROUTE};
 #[cfg(test)]
-pub(super) const EDITOR_ROUTE: RouteClass = RouteClass::LinuxVariaxViaPodxtUsb;
+const EDITOR_ROUTE: RouteClass = RouteClass::LinuxVariaxViaPodxtUsb;
+#[cfg(test)]
+const STANDALONE_ROUTE: RouteClass = RouteClass::LinuxVariaxUsbInterface;
+
+pub(super) fn route(attachment: &Attachment) -> RouteClass {
+    if attachment.key.attachment.standalone_variax {
+        STANDALONE_ROUTE
+    } else {
+        EDITOR_ROUTE
+    }
+}
 
 pub(super) fn capability(attachment: &Attachment, route: RouteClass) -> RouteCapability {
     let mode = route.capabilities().variax_library_refresh.ok_or(

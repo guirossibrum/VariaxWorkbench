@@ -13,6 +13,14 @@ pub const EDITOR_ROUTE: RouteClass = RouteClass::MacVariaxViaPodxtUsb;
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub const EDITOR_ROUTE: RouteClass = RouteClass::Unspecified;
 
+/// Native route offered when the guitar uses its own USB Interface.
+#[cfg(target_os = "linux")]
+pub const STANDALONE_ROUTE: RouteClass = RouteClass::LinuxVariaxUsbInterface;
+#[cfg(target_os = "macos")]
+pub const STANDALONE_ROUTE: RouteClass = RouteClass::MacVariaxUsbInterface;
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub const STANDALONE_ROUTE: RouteClass = RouteClass::Unspecified;
+
 #[derive(Debug)]
 pub struct OpenFailure {
     pub message: String,

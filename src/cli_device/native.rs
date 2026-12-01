@@ -156,7 +156,10 @@ impl Backend for Native {
             return self.with_link(lease, location, ProductProfile::Variax600, trace, |link| {
                 super::workflow::verify_on(link, ProductProfile::Variax600, &|| self.stopping())
                     .map(|identity| {
-                        Evidence::from_identity(&identity, line6_devices::family::Family::Variax)
+                        super::workflow::Evidence::from_identity(
+                            &identity,
+                            line6_devices::family::Family::Variax,
+                        )
                     })
             });
         }

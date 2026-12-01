@@ -633,19 +633,7 @@ fn detached() -> Failure {
 }
 
 fn route_for(profile: ProductProfile, standalone: bool) -> ConnectionRoute {
-    if standalone {
-        return if cfg!(target_os = "macos") {
-            ConnectionRoute::MacVariaxUsbInterface
-        } else {
-            ConnectionRoute::LinuxVariaxUsbInterface
-        };
-    }
-    match (cfg!(target_os = "macos"), profile) {
-        (true, ProductProfile::PodxtLive) => ConnectionRoute::MacPodxtInterrupt,
-        (false, ProductProfile::PodxtLive) => ConnectionRoute::LinuxPodxtRawMidi,
-        (true, _) => ConnectionRoute::MacVariaxViaPodxtUsb,
-        (false, _) => ConnectionRoute::LinuxVariaxViaPodxtUsb,
-    }
+    super::super::declared_route(profile, standalone).into()
 }
 
 struct ObserveLink<'a> {

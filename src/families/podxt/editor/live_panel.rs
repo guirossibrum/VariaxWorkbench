@@ -38,7 +38,6 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
 const RECONNECTING: &str = "Reconnecting…";
 
 const PULSE: Duration = Duration::from_millis(850);
@@ -1809,27 +1808,16 @@ impl LivePanel {
         amp_defaults: bool,
         log: &CommandLog,
     ) -> Result<podxt::EditorBuffer, Disposition> {
-        #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
-        let result = {
-            let device = self.device.as_ref().expect("direct edit has an attachment");
-            self.editor
-                .send_direct_edit(device, transaction, amp_defaults, &log.operation)
-        };
-        #[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
-        let result = {
-            let _ = (transaction, amp_defaults);
-            Err("Direct editing is unavailable on this route.".to_owned())
-        };
-        result.map_err(|error| {
-            #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
-            if error == RECONNECTING {
-                log.record(Disposition::Blocked);
-                return Disposition::Blocked;
-            }
-            self.editor.direct_failed(error);
-            log.result(false);
-            Disposition::Failed
-        })
+        self.direct_transaction(transaction, amp_defaults, log)
+            .map_err(|error| {
+                if error == RECONNECTING {
+                    log.record(Disposition::Blocked);
+                    return Disposition::Blocked;
+                }
+                self.editor.direct_failed(error);
+                log.result(false);
+                Disposition::Failed
+            })
     }
 
     pub(super) fn finish_history_gesture(&mut self) {

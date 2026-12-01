@@ -531,9 +531,12 @@ impl VariaxEditor {
             .as_ref()
             .ok_or("Verify the guitar connection before downloading.")?;
         #[cfg(test)]
-        let editor_route = self.refresh.route_fixture.unwrap_or(native::EDITOR_ROUTE);
+        let editor_route = self
+            .refresh
+            .route_fixture
+            .unwrap_or_else(|| native::route(attachment));
         #[cfg(not(test))]
-        let editor_route = native::EDITOR_ROUTE;
+        let editor_route = native::route(attachment);
         let route = native::capability(attachment, editor_route)?;
         if is_locked(Gate::FullBackupRead) || REFRESH_PREREQUISITES.into_iter().any(is_locked) {
             return Err(
