@@ -57,17 +57,23 @@ device-info function reads the same numeric byte. **Static** at `0x4202e4`.
 Host Device Info and the Mac backup label do not group the bytes the same
 way as the firmware directories. Read each column on its own.
 
-| Byte | Mac and Windows Device Info label | Mac backup label, when the backup flag is set and a guitar id is present | Knob-name table | Bank-name table | Firmware tuning directory | Firmware bank directory | Coefficient base | Mac image id | Byte-3 selector remap |
+| Byte | Mac and Windows Device Info label | Backup label, when the backup flag is set and a guitar id is present | Knob-name table | Bank-name table | Firmware tuning directory | Firmware bank directory | Coefficient address | Image id | Byte-3 selector remap |
 | ---: | --- | --- | --- | --- | --- | --- | --- | ---: | --- |
-| 0 | append ` (JTV-59)` | `JTV-59` | classic | classic | middle | classic | `Y:0x16FF` | 1, the default | no |
-| 1 | append ` (JTV-69)` | `JTV-69` | classic | classic | classic | classic | `Y:0x16FF` | 2 | no |
-| 2 | append ` (JTV-89)` | `JTV-89` | JTV-89 | classic | middle | classic | `Y:0x171D` | 3 | no |
-| 3 | append ` (JTV-59)` | `JTV-59` | classic | classic | classic | classic | `Y:0x173B` | 1 | yes |
-| 4 | append ` (JTV-89F)` | `JTV-89F` | JTV-89 | classic | middle | classic | `Y:0x171D` | 3 | no |
-| 5 | replace with `Variax Standard` | `Variax Std` | classic | classic | classic | classic | `Y:0x1759` | 4 | no |
-| 6 | replace with `Shuriken Variax SR270` | `Shuriken Variax SR270` | Shuriken | Shuriken | Shuriken | Shuriken | `Y:0x1777` | 5 | no |
-| 7 | replace with `Shuriken Variax SR250` | `Shuriken Variax SR250` | Shuriken | Shuriken | Shuriken | Shuriken | `Y:0x1795` | 5 | no |
-| other | append ` (JTV-59)` | `JTV-59` | classic | classic | middle | classic | `Y:0x16FF` | 1 | no |
+| 0 | append ` (JTV-59)` | `JTV-59` | classic | classic | middle | classic | `0x16FF` | 1, the default | no |
+| 1 | append ` (JTV-69)` | `JTV-69` | classic | classic | classic | classic | `0x16FF` | 2 | no |
+| 2 | append ` (JTV-89)` | `JTV-89` | JTV-89 | classic | middle | classic | `0x171D` | 3 | no |
+| 3 | append ` (JTV-59)` | `JTV-59` | classic | classic | classic | classic | `0x173B` | 1 | yes |
+| 4 | append ` (JTV-89F)` | `JTV-89F` | JTV-89 | classic | middle | classic | `0x171D` | 3 | no |
+| 5 | replace with `Variax Standard` | `Variax Std` | classic | classic | classic | classic | `0x1759` | 4 | no |
+| 6 | replace with `Shuriken Variax SR270` | `Shuriken Variax SR270` | Shuriken | Shuriken | Shuriken | Shuriken | `0x1777` | 5 | no |
+| 7 | replace with `Shuriken Variax SR250` | `Shuriken Variax SR250` | Shuriken | Shuriken | Shuriken | Shuriken | `0x1795` | 5 | no |
+| other | append ` (JTV-59)` | `JTV-59` | classic | classic | middle | classic | `0x16FF` | 1 | no |
+
+The coefficient address is the immediate the kernel stores in `r3`. The
+multiply reads `x:(r3)` at that address. Loader tag 2 and loader tag 1
+both occupy the address, and the two images differ at every base. The
+field map is below. Host program math is a different object and belongs
+to [#504](https://github.com/guirossibrum/VariaxWorkbench/issues/504).
 
 Device Info is **static** on both executables. Mac `SetWidgets`
 `0x10003b7ae` appends or replaces under product `0x00070005`. Windows
@@ -78,19 +84,33 @@ explicit jump to the same append as the out-of-range path, ` (JTV-59)`.
 Bytes 5, 6 and 7 call a different string function with `Variax Standard`,
 `Shuriken Variax SR270` and `Shuriken Variax SR250`. **Static.**
 
-The Mac image ids are the seven little-endian ints at `0x1000ea2e0`:
-`2, 3, 1, 3, 4, 5, 5`, indexed by `byte - 1` for bytes 1 through 7. Byte 0
-keeps the default image value 1. **Static.** The same 28 bytes are absent
-from the Windows image. What either integer draws is **unverified.**
+The image id is the same integer on both hosts when the product is
+`0x00070005`. Mac `SetWidgets` `0x10003b7ae` passes the seven
+little-endian ints at `0x1000ea2e0`, `2, 3, 1, 3, 4, 5, 5`, indexed by
+`byte - 1` for bytes 1 through 7, to `XGWidget::SetVal`. Byte 0 keeps 1.
+**Static.** Windows `0x420090` compares the product with `0x00070005` at
+`0x4204b1`. Any other product passes 0. For this product it decrements
+the model byte and dispatches the jump table at `0x420554`: bytes 1
+through 7 pass 2, 3, 1, 3, 4, 5 and 5. Byte 0 and any byte outside 1
+through 7 pass 1. That integer is the first argument of `0x487700` on
+the widget opened with the fourcc `dimg`. **Static.** The 28-byte Mac
+table is absent from the Windows image. The Windows integers are this
+switch. The string jump table at `0x420538` is a different table. What
+either integer draws is **unverified.**
 
-The Mac backup labels are **static** in `BackupGuitarPresets`
-`0x100033936`. The function does not test product `0x00070005` in the
-switch that was read. A cleared backup flag forces the label `User`. A set
-flag with guitar id `-1` leaves `JTV`. Otherwise the switch above applies.
-The filename format is
-`%s Backup %s-%02d-%d %d.%02d.%02d%s.bun`. **Static.** The Windows backup
-switch was not traced. The string `Variax Std` is present in that EXE.
-**Unverified** as Windows control flow.
+The backup labels are the same switch on both hosts. Mac
+`BackupGuitarPresets` `0x100033936` does not test product `0x00070005`
+in the switch that was read. A cleared backup flag forces `User`. A set
+flag with guitar id `-1` leaves `JTV`. Otherwise the matrix column
+applies. **Static.** Windows `0x437520` does the same. A cleared flag
+selects the string `User`. Guitar id `-1` leaves the string `JTV` stored
+before the compare. Otherwise the model byte decrements and dispatches
+the jump table at `0x437924`: bytes 1 through 7 select `JTV-69`,
+`JTV-89`, `JTV-59`, `JTV-89F`, `Variax Std`, `Shuriken Variax SR270`
+and `Shuriken Variax SR250`. Byte 0 and any other byte select `JTV-59`.
+That switch does not test product `0x00070005`. **Static.** Both
+filenames use
+`%s Backup %s-%02d-%d %d.%02d.%02d%s.bun`. **Static.**
 
 JTV-59 versus JTV-59P, JTV-69 versus JTV-69S, and the US case variants in
 the James Tyler guide are handbook hardware variants. They are not further
@@ -226,10 +246,10 @@ knob labels. **Unverified** against a manual.
 `defaultAltTunings` at Mac `0x1000e80d0`. The model byte changes the name
 this constructor stores. It does not select a second offset table.
 **Static.** `GetGuitarAltTuningKnobName` later ignores the stored name
-and reads the live model byte. **Static.** A connected guitar's `0x1B`
-reply copies `0x48` bytes from frame offset 8 over the host tuning
-record (`SysExCallback` `0x100013676`). **Static.** The seed is what the
-object holds before that read.
+and reads the live model byte. **Static.** The constructor clears the
+modified flag and fills both tuning copies from this seed. A later
+successful opcode `0x1B` replaces both copies. The seed is what those
+copies hold until that reply. The send path is below.
 
 The 66 seed bytes are SHA-256
 `80e86cd0f41a9362be0850ee764bbf469a526754d8afc41f147ed6bb0b7b10e6`.
@@ -277,6 +297,99 @@ Blues G, Reso G and Open A. The host seed is a different triple.
 JTV-89 and Shuriken knob *names* change with the model byte. Their
 constructor *offsets* stay this one classic seed until a device read.
 **Static.**
+
+## What a tuning commit sends
+
+Opcode `0x3D` is the alternate-tuning write. Opcode `0x43` is a different
+write: it stores the six preset alternate-tuning words at `Y:0x1533`.
+The three seed mismatches are on the `0x3D` path.
+
+Mac `WB2GuitarComm::SendAltTuning` (`0x1000152f6`) calls
+`WB2AltTuning::ToSysEx` (`0x100008090`). `GetTune` (`0x100007c92`) reads
+parameter `slot + 1` for slots 0 through 5, so the six words leave in
+constructor slot order. `PitchToFractionalVXWORD` (`0x10003024e`) divides
+the semitone value by 12, clamps it to −1 through +1, multiplies by
+8,388,607.0, adds `+0.5` or `−0.5` from `0x1000e9e80`, truncates toward
+zero with `cvttsd2si`, and masks with `0xFFFFFF`. **Static.** The frame
+is `0x51` bytes. The opcode byte is `0x3D`. The selector byte is
+`(index + 1) & 0x7F`.
+
+Windows `0x40c5c0` builds that same frame. `0x405820` reads parameters
+1 through 6, divides by 12, clamps to −1 through +1, and stores with
+`fistpll` after OR-ing `0x0C00` into the x87 control word. That
+control-word field selects truncation toward zero. The result is masked
+with `0xFFFFFF`. **Static.** The non-negative arm adds the double
+`+0.5` at `0x4F11E8`. **Static.** The negative arm's `−0.5` is the
+decompiled branch, the same pair the Mac encoder uses. Windows
+`0x40e1c0` sign-extends each seed byte at `0x50e728` and stores it with `fild` /
+`fstp`. The model byte selects the name table in that constructor. The
+offset bytes stay the one seed. **Static.**
+
+Firmware `0x3D` at `P:0x33BD` reads the selector, executes
+`mpyi +#3, x1, A`, and saves A0. On this DSP56300 encoding, `mpyi`
+places `(source * immediate) << 1` in A0, so A0 is `selector * 6`. The
+six pitch words are stored unchanged at
+`Y:0x07DA + selector * 6 + string` and at
+`Y:0x069F + selector * 6 + string`. The six name words are stored at
+`Y:0x0699 + 0x50 + selector * 6 + string`. The handler then calls
+`P:0x313E` and `P:0x27AA`. **Static.** Opcode `0x1B` at `P:0x32C3` reads
+those words back with the same `mpyi` stride. **Static.**
+
+`P:0x27B7` copies `0x48` directory words, in selector order, into both
+live windows starting at `Y:0x069F` and `Y:0x07DA`. **Static.** The host
+selector is `index + 1`, so host row `i` writes firmware selector
+`i + 1`. Selector 0 stays the directory's `MODEL` record. Host row 7
+(`BLUES G`) writes selector 8 (`BLUES`). Host row 8 (`RESO G`) writes
+selector 9 (`RESO`). Host row 9 (`OPEN A`) writes selector 10
+(`OPEN A`). Host row 3 (`DROP Db`) writes selector 4 (`DROP Db`).
+
+Mac `CommitGuitarAltTunings` (`0x10000d9ee`) encodes the object at
+`this + 0x18` when the flag at `this + 0xE88` is 0, and the object at
+`this + 0x750` when the flag is 1. Windows `0x4138a0` encodes
+`index * 0x98 + 0x0C` when the flag at `+0xD1C` is 0, and
+`index * 0x98 + 0x694` when the flag is 1. **Static.** The constructor
+clears the flag after filling both copies, so the first unmodified
+commit encodes the seed. A successful transfer-type 4 completion
+(`0x1B`) copies the reply onto both objects and clears the flag: Mac
+`GtrNotify_XferCompleted` (`0x100009638`) case 4, and Windows `0x40e730`
+case 4, whose first copy source is the completion argument at offset
+`0x48`. **Static.** A failed `0x3D` copies the stored object back over
+the edited object and clears the flag. **Static.**
+
+Mac `SyncGuitarAltTunings` (`0x10000e104`) only requests. The dialog
+init calls it and does not call `SendAltTuning`. The dialog actions
+that pass true do send one slot: `OnWidgetNotify` (`0x10003aa30`) case
+`0x66` rename, case `0x68` copy, and case `0x6a` swap, plus
+`DoGtrAltTuningRename` (`0x10003ac60`). **Static.** The only Windows
+caller of the `0x3D` sender found in this pass is the commit at
+`0x4138a0`. **Static** for that call search.
+
+The six semitone numbers that enter the encoder are therefore:
+
+- the constructor seed, when a commit runs while the flag is clear and
+  no successful `0x1B` has replaced the stored object
+- the guitar reply, after a successful `0x1B`, because both copies then
+  hold that reply and the flag is clear
+- the edited object, when the flag is set
+
+For `BLUES G`, `RESO G` and `OPEN A`, a seed commit encodes
+`3 1 -2 -5 -6 3`, `-2 -2 0 0 0 -2` and `0 0 2 2 2 0`. Firmware stores
+those 24-bit words as the encoder emitted them. The directory install
+leaves `-2 0 0 0 -2 -2`, `-2 0 0 0 2 3` and `0 -2 -3 -1 0 0` in those
+three selectors until such a commit. Connecting, and opening the tuning
+dialog, request the guitar's words. They do not send the seed.
+**Static** for the two integer vectors and for which object the commit
+selects. The sounded string order of slot 0 remains **unverified.**
+
+`DROP Db` is the same pair of vectors either way. The seed
+`-3 -1 -1 -1 -1 -1` is the firmware integer `-1 -1 -1 -1 -1 -3`
+reversed, and a seed commit of host row 3 writes selector 4. Rev F page
+13 prints `Db Ab Db Gb Bb Eb` for JTV-59/69 and `Db Ab Eb Gb Bb Eb` for
+JTV-89/89F. Both firmware directories store `-1 -1 -1 -1 -1 -3` for
+`DROP Db`, which the low-to-high reading renders as
+`Db Ab Db Gb Bb Eb`. The host seed is the same six integers reversed.
+Neither vector is the printed JTV-89 third note `Eb`. That printed note
+is a guide discrepancy. It is not a wire value.
 
 ## Bank names
 
@@ -424,7 +537,7 @@ Handlers that never appear here, including `0x14`, `0x54`, `0x56` and
 
 | Site | Static behavior |
 | --- | --- |
-| `P:0x1575`–`P:0x1597` | Default coefficient pointer `Y:0x16FF`. A matching compare replaces it: byte 2 or 4 → `Y:0x171D`; byte 3 → `Y:0x173B`; byte 5 → `Y:0x1759`; byte 6 → `Y:0x1777`; byte 7 → `Y:0x1795`. Each compare skips its store on a miss, so a later miss does not clear an earlier hit. Outer loop `do #6`, inner loop `do #16`. |
+| `P:0x1575`–`P:0x1597` | Default coefficient address `0x16FF`, read as `x:(r3)`. A matching compare replaces it: byte 2 or 4 → `0x171D`; byte 3 → `0x173B`; byte 5 → `0x1759`; byte 6 → `0x1777`; byte 7 → `0x1795`. Each compare skips its store on a miss, so a later miss does not clear an earlier hit. Outer loop `do #6`, inner loop `do #16`. The field roles are below. |
 | `P:0x2504` | One side of the settings compare writes the constant 6, then calls `P:0x27B7` and `P:0x27AA`. |
 | `P:0x251D` | The other side copies `Y:0x06E8` into `Y:0x0757`. |
 | `P:0x2529` | Bank-directory select, bytes 6 and 7 versus the rest, during that settings path. |
@@ -457,27 +570,135 @@ hardware mode, is **inferred** from the handbook. The sensor that feeds
 
 ## Coefficient blocks
 
-The six bases are `0x1E` words apart. The 30 words at each base, packed
-as big-endian 24-bit words, are pairwise distinct. **Static.**
+These six addresses are firmware per-model coefficient bases. They are
+not the host `UpdatePatchStruct` tables. [#504](https://github.com/guirossibrum/VariaxWorkbench/issues/504)
+owns that host program math, and it owns the executed Apple and Windows
+outputs of the string-level formula below. This section records which
+firmware word the guitar MAC multiplies.
 
-| Base | Bytes | SHA-256 of the 30 words | First words |
+The kernel is `P:0x156D`, called from `P:0x0A1E` by
+`jsset #0,y:$0002,$156d`, immediately after the call to `P:0x0DE5`.
+**Static.** Before the loops it sets `m0` to `0x5F` and copies that to
+`m2`, sets `r6` to `0x0824` and `n6` to 2, sets `r2` to `0x0080`, sets
+`r3` to `0x16FF` and `n3` to `0xFFFFFC` (−4), then replaces `r3` from
+`Y:0x0757` as the table above. **Static.** It does not write `r0`,
+`m3` or `m6` before the loops. The function that ends at `P:0x156C`
+does write `m3 = 0xFFFFFF`, and it is not this caller. Entry `m3`,
+`m6` and `r0` are **unverified.**
+
+The outer loop is `do #6`. The inner loop is `do #16`. After each inner
+loop, still inside the outer loop, `lua (r6+5),r6` and `lua (r3+5),r3`
+advance to the next group of five words. Six groups cover the 30 words.
+**Static.** The 16 inner passes re-read those five words when `(r3)+n3`
+is a linear update: four post-increments consume words 0–3, and the
+fifth read is `(r3)+n3` with `n3 = −4`, which reads word 4 and returns
+`r3` to the group base. Word 4 is an operand. It is not a spare. That
+return depends on `m3`, which this function does not set, so the modulo
+behavior of the fifth read is **unverified.** The 16 passes advance
+`x:(r0)+` and the Y delay line. They are 16 samples, not 16 taps.
+
+Each product uses the registers as they stand at the start of its
+instruction. The parallel move updates those registers for the next
+instruction. One inner pass consumes the five words as follows:
+
+| Group word | Sign | Multiplied by |
+| ---: | --- | --- |
+| 0 | + | the Y sample loaded by `y:(r6)+` at `P:0x159F` |
+| 1 | + | the Y sample loaded by `y:(r6)-` at `P:0x15A0` |
+| 2 | + | the X sample loaded by `x:(r0)+` at `P:0x15A0`. The first product's parallel move stores that prior A into `y0`, and `P:0x15A4` multiplies it |
+| 3 | − | the Y sample loaded by `y:(r6)+` at `P:0x15A4` |
+| 4 | − | the Y sample loaded by `y:(r6)+` at `P:0x15A5` |
+
+**Static** for the five reads, the signs, and which register feeds each
+product. `P:0x15A1` clears B on every pass. `P:0x15A6` writes only `b0`,
+from a further Y sample. `addl` at `P:0x15A7` then replaces A with
+`2*A + B`. **Static.** The result is stored by `x:(r2)+` at `P:0x15AA`.
+`r2` starts at `X:0x0080` and `m2` is `0x5F`, so the 6×16 writes fill a
+96-word modulo buffer. **Static.** Which delay-line sample each Y read
+hits depends on `m6` and on the running `r6`. `r6` starts at `0x0824`.
+`m6` is not set before the loops. The sample index is **unverified.**
+
+The coefficient reads are `x:(r3)`. Opcode `0x7B` at `P:0x36BB` writes
+30 decoded words with `move a,x:(r3)+` starting at `X:0x16FF` only. It
+does not follow the model-selected pointer. **Static.** The only
+P-memory words equal to the six bases are the kernel immediates and
+`P:0x36BC = 0x16FF`. Tag 1 and tag 2 contain no word equal to those
+bases. **Static.**
+
+`memory_images()` on this archive returns tag 0 (22,521 program words),
+tag 1 (832 words) and tag 2 (3,390 words). The bank and tuning
+directories on this page are tag 2. All 180 addresses `0x16FF` through
+`0x17B2` are present in both tag 1 and tag 2. **Static.** Each hash
+below is SHA-256 of 30 words packed big-endian, three bytes per word.
+The first table is tag 2. The second table is tag 1. Whether the loader
+installs tag 1 into X, and whether any later copy moves the tag-2
+blocks into X, was not observed. **Unverified.**
+The MAC multiplies whatever is in X at the selected address when the
+kernel runs. These hashes do not by themselves say which image that is.
+
+| Base | Bytes | Tag 2 SHA-256 | Tag 2 structure |
 | --- | --- | --- | --- |
-| `Y:0x16FF` | 0, 1, and every byte other than 2–7 | `5c4c3637551cd3d652d127c66774dae7fc40a528c337fcf74237ebbe9b82bb3f` | `000062 ffff9c 000066 ffff97` |
-| `Y:0x171D` | 2 and 4 | `8fdd5e686e3a619f5c7c3bdcc72fe4ee9ea5ea190ac8a4af875dad502fcd27e6` | `0000cc ffff2e 0000d8 ffff22` |
-| `Y:0x173B` | 3 | `a8ea1bc2bea7dc9c7f2146a359b31929214746612d3aa80bdd861ceb31c95990` | `0001b0 fffe44 0001c8 fffe2c` |
-| `Y:0x1759` | 5 | `c1fdb77f27f772721a81e4b6bdb7ce3007fc7e28861a0c3f6acd073ee90d8c92` | `0000aa ffff52 0000b2 ffff4a` |
-| `Y:0x1777` | 6 | `187345b8cbb6e1bd67a4c2d9bc9dd426a9b2fa349a2280b4054264d5ec825af4` | `000154 fffea4 000164 fffe94` |
-| `Y:0x1795` | 7 | `4bb52e9b5abedeb98b86fd34b949f1e26013e3b54d3b19fd5bf98e3f640e5314` | seven leading zero words, then nonzero words |
+| `Y:0x16FF` | 0, 1, and every byte other than 2–7 | `5c4c3637551cd3d652d127c66774dae7fc40a528c337fcf74237ebbe9b82bb3f` | no zero words; first words `000062 ffff9c 000066 ffff97` |
+| `Y:0x171D` | 2 and 4 | `8fdd5e686e3a619f5c7c3bdcc72fe4ee9ea5ea190ac8a4af875dad502fcd27e6` | no zero words; first words `0000cc ffff2e 0000d8 ffff22` |
+| `Y:0x173B` | 3 | `a8ea1bc2bea7dc9c7f2146a359b31929214746612d3aa80bdd861ceb31c95990` | no zero words; first words `0001b0 fffe44 0001c8 fffe2c` |
+| `Y:0x1759` | 5 | `c1fdb77f27f772721a81e4b6bdb7ce3007fc7e28861a0c3f6acd073ee90d8c92` | no zero words; first words `0000aa ffff52 0000b2 ffff4a` |
+| `Y:0x1777` | 6 | `187345b8cbb6e1bd67a4c2d9bc9dd426a9b2fa349a2280b4054264d5ec825af4` | zeros at indexes 25–29; first words `000154 fffea4 000164 fffe94` |
+| `Y:0x1795` | 7 | `4bb52e9b5abedeb98b86fd34b949f1e26013e3b54d3b19fd5bf98e3f640e5314` | zeros at indexes 0–6 |
 
-SR250's block is a distinct set whose first seven words are zero.
-The remaining words are nonzero. **Static.** What any of the 30 words
-changes in the MAC is **unverified.**
+| Base | Tag 1 SHA-256 | Tag 1 versus tag 2 |
+| --- | --- | --- |
+| `0x16FF` | `737b0efc9f38ce70618434e6cbd7c0cb222054862225f4f1bb604c881e336225` | 0 of 30 words equal |
+| `0x171D` | `e266448f802d4767a4ced37b0b95662ca327026b9bbda82893eeb2f34379da6c` | 0 of 30 words equal |
+| `0x173B` | `3de61c910346be10da031305853d5bb8bbac7a05b9b0a1596803d618636a2cf8` | 0 of 30 words equal |
+| `0x1759` | `eea1d14812d2029ed73d2923b1fcfe8e7ffacebd1628c9444f522bc28a1d3db8` | 0 of 30 words equal |
+| `0x1777` | `d82f27831c03366744642403748f1c47aa10a8d2dbb50152f1186b671f0d3560` | 0 of 30 words equal; no zero words |
+| `0x1795` | `79d4619bab1d49f91cc02239e884e83104f63608bea3e5a1598e988132d4a3a0` | 6 of 30 words equal, all of them zeros, at indexes 0, 1, 3, 4, 5 and 6. Tag 1 zeros are indexes 0, 1, 3, 4, 5, 6, 8, 9, 10, 11, 13 and 14 |
 
-Bytes 2 and 4 share one block. Bytes 6 and 7 do not. Bytes 0 and 1
-share the default block. Byte 3 has its own block. An earlier dispatch
-sentence that named distinct sets only for bytes 5, 6 and 7, plus one
-shared set for bytes 2 and 4, under-counts this image. This page is the
-correction. The dispatch page was left unchanged.
+**Static.** On tag 2, every word at the first five bases has absolute
+signed value below `0x10000`. Tag 2 at `0x1795` has that property for
+the seven leading zeros only. Tag 1 has no such word at the first five
+bases. **Static.** Those zero positions describe the loader images.
+They are not a claim that the MAC skips a string.
+
+Bytes 2 and 4 share one address. Bytes 6 and 7 do not. Bytes 0 and 1
+share the default address. Byte 3 has its own address. An earlier
+dispatch sentence that named distinct sets only for bytes 5, 6 and 7,
+plus one shared set for bytes 2 and 4, under-counts this image. This
+page is the correction. The dispatch page was left unchanged.
+
+## SR250 and SR270
+
+Byte 6 is SR270 and byte 7 is SR250 in both hosts' Device Info and
+backup strings. They share image id 5, the Shuriken knob-name table,
+the Shuriken bank directory and the Shuriken tuning directory.
+**Static.** The only compare of `Y:0x0757` that stores a different
+address for byte 6 than for byte 7 is the coefficient pointer:
+`P:0x1592` stores `0x1777` and `P:0x1597` stores `0x1795`. **Static.**
+
+These compares of the same model byte take one shared branch for 6 and 7:
+
+| Site | Shared result |
+| --- | --- |
+| `P:0x252B`, `P:0x252D` | bank directory `Y:0x1BC1` |
+| `P:0x27C3`, `P:0x27C5` | tuning offset `0x90`, names at `Y:0x1AF0` |
+| `P:0x2D2E`, `P:0x2D30` | selection window 20 through 59 |
+| `P:0x2F23`, `P:0x2F25` | tuning offset `0x90` |
+| `P:0x3AB4`, `P:0x3AB6` | bank directory `Y:0x1BC1` |
+
+**Static.** A search of the other short compares against 6 or 7
+(`P:0x31FC`, `P:0x363F`, `P:0x375C`, `P:0x3763`, `P:0x3A09`, `P:0x3B4B`,
+`P:0x3F26`) does not find a load of `Y:0x0757` at those sites. They are
+a family-byte test, an opcode `0x75` bound, opcode `0x7F` subtypes, a
+nibble counter, a loop count, and a compare of `Y:0x14FD`. **Static**
+for the operands in those windows. `P:0x4458` and `P:0x449B` compare
+`X:0x044B` with 60. They are not a model split and not the packed
+programs. **Static.**
+
+The two coefficient images differ on both loader tags, as the hashes
+above. What that difference sounds like is **unverified.** No Shuriken
+Pilot's Guide is in `vendor/manuals/`. The settings arm that writes the
+constant 6 into the model byte is not a factory identity. **Static**
+for the store, **unverified** for which arm means "no saved settings."
 
 ## Factory programs in the one image
 
@@ -511,9 +732,35 @@ Semi, Jazzbox and Reso. The Shuriken host bank list does not.
 Five further programs sit outside the 60-slot stride, at type-1 offsets
 `0x3C000`, `0x3CCCC`, `0x3D998`, `0x3E664` and `0x3F330`: `89-NECK`,
 `89-NECK TAP`, `89-BRDG/NECK`, `89-BRIDGE TAP`, `89-Bridge`. **Static**
-in the index. Their runtime selection on a JTV-89 or JTV-89F is
-**unverified.** Ordinary body and pickup words in those packed programs
+in the index. Ordinary body and pickup words in those packed programs
 are zero, so the names alone do not identify a pickup code.
+
+No program-apply path forms type-1 offset `0x3C000`. The flash address
+helper `P:0x2914` is `move #$040000,b0` then `mac +y1,#12,b`, so the
+address is `0x040000 + (index << 12)`. **Static.** Its only callers are
+`P:0x54B4` and `P:0x39C6`. **Static.** `P:0x54AC` saves the index, and
+when the index is above 59 it subtracts 55 before that call. Index 60
+becomes 5. The four callers of `P:0x54AC` are `P:0x2B34`, `P:0x2D7F`,
+`P:0x2D9E` and `P:0x2E21`. The selection window at `P:0x2D43` does
+branch to `P:0x2D9E` when the index is 60 or more, and that call still
+goes through the subtract. **Static.** Opcode `0x61` at `P:0x35C2`
+compares the slot with 60 and skips the sector write when the slot is
+not below 60. **Static.**
+
+Opcode `0x21` at `P:0x3329` calls `P:0x399D` with the slot unadjusted.
+Inside that reader, `0xCCC` and `0xCCB` clamp the two window bounds to
+at most `0xCCB`, and `0xCCC` is also passed as its own word. Those
+constants are not a stride between the five programs. The slot is then
+passed to `P:0x2914` with no compare against 60. **Static.** Slot 60
+is the only index whose sector base is `0x040000 + (60 << 12) =
+0x07C000`. That is the flash address of type-1 offset `0x3C000` when
+the type-1 region is based at `0x040000`. **Inferred** from those two
+addresses. Slots 61–64 are `0x1000` apart and do not equal `0x3CCCC`,
+`0x3D998`, `0x3E664` or `0x3F330`. The `0x21` path reads a byte window.
+It does not choose a model. No compare of `Y:0x0757` selects among the
+five names. P memory contains no word `0x3C000` or `0x07C000`.
+**Static.** Runtime selection of the five as models remains
+**unverified.**
 
 ## String-level math
 
@@ -592,8 +839,11 @@ run, so no byte-for-byte output of Apple libm against the Windows CRT
 was captured. **Unverified** as executed output.
 
 An independent CPython `math.pow` evaluation of the Mac order, for
-integer dB inputs, produced these 24-bit words. This is not a Workbench
-HD output and not an Apple or Microsoft libm output.
+integer dB inputs, produced these 24-bit words. Label: **CPython,
+pending [#504](https://github.com/guirossibrum/VariaxWorkbench/issues/504).**
+These vectors are not Workbench HD output, not Apple libm output, and
+not Microsoft CRT output. [#504](https://github.com/guirossibrum/VariaxWorkbench/issues/504)
+owns the executed Apple and Windows results of this formula.
 
 | dB | Binary32 power after the documented narrowing | 24-bit word |
 | ---: | --- | --- |
@@ -619,12 +869,15 @@ zero word under this scale. That input is outside the dialog range.
    byte is **unverified.**
 
 2. **Host seed versus firmware for three classic tunings.** `BLUES G`,
-   `RESO G` and `OPEN A` in `defaultAltTunings` do not match the
-   firmware integers in stored order or reversed. The other eight
-   classic rows match when reversed. The same 66 bytes are in the
-   Windows EXE. **Static.** The factory guitar tuning is the firmware
-   directory. **Static** integers, **inferred** as what a `0x1B` read
-   installs.
+   `RESO G` and `OPEN A` do not match the firmware integers in stored
+   order or reversed. The other eight classic rows match when reversed.
+   The same 66 bytes are in the Windows EXE. **Static.** A commit
+   encodes the seed only while the modified flag is clear and no
+   successful `0x1B` has replaced the stored copy. That commit writes
+   host rows 7, 8 and 9 as firmware selectors 8, 9 and 10. Until then
+   those selectors keep the directory integers. Connecting, and opening
+   the tuning dialog, request the guitar's words. They do not send the
+   seed. The vectors are in "What a tuning commit sends".
 
 3. **Spelling.** Firmware `HALF DOWN`, `ONE DOWN`, `TWO DOWN`, `BLUES`
    and `RESO` are the host strings `1/2 DOWN`, `1 DOWN`, `2 DOWN`,
@@ -638,12 +891,17 @@ zero word under this scale. That input is outside the dialog range.
    `-1 -1 -1 -1 -1 -3`, which is `Db Ab Db Gb Bb Eb` low to high.
    **Static.** The printed JTV-89 third note does not match the
    firmware integer. The Variax Standard guide prints the firmware
-   pitches.
+   pitches. A seed commit of host row 3 writes selector 4 with the
+   reversed integers. Neither vector contains the printed third note
+   `Eb`. That printed note is a guide discrepancy, not a wire value.
 
-5. **Shuriken has no local manual.** Host and firmware names and
-   offsets are **static**. The physical knob legend, the twelve-string
-   question, and any SR250 versus SR270 difference beyond the
-   coefficient block and the display string are **unverified.**
+5. **Shuriken has no local manual.** The byte-6 versus byte-7
+   classification is in "SR250 and SR270": the hosts and the firmware
+   share banks, tunings, knob names and image id 5, and they split the
+   display string, the backup label and the coefficient address.
+   **Static.** The physical knob legend, whether the twelve-string
+   positions are fitted, and the sound of the two coefficient images
+   are **unverified.**
 
 6. **Twelve host banks, twenty-two firmware names.** The extra firmware
    names are the `U-` copies, and on the Shuriken directory also
@@ -653,24 +911,33 @@ zero word under this scale. That input is outside the dialog range.
    the classic banks, including programs a Shuriken bank list does not
    name. **Static.**
 
-8. **Packed `89` programs** are outside slots 0–59. Selecting them from
-   the model knob is **unverified.**
+8. **Packed `89` programs** are outside slots 0–59. No program-apply
+   path forms type-1 offset `0x3C000`. Opcode `0x21` slot 60 is a
+   byte-window read whose sector base equals the first program only.
+   Selecting the five as models is **unverified.**
 
 ## What would close the remaining rows
 
 - An owner read of opcode `0x18` selector 0 on one guitar of each
   labeled model, especially both JTV-59 variants. That distinguishes
-  byte 0 from byte 3.
-- A Shuriken Pilot's Guide, or the same read plus the `0x1B` tuning
-  reply, for SR250 and SR270.
-- A host trace that names the Windows image-id integers, and a trace of
-  the Windows backup switch.
+  byte 0 from byte 3. Firmware and both hosts still do not settle it.
+- A Shuriken Pilot's Guide, or the same read, for the physical knob
+  legend and for whether the twelve-string positions are fitted. The
+  sound of the two coefficient images was not measured.
 - Execution of the pinned `pow` sequence under the original macOS and
-  Windows C runtimes, compared with one Rust implementation on Linux,
-  macOS and Windows. This page pins the immediates and the operation
-  order. It does not record those outputs.
-- A field map of the 30-word coefficient blocks, and a trace of which
-  message selects the five packed `89` programs.
+  Windows C runtimes. That comparison belongs to
+  [#504](https://github.com/guirossibrum/VariaxWorkbench/issues/504).
+  The table on this page is CPython, pending #504.
+- Whether loader tag 1 is installed into X, and whether any later copy
+  moves the tag-2 coefficient blocks into X. The kernel reads
+  `x:(r3)`. Entry `m3`, `m6` and `r0` were not established, so the
+  modulo behavior of the fifth coefficient read and of the delay line
+  stays open. The five word roles in the instruction stream are above.
+- A path, outside the handlers searched here, that selects the five
+  packed `89` programs as models. None of the program-apply calls forms
+  their type-1 offsets.
+- Which physical string is tuning slot 0. The Strings panel and the
+  Drop D alignment disagree.
 
 ## Reproduction
 
@@ -697,8 +964,9 @@ llvm-objdump -d --start-address=0x4202c0 --stop-address=0x420360 \
 The firmware side of the directory and coefficient pins is
 `scripts/map_jtv_programs.py` together with `memory_images()` in
 `scripts/map_jtv_dispatch.py`, applied to the archive whose SHA-256 is
-above. The coefficient block hashes are SHA-256 over each 30-word base
-packed big-endian, three bytes per word.
+above. The coefficient hashes are SHA-256 over each 30-word base packed
+big-endian, three bytes per word. The first hash table is loader tag 2.
+The second is loader tag 1 at the same addresses.
 
 ## App status
 
