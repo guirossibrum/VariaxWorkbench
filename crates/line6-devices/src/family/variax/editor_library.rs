@@ -182,23 +182,18 @@ pub fn download<L: Link, T>(
 
 #[derive(Debug)]
 pub enum PlaybackFailure {
-    Select(String),
     Recall(String),
     PostTask(String),
 }
 
 pub struct ConnectionLibrary {
     pub library: LoadedVariax,
-    pub position: Preset,
-    pub used_fallback: bool,
-    /// The selected library slot is still active when only its PC was sent.
-    pub stored_preset_recalled: bool,
+    pub name_match: Option<Preset>,
     pub playback_failure: Option<PlaybackFailure>,
 }
 
 /// Refresh a newly connected guitar. The starting metadata supplies the
-/// working model and name; a name match supplies a PC, never proof that the
-/// starting model was synchronized to that slot.
+/// working model and name. Only a bank-boundary stop sends the name-based PC.
 pub fn download_on_connect<L: Link>(
     session: &mut Session<L>,
     prepare: Option<impl FnOnce(PresetMetadata) -> Result<procedures::Image, String>>,
@@ -215,7 +210,6 @@ pub fn download_on_connect<L: Link>(
             }
             let starting = procedures::read_editor_patch(session, None, &stopping)?;
             let name = starting.name.clone();
-            let playback_requested = prepare.is_some();
             let image = prepare.map(|prepare| prepare(starting)).transpose();
             let working = match &image {
                 Ok(Some(image)) => Program::new(&name, image).map(Some),
@@ -254,16 +248,10 @@ pub fn download_on_connect<L: Link>(
                     return Err(error);
                 }
             };
-            let position = refresh_position(name_match);
+            // RefreshBundle's normal exit ends the DSP block without a PC.
+            // RecallPatchAfterRefresh sends the working program before
+            // OnPostDeviceTask does its own playback.
             let playback_failure = (|| {
-                // For Refresh, successful return means the PC was sent. There is
-                // no metadata read-back after reselection.
-                let selected = select_preset(session, position);
-                Trace::PresetReturn
-                    .event()
-                    .preset(position)
-                    .result(session, selected, Reason::SendFailed)
-                    .map_err(PlaybackFailure::Select)?;
                 if let Some(program) = working.map_err(PlaybackFailure::Recall)? {
                     let recalled = recall(session, Some(&program)).map_err(PlaybackFailure::Recall);
                     let post_task = if stopping() {
@@ -280,9 +268,7 @@ pub fn download_on_connect<L: Link>(
             .err();
             Ok(Some(ConnectionLibrary {
                 library,
-                position,
-                used_fallback: name_match.is_none(),
-                stored_preset_recalled: !playback_requested && playback_failure.is_none(),
+                name_match,
                 playback_failure,
             }))
         },

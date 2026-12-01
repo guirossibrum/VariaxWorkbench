@@ -1235,10 +1235,10 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
         }
         let library_reads = companion.fixture_sweeps();
         if announced && registry_id.is_none() {
-            assert_eq!(library_reads, [(2, 0, 0), (2, 0, 0), (1, 61, 12)]);
+            assert_eq!(library_reads, [(2, 0, 0), (2, 0, 0), (1, 60, 12)]);
             assert!(started.elapsed() >= Duration::from_millis(1500));
         } else {
-            assert_eq!(library_reads, [(1, 61, 12)]);
+            assert_eq!(library_reads, [(1, 60, 12)]);
         }
         let setup = companion.fixture_writes();
         let pod_writes = receiver.wire_writes.load(Ordering::Acquire);
@@ -1563,18 +1563,6 @@ fn check_build_591_trace(text: &str) {
         })
         .expect("checked result published");
     assert_eq!(verified["session_id"], events[fresh]["session_id"]);
-    for stage in ["PresetReturn", "LibrarySweep"] {
-        assert!(
-            events[..fresh].iter().any(|event| {
-                event["operation"] == events[fresh]["operation"]
-                    && event["observation"]["variax"]["operation"] == stage
-                    && event["observation"]["outcome"] == "Succeeded"
-            }),
-            "missing successful {stage} before fresh library {}",
-            events[fresh]["operation"]
-        );
-    }
-
     let fetch_observations = events[..fresh]
         .iter()
         .filter(|event| event["operation"] == events[fresh]["operation"])
@@ -1589,6 +1577,21 @@ fn check_build_591_trace(text: &str) {
         fetch_observations
             .iter()
             .any(|event| { event["stage"] == "Release" && event["outcome"] == "Succeeded" })
+    );
+
+    let playback: Vec<_> = fetch_observations
+        .iter()
+        .filter_map(|event| {
+            let kind = event["variax"]["operation"].as_str()?;
+            (event["outcome"] == "Sent" && matches!(kind, "DspRestore" | "FullUpload"))
+                .then_some(kind)
+        })
+        .collect();
+    assert_eq!(playback, ["DspRestore", "FullUpload", "FullUpload"]);
+    assert!(
+        fetch_observations
+            .iter()
+            .all(|event| event["variax"]["operation"] != "PresetReturn")
     );
 
     let loss = index("follow", "incomplete");

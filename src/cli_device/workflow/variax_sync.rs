@@ -117,11 +117,11 @@ impl Prepared {
         request: &Request,
         data_root: Option<&Path>,
     ) -> Result<(), String> {
-        if let Some(reason) = TaskPlayback::refusal() {
-            if request.playing_model.is_some() || request.playing_slot.is_some() {
-                return Err(reason.into());
-            }
+        if request.playing_model.is_none() && request.playing_slot.is_none() {
             return Ok(());
+        }
+        if let Some(reason) = TaskPlayback::refusal() {
+            return Err(reason.into());
         }
         let preferences = data_root.map(|root| root.join("editor-preferences.txt"));
         let model = request
@@ -142,7 +142,6 @@ impl Prepared {
             playing,
             request.playing_slot,
             request.playing_slot.is_some() && request.playing_model.is_none(),
-            &self.targets,
         )?);
         Ok(())
     }

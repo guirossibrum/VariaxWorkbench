@@ -3820,7 +3820,7 @@ fn manual_guitar_retry_waits_for_a_timed_checks_checked_release() {
         timed.recv_timeout(WAIT).unwrap();
         finish_frame_guitar_download(&ctx, &mut app);
         assert!(app.connections.is_complete(attachment));
-        assert_eq!(companion.fixture_sweeps(), [(1, 61, 12)]);
+        assert_eq!(companion.fixture_sweeps(), [(1, 60, 12)]);
         companion.stop();
         worker.join().unwrap().unwrap();
     });

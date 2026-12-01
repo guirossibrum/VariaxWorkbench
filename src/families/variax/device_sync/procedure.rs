@@ -19,7 +19,7 @@ use line6_devices::{
     gate::{GatePolicy, Operation},
     session::{Link, Session},
 };
-use std::{io::Read, path::Path};
+use std::{cell::Cell, io::Read, path::Path};
 
 impl Action {
     pub fn check_gates(self) -> Result<(), String> {
@@ -62,8 +62,8 @@ pub fn decode_model(image: &Image) -> Result<PresetFile, String> {
 }
 
 // SyncDeviceTask.DoTask reselects a positioned patch after a stopped write.
-// The Rust batch currently skips both reselection and post-task playback.
-const SYNC_PLAYBACK_LOCKED: bool = true;
+// OnPostDeviceTask runs only after a completed task.
+const SYNC_PLAYBACK_LOCKED: bool = false;
 
 pub struct TaskPlayback {
     position: Option<Preset>,
@@ -77,9 +77,7 @@ impl TaskPlayback {
     }
 
     pub fn refusal() -> Option<&'static str> {
-        SYNC_PLAYBACK_LOCKED.then_some(
-            "Sync playback is disabled because a stopped write skips current-preset reselection.",
-        )
+        SYNC_PLAYBACK_LOCKED.then_some("Sync playback is disabled in this build.")
     }
 
     pub fn prepare(
@@ -87,44 +85,55 @@ impl TaskPlayback {
         model: &PresetFile,
         position: Option<Preset>,
         synchronized: bool,
-        targets: &[Target],
     ) -> Result<Self, String> {
         if let Some(reason) = Self::refusal() {
             return Err(reason.into());
         }
         run_if_unlocked(Gate::EditBufferWrite, || Ok(()))?;
-        let will_synchronize = position.is_some_and(|position| {
-            synchronized || targets.iter().any(|target| target.position == position)
-        });
-        let working = if will_synchronize {
+        let synchronized = position.is_some() && synchronized;
+        let working = if synchronized {
             None
         } else {
             Some(prepare_send(preferences, model, None)?)
         };
         Ok(Self {
             position,
-            synchronized: will_synchronize,
+            synchronized,
             working,
         })
     }
 
-    fn send<L: Link>(&self, session: &mut Session<L>, writing: bool) -> Result<(), String> {
+    fn send<L: Link>(
+        &self,
+        session: &mut Session<L>,
+        writing: bool,
+        stopped: bool,
+        current_processed: bool,
+    ) -> Result<(), String> {
+        let reselect = writing && self.position.is_some();
+        if stopped && !reselect {
+            return Ok(());
+        }
         let program = self
             .working
             .as_ref()
             .map(PreparedSend::program)
             .transpose()?;
-        let playback = if self.synchronized {
+        let playback = if self.synchronized || current_processed {
             Playback::Stored(self.position.expect("synchronized position"))
         } else {
             Playback::Working(program.as_ref().expect("prepared working buffer"))
         };
-        if writing && self.position.is_some() {
+        if reselect {
             // SyncDeviceTask reselects the current device entry before
             // DeviceTask invokes OnPostDeviceTask.
             let _ = playback.send(session);
         }
-        playback.send(session)
+        if stopped {
+            Ok(())
+        } else {
+            playback.send(session)
+        }
     }
 }
 
@@ -191,10 +200,10 @@ fn sync_batch<L: Link>(
         return report;
     }
     if targets.is_empty() && banks.is_empty() {
-        if let Some(playback) = playback
-            && !stopping()
-        {
-            let play = |session: &mut Session<L>| playback.send(session, stores.is_some());
+        if let Some(playback) = playback {
+            let stopped = stopping();
+            let play =
+                |session: &mut Session<L>| playback.send(session, stores.is_some(), stopped, false);
             report.error = if connected {
                 play(session)
             } else {
@@ -217,6 +226,8 @@ fn sync_batch<L: Link>(
     } else {
         write::editor_patch_block
     };
+    let stopped = Cell::new(false);
+    let current_processed = Cell::new(false);
     let result = patch_block(
         session,
         stores.is_some(),
@@ -226,7 +237,8 @@ fn sync_batch<L: Link>(
             for bank in 0..line6_devices::family::variax::BANKS.len() as u8 {
                 for target in banks.iter().filter(|target| target.bank == bank) {
                     if stopping() {
-                        return Err("Cancelled remaining guitar library work.".into());
+                        stopped.set(true);
+                        return Ok(());
                     }
                     let label = format!("bank {} name", bank + 1);
                     if stores.is_some() {
@@ -251,14 +263,15 @@ fn sync_batch<L: Link>(
                     .filter(|(_, target)| target.position.bank() == bank)
                 {
                     if stopping() {
-                        return Err("Cancelled remaining guitar library work.".into());
+                        stopped.set(true);
+                        return Ok(());
                     }
                     let slot = target.position.slot() + 1;
                     let label = format!("{} {slot}", target.position.bank_name());
                     let model = if let Some(candidate) = stores.map(|images| &images[index]) {
                         let program = Program::new(target.model.name(), candidate)?;
                         notice(format!("Storing {label}…"));
-                        write::store_editor_patch(session, target.position, &program, &stopping)
+                        write::store_editor_patch(session, target.position, &program, || false)
                             .map_err(|error| {
                                 report.store_unknown = !matches!(
                                     error,
@@ -276,10 +289,13 @@ fn sync_batch<L: Link>(
                         target.model.clone()
                     } else {
                         notice(format!("Reading saved {label}…"));
-                        procedures::read_editor_patch(session, Some(target.position), &stopping)
+                        procedures::read_editor_patch(session, Some(target.position), || false)
                             .and_then(model_from_metadata)
                             .map_err(|error| format!("{label}: {error}"))?
                     };
+                    if playback.is_some_and(|playback| playback.position == Some(target.position)) {
+                        current_processed.set(true);
+                    }
                     report.verified.push((
                         usize::from(target.position.bank()),
                         usize::from(slot - 1),
@@ -290,15 +306,20 @@ fn sync_batch<L: Link>(
             Ok(())
         },
         |session: &mut Session<L>| {
-            if let Some(playback) = playback
-                && !stopping()
-            {
-                playback.send(session, stores.is_some())?;
+            if let Some(playback) = playback {
+                playback.send(
+                    session,
+                    stores.is_some(),
+                    stopped.get() || stopping(),
+                    current_processed.get(),
+                )?;
             }
             Ok(())
         },
     );
-    report.error = result.err();
+    report.error = result.err().or_else(|| {
+        (stopped.get() || stopping()).then(|| "Cancelled remaining guitar library work.".into())
+    });
     report
 }
 
@@ -438,10 +459,9 @@ fn candidate_render_admits_only_pinned_and_host_math() {
 
 #[cfg(test)]
 #[test]
-fn sync_playback_refuses_before_rendering() {
+fn sync_playback_admits_stored_position_without_rendering() {
     let model = PresetFile::default_legacy_model().unwrap();
-    let result = TaskPlayback::prepare(None, &model, None, false, &[]);
-    assert_eq!(result.err().as_deref(), TaskPlayback::refusal());
-    assert!(!TaskPlayback::enabled());
-    assert!(!Action::Sync.allows(Operation::VariaxEditBufferWrite));
+    assert!(TaskPlayback::prepare(None, &model, Preset::new(0, 0), true).is_ok());
+    assert!(TaskPlayback::enabled());
+    assert!(Action::Sync.allows(Operation::VariaxEditBufferWrite));
 }

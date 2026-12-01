@@ -662,7 +662,6 @@ impl VariaxEditor {
                 model,
                 position,
                 synchronized,
-                &targets,
             )?)
         } else {
             None
@@ -847,6 +846,8 @@ mod tests {
             let (ctx, mut app) = app();
             ctx.style_mut(|style| style.animation_time = 0.);
             let editor = app.variax_mut();
+            let preferences = tempfile::tempdir().unwrap();
+            editor.preferences_path = Some(preferences.path().join("editor-preferences.txt"));
             let tab = verified_tab();
             editor.observe_device(Some(&tab));
             editor

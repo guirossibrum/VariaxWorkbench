@@ -802,19 +802,86 @@ fn mac_held_library_writes_match_scoped_ack_only_bytes() {
     }
 }
 
+#[test]
+fn sync_write_reselects_after_stop_but_skips_post_task_playback() {
+    use std::cell::Cell;
+    use variax_workbench::variax_device_sync::{Batch, TaskPlayback, sync_with_playback};
+
+    for route in [
+        RouteClass::LinuxVariaxViaPodxtUsb,
+        RouteClass::MacVariaxViaPodxtUsb,
+    ] {
+        for (stop, fail, recalls) in [(true, false, 1), (false, false, 2), (false, true, 0)] {
+            let mut wire = Wire {
+                route: Some(route),
+                ..Wire::default()
+            };
+            let targets = [target(0), target(1)];
+            let images = [image(1), image(2)];
+            let playing = &targets[0];
+            let playback =
+                TaskPlayback::prepare(None, &playing.model, Some(playing.position), true).unwrap();
+            wire.enter_block();
+            wire.store(14, &images[0], if fail { &[] } else { ACK });
+            if !stop && !fail {
+                wire.store(13, &images[1], ACK);
+            }
+            wire.wrapped(&[0x4c, 0]);
+            for _ in 0..recalls {
+                wire.send(&[0xc0, playing.position.program_number()]);
+            }
+            wire.wrapped(&[0x2a, 0]);
+            wire.send(BRIDGE_OFF);
+            let mut quiet = Quiet;
+            let mut session = Session::new(&mut wire, &LibraryOnly, &mut quiet);
+            let stopped = Cell::new(false);
+            let report = sync_with_playback(
+                &mut session,
+                Batch {
+                    models: &targets,
+                    banks: &[],
+                    stores: Some(&images),
+                },
+                Some(&playback),
+                || stopped.get(),
+                |_| stopped.set(stop),
+            );
+            assert_eq!(
+                report.verified.len(),
+                if fail {
+                    0
+                } else if stop {
+                    1
+                } else {
+                    2
+                }
+            );
+            assert_eq!(report.store_unknown, fail);
+            assert_eq!(report.error.is_some(), stop || fail);
+            assert!(wire.expected.is_empty() && wire.inbox.is_empty());
+        }
+    }
+}
+
 /// Maps the normal editor's model to synthetic images so requests can be
 /// compared byte for byte without requiring a rendering oracle or hardware.
-pub(in crate::editor::variax_panel) struct CheckedWireDevice;
+#[derive(Default)]
+pub(in crate::editor::variax_panel) struct CheckedWireDevice {
+    pub expected_model: Option<&'static str>,
+}
 
 impl super::super::live_edit::EditBufferDevice for CheckedWireDevice {
     fn send(
         &self,
         _: &super::super::live_attachment::Attachment,
-        _: &PresetFile,
+        model: &PresetFile,
         baseline: Option<&super::super::live_edit::EditBaseline>,
         cancel: &std::sync::Arc<AtomicBool>,
     ) -> Result<Image, String> {
         use super::super::live_edit::EditBaseline;
+        if let Some(expected) = self.expected_model {
+            assert_eq!(model.name(), expected);
+        }
         let previous = baseline.map(|baseline| match baseline {
             EditBaseline::Sent(previous) => previous,
             EditBaseline::Recalled(_) => panic!("fixture never recalls a slot"),

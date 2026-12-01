@@ -708,15 +708,33 @@ impl VariaxEditor {
         }
     }
 
+    #[cfg(feature = "usb")]
     pub(in crate::editor) fn cancel_browser_load(&mut self) {
         if let Some(load) = self.librarian.browsers.load.take() {
             load.record(Disposition::Cancelled);
         }
     }
 
+    pub(in crate::editor) fn decline_browser_load(&mut self) {
+        if let Some(load) = self.librarian.browsers.load.take() {
+            load.record(Disposition::Cancelled);
+            // L6Editor.SetCurrentPatch resends the retained buffer when AskSave
+            // declines a file load. The destination never reaches the device.
+            #[cfg(feature = "usb")]
+            {
+                let retained = self
+                    .document
+                    .as_ref()
+                    .and_then(|document| document.selected_preset())
+                    .cloned();
+                self.try_librarian_audition(retained, &load.trace, true);
+            }
+        }
+    }
+
     fn dispatch_browser_load(&mut self, load: BrowserLoad) -> Disposition {
         #[cfg(feature = "usb")]
-        if let Some(outcome) = self.try_librarian_audition(load.model(self), &load.trace) {
+        if let Some(outcome) = self.try_librarian_audition(load.model(self), &load.trace, false) {
             if outcome == Disposition::Queued {
                 self.librarian.browsers.load = Some(load);
             } else {
