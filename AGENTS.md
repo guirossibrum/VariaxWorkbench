@@ -67,6 +67,15 @@ Under the 2026-11-30 decision (#449), community members with supported
 hardware can run the test cards and report results under the [existing disclaimer](README.md#safety). Record what
 was tested and identify any paths still untested on hardware.
 
+**Devices the owner cannot test (owner decision 2026-12-01).** The owner
+tests only the PODxt Live and the Variax 600. An issue for any other device
+or interface closes once its work is merged and its offline acceptance is
+verified. Its paths then ship open, labelled untested on hardware, under the
+same disclaimer; stores and writes still follow their parity decisions.
+Users test them and report back with their session trace, and a failure
+report opens a new issue. Research issues still close on their own
+acceptance criteria.
+
 Agents never run device tools against real hardware or open USB, MIDI or
 audio devices. Use captured data, fake transports and CPU emulation. Tests
 must not enumerate real devices or read real `/proc` or `/sys`.
