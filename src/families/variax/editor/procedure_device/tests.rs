@@ -951,3 +951,29 @@ pub(in crate::editor::variax_panel) fn checked_sync_wire(
     );
     report
 }
+
+#[test]
+fn get_and_playback_read_two_spans_then_send_one_full_program() {
+    let preset = PresetFile::default_legacy_model().unwrap();
+    let models = variax_workbench::host::ModelLibrary::built_in().unwrap();
+    let captured = variax_workbench::variax_live_buffer::render(&preset, models, false).unwrap();
+
+    let mut wire = Wire::default();
+    wire.enter_editor();
+    wire.metadata(&captured);
+    wire.leave_editor();
+    let mut log = Quiet;
+    let mut session = Session::new(&mut wire, &EditOnly, &mut log);
+    let read = get_on(&mut session, &AtomicBool::new(false)).unwrap();
+    let playback = variax_workbench::variax_live_buffer::render(&read, models, false).unwrap();
+
+    wire.enter_editor();
+    wire.upload(&playback);
+    wire.leave_editor();
+    let mut session = Session::new(&mut wire, &EditOnly, &mut log);
+    assert_eq!(
+        send_on(&mut session, read.name(), &playback, None, None, || false).unwrap(),
+        playback
+    );
+    assert!(wire.expected.is_empty() && wire.inbox.is_empty());
+}

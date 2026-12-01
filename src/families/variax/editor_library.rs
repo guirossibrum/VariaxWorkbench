@@ -17,8 +17,11 @@ use line6_devices::{
 };
 use std::path::{Path, PathBuf};
 
+// L6PatchManager.RefreshBundle selects a name match only on the bank-boundary
+// stop path. The shared startup path also selects after a successful sweep.
 const REFRESH_PLAYBACK_LOCKED: bool = true;
-const BACKUP_BUNDLE_LOCKED: bool = true;
+// #460: BackupDeviceTask.DoTask saves the bundle before post-task playback.
+const BACKUP_BUNDLE_LOCKED: bool = false;
 
 #[derive(Clone, Copy)]
 pub enum Action {
@@ -29,11 +32,11 @@ pub enum Action {
 impl Action {
     pub fn refusal(self) -> Option<&'static str> {
         match self {
-            Self::Refresh if REFRESH_PLAYBACK_LOCKED => {
-                Some("Workbench Refresh playback awaits its first owner test.")
-            }
+            Self::Refresh if REFRESH_PLAYBACK_LOCKED => Some(
+                "Refresh playback is disabled because startup selects a preset after a successful sweep.",
+            ),
             Self::SaveBackupBundle if BACKUP_BUNDLE_LOCKED => {
-                Some("Save Backup Bundle awaits its first owner test.")
+                Some("Save Backup Bundle is disabled in this build.")
             }
             _ => None,
         }
@@ -187,4 +190,17 @@ pub fn prepare_connection_buffer(
     let model = PresetFile::from_metadata(&metadata, 0x0007_0004, 0x0310_0000)?;
     let working = prepare_send(preferences, &model, None)?;
     Ok(*working.program()?.bytes())
+}
+
+#[cfg(test)]
+#[test]
+fn backup_bundle_is_admitted_and_refresh_playback_stays_closed() {
+    assert_eq!(Action::SaveBackupBundle.check_gates(), Ok(()));
+    assert!(Action::SaveBackupBundle.allows(Operation::VariaxEditBufferWrite));
+    assert!(!Action::SaveBackupBundle.allows(Operation::VariaxStoreRestore));
+    assert_eq!(
+        Action::Refresh.check_gates().unwrap_err(),
+        "Refresh playback is disabled because startup selects a preset after a successful sweep."
+    );
+    assert!(!Action::Refresh.allows(Operation::VariaxEditBufferWrite));
 }

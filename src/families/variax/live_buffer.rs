@@ -22,7 +22,7 @@ pub const LIVE_PREFERENCES_REQUIRED: &str = "Variax live sends require a local a
 pub const LIVE_MATH_REQUIRED: &str =
     "Rendered Variax edits require pinned-glibc-corpus-v1 or host-std-v1.";
 
-pub const LIVE_EDIT_LOCK_REASON: &str = "Live editing awaits its first owner test.";
+pub const LIVE_EDIT_LOCK_REASON: &str = "Variax live editing is disabled in this build.";
 
 pub fn live_edit_admission() -> Result<(), &'static str> {
     if VARIAX_LIVE_EDIT_SEND_LOCKED {
@@ -32,14 +32,17 @@ pub fn live_edit_admission() -> Result<(), &'static str> {
     }
 }
 
+// L6Editor.SetCurrentPatch can resend the prior buffer on a cancelled file load.
 pub const LIBRARIAN_AUDITION_LOCKED: bool = true;
 pub const LIBRARIAN_AUDITION_LOCK_REASON: &str =
-    "Variax librarian audition awaits its first owner test.";
+    "Librarian audition is disabled until cancelling a file load restores the working buffer.";
 
-pub const MANUAL_EDIT_BUFFER_SEND_LOCKED: bool = true;
-pub const GET_EDIT_BUFFER_PLAYBACK_LOCKED: bool = true;
-pub const GET_PLAYBACK_LOCK_REASON: &str = "Get Edit Buffer playback awaits its first owner test.";
-pub const MANUAL_SEND_LOCK_REASON: &str = "Send Edit Buffer awaits its first owner test.";
+// #460: L6VariaxPatchManager.SendDeviceEditBuffer sends one full program.
+pub const MANUAL_EDIT_BUFFER_SEND_LOCKED: bool = false;
+// #460: L6Editor.SetCurrentPatch sends the adopted or retained model after AskSave.
+pub const GET_EDIT_BUFFER_PLAYBACK_LOCKED: bool = false;
+pub const GET_PLAYBACK_LOCK_REASON: &str = "Get Edit Buffer playback is disabled in this build.";
+pub const MANUAL_SEND_LOCK_REASON: &str = "Send Edit Buffer is disabled in this build.";
 
 #[derive(Clone)]
 pub struct Previous {

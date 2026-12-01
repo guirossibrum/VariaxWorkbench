@@ -31,9 +31,11 @@ use variax_workbench::{
     },
 };
 
-// Turning the guitar's selector still follows locally. Replaying a dirty
-// slot in response to that physical event needs its own approval.
+// PCFilterThread.DoPC reaches L6Editor.SetCurrentPatch and AskSave. The
+// current Follow path skips AskSave and the CLI listener has no draft input.
 const FOLLOW_DRAFT_REPLAY_LOCKED: bool = true;
+const FOLLOW_DRAFT_REPLAY_LOCK_REASON: &str =
+    "Follow draft replay is disabled because it needs a save prompt and a CLI draft input.";
 
 /// Editor commands borrow the current guitar connection. Working-buffer
 /// sends return the transmitted image for subsequent differences. A preset
@@ -238,8 +240,6 @@ pub(super) struct LiveEdit {
     pub(super) waiting: bool,
     fetched: Option<(PresetFile, Operation)>,
     #[cfg(test)]
-    fake_manual_send_unlocked: bool,
-    #[cfg(test)]
     fake_follow_replay_unlocked: bool,
     #[cfg(test)]
     fake_librarian_unlocked: bool,
@@ -370,9 +370,7 @@ impl LiveEdit {
 
     fn permits(&self, action: Action) -> bool {
         #[cfg(test)]
-        if matches!(action, Action::Send) && self.fake_manual_send_unlocked
-            || matches!(action, Action::LibrarianAudition) && self.fake_librarian_unlocked
-        {
+        if matches!(action, Action::LibrarianAudition) && self.fake_librarian_unlocked {
             return true;
         }
         match action {
@@ -758,6 +756,16 @@ impl VariaxEditor {
             self.live_edit.selections.push_back(selection);
             self.start_next_selection();
         } else {
+            if !self.live_edit.permits_follow_replay()
+                && self.has_current_guitar_library()
+                && self
+                    .document
+                    .as_ref()
+                    .is_some_and(|document| document.slot_is_unsent(position.0, position.1))
+            {
+                record(&selection.trace, Action::Select, Disposition::Blocked);
+                self.status = FOLLOW_DRAFT_REPLAY_LOCK_REASON.into();
+            }
             self.apply_selection(&selection)?;
             if self.has_current_guitar_library()
                 && self
@@ -1035,6 +1043,10 @@ impl VariaxEditor {
         if !self.live_edit.ready(action) {
             if self.live_edit.attachment.is_some() {
                 record(trace, action, Disposition::Blocked);
+                if !self.live_edit.permits(action) {
+                    self.status =
+                        variax_workbench::variax_live_buffer::LIBRARIAN_AUDITION_LOCK_REASON.into();
+                }
             }
             return None;
         }
@@ -1678,7 +1690,6 @@ mod tests {
         let tab = super::super::refresh::tests::verified_tab();
         editor.observe_device(Some(&tab));
         editor.live_edit.device = Some(Arc::new(CheckedWireDevice));
-        editor.live_edit.fake_manual_send_unlocked = true;
 
         let frame = |editor: &mut VariaxEditor, events| {
             diagnostics::with_log(&capture.log, || {
@@ -1871,6 +1882,8 @@ mod tests {
         assert_eq!(editor.document.as_ref().unwrap().selection(), Some((4, 2)));
         assert!(device.calls.lock().unwrap().is_empty());
 
+        assert_eq!(editor.status, FOLLOW_DRAFT_REPLAY_LOCK_REASON);
+
         // A clean physical destination never echoes the PC.
         let clean = Preset::new(origin.0 as u8, origin.1 as u8).unwrap();
         editor
@@ -2046,7 +2059,6 @@ mod tests {
         editor.open_example();
         connect(editor, None);
         editor.live_edit.device = Some(Arc::new(CheckedWireDevice));
-        editor.live_edit.fake_manual_send_unlocked = true;
         editor.start_edit_buffer_with(Action::Send, editor.live_model(), diagnostics::begin());
         complete(editor);
         assert!(editor.error.is_none());
@@ -2156,37 +2168,25 @@ mod tests {
     }
 
     #[test]
-    fn closed_manual_send_and_get_playback_keep_the_library() {
+    fn manual_send_and_get_playback_upload_once_each_and_keep_the_library() {
         let (_, mut app) = app();
         let editor = app.variax_mut();
         editor.open_example();
         let device = connect(editor, None);
-        for action in [Action::Send, Action::GetPlayback, Action::LibrarianAudition] {
-            assert!(
-                editor
-                    .live_edit
-                    .start(
-                        action,
-                        editor.live_model(),
-                        None,
-                        diagnostics::begin(),
-                        &editor.follow
-                    )
-                    .is_err()
-            );
-        }
-        assert!(device.calls.lock().unwrap().is_empty());
-
-        editor.live_edit.fake_manual_send_unlocked = true;
         let before = editor.document.as_ref().unwrap().as_bytes().to_vec();
         let initial = editor.document.as_ref().unwrap().preset().name().to_owned();
         editor.start_edit_buffer_with(Action::Send, editor.live_model(), diagnostics::begin());
         complete(editor);
         editor.get_edit_buffer();
         complete(editor);
+        complete(editor);
         assert_eq!(
             *device.calls.lock().unwrap(),
-            [Call::Full(initial), Call::Get]
+            [
+                Call::Full(initial),
+                Call::Get,
+                Call::Full("Working buffer".into())
+            ]
         );
         assert_eq!(
             editor.document.as_ref().unwrap().preset().name(),
@@ -2200,7 +2200,7 @@ mod tests {
     }
 
     #[test]
-    fn get_reads_before_asking_and_cancel_preserves_dirty_model_with_playback_locked() {
+    fn get_reads_before_asking_and_cancel_replays_the_dirty_model() {
         let (_, mut app) = app();
         let editor = app.variax_mut();
         editor.open_example();
@@ -2218,8 +2218,13 @@ mod tests {
             ))
         ));
         assert!(editor.live_edit.fetched.is_some());
-        editor.cancel_get_edit_buffer();
         assert_eq!(*device.calls.lock().unwrap(), [Call::Get]);
+        editor.cancel_get_edit_buffer();
+        complete(editor);
+        assert_eq!(
+            *device.calls.lock().unwrap(),
+            [Call::Get, Call::Full("Unsaved model".into())]
+        );
         assert_eq!(editor.document.as_ref().unwrap().as_bytes(), bytes);
     }
 
@@ -2246,7 +2251,11 @@ mod tests {
 
         editor.get_edit_buffer();
         complete(editor);
-        assert_eq!(*device.calls.lock().unwrap(), [Call::Get]);
+        complete(editor);
+        assert_eq!(
+            *device.calls.lock().unwrap(),
+            [Call::Get, Call::Full("Working buffer".into())]
+        );
         editor.return_to_library();
         assert!(editor.has_historical_guitar_library());
     }

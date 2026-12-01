@@ -213,7 +213,7 @@ fn live_edit_requires_consent_and_confirmation_and_shares_the_gui_switch() {
 
 #[cfg(test)]
 #[test]
-fn manual_send_requires_both_flags_and_refuses_its_own_closed_switch() {
+fn manual_send_requires_both_flags_and_reaches_the_platform_boundary() {
     let mut session = VariaxLiveEdit::default();
     let document = EditorDocument::from_preset(
         crate::preset::PresetFile::default_legacy_model().unwrap(),
@@ -230,7 +230,7 @@ fn manual_send_requires_both_flags_and_refuses_its_own_closed_switch() {
         session
             .send_edit_buffer(&document, &["--yes".into(), "--confirm".into()], &trace)
             .unwrap_err(),
-        MANUAL_SEND_LOCK_REASON
+        "Variax live editing requires a supported Linux USB build."
     );
     assert!(
         session

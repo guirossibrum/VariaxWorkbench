@@ -71,7 +71,7 @@ Use new variax model|bank|collection FILE [--author NAME] to create a document.
 Each tab owns its model, bank, model-swap and bank-swap buffers.
 Paste accepts any of these buffers. Swap requires a swap buffer.
 Live edit sends the selected draft to the guitar working buffer only.
-Live editing awaits its first owner test. Ctrl+C requests a stop and checked release.
+Ctrl+C requests a stop and checked release.
 ";
 
 pub(super) fn open(path: &Path) -> Result<Box<dyn Document>, String> {
@@ -979,7 +979,7 @@ mod library_browser_tests {
         assert!(
             command(&["library", "audition", "0", "0", "--yes", "--confirm"])
                 .unwrap_err()
-                .contains("first owner test")
+                .contains("cancelling a file load restores the working buffer")
         );
         session.save(Some(&output)).unwrap();
         assert_eq!(std::fs::read(&source).unwrap(), bytes);
