@@ -117,9 +117,9 @@ impl Prepared {
         request: &Request,
         data_root: Option<&Path>,
     ) -> Result<(), String> {
-        if !TaskPlayback::enabled() {
+        if let Some(reason) = TaskPlayback::refusal() {
             if request.playing_model.is_some() || request.playing_slot.is_some() {
-                return Err("Variax Sync playback awaits its first owner test.".into());
+                return Err(reason.into());
             }
             return Ok(());
         }

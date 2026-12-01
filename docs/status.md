@@ -12,6 +12,8 @@ Detailed evidence and limitations: [body interpolation](body-definitions.md),
 
 - [x] [#450](https://github.com/guirossibrum/VariaxWorkbench/issues/450) enables the #222 PODxt original-tone and replacement stores and Locker Sync, #395 targeted buffer sends and immediate Amp Setup save, #393 Get/Send/Swap audition, #392 electric linked controls, #205 Variax preset Write/Sync, #206 String Volume read and temporary edit, and #274 Linux direct USB attachment admission. Existing gate, backup and confirmation requirements apply. Offline checks use scripted transports. These switch changes carry no new hardware results. The [roadmap](roadmap.md) records pending verification and closed paths.
 
+- [x] [#460](https://github.com/guirossibrum/VariaxWorkbench/issues/460) enables Variax manual Send Edit Buffer, Get Edit Buffer playback, and Save Backup Bundle. Scripted transports cover one full upload for Send, two metadata requests followed by a full upload for Get, and a 60-slot bundle sweep with DSP active and playback after the save. Write and Sync still require a verified G5 backup. Hardware verification is pending. [CLI coverage](cli-coverage.md#variax-playback-and-backup) · [Remaining parity gaps](roadmap.md#currently-unavailable-or-not-working)
+
 ## Verified and passing
 
 - [x] [#457](https://github.com/guirossibrum/VariaxWorkbench/issues/457) schedules the PODxt Live library before the linked Variax library at startup and on connection. Headless tests simulate the Variax verifying first on macOS and Linux routes, check its waiting card through the PODxt’s last slot, and verify it starts after checked release. Hardware verification is pending.

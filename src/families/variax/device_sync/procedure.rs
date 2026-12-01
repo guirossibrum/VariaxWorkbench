@@ -61,6 +61,8 @@ pub fn decode_model(image: &Image) -> Result<PresetFile, String> {
     PresetFile::from_metadata(&metadata, 0x0007_0004, 0x0310_0000)
 }
 
+// SyncDeviceTask.DoTask reselects a positioned patch after a stopped write.
+// The Rust batch currently skips both reselection and post-task playback.
 const SYNC_PLAYBACK_LOCKED: bool = true;
 
 pub struct TaskPlayback {
@@ -74,6 +76,12 @@ impl TaskPlayback {
         !SYNC_PLAYBACK_LOCKED
     }
 
+    pub fn refusal() -> Option<&'static str> {
+        SYNC_PLAYBACK_LOCKED.then_some(
+            "Sync playback is disabled because a stopped write skips current-preset reselection.",
+        )
+    }
+
     pub fn prepare(
         preferences: Option<&Path>,
         model: &PresetFile,
@@ -81,8 +89,8 @@ impl TaskPlayback {
         synchronized: bool,
         targets: &[Target],
     ) -> Result<Self, String> {
-        if !Self::enabled() {
-            return Err("Variax Sync playback awaits its first owner test.".into());
+        if let Some(reason) = Self::refusal() {
+            return Err(reason.into());
         }
         run_if_unlocked(Gate::EditBufferWrite, || Ok(()))?;
         let will_synchronize = position.is_some_and(|position| {
@@ -426,4 +434,14 @@ fn candidate_render_admits_only_pinned_and_host_math() {
         ),
         profile => panic!("update candidate admission coverage for {profile}"),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn sync_playback_refuses_before_rendering() {
+    let model = PresetFile::default_legacy_model().unwrap();
+    let result = TaskPlayback::prepare(None, &model, None, false, &[]);
+    assert_eq!(result.err().as_deref(), TaskPlayback::refusal());
+    assert!(!TaskPlayback::enabled());
+    assert!(!Action::Sync.allows(Operation::VariaxEditBufferWrite));
 }

@@ -876,18 +876,8 @@ variax-workbench device download podxt --refresh --yes --output refreshed.l6b
   discovery. Ctrl+C requests a stop and checked cleanup. Text or JSON lines
   report the read count and outcome. A partial, stale or stopped read produces
   no editor document.
-- The original Variax librarian routes use `device download variax --refresh
-  --playing-model FILE`, `--backup-bundle --playing-model FILE --output FILE`,
-  and `--adopt-edit-buffer`, each with explicit `--yes` and its build
-  switch. For Refresh and Backup Bundle, `--playing-slot BANK SLOT` describes
-  a synchronized current slot using zero-based indices. Without a slot,
-  post-task playback uses the supplied working model. Save Backup Bundle writes
-  a native `.vwb` before playback. The Device Check full-program backup
-  remains available through `device backup variax --full`. Write, Sync,
-  Read Unmodified and Revert accept `--playing-slot` and `--playing-model`
-  for their separately gated playback. For those actions a slot and a model
-  together describe a modified working buffer associated with that slot.
-  [Task scope](original-parity-audit.md#variax-librarian-task-evidence-399)
+- See [Variax playback and backup](#variax-playback-and-backup) for the
+  Workbench librarian commands, playing-state options and build availability.
 - Variax library download reads 60 sets of preset settings and all 12 bank
   names. It selects presets during the sweep and requires verified return to
   the original preset. No edits or stores are sent. `--retry` repeats only
@@ -1260,13 +1250,7 @@ restoration of the affected controls. Use `--unit ID` if multiple PODxt Live uni
 requested after the operation begins lets restoration and checked release
 finish before returning the result. There is no Program Change or store.
 
-In the shared file-editor `session`, use
-`variax send-edit-buffer [--unit ID] --yes --confirm` to request a full
-working-buffer upload of the selected legacy electric model followed by
-read-back. This manual action uses the same verified backup and rendering
-prerequisites as the live editor. It uses its own build switch.
-Use `variax send-edit-buffer --cancel` to cancel before discovery. The draft
-still requires a file save after verification.
+The Variax manual send is listed under [Variax playback and backup](#variax-playback-and-backup).
 
 POD HD500X `SendControl` is catalogue-only. The current HD500X implementation
 supports offline file editing and has no eligible live control route.
@@ -1492,6 +1476,23 @@ slot complete on the editor acknowledgement. If the outcome is uncertain, the co
 and reports the warning and any remaining pending slots. Ctrl+C requests
 a stop and checked release. Each command also accepts `--cancel` by itself.
 Bank-name storage remains unavailable pending separate backup and recovery coverage under [#205](https://github.com/guirossibrum/VariaxWorkbench/issues/205).
+
+### Variax playback and backup
+
+| Path | CLI | Build availability |
+| --- | --- | --- |
+| Manual Send Edit Buffer | In `session`, `variax send-edit-buffer [--unit ID] --yes --confirm` | Enabled on the supported Linux USB route. Sends one full working buffer. |
+| Get Edit Buffer playback | `device download variax --adopt-edit-buffer --yes --output FILE` | Enabled on the supported Linux USB route. Reads settings, uploads the model to the working buffer and saves a new file. Use `--edit-buffer` for a read-only capture. |
+| Save Backup Bundle | `device download variax --backup-bundle --playing-model FILE --yes --output NEW.vwb` | Enabled on supported routes. Reads with DSP active, saves the new bundle, then plays the supplied working model. Supply `--playing-slot BANK SLOT` to return to a synchronized slot. |
+| Refresh playback | `device download variax --refresh --playing-model FILE --yes --output NEW.vwb` | Refuses playback. The switch also controls startup, which sends an extra Program Change after a successful sweep. The checked `--library` download remains available. |
+| Write and Sync playback | Add `--playing-slot BANK SLOT` or `--playing-model FILE` to Write, Sync, Read Unmodified or Revert | Playback flags are refused. The app skips current-preset reselection after a stopped write. The underlying commands remain available with their existing consent and backup requirements. |
+| Librarian audition | In `session`, `variax library audition BANK SLOT [--unit ID] --yes --confirm` | Refuses device audition until cancelling a file load restores the retained working buffer. |
+| Follow draft replay | `device follow variax --yes` | Reports physical changes. Replay stays closed and needs support for a CLI draft and the original save prompt in the editor. |
+
+The enabled paths have offline transcript coverage. Hardware verification is
+pending. Banks and slots are zero-based. Save Backup Bundle writes a settings
+bundle. Use `device backup variax --full` for the verified G5 full-program
+backup. [#460](https://github.com/guirossibrum/VariaxWorkbench/issues/460)
 
 ### Catalogue only capabilities
 
