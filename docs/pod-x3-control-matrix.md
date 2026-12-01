@@ -73,7 +73,24 @@ stomp, mod, delay, and reverb selects, the tone and effect parameters, gate,
 compressor, EQ, wah position, volume pedal, tempo, and the FX Loop and Live
 Out rows. EQ frequency rows are labeled non-linear and print no formula.
 Gate Threshold prints the -96 dB and 0 dB ends. Gate Decay prints 0.1 ms and
-3000 ms. **Static** endpoints. Intermediate curves **unverified**.
+3000 ms. **Static** endpoints.
+
+`FUN_004e9fb0` is the only code load of the float -96 (`fld dword [0x608FEC]`,
+bytes `00 00 c0 c2`). **Static.** With the direction flag set, input byte `n`
+from 0 through 96 stores `-n` dB. Byte 0 stores -0, little-endian float32
+`00000080`. Bytes 97 through 127 store -96 (`0000c0c2`). With the flag clear,
+0 dB stores byte 0, -1 stores byte 1, and -96 stores byte 96. **Emulated**
+for bytes 0 through 127 and for each decibel from 0 through -96. The manual
+plateau `0<>31=-96dB, 32=-96dB ... 127=0dB` is a separate sentence. This
+function's map is the linear clamp above. Linking the function to CC 23 is
+**inferred** from the shared -96 dB constant.
+
+GearBox.exe has no float32 or float64 3000. The one `push 0xBB8` is at
+`0x574017` and calls `FUN_004032b0` (`WaitForSingleObjectEx`). **Static.**
+That argument is a wait timeout. Display format `0x1013000` in `FUN_00473990`
+prints about `0.1 + 14.9 * f`. **Static** decompile, and a different range
+from 0.1–3000 ms. The decay curve between the printed endpoints remains
+**unverified**.
 
 Delay Param 5's transmit mark in a text extraction of that page is a
 lowercase v, unlike the other check marks. The cell was not confirmed from
@@ -93,14 +110,22 @@ except where the parameter table says a position was found.
 | Stomp | Select, then the Distortion, Dynamics, or Filter list in chapter 5. The list is longer than four knobs. Factory tones leave unused tag slots at 0. |
 | Mod, Delay, Reverb, Wah | Select, then model-dependent parameters. The guide does not print a numeric grid. Wah position is the pedal. |
 | Volume | Min, Max, Config Pre or Post. Chapter 5, 5•16. |
-| EQ | Selected from the Home page in the tutorial. Four bands are the shape implied by the MIDI EQ frequency rows. The per-band formula is **unverified**. |
+| EQ | Selected from the Home page in the tutorial. Four bands are the shape implied by the MIDI EQ frequency rows. `FUN_0047b9f0` stores the 10 Hz–22 kHz map in the parameter table. **Emulated** for that function. Which knob calls it is **unverified**. |
 | Gate and compressor | Present as processing blocks and as footswitch assignments. Threshold and decay endpoints are the MIDI notes above. |
 | FX Loop | Live and Pro only. Ranges in the product table. |
 
 The six amp tag slots line up in count with the six guitar knobs, and the
 preamp signatures use higher tag indexes (6 through 11) that the guitar
-signature does not. That grouping is **inferred**. The names of indexes
-0 through 11 are **unverified**.
+signature leaves unused. That grouping is **inferred**. GearBox.exe has no
+ASCII or UTF-16 "Lo Mid", "Hi Mid", "Presence", or "Decay". The 558 `.l6t`
+files have none of those, and none of "Gate", "Treble", "Bass", or "Drive".
+**Static** searches. `FUN_004551c0` writes tags `0x3F100001`, `0x3F100003`,
+`0x3F100005`, `0x3F100007`, `0x3F100000`, `0x3F100002`, `0x3F100004`, and
+`0x3F100006`, in that order, with float bits `0x3F000000`, when the model
+word is not `0x020C0002`. **Static** decompile. No string is attached to
+those stores. The names of indexes 0 through 11 remain **unverified**. The
+Advanced Guide preamp sentence lists printed controls. It is printed text,
+not an index map.
 
 ## Per model
 
