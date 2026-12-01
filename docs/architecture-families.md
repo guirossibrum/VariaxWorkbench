@@ -297,7 +297,7 @@ Step 3c replaces the provisional Variax device tab. The PODxt tab shows
 **Guitar: checking…** while identity is pending and **Guitar: no guitar
 answered** after a silent exchange. Only a valid Variax 600 identity with
 successful interface cleanup admits a connected Variax tab. The
-[identity test card](automatic-identity-owner-test-card.md) tracks
+[identity test card](test-cards/automatic-identity-owner-test-card.md) tracks
 physical verification for #213 and #201.
 
 - PODxt Live uses an identity-only session on its own ALSA raw MIDI port,

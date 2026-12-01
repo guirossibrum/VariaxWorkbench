@@ -370,7 +370,7 @@ at 0.181 s, so the run did not copy that pause. One silent request still
 leaves the opcode filter and a reply-size cap unseparated.
 
 [#234](https://github.com/guirossibrum/VariaxWorkbench/issues/234)'s draft
-stepped `0x3C` read, in `docs/reso5-full-read-test-card.md`, already sends
+stepped `0x3C` read, in `docs/test-cards/reso5-full-read-test-card.md`, already sends
 `03 23 01`, waits 100 ms, requests 64, 128, 256, 512, and 1,092 words
 (expected replies 392, 776, 1,544, 3,080, and 6,560 bytes), and sends
 `03 23 00` afterwards. Those two frames are the large-buffer pair, so the

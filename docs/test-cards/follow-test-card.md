@@ -74,7 +74,7 @@ Variax Follow reads USB interface 1. PODxt physical channel notices use
 ALSA raw MIDI on interface 0 and need the same exclusive rig lease.
 Simultaneous tracking remains pending. Record which listener is active if
 guitar tracking waits or PODxt channel movement is missed. The
-[roadmap](../../../../docs/roadmap.md) records the transport dependency.
+[roadmap](../roadmap.md) records the transport dependency.
 
 ## Workbench 1.75 selection behavior
 
@@ -112,5 +112,5 @@ guitar tracking waits or PODxt channel movement is missed. The
   displays “Guitar: alternate tuning on” and then “…off.” The saved
   tuning, file bytes and undo history stay unchanged.
 
-See the [Variax 300/600 capability audit](../../../../docs/variax-300-600-capabilities.md)
+See the [Variax 300/600 capability audit](../variax-300-600-capabilities.md)
 for the traced legacy tuning path.

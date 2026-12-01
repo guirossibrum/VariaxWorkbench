@@ -134,7 +134,7 @@ ownership. The exact editor pair and checked two-input handoff still need
 evidence. [Linux driver split](linux-transport.md#usb-matching) ·
 [Rig Check transport audit](rig-check/linux-macos-audit.md#selection-transfer-retry-and-release) ·
 [Probe ownership and pump](../tools/variax-probe/src/notice_probe.rs#L135) ·
-[#201 test card](variax-notice-owner-test-card.md)
+[#201 test card](test-cards/variax-notice-owner-test-card.md)
 
 ## Offline evidence and implementation boundary
 
@@ -182,6 +182,6 @@ local and report only event and cleanup summaries.
 
 The isolated `passive-ingress-probe` implements the bounded test
 procedure with the existing routes and the shared #201 poll step. See the
-[test card](linux-passive-ingress-owner-test-card.md). Native
+[test card](test-cards/linux-passive-ingress-owner-test-card.md). Native
 verification is pending.
 Production listeners retain their existing transport ownership.

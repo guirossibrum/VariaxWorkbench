@@ -1,7 +1,7 @@
 # CLI test card for Linux and macOS
 
 This card covers [#378](https://github.com/guirossibrum/VariaxWorkbench/issues/378),
-from the [CLI parity work](cli-coverage.md). Use one PODxt Live 3.01 with the Variax
+from the [CLI parity work](../cli-coverage.md). Use one PODxt Live 3.01 with the Variax
 600 3.10 connected over VDI. Close Workbench, Rig Check and other device
 clients. Start with known saved settings and no unsaved PODxt edits. Note the
 starting guitar bank and slot, PODxt channel, displayed tone and linked
@@ -11,7 +11,7 @@ check its result before proceeding.
 
 Set `WB` to the absolute path of the **variax-workbench** CLI from the same
 revision, build number and USB profile as the test package. The current
-[release workers](release-build.md) include the CLI alongside
+[release workers](../release-build.md) include the CLI alongside
 Workbench and Rig Check. On Linux, use the sibling `variax-workbench`. On
 macOS, use `Variax Workbench.app/Contents/MacOS/variax-workbench`. Both
 build the CLI with `--bin variax-workbench --no-default-features` and the
@@ -64,7 +64,7 @@ outputs to check the installed build.
 
 ### Evidence and stop rules for steps 2–6
 
-For [#320 session evidence](session-log.md), capture stdout and stderr
+For [#320 session evidence](../session-log.md), capture stdout and stderr
 privately and keep the relevant JSONL files as you go. Workbench retains
 eight recent sessions. Use these offline commands to locate and inspect a
 closed session file selected by timestamp. Set `LOG` to its full path.
@@ -456,7 +456,7 @@ that session before another attempt.
 
 The source opens the PODxt G6 editor, temporary Device Check Try and
 saved-channel selection paths in
-[`hardware_gates.rs`](../src/hardware_gates.rs). Use both platforms'
+[`hardware_gates.rs`](../../src/hardware_gates.rs). Use both platforms'
 supported native USB routes. Keep the fresh PODxt read from step 4. Choose
 a Drive target of 64 unless that is already the baseline, in which case
 use 65. The example uses 64. Set `DRIVE_BEFORE` from the `before`
@@ -572,7 +572,7 @@ being absent instead of the stated switch reason is a build mismatch.
 | Command | Switch evidence | Expected `error` |
 | --- | --- | --- |
 | PODxt `store`, `store-current` | `STORE_OWNER_APPROVED` and `PODXT_REPLACEMENT_STORE_OWNER_APPROVED` are true. | With the corresponding approval disabled: This PODxt store path is disabled in this build. Backup verification is available offline. |
-| Variax Write and Sync | `WRITE_TO_DEVICE_LOCKED` and `SYNC_TO_DEVICE_LOCKED` are false. [Variax shared admission](../src/families/variax/device_sync.rs) | With the corresponding path locked: This Variax store path is disabled in this build. |
+| Variax Write and Sync | `WRITE_TO_DEVICE_LOCKED` and `SYNC_TO_DEVICE_LOCKED` are false. [Variax shared admission](../../src/families/variax/device_sync.rs) | With the corresponding path locked: This Variax store path is disabled in this build. |
 | Variax stored recall | Checked recall requires native slot evidence and a separate diagnostic sequence. `VARIAX_CHECKED_RECALL_LOCKED` is true. | Checked Variax recall reports that its switch is closed. |
 | Linked recall | The separate linked Variax diagnostic sequence is disabled. | Linked Variax recall reports that its switch is closed. |
 
@@ -594,7 +594,7 @@ quit
 Expect a closed-switch error for each action when its switch is closed. The
 manual send uses `MANUAL_EDIT_BUFFER_SEND_LOCKED`.
 Check the blocked typed Variax editor commands and absence of any
-device request. These are text errors. [Variax Live switches](../src/families/variax/live_buffer.rs)
+device request. These are text errors. [Variax Live switches](../../src/families/variax/live_buffer.rs)
 
 ```sh
 "$WB" device edit-session podxt
@@ -609,7 +609,7 @@ quit
 With the whole-tone switch closed, both report a refusal before discovery.
 Draft replay also has a separate `AUTOMATIC_DRAFT_REPLAY_APPROVED` switch and would
 require Live mode after admission. Check blocked Resend/Replay and no
-read, send, or release. These are text errors. [PODxt whole-tone admission](../src/families/podxt/live_actions.rs)
+read, send, or release. These are text errors. [PODxt whole-tone admission](../../src/families/podxt/live_actions.rs)
 
 ### PODxt Tone Locker per-slot Sync refusal
 
@@ -649,7 +649,7 @@ makes the session exit nonzero.
 The retired top-level `read-current` prints the replacement commands when
 called with `--help`. Use the scoped `device read-current variax` test in
 this card. Rig Check's interactive real run and continuation
-have their own [procedure](cli-coverage.md#rig-check-real-continuation).
+have their own [procedure](../cli-coverage.md#rig-check-real-continuation).
 
 Record the platform, build and revision, result of each step, any skipped
 route, final selections and checked release. Preserve the private console

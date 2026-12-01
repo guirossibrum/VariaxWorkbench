@@ -13,6 +13,6 @@ storage.
 | Standalone and USB-linked POD recall | Use the existing 5B → 1B → 5B evidence as the F- baseline. For any further approved linked procedure, record the last Edit page, USB state, stored linked choice and guitar readback for each transition. A stable initial match is required before a channel or model change. Evaluate U-, Custom and keep-current only with separately approved pre-existing tones. |
 | USB ownership handoff and audition | Record the display and actual guitar response independently. Compare before and after the separately approved release or temporary edit, using the original procedure for each. A successful host send and a display state alone do not establish a change. Verify the initial tone and guitar settings again at the end. |
 | Preset payload and bank names | For slot 50/current/spare, use the #225 card and its exact scope. For any separate bank-name read, record received name bytes alongside physical bank and current preset. Keep the results distinct from the two-block metadata backup. |
-| Store and restore | Use the dedicated [Reso 5 store card](../reso5-store-test-card.md) and the separately approved #178 procedure. A passing full edit-buffer check provides no store or restore result. |
+| Store and restore | Use the dedicated [Reso 5 store card](reso5-store-test-card.md) and the separately approved #178 procedure. A passing full edit-buffer check provides no store or restore result. |
 
 Service, firmware install and reset remain outside this card.

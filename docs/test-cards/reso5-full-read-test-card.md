@@ -35,7 +35,7 @@ Pass `--full-read-card` to print this card.
    Line 6 Monkey's large-buffer enable. It then sends guitar session on
    (`2A 01`) and waits 100 ms before the first read. It then sends 35
    `0x3C` requests, one at a time. Each reply must contain `8 + 6 × count`
-   bytes, including `F7`. [Monkey relay trace](podxt-variax-relay.md).
+   bytes, including `F7`. [Monkey relay trace](../podxt-variax-relay.md).
 
    | Start words | Words per request | Requests | Reply bytes |
    | --- | ---: | ---: | ---: |
@@ -62,7 +62,7 @@ Reload restores the flag in word 1 before the read can start, and the traced
 tone and volume paths leave the program words unchanged. Words 871–872 contain
 tone-position metadata whose live behavior remains unresolved. The trace also
 leaves two conditional write paths unbounded, so report findings rather than
-attributing them to flash. [Full-buffer firmware findings](firmware-variax-dispatch.md#full-buffer-0x3c-read).
+attributing them to flash. [Full-buffer firmware findings](../firmware-variax-dispatch.md#full-buffer-0x3c-read).
 
 ## Stop and recovery
 
@@ -73,7 +73,7 @@ in-flight reply through `F7` or its deadline.
 
 If a chunk stalls, the guitar's knobs may freeze while sound continues.
 The firmware trace shows that this path touches no flash. Cleanup attempts
-may leave messages queued while the parser is stalled. [Stall trace](firmware-variax-dispatch.md#a-reply-that-stops-partway).
+may leave messages queued while the parser is stalled. [Stall trace](../firmware-variax-dispatch.md#a-reply-that-stops-partway).
 
 After the tool exits and releases USB, unplug the **guitar's VDI cable** for
 **10 seconds**, then reconnect it. Check that the guitar

@@ -66,7 +66,7 @@ these substitutions on its receive path. [Linux receive status correction](https
 In the saved `probe-podxt-read-1795406765` session, the ALSA-side log shows
 `F0 7E 7F 06 01 F7` followed by `F0 00 01 0C 03 75 F7` and a 168-byte
 edit-buffer reply in `editbuffer.syx`. These files describe the MIDI
-messages after the host transport. [Owner read scope](podxt-live-reads-test-card.md)
+messages after the host transport. [Owner read scope](test-cards/podxt-live-reads-test-card.md)
 
 **Inference.** The direct link can retain the current `PodxtMidi` path:
 send the existing request bytes as ordered interrupt OUT pieces of at most
@@ -134,7 +134,7 @@ exchange. Verify the driver name on the same attachment on success and
 failure. Detaching interface 0 disconnects the associated ALSA card and PCM state.
 The hardware test assumes no client is using that card.
 The reported outcome is identity plus driver return. [Linux disconnect path](https://codebrowser.dev/linux/linux/sound/usb/line6/driver.c.html#829)
-[Existing driver-return card](variax-driver-rebind-test-card.md)
+[Existing driver-return card](test-cards/variax-driver-rebind-test-card.md)
 
 **Inference.** The macOS stage can look for the same endpoints on arm64 and
 x86_64 and use normal libusb claims on the matched device. If a Line 6 kext

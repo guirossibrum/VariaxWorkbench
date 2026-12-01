@@ -7,7 +7,7 @@ Live editing is the standard behavior, including with Follow selector off.
 Offline tests check the editor sequences against Workbench 1.75.
 
 Use a verified recorded library backup and the
-[owner USB package](../../../../docs/release-build.md#private-owner-usb-build).
+[owner USB package](../release-build.md#private-owner-usb-build).
 Linux and macOS use `gui,pinned-math,usb` (`pinned-glibc-corpus-v1`).
 The session log
 records the coefficient profile with each rendered live send. The editor
@@ -54,7 +54,7 @@ exact original-reference digest. Use the bundled models for the standard test.
 Use the same Mac coefficient oracle and original Java mapping as
 `scripts/verify_factory_programs.py`. The artifact root holds the pinned
 Workbench inputs, JDK and Unicorn environment described in
-[Reproducing references](../../../../docs/reproducing-references.md).
+[Reproducing references](../reproducing-references.md).
 Use a fresh output directory named `variax-live-reference` beside the
 editor preferences. Keep the files local.
 

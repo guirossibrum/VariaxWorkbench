@@ -141,13 +141,13 @@ and the status ledger after a hardware test.
 - #177 verified version stamping and reselected full-image comparison on
   Reso 5. #238 verified capture-based exact restoration on Spank 1, outside
   the Custom banks. Neither is a Custom-slot result.
-- [The backup API](../crates/line6-devices/src/family/variax/backup.rs)
+- [The backup API](../../crates/line6-devices/src/family/variax/backup.rs)
   provides the full sweep, per-program checksums and partial-capture
   reporting. Its strict `validate_snapshot` validates the saved files;
   verified return and cleanup also require evidence from the capture.
-- [The shared procedures](../crates/line6-devices/src/family/variax/procedures.rs)
+- [The shared procedures](../../crates/line6-devices/src/family/variax/procedures.rs)
   can reload and compare the full image and stop on an ambiguous store.
-  [The editor](../src/families/variax/editor/procedure_device.rs) checks the
+  [The editor](../../src/families/variax/editor/procedure_device.rs) checks the
   target's current bytes against the verified backup before storing a
   rendered model. A second editor Write using the original backup would
   refuse the intentionally edited target. Rig Check 5.3 uses a rendered
@@ -159,7 +159,7 @@ and the status ledger after a hardware test.
 
 ## Focused synthetic rehearsal
 
-The [test-only rehearsal](../crates/line6-devices/src/family/variax/backup/tests/custom_restore.rs)
+The [test-only rehearsal](../../crates/line6-devices/src/family/variax/backup/tests/custom_restore.rs)
 runs the shared store, full backup and reselect procedures through a
 scripted fake link. It uses distinct synthetic bytes for each preset and
 validates the written snapshot files before comparing by preset or bank

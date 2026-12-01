@@ -36,8 +36,8 @@ and the starting preset's bank, selector position and displayed name.
 Choose a saved preset whose settings are unique in the library, preferably
 early in the sweep if testing cancellation. Have a current settings backup
 for comparison. Keep the guitar controls and PODxt channel steady while the
-sweep runs. [Private USB build](../../../../docs/release-build.md#private-owner-usb-build) ·
-[Settings backup card](../../../../docs/variax-backup-test-card.md)
+sweep runs. [Private USB build](../release-build.md#private-owner-usb-build) ·
+[Settings backup card](variax-backup-test-card.md)
 
 1. **Check USB readiness and guitar identity.** A visible PODxt Live USB
    entry shows presence. Readiness requires a unique current USB attachment
@@ -47,7 +47,7 @@ sweep runs. [Private USB build](../../../../docs/release-build.md#private-owner-
    silent guitar after the interface opens, and an unverified firmware
    reply are distinct outcomes. If the PODxt is verified but the guitar is
    missing, use **Refresh guitar** if offered and record the result.
-   [macOS USB readiness](../../../../docs/design/macos-podxt-usb-readiness.md)
+   [macOS USB readiness](../design/macos-podxt-usb-readiness.md)
 2. **Authorize the sweep explicitly.** Verify that connection and guitar
    detection leave the library idle. Open a disposable file in the connected
    guitar tab and make a visible unsaved edit. Choose **Download from
@@ -100,7 +100,7 @@ private under the ignored `backups/` area.
 The steps above apply to the explicit-download build identified in that
 section. For the automatic startup check, use the build described below.
 Windows download still needs a verified native transport and a live-capable
-package. [#310 roadmap](../../../../docs/roadmap.md#pending-implementation-or-validation)
+package. [#310 roadmap](../roadmap.md#pending-implementation-or-validation)
 
 ## Linux and macOS automatic startup smoke (#310)
 

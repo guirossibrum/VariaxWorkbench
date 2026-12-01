@@ -72,4 +72,4 @@ restore procedure.
 
 The earlier bounded #232 owner probe accepted the wrapped writes on USB
 while both the guitar metadata and PODxt tone stayed byte-identical. Treat
-a successful host write as transport evidence only. [Prior owner results](podxt-variax-relay.md)
+a successful host write as transport evidence only. [Prior owner results](../podxt-variax-relay.md)

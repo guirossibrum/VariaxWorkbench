@@ -355,7 +355,7 @@ Java and Rust agree on the preset name and represented model settings for all
 60 archived slots. Java and Rust serialize those settings into different file
 bytes.
 
-The [test card](owner-tests/variax-capabilities.md) describes the
+The [test card](test-cards/variax-capabilities.md) describes the
 remaining physical comparisons. It references the existing dedicated cards
 for current-settings reads, stored-slot reads and stored-bank writes. There
 were no live runs for #227.

@@ -4,7 +4,7 @@ Use `line6_devices::family::variax::procedures` from the editor (#204/#205)
 and Rig Check. The owner tool uses the same exchanges. The procedures
 support a Variax 300/600 firmware 3.10 reached through the PODxt Live USB
 guitar interface. Their tests use simulated links. Difference messages
-have pending [hardware verification](variax-diff-listen-test-card.md).
+have pending [hardware verification](test-cards/variax-diff-listen-test-card.md).
 
 ## Open the session
 

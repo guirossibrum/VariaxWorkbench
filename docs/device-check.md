@@ -74,7 +74,7 @@ VARIAX_BACKUP_REFERENCE="$oracle_dir/transcript.txt" \
 ```
 
 Here `jdk` is the local JDK directory and `original` is the directory of
-extracted original classes. The [test card](variax-backup-test-card.md)
+extracted original classes. The [test card](test-cards/variax-backup-test-card.md)
 covers the physical rig.
 
 ## Stages
@@ -170,7 +170,7 @@ only.
 - The owner reported a step 1 pass on a v0.09 Linux development build.
   The exact revision and behavior at plug-in were unrecorded. Sound remained
   normal and the owner observed no display or light change after Yes.
-  The [Phase 2 test card](owner-tests/phase-2.md) specifies a master build.
+  The [Phase 2 test card](test-cards/phase-2.md) specifies a master build.
   Results belong on #125.
 - The scripted stage 2 test feeds one published Variax 600 3.10 reply to one
   identity request, then keeps listening until the three-second window ends.

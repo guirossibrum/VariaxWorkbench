@@ -142,7 +142,7 @@ Exported summaries need no other peripheral or process details.
 ## Verification before release
 
 Offline recovery tests use fake registry and device adapters. The
-[macOS USB parity card](../podxt-macos-usb-test-card.md) covers native
+[macOS USB parity card](../test-cards/podxt-macos-usb-test-card.md) covers native
 acceptance. Verify Mach-O slices and deployment separately from hardware
 results on Apple silicon and supported Intel/Catalina.
 

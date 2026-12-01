@@ -136,8 +136,8 @@ or audio devices. Their tests use captured data and fake transports.
 ### G6 — Edit-buffer write
 
 - **Operation:** Change the settings in the playing buffer without storing
-  a preset. The [PODxt edit-buffer](podxt-live-edit-test-card.md) and
-  [Variax audition](variax-diff-listen-test-card.md) test cards describe
+  a preset. The [PODxt edit-buffer](test-cards/podxt-live-edit-test-card.md) and
+  [Variax audition](test-cards/variax-diff-listen-test-card.md) test cards describe
   the operations and restoration checks.
 - **Prerequisites and tracking:** The coefficient-parity decisions in
   #6/#22 and the procedure for the action. Follow any evidence requirements
@@ -152,7 +152,7 @@ or audio devices. Their tests use captured data and fake transports.
   [#470](https://github.com/guirossibrum/VariaxWorkbench/issues/470),
   the app remembers Yes or Skip for its first library backup offer. Later
   editor stores can proceed without a backup. The
-  [Variax](reso5-store-test-card.md) and [PODxt Live](podxt-store-test-card.md)
+  [Variax](test-cards/reso5-store-test-card.md) and [PODxt Live](test-cards/podxt-store-test-card.md)
   test cards detail the procedure and evidence.
 
 ### G8 — Firmware maintenance

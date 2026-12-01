@@ -12,7 +12,7 @@ Host bytes and the #227 observations are in
 [the relay notes](podxt-variax-relay.md). Mismatch 6 in
 [the capabilities audit](variax-300-600-capabilities.md) keeps standalone F-
 recall separate from the USB release and the wrapped edit. The
-[test card](owner-tests/variax-capabilities.md) already asks for the last
+[test card](test-cards/variax-capabilities.md) already asks for the last
 Edit page, the USB state, the stored linked choice, and the guitar readback
 as separate records.
 

@@ -7,10 +7,10 @@ and [#25](https://github.com/guirossibrum/VariaxWorkbench/issues/25). The
 reference is Workbench 1.75 build 121 on the PODxt Live path. The Rust
 implementation is in [the Variax family](../crates/line6-devices/src/family/variax/write.rs).
 It accepts a caller-provided link and gate policy. The separate
-[Reso-5 test card](reso5-test-card.md) uses only the full edit-buffer
+[Reso-5 test card](test-cards/reso5-test-card.md) uses only the full edit-buffer
 transaction, with its own identity checks, backup verification and G6 policy.
 
-The [Reso-5 slot 50 ladder](reso5-store-test-card.md) uses the same G7
+The [Reso-5 slot 50 ladder](test-cards/reso5-store-test-card.md) uses the same G7
 transaction for rename, restore and factory modes. Before a store, it
 compares the backup's slot 50 settings with the live settings and checks the
 full current buffer against the expected image for that mode. After

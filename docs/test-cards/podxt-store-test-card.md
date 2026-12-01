@@ -46,7 +46,7 @@ After a separate go for this stage:
 
 ## Host messages and the #211 trap list
 
-All frames here are host-side MIDI. The [#211 trap list](firmware-podxt-dispatch.md#trap-list)
+All frames here are host-side MIDI. The [#211 trap list](../firmware-podxt-dispatch.md#trap-list)
 describes internal SHARC indices. Host-to-SHARC translation remains unknown.
 
 | Host traffic | Evidence and boundary |

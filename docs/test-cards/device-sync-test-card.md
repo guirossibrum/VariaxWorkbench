@@ -8,7 +8,7 @@ images using the [reference recipe](live-edit-test-card.md). The source
 backup stays intact. Test deliberately audible variants and keep the exact
 source `.vwm` files. Agree on the restore commands for each target before
 starting. For Spank 1 and Spank 2 these are flash positions 14 and 13 in
-the [approved restore procedure](../../../../docs/variax-any-selection-test-card.md).
+the [approved restore procedure](variax-any-selection-test-card.md).
 
 ## Write to device
 
