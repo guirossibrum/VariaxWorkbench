@@ -266,14 +266,14 @@ impl VariaxEditor {
             return Vec::new();
         };
         let mut rows = Vec::new();
-        for (bank, entry) in banks.iter().enumerate() {
+        for bank in 0..banks.len() {
             if document.bank_name_is_unsent(bank) {
                 rows.push(Row::Bank(bank));
             }
             rows.extend(
-                (0..entry.presets().len())
-                    .filter(|&slot| document.slot_is_unsent(bank, slot))
-                    .map(|slot| Row::Model((bank, slot))),
+                document
+                    .modified_guitar_models(bank)
+                    .map(|(slot, _)| Row::Model((bank, slot))),
             );
         }
         rows

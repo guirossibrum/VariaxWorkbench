@@ -4,7 +4,6 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 ## Pending implementation or validation
 
-- [ ] [#453](https://github.com/guirossibrum/VariaxWorkbench/issues/453) still needs shared per-slot session storage and modified-item enumeration for Close and Sync. Preserve PODxt attachment reconciliation and Variax document history when adopting the shared model.
 
 - [ ] [#448](https://github.com/guirossibrum/VariaxWorkbench/issues/448) awaits the owner’s Linux verification of Undo, Redo and Revert in the Variax and PODxt editors after integration.
 

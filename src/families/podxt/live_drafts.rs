@@ -5,6 +5,7 @@ use crate::{
     families::podxt::swap_librarian_rows,
     pod_preset::{ContainerKind, PODXT_BANKS, PodBundleLibrary, PodTone, pod_bundle_from_tones},
     podxt_live_actions::restore::same_tone,
+    session_patch::SessionCopies,
 };
 use line6_devices::family::podxt::{
     self, BankKind, EditBuffer, EditorBuffer, LiveTarget, Location, PreparedStore, TonePayload,
@@ -48,8 +49,8 @@ pub fn pending_changes(
 #[derive(Default)]
 pub struct Drafts {
     // LivePanel rotates this map whenever the verified attachment changes.
-    pub attached: HashMap<u16, SessionDraft>,
-    pub previous_attachments: Vec<HashMap<u16, SessionDraft>>,
+    pub attached: BTreeMap<u16, SessionDraft>,
+    pub previous_attachments: Vec<BTreeMap<u16, SessionDraft>>,
     history: HashMap<u16, History<EditorBuffer>>,
     gesture: Option<u16>,
 }
@@ -57,6 +58,14 @@ pub struct Drafts {
 pub struct SessionDraft {
     pub payload: TonePayload,
     pub imported: bool,
+}
+
+impl<Patch> SessionCopies<Location> for BTreeMap<u16, Patch> {
+    type Patch = Patch;
+
+    fn modified_copy(&self, slot: Location) -> Option<&Patch> {
+        self.get(&slot.address())
+    }
 }
 
 impl Drafts {
@@ -71,7 +80,7 @@ impl Drafts {
     pub fn counts(&self) -> (usize, usize) {
         (
             self.attached.len(),
-            self.previous_attachments.iter().map(HashMap::len).sum(),
+            self.previous_attachments.iter().map(BTreeMap::len).sum(),
         )
     }
 
@@ -573,9 +582,14 @@ impl LockerDrafts {
         self.enqueue_matching(|slot| selected.is_none_or(|selected| selected == slot))
     }
 
+    pub fn modified_items(&self) -> impl Iterator<Item = (Location, &StagedTone)> {
+        self.slots.modified_items(Location::all(&BankKind::ALL))
+    }
+
     pub fn modified_slots(&self, selected: impl Fn(Location) -> bool) -> Vec<Location> {
-        Location::all(&BankKind::ALL)
-            .filter(|&slot| selected(slot) && self.slots.contains_key(&slot.address()))
+        self.modified_items()
+            .map(|(slot, _)| slot)
+            .filter(|&slot| selected(slot))
             .collect()
     }
 

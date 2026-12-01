@@ -1709,11 +1709,7 @@ impl VariaxEditor {
                     .into_iter()
                     .flatten()
                     .enumerate()
-                    .map(|(bank, entry)| {
-                        (0..entry.presets().len())
-                            .filter(|&slot| document.slot_is_unsent(bank, slot))
-                            .count()
-                    })
+                    .map(|(bank, _)| document.modified_guitar_models(bank).count())
                     .sum::<usize>()
             };
             let active = self

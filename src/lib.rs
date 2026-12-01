@@ -161,7 +161,6 @@ pub mod rig_check;
 pub mod session_log;
 mod shared;
 pub use shared::history::{History, HistoryAction};
-#[cfg(all(feature = "gui", feature = "usb"))]
 pub use shared::session_patch;
 pub mod shell_inspection;
 #[path = "families/variax/inspection.rs"]
