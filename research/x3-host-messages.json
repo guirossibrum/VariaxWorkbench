@@ -1,0 +1,62 @@
+{
+  "issue": 509,
+  "application": "GearBox 3.72",
+  "class": "0x90000",
+  "header_formula": "0x400a0000 + (byte_length / 4) - 1",
+  "command_formula": "(opcode << 24) | (property_byte_4 << 8) | property_byte_12",
+  "channel_byte_written_by_open": 3,
+  "property_byte_12": "not written by open; unverified at send time",
+  "images": {
+    "windows_gearbox_sha256": "e643d4c497dd7030b55649b644550a4394ff78440bc06cef4513e3731f297d7d",
+    "macos_gearbox_sha256": "40c6aee3d6e17cc7c40febabada2a411182d1cb3542f69f7d626bb33dd04178e",
+    "l6podx3lv_sys_sha256": "7a08e3476565e5ce8e7d8dd194f6ceb5a592a1d1503b03b1747c25efe1dbb251",
+    "l6podx3lv64_sys_sha256": "4e0b36ab8e8d0132705477e2ef38de4bf68e265c674cc5d15cc479d43ccfdfb4",
+    "line6audio_sha256": "b7d58353a1411514ef2a84e71c6ab7a1277c315c4e21419d8f3b6baa95113a0b"
+  },
+  "identity": {
+    "kind": "usb pid map, not a property buffer",
+    "vid": "0x0E41",
+    "pids": {"0x414A": "0x000C0000", "0x414B": "0x000C0001", "0x414C": "0x000C0002"},
+    "windows": "FUN_004bf090"
+  },
+  "operations": [
+    {"name": "stored-or-current-read", "opcode": "0x00", "header": "0x400a0002", "length": 12, "wait_ms": 500, "windows": "FUN_004aa540", "macos": "FUN_001913be", "argument": "one dword slot; 0xffffffff used for the current-buffer branch", "reply": "opcode 0x01 copies 0x1000 and wakes"},
+    {"name": "both-tones-send", "opcode": "0x02", "header": "0x400a0402", "length": 4108, "wait_ms": 2000, "windows": "FUN_004aa610", "macos": "FUN_0019133e", "argument": "slot dword plus two 0x800 tones"},
+    {"name": "one-tone-send", "opcode": "0x04", "header": "0x400a0202", "length": 2060, "wait_ms": 500, "windows": "FUN_004aa700", "macos": "FUN_00191186", "argument": "tone index 0 or 1 plus one 0x800 tone"},
+    {"name": "two-value-edit", "opcode": "0x12", "header": "0x400a0004", "length": 20, "wait_ms": null, "windows": "FUN_004aaa70", "macos": "FUN_00190faa", "argument": "index and two values; equal values send nothing"},
+    {"name": "boolean-parameter", "opcode": "0x13", "header": "0x400a0004", "length": 20, "wait_ms": null, "windows": "FUN_004aab40", "macos": "FUN_00190f4a", "argument": "index, id, 0 or 1; id 0x30000 also sends 0x30001"},
+    {"name": "parameter-sentinel", "opcode": "0x14", "header": "0x400a0004", "length": 20, "wait_ms": null, "windows": "FUN_004aac00", "macos": "FUN_00190e8a", "argument": "used when a value dword is 0x3f200000"},
+    {"name": "parameter-full", "opcode": "0x15", "header": "0x400a0006", "length": 28, "wait_ms": null, "windows": "FUN_004aac00", "macos": "FUN_00190e8a", "argument": "five dwords when the value is not 0x3f200000"},
+    {"name": "parameter-table", "opcode": "0x16", "header": "0x400a0005", "length": 24, "wait_ms": null, "windows": "FUN_004aad70", "macos": "FUN_00190e2a", "argument": "four dwords; macOS table ids 0x10000, 0x2000d, 0x2000e, 0x2000f, 0x30001, 0x30003"},
+    {"name": "session-command", "opcode": "0x20", "header": "0x400a0004", "length": 20, "wait_ms": null, "windows": "FUN_004aae40", "macos": "FUN_00190d86", "argument": "flag, command id, value", "command_ids": [0, 1, 2, 3, 6, 7, 8]},
+    {"name": "session-query", "opcode": "0x21", "header": "0x400a0002", "length": 12, "wait_ms": 500, "windows": "FUN_004aa910", "macos": "FUN_00191012", "reply": "opcode 0x22 stores two dwords and wakes"},
+    {"name": "pre-store-slot", "opcode": "0x27", "header": "0x400a0002", "length": 12, "wait_ms": null, "windows": "FUN_004aa890", "macos": "FUN_00191146", "argument": "slot dword"},
+    {"name": "constant-20-byte", "opcode": "0x20", "header": "0x400a0004", "length": 20, "wait_ms": null, "windows": "FUN_00505a10", "macos": "FUN_0003ac94", "command_dword": "0x20000300", "fixed_dwords_after_command": [0, 7, "caller argument"]},
+    {"name": "firmware-query", "opcode": null, "class": "0x10007", "length": 4, "wait_ms": null, "windows": "FUN_004a8f60", "macos": "FUN_0018f4d8", "stored_at": "session+0x200"}
+  ],
+  "sequences": {
+    "connect": ["open channel byte 3", "command 0 value 0", "query command 3"],
+    "disconnect": ["command 6 value 0", "wait 5000 ms"],
+    "store_flag_clear": ["opcode 0x27 slot", "opcode 0x04 index 0", "opcode 0x04 index 1", "command 3 if tone byte 0x55 differs"]
+  },
+  "timeouts_ms": {"read": 500, "one_tone": 500, "session_query": 500, "both_tones": 2000, "disconnect": 5000},
+  "failures": {
+    "null_device": "0x80007000",
+    "null_interface": "0x80007008",
+    "bad_argument": "0x80000002",
+    "wait": "0x8000900C",
+    "live_send_version_floor": "0x8000a002",
+    "buffer_too_long_macos": "0x80000001"
+  },
+  "framing": {
+    "short_record": "byte 0 = length, byte 2 = 0x01, property bytes at offset 4",
+    "long_record": "first byte 0 = 0xFC and byte 2 = 0x01; later records +0x100 with byte 2 = 0x04",
+    "bytes_1_and_3": "no store in the builders",
+    "bulk_chunk": 64,
+    "windows_urb_function": 9,
+    "windows_urb_size": "0x48",
+    "endpoint": "not an immediate"
+  },
+  "not_a_property_message": ["factory folder read", "setup opcode", "tuner", "vdi"],
+  "receiver_emulation": "deferred until #502 handlers exist"
+}
