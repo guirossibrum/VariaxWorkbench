@@ -1,0 +1,713 @@
+--- a/crates/emu/src/core.rs
++++ b/crates/emu/src/core.rs
+@@ -57,8 +57,22 @@
+     pub x_regions: Vec<MemoryRegion>,
+     pub y_regions: Vec<MemoryRegion>,
+     pub p_regions: Vec<MemoryRegion>,
++    /// DSP56364 memory switch (OMR bit 7, SC = 0). Flat test maps leave
++    /// this clear. When set, the 768-word bank stored at P `$200`–`$4FF`
++    /// (the MS=1 image) is visible as Y `$300`–`$5FF` while MS is clear,
++    /// and program fetches of that P window read as zero. MS set keeps
++    /// the image layout. X is not switched. The manual's three-instruction
++    /// switch delay is not modeled.
++    pub memory_switch: bool,
+ }
+ 
++/// DSP56364 SC=0 switch, from the family manual tables 3-2 and 3-3.
++pub const MS_BIT: u32 = 1 << 7;
++pub const P_SWITCH_LO: u32 = 0x200;
++pub const P_SWITCH_HI: u32 = 0x500;
++pub const Y_SWITCH_LO: u32 = 0x300;
++pub const Y_SWITCH_HI: u32 = 0x600;
++
+ impl MemoryMap {
+     /// Return the region list for a given space.
+     pub fn regions(&self, space: MemSpace) -> &[MemoryRegion] {
+@@ -128,6 +142,7 @@
+                     offset: 0,
+                 },
+             }],
++            memory_switch: false,
+         }
+     }
+ }
+@@ -616,10 +631,15 @@
+     pub(crate) fn check_unimplemented_modes(&mut self) {
+         // Fast path: combined mask of all unimplemented SR bits we care about.
+         const SR_UNIMPL: u32 = (1 << sr::SC) | (1 << sr::SA) | (1 << sr::DM);
+-        const OMR_UNIMPL: u32 = (1 << 20) | (1 << 7); // SEN, MS
++        // MS is implemented when the map asks for it. SEN stays open.
++        let omr_unimpl = if self.map.memory_switch {
++            1 << 20
++        } else {
++            (1 << 20) | (1 << 7)
++        };
+         let sr = self.registers[reg::SR];
+         let omr = self.registers[reg::OMR];
+-        let bits = (sr & SR_UNIMPL) | (omr & OMR_UNIMPL);
++        let bits = (sr & SR_UNIMPL) | (omr & omr_unimpl);
+         if bits == 0 || bits == self.unimpl_reported {
+             // Nothing set, or exactly the combination already warned about.
+             // A program that sets one of these bits permanently would
+@@ -673,7 +693,7 @@
+             );
+             new_warnings |= W_SEN;
+         }
+-        if omr & (1 << 7) != 0 && self.warned_bits & W_MS == 0 {
++        if !self.map.memory_switch && omr & (1 << 7) != 0 && self.warned_bits & W_MS == 0 {
+             eprintln!(
+                 "WARNING: DSP56300 memory switch mode (MS, OMR bit 7) enabled at PC=${:06X} - not implemented",
+                 self.pc
+@@ -1005,8 +1025,35 @@
+ 
+     // Memory access
+ 
+-    /// Read a 24-bit word from the specified memory space.
+-    pub fn read_memory(&self, space: MemSpace, addr: u32) -> u32 {
++    pub fn ms_set(&self) -> bool {
++        self.registers[reg::OMR] & MS_BIT != 0
++    }
++
++    /// Program word visible at `addr`. The switch window is hidden from P
++    /// while MS is clear; the words stay in the P buffer for the Y alias.
++    pub fn fetch_pram(&self, addr: u32) -> u32 {
++        if self.map.memory_switch && !self.ms_set() && (P_SWITCH_LO..P_SWITCH_HI).contains(&addr)
++        {
++            0
++        } else {
++            self.map.read_pram(addr)
++        }
++    }
++
++    fn switch_view(&self, space: MemSpace, addr: u32) -> SwitchView {
++        if !self.map.memory_switch || self.ms_set() {
++            return SwitchView::Plain;
++        }
++        if space == MemSpace::Y && (Y_SWITCH_LO..Y_SWITCH_HI).contains(&addr) {
++            SwitchView::Bank(addr - Y_SWITCH_LO + P_SWITCH_LO)
++        } else if space == MemSpace::P && (P_SWITCH_LO..P_SWITCH_HI).contains(&addr) {
++            SwitchView::Hidden
++        } else {
++            SwitchView::Plain
++        }
++    }
++
++    fn read_raw(&self, space: MemSpace, addr: u32) -> u32 {
+         let regions = match space {
+             MemSpace::X => &self.map.x_regions,
+             MemSpace::Y => &self.map.y_regions,
+@@ -1029,6 +1076,41 @@
+         0
+     }
+ 
++    fn write_raw(&mut self, space: MemSpace, addr: u32, value: u32) {
++        let regions = match space {
++            MemSpace::X => &self.map.x_regions,
++            MemSpace::Y => &self.map.y_regions,
++            MemSpace::P => &self.map.p_regions,
++        };
++        for region in regions {
++            if addr >= region.start && addr < region.end {
++                match region.kind {
++                    RegionKind::Buffer { base, offset } => {
++                        let idx = (addr - region.start + offset) as usize;
++                        unsafe {
++                            *base.add(idx) = value;
++                        }
++                    }
++                    RegionKind::Callback {
++                        opaque, write_fn, ..
++                    } => unsafe {
++                        write_fn(opaque, addr, value);
++                    },
++                }
++                return;
++            }
++        }
++    }
++
++    /// Read a 24-bit word from the specified memory space.
++    pub fn read_memory(&self, space: MemSpace, addr: u32) -> u32 {
++        match self.switch_view(space, addr) {
++            SwitchView::Plain => self.read_raw(space, addr),
++            SwitchView::Hidden => 0,
++            SwitchView::Bank(p_addr) => self.read_raw(MemSpace::P, p_addr),
++        }
++    }
++
+     // Address register update
+ 
+     /// Reverse the low 24 bits of a value (bit-reverse addressing domain).
+@@ -1134,32 +1216,28 @@
+     /// Write a 24-bit word to the specified memory space.
+     pub fn write_memory(&mut self, space: MemSpace, addr: u32, value: u32) {
+         let value = value & 0x00FF_FFFF;
+-        let regions = match space {
+-            MemSpace::X => &self.map.x_regions,
+-            MemSpace::Y => &self.map.y_regions,
+-            MemSpace::P => &self.map.p_regions,
+-        };
+-        for region in regions {
+-            if addr >= region.start && addr < region.end {
+-                match region.kind {
+-                    RegionKind::Buffer { base, offset } => {
+-                        let idx = (addr - region.start + offset) as usize;
+-                        unsafe {
+-                            *base.add(idx) = value;
+-                        }
+-                    }
+-                    RegionKind::Callback {
+-                        opaque, write_fn, ..
+-                    } => unsafe {
+-                        write_fn(opaque, addr, value);
+-                    },
++        match self.switch_view(space, addr) {
++            SwitchView::Plain => self.write_raw(space, addr, value),
++            SwitchView::Hidden => {}
++            SwitchView::Bank(p_addr) => {
++                if self.read_raw(MemSpace::P, p_addr) != value {
++                    self.write_raw(MemSpace::P, p_addr, value);
++                    self.pram_dirty.mark_dirty(p_addr);
+                 }
+-                return;
+             }
+         }
+     }
+ }
+ 
++#[derive(Clone, Copy, PartialEq, Eq)]
++enum SwitchView {
++    Plain,
++    /// P window while MS is clear: external program slot, not the bank.
++    Hidden,
++    /// Y window while MS is clear: the bank word in the P buffer.
++    Bank(u32),
++}
++
+ // extern "C" helpers callable from JIT-compiled code
+ 
+ /// Update address register Rn with modulo/bit-reverse support.
+@@ -1310,14 +1388,39 @@
+         let masked = value & 0x00FF_FFFF;
+         let old = state.read_memory(MemSpace::P, address);
+         if old != masked {
++            let hidden = matches!(
++                state.switch_view(MemSpace::P, address),
++                SwitchView::Hidden
++            );
+             state.write_memory(MemSpace::P, address, masked);
+-            state.pram_dirty.mark_dirty(address);
++            if !hidden {
++                state.pram_dirty.mark_dirty(address);
++            }
+         }
+     } else {
+         state.write_memory(space, address, value)
+     }
+ }
+ 
++/// Store one word of the switch bank in the P buffer and mark it dirty
++/// when the word changes. The caller has already decided that MS is clear
++/// and that `address` is the P-side alias. Does not read OMR.
++///
++/// # Safety
++/// `state` must be a valid pointer to a `DspState`.
++pub unsafe extern "C" fn jit_ms_store(state: *mut DspState, address: u32, value: u32) {
++    let state = unsafe { &mut *state };
++    let address = address & 0x00FF_FFFF;
++    let value = value & 0x00FF_FFFF;
++    if !(P_SWITCH_LO..P_SWITCH_HI).contains(&address) {
++        return;
++    }
++    if state.read_raw(MemSpace::P, address) != value {
++        state.write_raw(MemSpace::P, address, value);
++        state.pram_dirty.mark_dirty(address);
++    }
++}
++
+ /// Round a 56-bit accumulator value.
+ /// Implements convergent rounding (round-to-even) with three scaling modes.
+ /// The value is stored as a 56-bit signed integer in an i64:
+--- a/crates/emu/src/jit.rs
++++ b/crates/emu/src/jit.rs
+@@ -943,6 +943,23 @@
+ }
+ 
+ impl DspState {
++    /// Step instead of running a cached block when the switch window would
++    /// hide or split this instruction.
++    fn switch_fetch_steps(&self, pc: u32) -> bool {
++        if !self.map.memory_switch {
++            return false;
++        }
++        if !self.ms_set() && (crate::core::P_SWITCH_LO..crate::core::P_SWITCH_HI).contains(&pc) {
++            return true;
++        }
++        if pc >= crate::core::P_SWITCH_LO {
++            return false;
++        }
++        let opcode = self.fetch_pram(pc);
++        let len = decode::instruction_length(&decode::decode(opcode));
++        pc.saturating_add(len) > crate::core::P_SWITCH_LO
++    }
++
+     /// Execute exactly one instruction at the current PC.
+     /// Returns cycles consumed. Does not touch cycle_budget.
+     pub fn execute_one(&mut self, jit: &mut JitEngine) -> i32 {
+@@ -952,8 +969,8 @@
+     /// Inner instruction execution: compile/lookup, execute, advance PC,
+     /// service interrupts, tick cycle counter. Returns cycles consumed.
+     fn step_one(&mut self, jit: &mut JitEngine) -> i32 {
+-        let opcode = self.map.read_pram(self.pc);
+-        let next_word = self.map.read_pram(mask_pc(self.pc + 1));
++        let opcode = self.fetch_pram(self.pc);
++        let next_word = self.fetch_pram(mask_pc(self.pc + 1));
+ 
+         let (func, inst_len) =
+             jit.get_or_compile_instruction(self.pc, opcode, next_word, &self.map);
+@@ -1088,6 +1105,20 @@
+ 
+             let pc = self.pc;
+ 
++            // The switch window is not one block for both MS values. While
++            // MS is clear, fetches there are empty external program space.
++            // An instruction that starts below the window and consumes a
++            // word inside it is stepped so its extension word follows MS.
++            if self.switch_fetch_steps(pc) {
++                let consumed = self.step_one(jit);
++                self.cycle_budget -= consumed;
++                if let Some(ref mut profile) = jit.block_profile {
++                    profile.dispatch.step_count += 1;
++                    profile.dispatch.step_ticks += read_ticks().wrapping_sub(t_top);
++                }
++                continue;
++            }
++
+             // PC outside the configured PRAM: fall back to single-step.
+             if pc as usize >= jit.pram_size {
+                 let consumed = self.step_one(jit);
+@@ -1099,11 +1130,16 @@
+                 continue;
+             }
+ 
+-            let stop_pc = if (self.registers[reg::SR] & (1 << sr::LF)) != 0 {
++            let mut stop_pc = if (self.registers[reg::SR] & (1 << sr::LF)) != 0 {
+                 mask_pc(self.registers[reg::LA] + 1)
+             } else {
+                 u32::MAX
+             };
++            // Keep a block that starts below the switch window from baking
++            // the bank's opcodes. The next dispatch steps or recompiles.
++            if self.map.memory_switch && pc < crate::core::P_SWITCH_LO {
++                stop_pc = stop_pc.min(crate::core::P_SWITCH_LO);
++            }
+ 
+             // Evict if dirty or if a DO loop boundary falls within the block.
+             // When stop_pc <= pc, the loop boundary is behind us (e.g. subroutine
+@@ -1733,6 +1769,72 @@
+     }
+ 
+     #[test]
++    fn test_dsp56364_memory_switch() {
++        let mut jit = JitEngine::new(PRAM_SIZE);
++        let mut xram = [0u32; XRAM_SIZE];
++        let mut yram = [0u32; YRAM_SIZE];
++        let mut pram = [0u32; PRAM_SIZE];
++        // move y:$300,b ; jmp $2
++        pram[0] = 0x5F_F000;
++        pram[1] = 0x000300;
++        pram[2] = 0x0C_0002;
++        pram[0x200] = 0x111111;
++        yram[0x300] = 0x222222;
++        // inc a ; jmp $201, used after the Y read.
++        pram[0x201] = 0x0C_0201;
++        let mut map = MemoryMap::test(&mut xram, &mut yram, &mut pram);
++        map.memory_switch = true;
++        let mut s = DspState::new(map);
++        assert!(!s.ms_set());
++        s.write_memory(dsp56300_core::MemSpace::Y, 0x302, 0xABCDEF);
++        s.registers[reg::OMR] |= crate::core::MS_BIT;
++        assert_eq!(s.read_memory(dsp56300_core::MemSpace::P, 0x202), 0xABCDEF);
++        assert_eq!(s.read_memory(dsp56300_core::MemSpace::Y, 0x300), 0x222222);
++        s.registers[reg::OMR] &= !crate::core::MS_BIT;
++        assert_eq!(s.read_memory(dsp56300_core::MemSpace::P, 0x200), 0);
++        assert_eq!(s.read_memory(dsp56300_core::MemSpace::Y, 0x300), 0x111111);
++
++        s.pc = 0;
++        s.run(&mut jit, 30);
++        assert_eq!(s.registers[reg::B1] & 0xFF_FFFF, 0x111111);
++
++        s.registers[reg::OMR] |= crate::core::MS_BIT;
++        s.registers[reg::B1] = 0;
++        s.pc = 0;
++        s.cycle_budget = 0;
++        s.run(&mut jit, 30);
++        assert_eq!(s.registers[reg::B1] & 0xFF_FFFF, 0x222222);
++
++        s.registers[reg::OMR] &= !crate::core::MS_BIT;
++        s.registers[reg::A0] = 0;
++        s.registers[reg::A1] = 5;
++        s.pc = 0x200;
++        s.cycle_budget = 0;
++        s.run(&mut jit, 40);
++        assert_eq!(s.registers[reg::A0], 0, "hidden P window executes as nop");
++        assert_eq!(s.registers[reg::A1], 5, "hidden P window executes as nop");
++
++        s.registers[reg::OMR] |= crate::core::MS_BIT;
++        // inc a adds one to the low accumulator word. One execution leaves
++        // A1 alone and makes A0 = 1. The following word spins at $201.
++        s.write_memory(dsp56300_core::MemSpace::P, 0x200, 0x000008);
++        s.registers[reg::A0] = 0;
++        s.registers[reg::A1] = 5;
++        s.pc = 0x200;
++        s.cycle_budget = 0;
++        s.run(&mut jit, 40);
++        assert_eq!(
++            s.registers[reg::A0] & 0xFF_FFFF,
++            1,
++            "MS=1 executes the bank inc, A0={} A1={} pc={:#x}",
++            s.registers[reg::A0],
++            s.registers[reg::A1],
++            s.pc
++        );
++        assert_eq!(s.pc, 0x201);
++    }
++
++    #[test]
+     fn test_jit_engine_default() {
+         let jit = JitEngine::default();
+         assert!(!jit.is_profiling());
+--- a/crates/emu/src/emit/mod.rs
++++ b/crates/emu/src/emit/mod.rs
+@@ -26,7 +26,7 @@
+ 
+ use crate::core::{
+     DspState, InterruptState, MemSpace, MemoryMap, PowerState, RegionKind, interrupt,
+-    jit_read_accu24, jit_read_ssh, jit_rnd56, jit_update_rn, jit_write_mem, jit_write_sp,
++    jit_ms_store, jit_read_accu24, jit_read_ssh, jit_rnd56, jit_update_rn, jit_write_mem, jit_write_sp,
+     jit_write_ssh, jit_write_ssh_tos, jit_write_ssl, reg, sr,
+ };
+ use dsp56300_core::{
+@@ -1750,6 +1750,15 @@
+             let inst = decode::decode(opcode);
+             let inst_len = decode::instruction_length(&inst);
+ 
++            // Do not bake a bank word into a block that starts below the
++            // switch window. run() steps an instruction that crosses it.
++            if self.map.memory_switch
++                && pc < crate::core::P_SWITCH_LO
++                && pc.saturating_add(inst_len) > crate::core::P_SWITCH_LO
++            {
++                break;
++            }
++
+             // Forward conditional skip in straight-line code: compile as a
+             // structured conditional instead of a block terminator (the
+             // same shape `emit_do_inline` handles inside loop bodies also
+--- a/crates/emu/src/emit/mem.rs
++++ b/crates/emu/src/emit/mem.rs
+@@ -127,7 +127,13 @@
+ 
+     /// Read from a memory space at a constant address (compile-time map lookup).
+     pub(super) fn read_mem(&mut self, space: MemSpace, addr: u32) -> Value {
+-        let raw = if let Some(region) = self.map.lookup(space, addr) {
++        let raw = self.read_mem_plain(space, addr);
++        let raw = self.ms_const_read(space, addr, raw);
++        self.mask24(raw)
++    }
++
++    fn read_mem_plain(&mut self, space: MemSpace, addr: u32) -> Value {
++        if let Some(region) = self.map.lookup(space, addr) {
+             match region.kind {
+                 RegionKind::Buffer { base, offset } => {
+                     self.emit_buffer_load(base, addr - region.start + offset)
+@@ -141,12 +147,18 @@
+             }
+         } else {
+             self.builder.ins().iconst(types::I32, 0)
+-        };
+-        self.mask24(raw)
++        }
+     }
+ 
+     /// Write to a memory space at a constant address (compile-time map lookup).
+     pub(super) fn write_mem(&mut self, space: MemSpace, addr: u32, val: Value) {
++        if self.ms_const_write(space, addr, val) {
++            return;
++        }
++        self.write_mem_plain(space, addr, val);
++    }
++
++    fn write_mem_plain(&mut self, space: MemSpace, addr: u32, val: Value) {
+         if let Some(region) = self.map.lookup(space, addr) {
+             let masked = self.mask24(val);
+             match region.kind {
+@@ -282,6 +294,11 @@
+             self.builder.seal_block(merge_blk);
+             self.builder.block_params(merge_blk)[0]
+         };
++        let raw = if self.map.memory_switch {
++            self.ms_dyn_read(space, addr, raw)
++        } else {
++            raw
++        };
+         self.mask24(raw)
+     }
+ 
+@@ -307,9 +324,33 @@
+             .ins()
+             .iadd_imm_s(self.state_ptr, OFF_MEM_WRITE_SINK as i64);
+         let ptr = self.builder.ins().select(ok, elem, sink);
+-        self.builder
+-            .ins()
+-            .store(MemFlagsData::trusted(), masked, ptr, 0);
++        if self.map.memory_switch && space == MemSpace::Y {
++            let redirect = self.ms_redirect(addr, crate::core::Y_SWITCH_LO, 0x300);
++            let plain = self.builder.create_block();
++            let bank = self.builder.create_block();
++            let merge = self.builder.create_block();
++            self.builder.set_cold_block(bank);
++            self.builder
++                .ins()
++                .brif(redirect, bank, &[], plain, &[]);
++            self.builder.switch_to_block(plain);
++            self.builder.seal_block(plain);
++            self.builder
++                .ins()
++                .store(MemFlagsData::trusted(), masked, ptr, 0);
++            self.builder.ins().jump(merge, &[]);
++            self.builder.switch_to_block(bank);
++            self.builder.seal_block(bank);
++            let p_addr = self.builder.ins().iadd_imm_s(addr, -0x100);
++            self.emit_ms_store(p_addr, masked);
++            self.builder.ins().jump(merge, &[]);
++            self.builder.switch_to_block(merge);
++            self.builder.seal_block(merge);
++        } else {
++            self.builder
++                .ins()
++                .store(MemFlagsData::trusted(), masked, ptr, 0);
++        }
+         if regions.len() > 1 {
+             let merge_blk = self.builder.create_block();
+             let slow_blk = self.builder.create_block();
+@@ -347,4 +388,152 @@
+             .call_indirect(sig_ref, fn_ptr, &[self.state_ptr, space_val, addr, val]);
+         self.invalidate_promoted();
+     }
++
++    fn pram_base(&self) -> Option<*mut u32> {
++        match self.map.p_regions.first() {
++            Some(crate::core::MemoryRegion {
++                start: 0,
++                end,
++                kind: RegionKind::Buffer { base, .. },
++            }) if *end >= crate::core::P_SWITCH_HI => Some(*base),
++            _ => None,
++        }
++    }
++
++    /// Non-zero when OMR.MS is set. The bit is read from the promoted
++    /// register, so a movec in the same block is visible.
++    fn ms_is_set(&mut self) -> Value {
++        let omr = self.load_reg(reg::OMR);
++        let mask = self
++            .builder
++            .ins()
++            .iconst(types::I32, crate::core::MS_BIT as i64);
++        let bit = self.builder.ins().band(omr, mask);
++        self.builder
++            .ins()
++            .icmp_imm_u(IntCC::NotEqual, bit, 0)
++    }
++
++    /// Address is in `[lo, lo+len)` and MS is clear.
++    fn ms_redirect(&mut self, addr: Value, lo: u32, len: u32) -> Value {
++        let adj = self.builder.ins().iadd_imm_s(addr, -(lo as i64));
++        let in_win = self
++            .builder
++            .ins()
++            .icmp_imm_u(IntCC::UnsignedLessThan, adj, len as i64);
++        let omr = self.load_reg(reg::OMR);
++        let mask = self
++            .builder
++            .ins()
++            .iconst(types::I32, crate::core::MS_BIT as i64);
++        let bit = self.builder.ins().band(omr, mask);
++        let ms_clear = self.builder.ins().icmp_imm_u(IntCC::Equal, bit, 0);
++        self.builder.ins().band(in_win, ms_clear)
++    }
++
++    fn ms_const_read(&mut self, space: MemSpace, addr: u32, normal: Value) -> Value {
++        if !self.map.memory_switch {
++            return normal;
++        }
++        let y_bank = space == MemSpace::Y
++            && (crate::core::Y_SWITCH_LO..crate::core::Y_SWITCH_HI).contains(&addr);
++        let p_hide = space == MemSpace::P
++            && (crate::core::P_SWITCH_LO..crate::core::P_SWITCH_HI).contains(&addr);
++        if !y_bank && !p_hide {
++            return normal;
++        }
++        let alt = if y_bank {
++            let Some(base) = self.pram_base() else {
++                return normal;
++            };
++            self.emit_buffer_load(base, addr - crate::core::Y_SWITCH_LO + crate::core::P_SWITCH_LO)
++        } else {
++            self.builder.ins().iconst(types::I32, 0)
++        };
++        let on = self.ms_is_set();
++        self.builder.ins().select(on, normal, alt)
++    }
++
++    /// Returns true when the address is in the switch window and the write
++    /// was emitted with a runtime MS test.
++    fn ms_const_write(&mut self, space: MemSpace, addr: u32, val: Value) -> bool {
++        if !self.map.memory_switch {
++            return false;
++        }
++        let y_bank = space == MemSpace::Y
++            && (crate::core::Y_SWITCH_LO..crate::core::Y_SWITCH_HI).contains(&addr);
++        let p_hide = space == MemSpace::P
++            && (crate::core::P_SWITCH_LO..crate::core::P_SWITCH_HI).contains(&addr);
++        if !y_bank && !p_hide {
++            return false;
++        }
++        let on = self.ms_is_set();
++        let yes = self.builder.create_block();
++        let no = self.builder.create_block();
++        let merge = self.builder.create_block();
++        self.builder.set_cold_block(no);
++        self.builder.ins().brif(on, yes, &[], no, &[]);
++        self.builder.switch_to_block(yes);
++        self.builder.seal_block(yes);
++        self.write_mem_plain(space, addr, val);
++        self.builder.ins().jump(merge, &[]);
++        self.builder.switch_to_block(no);
++        self.builder.seal_block(no);
++        if y_bank && self.pram_base().is_some() {
++            let p_addr = self.builder.ins().iconst(
++                types::I32,
++                (addr - crate::core::Y_SWITCH_LO + crate::core::P_SWITCH_LO) as i64,
++            );
++            let masked = self.mask24(val);
++            self.emit_ms_store(p_addr, masked);
++        }
++        self.builder.ins().jump(merge, &[]);
++        self.builder.switch_to_block(merge);
++        self.builder.seal_block(merge);
++        true
++    }
++
++    fn ms_dyn_read(&mut self, space: MemSpace, addr: Value, normal: Value) -> Value {
++        let (lo, len, y_bank) = match space {
++            MemSpace::Y => (crate::core::Y_SWITCH_LO, 0x300u32, true),
++            MemSpace::P => (crate::core::P_SWITCH_LO, 0x300u32, false),
++            MemSpace::X => return normal,
++        };
++        let redirect = self.ms_redirect(addr, lo, len);
++        let alt = if y_bank {
++            let Some(base) = self.pram_base() else {
++                return normal;
++            };
++            let p_addr = self.builder.ins().iadd_imm_s(addr, -0x100);
++            let zero = self.builder.ins().iconst(types::I32, 0);
++            let in_win = self.ms_in_window(addr, lo, len);
++            let safe = self.builder.ins().select(in_win, p_addr, zero);
++            self.emit_buffer_load_dyn(base, 0, 0, safe)
++        } else {
++            self.builder.ins().iconst(types::I32, 0)
++        };
++        self.builder.ins().select(redirect, alt, normal)
++    }
++
++    fn ms_in_window(&mut self, addr: Value, lo: u32, len: u32) -> Value {
++        let adj = self.builder.ins().iadd_imm_s(addr, -(lo as i64));
++        self.builder
++            .ins()
++            .icmp_imm_u(IntCC::UnsignedLessThan, adj, len as i64)
++    }
++
++    fn emit_ms_store(&mut self, addr: Value, val: Value) {
++        let fn_ptr = self
++            .builder
++            .ins()
++            .iconst(self.ptr_ty, jit_ms_store as *const () as usize as i64);
++        let mut sig = Signature::new(HOST_CALL_CONV);
++        sig.params.push(AbiParam::new(self.ptr_ty));
++        sig.params.push(AbiParam::new(types::I32));
++        sig.params.push(AbiParam::new(types::I32));
++        let sig_ref = self.builder.import_signature(sig);
++        self.builder
++            .ins()
++            .call_indirect(sig_ref, fn_ptr, &[self.state_ptr, addr, val]);
++    }
+ }
+--- a/crates/emu/src/bin/emu.rs
++++ b/crates/emu/src/bin/emu.rs
+@@ -208,6 +208,7 @@
+                 offset: 0,
+             },
+         }],
++        memory_switch: false,
+     };
+ 
+     let mut dsp = DspState::new(map);
+--- a/crates/emu-ffi/src/lib.rs
++++ b/crates/emu-ffi/src/lib.rs
+@@ -167,6 +167,7 @@
+         x_regions: unsafe { convert_regions(m.x_regions, m.x_count) },
+         y_regions: unsafe { convert_regions(m.y_regions, m.y_count) },
+         p_regions: unsafe { convert_regions(m.p_regions, m.p_count) },
++        memory_switch: false,
+     }
+ }
+ 
+--- a/crates/emu/tests/emu/infra.rs
++++ b/crates/emu/tests/emu/infra.rs
+@@ -1088,6 +1088,7 @@
+             },
+         }],
+         y_regions: vec![], // empty!
++        memory_switch: false,
+         p_regions: vec![MemoryRegion {
+             start: 0,
+             end: pram.len() as u32,
+@@ -1124,6 +1125,7 @@
+             },
+         }],
+         y_regions: vec![], // empty!
++        memory_switch: false,
+         p_regions: vec![MemoryRegion {
+             start: 0,
+             end: pram.len() as u32,
+--- a/fuzz/fuzz_targets/emu.rs
++++ b/fuzz/fuzz_targets/emu.rs
+@@ -106,6 +106,7 @@
+                 offset: 0,
+             },
+         }],
++        memory_switch: false,
+     };
+ 
+     let mut state = DspState::new(map);
+--- a/docs/LIMITATIONS.md
++++ b/docs/LIMITATIONS.md
+@@ -80,8 +80,14 @@
+ 
+ ### 2.3 Memory Switch Mode -- OMR bit 7 (MS)
+ 
+-When MS=1, portions of internal program RAM are remapped to X/Y data memory.
+-Stored but not implemented.
++DSP56364, SC = 0, when `MemoryMap::memory_switch` is set. The 768-word bank
++lives in the P buffer at `$200`–`$4FF`. MS = 1 shows that bank as program
++memory and leaves Y `$300`–`$5FF` on the Y buffer. MS = 0 shows the bank as
++Y `$300`–`$5FF` and program fetches of P `$200`–`$4FF` read as zero. X is
++not switched. Flat test maps leave the flag clear, which is the previous
++behavior. The manual's three-instruction delay after the OMR write is not
++modeled. A basic block that starts inside the window keeps running if MS
++changes before the block returns.
+ 
+ ### 2.4 External Bus and Hardware Configuration Bits
+ 

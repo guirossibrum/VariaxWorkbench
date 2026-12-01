@@ -5,8 +5,14 @@ The DSP56300 emulator executed the firmware 2.23 handlers on the
 [#505](https://github.com/guirossibrum/VariaxWorkbench/issues/505)
 transcripts. The replies and memory effects are in
 [research/jtv-223-handler-replies.json](../../research/jtv-223-handler-replies.json).
+The memory-switch rerun is
+[research/jtv-223-handler-replies-ms.json](../../research/jtv-223-handler-replies-ms.json).
 The bytes there are synthetic. They are not factory presets and they are
-not a dump of the firmware image.
+not a dump of the firmware image. A run that would publish more than eight
+loaded-image words omits its effects list. Other runs drop those words and
+replace a non-seed old image word with the token `image`. `effects_sha256`
+is the full private diff, which stays in the main checkout's ignored
+`analysis/jtv-506/iter2/ms-effects/` and is not committed.
 
 The CPU is the local `dsp56300-emu` library that was present beside
 workbench commit `4e86e4b9` (`research/181-variax-read-dispatch`). That
@@ -40,6 +46,14 @@ checkout contains `.tools/dsp56300-research` at emulator commit `aab3649`.
 `../../.tools/dsp56300-research/crates/emu`, relative to the manifest.
 Nothing in the public tree names a machine path.
 
+The first fixture matches that unmodified tree. The second fixture needs
+[research/jtv-56364-ms.patch](../../research/jtv-56364-ms.patch) applied to
+that same emulator commit. The patch is the DSP56364 SC=0 memory switch.
+The shared emulator tree this machine already has is left unchanged. The
+harness sets the switch flag on its memory map and sets OMR bit 7 after
+reset. That is the post-boot view. The manual's three-instruction delay
+after the OMR write is not modeled.
+
 The archive is the local `TylerVariax_2.23.vxf`
 (SHA-256 `2fef487fa9e16ff0db123d8c7a53ffc8bfdcdf0cf7e100d20f91f305f10f01cf`).
 The exporter writes a `JTV1` load image to the main checkout's ignored
@@ -60,8 +74,13 @@ The harness reads `analysis/jtv-506/jtv-223-image.bin` when it is given
 only the JSON output path. Pass an image path first to use another file
 under the same `analysis/` directory.
 
-`JTV_ONLY` keeps runs whose id contains that string. The harness is a
-research tool. It is not a product command and it is not in the CLI registry.
+`JTV_ONLY` keeps runs whose id contains that string. `JTV_HOST_PROGRAM`
+points at a private 1,092-word little-endian file and adds the redacted
+host-render step. Leave it unset to skip that step. `JTV_TRACE_COARSE`,
+`JTV_TRACE_FROM`, and `JTV_TRACE_UNTIL` print a stack trace and stop; the
+fixture was recorded with all three unset. The harness is a research tool.
+It is not a product command and it is not in the CLI registry. The stall
+mark includes LC and LA, so a delay loop is not treated as a stall.
 
 The load puts P, X and Y at the loader addresses and plants
 `jsr 0x30D0` at `P:0x7F00`, then a self-branch. Each message starts at
@@ -129,12 +148,11 @@ treats the three-byte `0x21` reply as a little-endian checksum.
 transcript left `Y:0x123A = 0x123456` and `Y:0x155A = 0xD2C4D6`.
 
 That one-word edit, and the other partial `0x43` transcripts, then entered
-`P:0x5314` and did not reach `0x71`. The emulator reported unimplemented
-memory-switch mode at `P:0x5A` and unimplemented stack extension at
-`P:0x4A3D`, and the run stopped at `P:0x2F85`. The checksum word still
-holds the pre-apply sum, so that store happened before the buffer was
-later overwritten. Effects after the memory-switch warning are unverified.
-No `0x71` was queued.
+`P:0x5314` and did not reach `0x71`. On the unmodified emulator the run
+reported unimplemented memory-switch mode and stopped at `P:0x2F85`. The
+checksum word still holds the pre-apply sum. No `0x71` was queued. The
+memory-switch rerun is below. Those four transcripts still do not finish
+the apply.
 
 The all-zero 6,572-byte upload did return. It stored checksum `0`, sent
 `F0 00 01 0C 07 05 71 F7`, and issued no SPI transfer. An acknowledgement
@@ -212,11 +230,107 @@ not a description of a longer message.
 | `0x5D` | budget at `P:0x3112` | none | Program word 1 became `0x100000` before the stop. That partial edit is not a completed handler. Unverified. |
 | `0x7B` | budget at `P:0x3112` | none | Waiting for a further byte. Unverified. |
 
+## Memory switch
+
+`P:0x5A` is `move #$21704d,x0`. It is the instruction after boot, not the
+OMR write. Reset at `P:0` jumps to `P:0x15B8`, which is
+`movec #$200085,omr` (MA, MC, MS, and bit 21). `P:0x15C0` jumps to
+`P:0x5A`. `P:0x69` sets OMR bit 16 and `P:0x6A` sets SEN. The handler stub
+does not take that path. The harness only sets MS, so the switch window
+matches the post-boot view while MA, MC, bit 16, bit 21, SEN, EP, and SZ
+stay at reset.
+
+With the patch, MS=1 shows P `$200`–`$4FF` from the P buffer and leaves
+Y `$300`–`$5FF` on the Y buffer. MS=0 hides that P window and aliases it
+onto Y `$300`–`$5FF`. X is not switched. The flag defaults off, so the
+emulator's own suite keeps the flat map. The harness turns it on.
+
+Forty-six of the original fifty runs match the first fixture on stop, PC,
+cycles, reply, program-buffer hash, SPI count, flash program bytes, and
+`Y:0x155A`. The other four are the partial `0x43` transcripts that had
+false-stalled inside the delay at `P:0x2F85`. That delay is a real `DO`
+loop. With LC in the stall mark it runs, and those four then enter boot
+and exhaust a 200,000,000-cycle budget with an empty reply. Their SPI
+count, flash program count, program-buffer hash, and `Y:0x155A` are the
+same as the first fixture. The extra cycles do not finish the apply.
+
+The one-word transcript was single-stepped across the two stack events.
+At cycle 14,869 the `DO #$18` at `P:0x56FF` has overflowed the 16-deep
+hardware stack. The interrupted PC is `P:0x5701` (`div x1,a`), SP is
+`0x10`, and OMR is still `0x0380`, so SEN is clear. `STACK_ERROR` vectors
+to `P:2` (`clr a; rts`) and that `rts` returns to the `div` with SP
+`0x3F` (underflow and the error bit both set). The top of stack is no
+longer the loop PC.
+At cycle 867,951, `rts` at `P:0x1DC5` pops a zero return address. PC
+becomes 0. Reset is not pending and stack error is not pending. `P:0`
+jumps through `P:0x15B8` into boot, `P:0x6A` sets SEN, and the budget
+ends in boot init (`P:0x5112` for the one-word transcript, `P:0x505E`
+for the other three). This is emulated. It is not a completed apply.
+
+The all-zero 6,572-byte `0x43` still returns `F0 00 01 0C 07 05 71 F7`,
+stores checksum 0, and issues no SPI. It never sets the underflow bit.
+
+One host-rendered factory program was applied from a private 1,092-word
+file. The step is `host-render-43-program0`. It stalls at `P:0x5487`
+after 814,679 cycles, which is `jclr #20` of `Y:1`. There is no reply and
+no SPI. The public row stores the request hash
+`a122c426569eb6b8af6106f374ae6f8c8569c7448440caf87a866d0c6507222f`, the
+program-buffer hash
+`24dab299b0e23e4cc43ceaf2b006f55aac8cfded1e4bec7e4bdfe38228674d66`, the
+private-diff hash
+`dfad6ee9e85ee1b4ac2a668b5742e97181a7d4c1b7c11c7aa07de5dd9be8d666`, and
+the changed-address counts P 0, X 1,120, Y 1,796. The word values are
+not in the fixture. The stall is emulated and unverified as a finished
+apply.
+
+## Longer catalog frames
+
+These are the same opcodes as the one-byte probes, with the payload the
+handler reads. Counts are emulator cycles. Effects are measured after the
+ring fill, so a later refill is an X change too.
+
+| Run | Frame after the opcode | Stop | Transmit |
+| --- | --- | --- | --- |
+| `catalog-14-words` | words 0 and 1, then `F7` | returned, 4,003 | none |
+| `catalog-19-selector0` | `00 00 F7` | returned, 4,001 | 21-byte `0x6E` frame below |
+| `catalog-3d-twelve-zero` | selector 0, twelve zero words, `F7` | returned, 64,039 | `F7 F0 00 01 0C 07 05 3D F7` |
+| `catalog-55-zero` | `00 F7` | returned, 1,402,074 | the same 21-byte `0x6E` frame |
+| `catalog-5d-minimum` | two zero words, then `00 00 F7` | budget at `P:0x3161`, 20,000,335 | none |
+| `catalog-7b-thirty-zero` | thirty zero words, then `F7` | returned, 20,013 | none |
+
+`0x19` and `0x55` both send
+`F0 00 01 0C 07 05 6E 06 02 00 01 0C 07 00 05 00 30 32 32 33 F7`.
+The last four data bytes are the ASCII version `0223`, the same bytes
+`0x1F` returns. `0x19` leaves the request `F7` in the receive ring.
+`0x55` consumes its `F7`. `Y:0x0860`, `Y:0x0DA9`, `Y:0x0DAA`, and
+`Y:0x0DAC` become 1 on `0x55`. Emulated.
+
+`0x14` returns with an empty transmit ring. Program word `0x42A`
+(`Y:0x1541`) becomes 0 and word `0x42B` becomes 1. Emulated.
+
+`0x3D` erases `0x004000` and programs 456 bytes of `0x00` there, which is
+the same flash shape as opcode `0x56`, and transmits the nine-byte reply
+above. One request `F7` stays in the receive ring. Emulated for this zero
+payload.
+
+`0x5D` never gets a non-`FF` byte to the flag read at `P:0x3A9A`, so it
+waits at `P:0x3161`. `Y:1` and program word 1 become `0x100000`.
+`Y:0x020A` becomes `0x00A565`. No `0x71` or `0x73` is sent. Unverified as
+a completed handler.
+
+`0x7B` returns through the matched-terminator path. `X:0x16FF` through
+`X:0x171C` become 0. Those old words are loaded-image words, so the
+fixture shows the token `image` instead. Emulated.
+
 ## What this does not settle
 
 The owner has not read these replies on a guitar. Instant flash status,
 the held `X:0xFFFFBD` bit, and the chip-select polarity are inferred.
-Partial `0x43` apply after `P:0x5A` is unverified. Catalog opcodes that
-are still waiting on the one-byte frame need the payload the handler
-actually reads. Physical page-wrap, flash faults, and real time are
-outside this model.
+The partial `0x43` apply is unverified: with MS set it still overflows
+the hardware stack, because the stub does not execute boot and SEN stays
+clear. The local emulator notes name the extension thresholds (SC 14 full,
+SC 2 empty) and say the spill uses EP. They do not specify the copy width
+or the memory space, so this lane does not invent that spill. The
+host-rendered program is stalled on bit 20 of `Y:1`. Opcode `0x5D` still
+needs the flag byte its second read waits for. Physical page-wrap, flash
+faults, and real time are outside this model.
