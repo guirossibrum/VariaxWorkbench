@@ -1,12 +1,17 @@
 {
   "issue": 505,
   "title": "Reads, edit buffer, store, slices, failures",
-  "label": "static host requests. Reply bodies are the shapes the callback accepts, not captures.",
+  "label": "static host requests on both Workbench HD 2.15 hosts. Reply bodies are the shapes the callback accepts, not captures.",
+  "windows_image_sha256": "be268d1a7e22ce792e9055152a81bb013edd8047fb87c2236dd4bce057f8a3cd",
+  "windows_parity": "FUN_0040dfb0 slice rule matches, including timeout 2000 on the one-shot (PE 0x40e05a) and on each slice (PE 0x40e01a) and Sleep 5 after every successful slice. FUN_0040c1e0 integer simulation matches the four edit-buffer windows and the program-00 windows below. FUN_0040cbe0 below the floor returns 0x80000005 and sends nothing (PE 0x40cd32). FUN_0040cec0 matches the transfer decisions. No application retry of a guitar command.",
   "waits": {
     "send_sysex_timeout_ms": 2000,
+    "send_sysex_timeout_meaning": "Budget of the 0x9000 busy-retry inside SendSysexMessage. Sleep 10 ms per try, then 0x8000900c. Real sends pass a buffer and a positive timeout, so the cadence matches. Windows does not decrement when the buffer is null. Mac treats an original timeout of 0 as keep going.",
+    "inflight_mac_ms": 30000,
+    "inflight_windows": "((length + 2) / 3) * 2 milliseconds. 9 bytes = 6, 21 bytes = 14, 512 bytes = 342, 6572 bytes = 4382.",
     "transfer_reply_wait_ms": 5000,
     "slice_sleep_ms": 5,
-    "retries": "none in OnProcessXfers"
+    "retries": "none in OnProcessXfers. The 0x9000 loop retries the port send only."
   },
   "edit_buffer_read_firmware_2_23": {
     "builder": "RequestEditBuffer when version >= 0x0200006A",
@@ -94,7 +99,48 @@
     "opcode": "21",
     "range": "CC9-CCB",
     "reply_wait_ms": 5000,
-    "note": "below version 0x0200006A the function sends nothing and returns 0x80000005"
+    "note": "below version 0x0200006A both hosts send nothing and return 0x80000005. Windows PE at 0x40cd32 moves that constant. Above the floor the request bytes match. Windows copies a dword from +0x164. Mac stores 24-bit little-endian at +0x248. Endianness of the result was not compared as bytes."
+  },
+  "stored_slot0_read_firmware_2_23": {
+    "label": "integer simulation of Windows FUN_0040c1e0, byte-identical to the Mac windows with program byte 00",
+    "messages": [
+      {
+        "dir": "out",
+        "length": 21,
+        "sha256": "d8dbaa7263c318e14fd5e80cafefd98e743082d7d44eea4c5783871263c11d0c",
+        "hex": "f000010c07052100000000000000020303000000f7",
+        "program": "00",
+        "start": "0000",
+        "end": "0332"
+      },
+      {
+        "dir": "out",
+        "length": 21,
+        "sha256": "71614f59c86ba415604b6ea5b3d79e163229dd823fb3bd4a5c1d0223667445fe",
+        "hex": "f000010c07052100030303000000050606000000f7",
+        "program": "00",
+        "start": "0333",
+        "end": "0665"
+      },
+      {
+        "dir": "out",
+        "length": 21,
+        "sha256": "b86bea991ce3cdac5616a15c9223856dc32aca7f9a94b4ff49c7c60072e9753d",
+        "hex": "f000010c07052100060606000000080909000000f7",
+        "program": "00",
+        "start": "0666",
+        "end": "0998"
+      },
+      {
+        "dir": "out",
+        "length": 21,
+        "sha256": "c856f5477f5b62e0c18652e768e32bb984cd03d483d52a0f003429a8e478dc2a",
+        "hex": "f000010c070521000909090000000b0c0c000000f7",
+        "program": "00",
+        "start": "0999",
+        "end": "0CCB"
+      }
+    ]
   },
   "full_upload_synthetic_zero_words": {
     "label": "static framing around a synthetic all-zero 1092-word body. Not a factory preset.",
@@ -189,7 +235,7 @@
     ],
     "slice_count": 13,
     "remainder": 428,
-    "note": "Sleep(5) runs after every successful slice, including the last. Identity messages do not use this path."
+    "note": "Sleep(5) runs after every successful slice, including the last, on both hosts. Identity messages do not use this path. Neither SendMIDI adds a VDI header. The slice is the buffer passed to CoreMIDI or WinMM."
   },
   "edit_buffer_send": {
     "transfer_type": 0,
@@ -248,6 +294,6 @@
     "flag": "+0x1d8",
     "wait_ms": 10000,
     "later_transfer_status": "0x80000004",
-    "unverified": "The event that ends the 10 second wait was not found in OnProcessXfers."
+    "event": "Message 0x3EA. Mac MessageMap 0x100012e38 fires +0x1e0. Windows FUN_0040cd80 calls FUN_0045ca60. The Windows decompile shows no explicit event argument."
   }
 }

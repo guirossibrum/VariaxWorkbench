@@ -142,8 +142,9 @@
   },
   "bias_label": "static. Each pair is +0.5 and -0.5.",
   "string_level": {
-    "label": "emulated formula on this machine's libm",
-    "not": "The Mach-O calls libSystem pow and log10. Those calls were not executed. This is gcc -O0 of the decompiled casts linked with the host libm.",
+    "label": "Linux libm, pending #504",
+    "handoff": "Issue #504 owns Apple libSystem and the Windows CRT under emulation, a byte comparison, and one Rust result on all three operating systems. Iteration 2 did not recompute these rows.",
+    "not": "The Mach-O calls libSystem pow and log10. Those calls were not executed. These rows are gcc -O0 of the decompiled casts linked with this machine's libm during iteration 1.",
     "formula": "word = trunc(clamp(pow(10, dB/20), -1, 1) * 8388607 + bias) & 0xFFFFFF, bias +0.5 when the clamped float is >= 0.",
     "inverse": "if bit 23 is set, sign-extend to 32 bits; dB = float(20 * log10(float(value) / 8388607)). The callback then keeps the value only inside [-18, 0] and uses 0 otherwise. Six zero nibbles skip the log and display 0.",
     "zero_word_substitution": "0F0F0F0F0F07, which is 0x7FFFFF, the same encoding as 0 dB.",
@@ -200,7 +201,7 @@
     ]
   },
   "pitch": {
-    "label": "emulated formula, no pow. Bias doubles were read from the Mach-O. The PitchToFractionalVXWORD instructions were not executed.",
+    "label": "Linux libm, pending #504. No pow. Bias doubles were read from the Mach-O and are static. The PitchToFractionalVXWORD instructions were not executed. The trunc of semitones/12 is this machine's float from iteration 1.",
     "formula": "clamp(semitones/12, -1, 1) * 8388607 with the same trunc-and-bias step",
     "rows": [
       {
@@ -229,5 +230,17 @@
       }
     ]
   },
-  "would_settle_os_math": "Execute GlobalStringLevelToFractionalVXWORD and FractionalVXWORDToGlobalStringLevel from the Mach-O with the original libSystem pow and log10, then compare the uint24 and the float bits."
+  "would_settle_os_math": "Issue #504 executes GlobalStringLevelToFractionalVXWORD and the inverse with Apple libSystem pow and log10, and the same formulas with the Windows CRT, then compares the uint24 and the float bits. One Rust result should match on all three operating systems. The formulas and the rows in this file are the vectors.",
+  "name_words": {
+    "label": "emulated on macOS StringToVXWORDArray 0x10003055c with strncpy stubbed and no libm; static on Windows FUN_00404e90",
+    "packing": "18 bytes, six 24-bit words, first character of each trio in the high byte: (c0<<16)|(c1<<8)|c2. Trailing NULs become 0x20 from index 0x11 downward.",
+    "rows": [
+      {"bytes": "", "words": ["202020", "202020", "202020", "202020", "202020", "202020"]},
+      {"bytes": "A", "words": ["412020", "202020", "202020", "202020", "202020", "202020"]},
+      {"bytes": "Ab", "words": ["416220", "202020", "202020", "202020", "202020", "202020"]},
+      {"bytes": "ABC", "words": ["414243", "202020", "202020", "202020", "202020", "202020"]},
+      {"bytes": "DROP D", "words": ["44524F", "502044", "202020", "202020", "202020", "202020"]},
+      {"bytes": "123456789012345678", "words": ["313233", "343536", "373839", "303132", "333435", "363738"]}
+    ]
+  }
 }
