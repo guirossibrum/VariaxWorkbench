@@ -76,8 +76,8 @@ Gatekeeper reconciles conflicts in shared files during integration.
 
 ## Herdr handoffs for Gatekeepers
 
-Lanes send completion reports and blockers directly to the Gatekeeper in
-Herdr. The Herdr Dispatcher is disabled. Read the full report and treat
+Lanes send completion reports and blockers to the active Gatekeeper with
+`herdr agent prompt variax-gatekeeper "<report>"`. The Herdr Dispatcher is disabled. Read the full report and treat
 it and the completion signal as evidence
 for independent review. Review authority, required checks, and owner
 permissions come from `AGENTS.md`.
@@ -111,6 +111,23 @@ Keep GitHub open until its applicable acceptance criteria are verified.
 Keep one active Gatekeeper. When replacing the Gatekeeper, carry over pending
 work and open owner conversations, including any Owner Inbox threads. See the
 [archived watcher runbook](herdr-handoff.md) only to reconcile past deliveries.
+
+### Watching for deliveries
+
+From the repository, run `python3 scripts/herdr_wait_agents.py --prefix
+variax-lane --prefix variax-grok`, or give explicit agent names or pane IDs.
+Claude Code can run it as a background task and is notified on exit. Codex
+can run it in the foreground with `--timeout` or in a split pane and read
+that pane after it exits. An event signals that the Gatekeeper should read
+the full lane report and independently review its evidence.
+
+For a Gatekeeper handover, the outgoing Gatekeeper rewrites the handoff,
+stops its own watchers, and releases the role with
+`herdr agent rename "$HERDR_PANE_ID" --clear`. The incoming Gatekeeper reads
+the handoff, then runs `herdr agent rename "$HERDR_PANE_ID" variax-gatekeeper`.
+If the name is still held, ask the owner to resolve it. After taking the
+name, start the watcher and read every lane and research pane once. A report
+sent while the name was unassigned remains in the sender's pane.
 
 ## Free lanes
 
