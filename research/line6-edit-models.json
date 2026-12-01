@@ -1,0 +1,3599 @@
+{
+  "schema": 1,
+  "issue_range": [
+    482,
+    501
+  ],
+  "base": "origin/master 235dfc56",
+  "evidence": "Static unless a row says inferred or unverified. Windows and macOS CFR files in classes[] are byte-identical. No device was used.",
+  "classes": [
+    {
+      "path": "line6editbase/app/L6EditorAppDeviceMap.java",
+      "sha256": "dd4d3ee941d8f2fec5c488efdf91d8d0b9fc67ea3b9d4700e371eb08345b94af",
+      "bytes": 8327,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "cmn/l6java/device/L6ProductConstants.java",
+      "sha256": "73d94a6011bce70e90770ebdbb091843fa258263a3690633d1b5fbd44e4712d8",
+      "bytes": 14434,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "cmn/l6java/patch/L6ToneFileIFFMap.java",
+      "sha256": "0f3a37e1c83796475d28488fb925a8e93e6608b215605e5b344363c74c3c6194",
+      "bytes": 1841,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "cmn/l6java/core/L6Version.java",
+      "sha256": "fff9f1d7dd96837be8b12d78e28c7afc83f4056bc86fed7b09578d39fff75edf",
+      "bytes": 4528,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "cmn/l6java/midi/L6MIDIManager.java",
+      "sha256": "688b685ec0d0d1510bfe10abb29cac4880928106b1f7d3d8b9f97d7d6b08b1cf",
+      "bytes": 24237,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/sharctone/device/L6SharcToneDevice.java",
+      "sha256": "ac2f7538098ac0c6e83646af1964ee159e7639605dbe891fa6cde34766ce7612",
+      "bytes": 8141,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/sharctone/device/L6SharcTonePatchManager.java",
+      "sha256": "ebcdfb78badaa1f06ac437f0dbfe7411ad9122a6a7f72ed8a709a1104390849b",
+      "bytes": 12979,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/sharctone/device/L6SharcToneMIDITranscoder.java",
+      "sha256": "7a394989204f67f5abf81e8da285387ddd3a64508f0b8d98f27bc4abccac5489",
+      "bytes": 63185,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/sharctone/device/L6SharcToneParamMap.java",
+      "sha256": "cb910d54beef602c6e7bf9f9551e1b0f3b721dc42a1029a23b156613019226eb",
+      "bytes": 76008,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/sharctone/device/L6AX3ParamDefs.java",
+      "sha256": "0e5e15fec0af1942883500ec2f202a271214cd80a0edac5f9cbdd84d8daccb28",
+      "bytes": 26387,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/sharctone/device/L6AX3ParamFormats.java",
+      "sha256": "0e17fa1f438c839ebe1c6650b3624ee09e820be5bba3b104d6ce5afabbd458f5",
+      "bytes": 33662,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/sharctone/device/podxt/L6PODxtDevice.java",
+      "sha256": "18fb8918079a82c6babadabd5672dfeb451a95d816b01bd21dce683f13b6005e",
+      "bytes": 7614,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/sharctone/device/podxt/L6PODxtParamMap.java",
+      "sha256": "73dd95bdcb4289b9517e5464a88a1d66840d5fcb25360e2e81e7ec6cc4d9c2e8",
+      "bytes": 3445,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/sharctone/device/basspodxt/L6BassPODxtDevice.java",
+      "sha256": "7acd2aac877adc996af13dc6957f50e6dfd414148c4e8d0eb0e48058b2f47ab7",
+      "bytes": 1022,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/sharctone/device/basspodxt/L6BassPODxtParamMap.java",
+      "sha256": "18f6297f40afebb76a50c642b415fca972f1f35d93b91e678ab4805c2a8eb800",
+      "bytes": 11121,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/sharctone/device/flex3/L6Flextone3Device.java",
+      "sha256": "3df442fcfcbe845160f29141ca2dfbfd6e962aa9b86d6e2ea148ad5be97f5011",
+      "bytes": 788,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/sharctone/device/flex3/L6Flextone3ParamMap.java",
+      "sha256": "7e9f65684f04bd0172a3609fd1767f6081c98e79619cbf82f8dcb899914ccc50",
+      "bytes": 1739,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/sharctone/device/hd147/L6HD147Device.java",
+      "sha256": "1d2c44f81f32c5411f2cb162344d9f4ed405c0873dfa9709af7f74aa897673d5",
+      "bytes": 772,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/sharctone/device/hd147/L6HD147ParamMap.java",
+      "sha256": "53fa1cf5870cba5a34c3b01b9f9567d3dec18b61a62a0cf8a0674121740a6575",
+      "bytes": 1731,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/sharctone/device/other/L6OtherSTDevice.java",
+      "sha256": "db83b27854484fbd37e5a3fb46dd27b7b3d363a97565bdd40d38800eb9269bb5",
+      "bytes": 5279,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/sharctone/editor/L6SharcToneEditor.java",
+      "sha256": "228ad70167c722a28b73f513da7321e073b5abe4ec54f726bdc9017d91a02e48",
+      "bytes": 128088,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/vetta/device/L6VettaDevice.java",
+      "sha256": "4921629448e4c57c9cc5de24017372ddd91a3e1a60baa3babbbe1aa300649114",
+      "bytes": 10863,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/vetta/device/L6VettaPatchManager.java",
+      "sha256": "1ffddd6c88cfab1ca75aa3f8bdfc9432d776a9c9ff86aca6d2ecaebe7ddb81d8",
+      "bytes": 14443,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/vetta/device/L6VettaMIDITranscoder.java",
+      "sha256": "c01f47be0dfe70a7b6643b4fc8a9154202bed0ceb959cb35b7e4fdb5a8419e22",
+      "bytes": 28944,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/vetta/device/L6VettaParamMap.java",
+      "sha256": "1965bdd4e9c286ffc3a83b8d5b69738f20ed5c9bbd9cc2c9b8cc4f032ff35b00",
+      "bytes": 167013,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/vetta/device/tonetranslation/L6VettaToneTranslation.java",
+      "sha256": "a8c5c14ee3139d52937e90af3c8b907a7a6980cebe427f094712ec53b4c00ac0",
+      "bytes": 35127,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/vetta/editor/L6VettaEditor.java",
+      "sha256": "966b9a89c47550a5adafaff99d376b71e95beaced44d235a78f351328e7edc20",
+      "bytes": 55515,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/pod2/device/L6POD2Device.java",
+      "sha256": "6988cb480ebe97255fc8770b7aa8c5a2f616544c585e2eba015ddef0505ce8f1",
+      "bytes": 2562,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/pod2/device/L6POD2PatchManager.java",
+      "sha256": "64ec9dafb646c8703cefc09bbc9674f5dc3f3d3df859f040cddbdd68684f9bff",
+      "bytes": 8680,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/pod2/device/L6POD2MIDITranscoder.java",
+      "sha256": "07a7af01cbd84234ddf8f7e0d0f867bb57794df2921573544b728d15944bc89c",
+      "bytes": 9174,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/pod2/device/L6POD2ParamMap.java",
+      "sha256": "2a0aaeddb598f6a99481e6ed3c1efa6fe17a64eb77b472911d51e307c2639c36",
+      "bytes": 45298,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/pod2/device/L6POD2ParamDefs.java",
+      "sha256": "63db1dcb791a2a581ce3e5163081d77ea2998315c88214afb6cffc320c4cdb7c",
+      "bytes": 9639,
+      "windows_macos": "byte-identical"
+    },
+    {
+      "path": "modules/pod2/editor/L6POD2Editor.java",
+      "sha256": "4067d0186b683b4332842c350b8d2c9385144483ce94cc650684b5ff66f3f46f",
+      "bytes": 27223,
+      "windows_macos": "byte-identical"
+    }
+  ],
+  "products": [
+    {
+      "model": "PODxt",
+      "java_id": 196610,
+      "member": 2,
+      "usb_pid": "0x5044",
+      "device": "L6PODxtDevice",
+      "param_map": "L6PODxtParamMap",
+      "flags": [
+        "xt"
+      ],
+      "topology": {
+        "tones": 128,
+        "amp_setups": 107,
+        "fx_setups": 64
+      },
+      "pc_offset": 0,
+      "wait_read_block_end": true,
+      "java_fw_floor": "0x03000000",
+      "pack_query": true,
+      "usb_evidence": "static: docs/research/driver-windows-podxt.md, l6podxt.inf"
+    },
+    {
+      "model": "PODxt Pro",
+      "java_id": 196613,
+      "member": 5,
+      "usb_pid": "0x5050",
+      "device": "L6PODxtDevice",
+      "param_map": "L6PODxtParamMap",
+      "flags": [
+        "xt",
+        "pro"
+      ],
+      "topology": {
+        "tones": 128,
+        "amp_setups": 107,
+        "fx_setups": 64
+      },
+      "pc_offset": 0,
+      "wait_read_block_end": true,
+      "java_fw_floor": "0x03000000",
+      "pack_query": true,
+      "usb_evidence": "static: docs/research/driver-windows-podxt.md, l6podxt.inf"
+    },
+    {
+      "model": "PODxt Live",
+      "java_id": 196618,
+      "member": 10,
+      "usb_pid": "0x4650",
+      "device": "L6PODxtDevice",
+      "param_map": "L6PODxtParamMap",
+      "flags": [
+        "xt",
+        "live"
+      ],
+      "topology": {
+        "tones": 128,
+        "amp_setups": 107,
+        "fx_setups": 64
+      },
+      "pc_offset": 0,
+      "wait_read_block_end": true,
+      "java_fw_floor": "0x03000000",
+      "workbench_fw": "3.01 identity bytes, do not lower",
+      "pack_query": true,
+      "usb_evidence": "static: docs/research/driver-windows-podxt.md"
+    },
+    {
+      "model": "Bass PODxt",
+      "java_id": 196614,
+      "member": 6,
+      "usb_pid": "0x4250",
+      "device": "L6BassPODxtDevice",
+      "param_map": "L6BassPODxtParamMap",
+      "flags": [
+        "bass"
+      ],
+      "topology": {
+        "tones": 64,
+        "amp_setups": 29,
+        "fx_setups": 64
+      },
+      "pc_offset": 1,
+      "wait_read_block_end": true,
+      "java_fw_floor": "0x01040000",
+      "pack_query": false,
+      "usb_evidence": "static: docs/reference/line6-editor-map.md and docs/reference/workbench-hd-inventory.md"
+    },
+    {
+      "model": "Bass PODxt Pro",
+      "java_id": 196615,
+      "member": 7,
+      "usb_pid": "0x4252",
+      "device": "L6BassPODxtDevice",
+      "param_map": "L6BassPODxtParamMap",
+      "flags": [
+        "bass",
+        "pro"
+      ],
+      "topology": {
+        "tones": 64,
+        "amp_setups": 29,
+        "fx_setups": 64
+      },
+      "pc_offset": 1,
+      "wait_read_block_end": true,
+      "java_fw_floor": "0x01040000",
+      "pack_query": false,
+      "usb_evidence": "static: docs/reference/line6-editor-map.md and docs/reference/workbench-hd-inventory.md"
+    },
+    {
+      "model": "Bass PODxt Live",
+      "java_id": 196619,
+      "member": 11,
+      "usb_pid": "0x4642",
+      "device": "L6BassPODxtDevice",
+      "param_map": "L6BassPODxtParamMap",
+      "flags": [
+        "bass",
+        "live"
+      ],
+      "topology": {
+        "tones": 64,
+        "amp_setups": 29,
+        "fx_setups": 64
+      },
+      "pc_offset": 1,
+      "wait_read_block_end": true,
+      "java_fw_floor": "0x01040000",
+      "pack_query": false,
+      "usb_evidence": "static: docs/reference/line6-editor-map.md and docs/reference/workbench-hd-inventory.md. Linked-guitar behavior unverified."
+    },
+    {
+      "model": "Flextone III",
+      "java_id": 196611,
+      "member": 3,
+      "usb_pid": null,
+      "device": "L6Flextone3Device",
+      "param_map": "L6Flextone3ParamMap",
+      "flags": [
+        "flex3hd147"
+      ],
+      "topology": {
+        "tones": 36,
+        "amp_setups": 32
+      },
+      "pc_offset": 1,
+      "wait_read_block_end": false,
+      "java_fw_floor": "0x00000000",
+      "pack_query": false,
+      "usb_evidence": "unverified. No USB PID in the editor class. External MIDI is inferred."
+    },
+    {
+      "model": "HD147",
+      "java_id": 196612,
+      "member": 4,
+      "usb_pid": null,
+      "device": "L6HD147Device",
+      "param_map": "L6HD147ParamMap",
+      "flags": [
+        "flex3hd147"
+      ],
+      "topology": {
+        "tones": 36,
+        "amp_setups": 32
+      },
+      "pc_offset": 1,
+      "wait_read_block_end": false,
+      "java_fw_floor": "0x00000000",
+      "pack_query": false,
+      "usb_evidence": "unverified. No USB PID in the editor class. External MIDI is inferred."
+    },
+    {
+      "model": "Vetta II Combo",
+      "java_id": 196616,
+      "member": null,
+      "usb_pid": null,
+      "device": "L6VettaDevice",
+      "param_map": "L6VettaParamMap",
+      "flags": [
+        "vetta"
+      ],
+      "topology": {
+        "user": 64,
+        "factory": 64
+      },
+      "pc_offset": null,
+      "java_fw_floor_field": "0x02500000 unused by CheckConnectionStatus",
+      "usb_evidence": "unverified USB. VDI is a manual claim in docs/research/line6-cross-product-evidence.md. MIDI port pair is inferred."
+    },
+    {
+      "model": "Vetta II Head",
+      "java_id": 196617,
+      "member": null,
+      "usb_pid": null,
+      "device": "L6VettaDevice",
+      "param_map": "L6VettaParamMap",
+      "flags": [
+        "vetta"
+      ],
+      "topology": {
+        "user": 64,
+        "factory": 64
+      },
+      "pc_offset": null,
+      "java_fw_floor_field": "0x02500000 unused by CheckConnectionStatus",
+      "usb_evidence": "same as Combo. Physical interchangeability unverified."
+    },
+    {
+      "model": "POD 2.0",
+      "java_id": 768,
+      "member": null,
+      "usb_pid": null,
+      "device": "L6POD2Device",
+      "param_map": "L6POD2ParamMap",
+      "flags": [
+        "pod2"
+      ],
+      "topology": {
+        "tones": 36
+      },
+      "file_target_written_by_decoder": 768,
+      "usb_evidence": "unverified USB. External MIDI is inferred."
+    },
+    {
+      "model": "POD Pro",
+      "java_id": 1024,
+      "member": null,
+      "usb_pid": null,
+      "device": "L6POD2Device",
+      "param_map": "L6POD2ParamMap",
+      "flags": [
+        "pod2"
+      ],
+      "topology": {
+        "tones": 36
+      },
+      "file_target_written_by_decoder": 768,
+      "usb_evidence": "unverified USB. External MIDI is inferred."
+    },
+    {
+      "model": "Flextone II",
+      "java_id": 512,
+      "member": null,
+      "usb_pid": null,
+      "device": "L6POD2Device",
+      "param_map": "L6POD2ParamMap",
+      "flags": [
+        "pod2"
+      ],
+      "topology": {
+        "tones": 36
+      },
+      "file_target_written_by_decoder": 768,
+      "usb_evidence": "unverified USB. External MIDI is inferred."
+    }
+  ],
+  "sharc_wire": [
+    {
+      "name": "edit_buffer_request",
+      "direction": "send",
+      "bytes": "f0 00 01 0c 03 75 f7",
+      "evidence": "static",
+      "note": "RequestPatch(-1,-1). Payload byte 117. Header set by SetSysexHeader, F7 appended by the two-argument SendSysex."
+    },
+    {
+      "name": "stored_request",
+      "direction": "send",
+      "bytes": "f0 00 01 0c 03 73 <addr>>7> <addr&7f> 00 00 f7",
+      "evidence": "static",
+      "note": "RequestPatch(bank,slot). Payload 115, 14-bit TranslateAddr, then two zero bytes."
+    },
+    {
+      "name": "dump",
+      "direction": "expect",
+      "bytes": "f0 00 01 0c 03 74 <member> <160 body bytes> f7",
+      "evidence": "static",
+      "wait_ms": 1000,
+      "accept": "length 168 and byte[5]==0x74. Original matcher does not compare byte[6]. Up to 3 sends.",
+      "note": "Name is body[0:16] = message[7:23]. Controller n is body[32+n] = message[39+n]. Member is Java product id & 0x7F."
+    },
+    {
+      "name": "read_block_end",
+      "direction": "expect",
+      "bytes": "f0 00 01 0c 03 72 f7",
+      "evidence": "static",
+      "accept": "length 7 and byte[5]==0x72",
+      "note": "Guitar XT and Bass wait for this after the dump. Flextone III and HD147 do not."
+    },
+    {
+      "name": "edit_send",
+      "direction": "send",
+      "bytes": "f0 00 01 0c 03 74 <member> <160 body bytes> f7",
+      "evidence": "static",
+      "note": "EncodePatch when bank and slot are both -1. Two SendSysex calls, header+prefix then body+F7, one SysEx. Opcode 116."
+    },
+    {
+      "name": "addressed_send",
+      "direction": "send",
+      "bytes": "f0 00 01 0c 03 71 <member> <addr>>7> <addr&7f> <160 body bytes> f7",
+      "evidence": "static",
+      "note": "EncodePatch otherwise. Opcode 113. Length 170. The mode argument 1 or 2 is unused; the branch is bank/slot == -1."
+    },
+    {
+      "name": "store_ack",
+      "direction": "expect",
+      "bytes": "f0 00 01 0c 03 50 f7",
+      "evidence": "static",
+      "wait_ms": 7000,
+      "accept": "length 7 and byte[5]==0x50",
+      "note": "EndSendPatchBlock. One wait, no retry."
+    },
+    {
+      "name": "store_refusal",
+      "direction": "expect",
+      "bytes": "f0 00 01 0c 03 51 f7",
+      "evidence": "static",
+      "wait_ms": 7000,
+      "accept": "length 7 and byte[5]==0x51",
+      "note": "Throws 'Failed writing to flash!'. A timeout throws 'Timed out waiting for write ack!'."
+    },
+    {
+      "name": "pack_query",
+      "direction": "send",
+      "bytes": "f0 00 01 0c 03 0e 00 f7",
+      "evidence": "static",
+      "wait_ms": 1000,
+      "accept": "length 9, byte[5]==0x0e, packs at byte[7]",
+      "note": "L6PODxtDevice only, after OnInit sleeps 1300 ms. Bits 1, 2, 4, 8."
+    },
+    {
+      "name": "global_query",
+      "direction": "send",
+      "bytes": "f0 00 01 0c 03 57 <id> f7",
+      "evidence": "static",
+      "wait_ms": 100,
+      "accept": "length 12 and byte[6]==id",
+      "note": "Value is nibbles at bytes 7..10: b7<<12|b8<<8|b9<<4|b10, masked to 16 bits."
+    },
+    {
+      "name": "tuner",
+      "direction": "send",
+      "bytes": "b0 45 7f",
+      "evidence": "static",
+      "note": "CC 69, 127 on and 0 off. Channel is the transmit channel, default 0."
+    },
+    {
+      "name": "program",
+      "direction": "send",
+      "bytes": "c0 <slot+pc_offset>",
+      "evidence": "static",
+      "note": "ChangeDeviceProgram returns false when the bank index is greater than 0. Setup banks are not program changes."
+    },
+    {
+      "name": "wrapped_cc",
+      "direction": "expect",
+      "bytes": "f0 00 01 0c 03 10 00 <cc> <value> f7",
+      "evidence": "static",
+      "accept": "length 10 and byte[5]==0x10",
+      "note": "OnSysex dispatches bytes 7 and 8 as a CC."
+    },
+    {
+      "name": "save_notice",
+      "direction": "expect",
+      "bytes": "f0 00 01 0c 03 24 <bank+1> <slot> f7",
+      "evidence": "static",
+      "accept": "length 9 and byte[5]==0x24",
+      "note": "Sleeps 2500 ms and re-reads unless byte[6]-1 equals 1."
+    },
+    {
+      "name": "clip",
+      "direction": "expect",
+      "bytes": "f0 00 01 0c 03 0f f7",
+      "evidence": "static",
+      "accept": "length 7 and byte[5]==0x0f"
+    },
+    {
+      "name": "flex_read_pause",
+      "direction": "wait",
+      "bytes": null,
+      "evidence": "static",
+      "wait_ms": 100,
+      "note": "After a 168-byte dump, Flextone III and HD147 call Pause(100) and stop without 0x72. Send-side EndSendPatchBlock still waits."
+    }
+  ],
+  "sharc_addresses": {
+    "evidence": "static: L6SharcTonePatchManager.TranslateAddr",
+    "tone_slot_below_64": "slot",
+    "tone_slot_64_to_127": "slot+128",
+    "amp_slot_below_64": "slot+64",
+    "amp_slot_64_and_above": "slot+192",
+    "fx_slot_below_64": "slot+128",
+    "examples": [
+      {
+        "bank": 0,
+        "slot": 0,
+        "addr": 0,
+        "request": "f0 00 01 0c 03 73 00 00 00 00 f7"
+      },
+      {
+        "bank": 0,
+        "slot": 64,
+        "addr": 192,
+        "request": "f0 00 01 0c 03 73 01 40 00 00 f7"
+      },
+      {
+        "bank": 0,
+        "slot": 127,
+        "addr": 255,
+        "request": "f0 00 01 0c 03 73 01 7f 00 00 f7"
+      },
+      {
+        "bank": 1,
+        "slot": 0,
+        "addr": 64,
+        "request": "f0 00 01 0c 03 73 00 40 00 00 f7"
+      },
+      {
+        "bank": 1,
+        "slot": 64,
+        "addr": 256,
+        "request": "f0 00 01 0c 03 73 02 00 00 00 f7"
+      },
+      {
+        "bank": 2,
+        "slot": 0,
+        "addr": 128,
+        "request": "f0 00 01 0c 03 73 01 00 00 00 f7"
+      }
+    ]
+  },
+  "sharc_body": {
+    "evidence": "static: EncodePatch / DecodePatch",
+    "edit_message_length": 168,
+    "addressed_message_length": 170,
+    "body_bytes": 160,
+    "name": "16 bytes at body 0, ASCII 32..122, NUL becomes space, other bytes become 0x5F, backtick 0x60 becomes 0x5F",
+    "body_32_through_31_initial": "0x20",
+    "cc_at": "body[32+cc], message[39+cc] on an edit dump",
+    "bank_1_overwrites_body_44": "When the bank argument is 1, body[44] is set to the slot after the amp model was written to CC 12. CC 12 lives at body[44].",
+    "send_edit_uses_current_patch": "SendDeviceEditBuffer ignores its argument and encodes GetCurrentPatch.",
+    "bass_cc": {
+      "eq_freq": [
+        20,
+        32,
+        42,
+        60,
+        68,
+        77
+      ],
+      "eq_gain": [
+        114,
+        115,
+        116,
+        117,
+        118,
+        119
+      ],
+      "eq_pre_post": 46,
+      "vol_pedal_min": 91,
+      "comp_param": 393219,
+      "comp_cc": 5
+    },
+    "guitar_and_hd_cc": {
+      "eq_freq": [
+        20,
+        42,
+        60,
+        77
+      ],
+      "eq_gain": [
+        114,
+        116,
+        117,
+        119
+      ],
+      "eq_pre_post": null,
+      "vol_pedal_min": 46,
+      "comp_params": [
+        393217,
+        393216
+      ],
+      "comp_ccs": [
+        9,
+        5
+      ],
+      "wah_model_cc": 91
+    },
+    "shared_cc": {
+      "amp_model": 12,
+      "amp_bypass_inverted": 111,
+      "cab": 71,
+      "mic": 70,
+      "gate_threshold": 23,
+      "gate_decay": 24,
+      "stomp": 75,
+      "mod": 58,
+      "delay": 88,
+      "reverb": 37,
+      "loop": 107,
+      "tuner": 69
+    },
+    "gate_threshold": "Stored -96..0 dB. Encode maps onto CC 96..0. Decode stores the negation of the CC. CC 96 is -96 dB and CC 0 is 0 dB."
+  },
+  "bass_eq_hz": {
+    "evidence": "static: L6AX3ParamFormats.Init, bass branch. Storage remains 0..1. Hardware quantization unverified.",
+    "bass_hz": [
+      [
+        50,
+        56.25,
+        75,
+        106.25,
+        150,
+        206.25,
+        275,
+        356.25,
+        450
+      ],
+      [
+        20,
+        100,
+        180,
+        260,
+        340,
+        420,
+        500,
+        580,
+        660
+      ],
+      [
+        50,
+        130,
+        210,
+        290,
+        370,
+        530,
+        690,
+        850,
+        1010
+      ],
+      [
+        100,
+        180,
+        260,
+        420,
+        580,
+        740,
+        900,
+        1700,
+        2500
+      ],
+      [
+        200,
+        600,
+        1000,
+        1400,
+        2200,
+        3000,
+        4600,
+        6200,
+        14200
+      ],
+      [
+        500,
+        525,
+        562.5,
+        734.375,
+        1000,
+        1359.38,
+        1812.5,
+        2359.38,
+        3000
+      ]
+    ]
+  },
+  "editor_layout": {
+    "evidence": "static: L6SharcToneEditor constructor and Setup* methods",
+    "backgrounds": {
+      "xt": "bg_xt.png",
+      "live": "bg_xtlive.png",
+      "bass": "bg_bassxt.png",
+      "bass_live": "bg_bassxtlive.png",
+      "flextone_iii": "bg_flex3.png",
+      "hd147": "bg_hd147.png"
+    },
+    "hidden_on_flex_and_hd": [
+      "stomp panel",
+      "EQ panel",
+      "DI subpanel",
+      "amp bypass enabled"
+    ],
+    "loop_toggle_param_786438_cc_107": "Shown only when pro or flex3hd147 is set. Guitar desktop, guitar Live, Bass desktop and Bass Live do not show it.",
+    "compressor": "Bass and Flextone III (java id 196611) show one knob, param 393219. Guitar XT and HD147 show two knobs, params 393217 and 393216. This replaces the earlier note that HD147 omits the compressor.",
+    "bass_eq_bands": 6,
+    "other_eq_bands": 4,
+    "bass_omits": [
+      "separate reverb toggle",
+      "reverb pre/post",
+      "wah model encode"
+    ],
+    "live_variax_cc": {
+      "family": 101,
+      "family0_model": 120,
+      "family0_param1": 121,
+      "family1_model": 96,
+      "family1_param1": 97,
+      "family1_param2": 98,
+      "family2_model": 122,
+      "family2_param1": 123,
+      "family2_param2": 124,
+      "family2_param3": 125,
+      "family3_model": 126,
+      "family3_param1": 127,
+      "family4_model": 99,
+      "family4_param1": 100
+    },
+    "artwork": "Background filenames are original resource names. Ship only project-approved art with a source record. Do not commit the extracted images."
+  },
+  "files": {
+    "evidence": "static: L6ToneFileIFFMap containers and src/families/podxt/file/tone.rs PINF layout",
+    "containers": {
+      "L6PA": "tone type 0",
+      "L6AS": "amp setup type 2",
+      "L6FS": "fx setup type 1"
+    },
+    "pinf_version_word": 1,
+    "device_id_at": "PINF data + 4, big-endian Java product id",
+    "name_at": "PINF data + 8, 64 bytes UTF-16",
+    "device_version_at": "PINF data + 72, big-endian",
+    "targets": {
+      "PODxt": 196610,
+      "PODxt Pro": 196613,
+      "PODxt Live": 196618,
+      "Bass PODxt": 196614,
+      "Bass PODxt Pro": 196615,
+      "Bass PODxt Live": 196619,
+      "Flextone III": 196611,
+      "HD147": 196612,
+      "Vetta II Combo": 196616,
+      "Vetta II Head": 196617,
+      "POD 2.0": 768,
+      "POD Pro": 1024,
+      "Flextone II": 512
+    },
+    "pod2_decoder_forces": 768,
+    "vetta_decoder_keeps_connected_id": true
+  },
+  "vetta_wire": [
+    {
+      "name": "globals_request",
+      "direction": "send",
+      "bytes": "f0 00 01 0c 03 0c 00 f7",
+      "evidence": "static",
+      "wait_ms": 1000,
+      "accept": "length 27 and byte[5]==0x0d",
+      "note": "L6VettaDevice.UpdateGlobals. Bytes 6..25 are the globals fields listed in vetta_globals."
+    },
+    {
+      "name": "edit_request",
+      "direction": "send",
+      "bytes": "f0 00 01 0c 03 0c 01 f7",
+      "evidence": "static",
+      "wait_ms": 3000,
+      "accept": "length 1031 and byte[5]==0x01",
+      "note": "Nibble payload starts at byte 6. 1024 nibbles, 512 packed bytes."
+    },
+    {
+      "name": "stored_request",
+      "direction": "send",
+      "bytes": "f0 00 01 0c 03 00 <bank*64+slot> f7",
+      "evidence": "static",
+      "wait_ms": 3000,
+      "accept": "length 1032 and byte[5]==0x03",
+      "note": "Nibble payload starts at byte 7. Address is one byte, so bank 1 slot 63 is 127."
+    },
+    {
+      "name": "edit_or_store_upload",
+      "direction": "send",
+      "bytes": "f0 00 01 0c 03 01 <1024 nibbles> f7",
+      "evidence": "static",
+      "note": "EncodePatch always sends opcode 0x01. It ignores the destination. Length 1031."
+    },
+    {
+      "name": "addressed_save",
+      "direction": "send",
+      "bytes": "f0 00 01 0c 03 0b 00 <bank*64+slot> f7",
+      "evidence": "static",
+      "note": "SAVE_CURRENT_PATCH_MSG. Byte 1 is forced to 0. Sent only by SendDevicePatch, after the upload ACK."
+    },
+    {
+      "name": "ack",
+      "direction": "expect",
+      "bytes": "f0 00 01 0c 03 14 f7",
+      "evidence": "static",
+      "accept": "length 7 and byte[5]==0x14",
+      "note": "Edit-buffer send waits 2000 ms and only prints on timeout. Stored send waits 3000 ms then throws, then 4500 ms for the save ACK and throws. No separate refusal opcode was found."
+    },
+    {
+      "name": "cpn",
+      "direction": "expect",
+      "bytes": "f0 00 01 0c 03 07 <3 id bytes> <4 nibble value bytes> f7",
+      "evidence": "static",
+      "accept": "length 14 and byte[5]==0x07"
+    },
+    {
+      "name": "routing",
+      "direction": "expect",
+      "bytes": "f0 00 01 0c 03 09 <6 parameter bytes> f7",
+      "evidence": "static",
+      "accept": "length 12 and byte[5]==0x09"
+    },
+    {
+      "name": "post_fx_routing",
+      "direction": "expect",
+      "bytes": "f0 00 01 0c 03 0e <16 bytes> f7",
+      "evidence": "static",
+      "accept": "length 22 and byte[5]==0x0e"
+    },
+    {
+      "name": "short_sysex",
+      "direction": "expect",
+      "bytes": "f0 00 01 0c 03 08 <3 bytes> f7",
+      "evidence": "static",
+      "accept": "length 9 and byte[5]==0x08"
+    },
+    {
+      "name": "variax_id",
+      "direction": "expect",
+      "bytes": "f0 00 01 0c 03 11 <3 id bytes> <flag> f7",
+      "evidence": "static",
+      "accept": "length 11 and byte[5]==0x11",
+      "note": "A zero flag clears the id. This is editor state, not a license to open VDI."
+    },
+    {
+      "name": "overflow",
+      "direction": "expect",
+      "bytes": "f0 00 01 0c 03 13 f7",
+      "evidence": "static",
+      "accept": "length 7 and byte[5]==0x13",
+      "note": "HandleMIDIOverflow sleeps 2000 ms and sends the edit buffer again. Unverified on hardware."
+    },
+    {
+      "name": "program",
+      "direction": "send",
+      "bytes": "c0 <bank*64+slot>",
+      "evidence": "static",
+      "note": "OnPC collects further program changes for 500 ms and notifies bank = program/64, slot = program%64."
+    }
+  ],
+  "vetta_globals": [
+    "6 global_air_active nonzero",
+    "7 global_air_model",
+    "8 wide_mode_enable",
+    "9 wide_mode_trim/96",
+    "10 speakers_enable",
+    "11 cabinet_mode",
+    "12 stereo_enable when byte==0",
+    "13 digital_out_format",
+    "14 digital_out_source",
+    "15 digital_out_jack",
+    "16..17 digital_out_gain, minus 16 when byte 16 is nonzero",
+    "18 variax_in_enable",
+    "19 digital_in_source",
+    "20 analog_in_enable",
+    "21 variax_control_enable",
+    "22 variax_wl",
+    "23 loudness",
+    "24 presence",
+    "25 favorite_sw_function"
+  ],
+  "pod2_wire": [
+    {
+      "name": "edit_request",
+      "direction": "send",
+      "bytes": "f0 00 01 0c 01 00 01 f7",
+      "evidence": "static",
+      "wait_ms": 1000,
+      "accept": "DecodePatch: if byte[6]!=0, 142 nibbles start at byte 8. Minimum length 150.",
+      "note": "One wait. No retry and no block end."
+    },
+    {
+      "name": "stored_request",
+      "direction": "send",
+      "bytes": "f0 00 01 0c 01 00 00 <bank*64+slot> f7",
+      "evidence": "static",
+      "wait_ms": 1000,
+      "accept": "If byte[6]==0, 142 nibbles start at byte 9. Minimum length 151."
+    },
+    {
+      "name": "edit_send",
+      "direction": "send",
+      "bytes": "f0 00 01 0c 01 01 01 00 <142 nibbles> f7",
+      "evidence": "static",
+      "note": "Prefix {1,1,0}. Length 151. Then the caller sleeps 700 ms. No ACK."
+    },
+    {
+      "name": "stored_send",
+      "direction": "send",
+      "bytes": "f0 00 01 0c 01 01 00 <slot> 00 <142 nibbles> f7",
+      "evidence": "static",
+      "note": "Prefix {1,0,slot,0}. Length 152. Same 700 ms sleep. EndSendPatchBlock is empty."
+    },
+    {
+      "name": "program",
+      "direction": "send",
+      "bytes": "c0 <bank*64+slot+1>",
+      "evidence": "static",
+      "note": "OnPC notifies program-1. Program 37 calls OnTuner, which is empty."
+    },
+    {
+      "name": "tap",
+      "direction": "expect",
+      "bytes": "b0 40 <value>",
+      "evidence": "static",
+      "note": "CC 64 calls OnTapTempo: sleep 100 ms, then MergeEditBuffer(true), which is a working-buffer read."
+    },
+    {
+      "name": "save_notice",
+      "direction": "expect",
+      "bytes": "f0 00 01 0c 01 24 <bank> <slot> f7",
+      "evidence": "static",
+      "accept": "length 9 and byte[5]==0x24",
+      "note": "Sleeps 700 ms and re-reads. Bank is byte[6], not byte[6]-1."
+    }
+  ],
+  "live_boundary": [
+    "crates/line6-devices/src/family/podxt/mod.rs fixes member 0x000A, topology 128/107/64, and 168-byte dumps.",
+    "procedures.rs admits only PODxt Live firmware 3.01. Keep that floor. The Java guitar floor is 3.00 and must not replace it.",
+    "Request bytes for 0x75, 0x73, 0x0E and 0x57 already match this packet for family 0x03. The Live path rejects a dump whose byte[6] is not 0x0A; the original matcher does not.",
+    "store.rs sends 0x71 with member 0x0A and waits for 0x72 then 0x50. That matches guitar XT, with the member byte changed per product.",
+    "A stored read waits for 0x72. Flextone III and HD147 must not.",
+    "Program change is zero-based. Bass, Flextone III, HD147 and the amplifier profiles add 1.",
+    "src/families/podxt/file/tone.rs import_editor_tone retags PINF device ids 0x00030002 and 0x00030005 to 0x0003000A. Same-target round trips must stop doing that.",
+    "There is no Vetta or POD2 codec. Do not parse those dumps with the 168-byte decoder."
+  ],
+  "reuse": {
+    "session": "crates/line6-devices session, link, identity request F0 7E 7F 06 01 F7, and gate run_if_unlocked",
+    "podxt_family": "crates/line6-devices/src/family/podxt/{mod,transfer,store,procedures,current_read}.rs as the Live baseline to parameterize",
+    "iff": "src/families/podxt/file/tone.rs PINF parser",
+    "editor_shell": "src/families/podxt/editor and the shared history, selection, and staging types",
+    "cli": "src/app/registry.rs typed actions, command dispatch, help, and the offline coverage check"
+  },
+  "catalogs": {
+    "guitar_xt": {
+      "AMP_MODELS": [
+        131072,
+        131118,
+        131073,
+        131077,
+        131078,
+        131079,
+        131080,
+        131082,
+        131084,
+        131087,
+        131088,
+        131089,
+        131090,
+        131091,
+        131092,
+        131093,
+        131096,
+        131097,
+        131098,
+        131099,
+        131101,
+        131102,
+        131104,
+        131105,
+        131106,
+        131107,
+        131108,
+        131110,
+        131111,
+        131113,
+        131114,
+        131116,
+        131117,
+        131133,
+        131132,
+        131131,
+        131122,
+        131119,
+        131134,
+        131136,
+        131137,
+        131121,
+        131141,
+        131142,
+        131143,
+        131144,
+        131109,
+        131145,
+        131130,
+        131129,
+        131128,
+        131085,
+        131127,
+        131125,
+        131081,
+        131120,
+        131135,
+        131138,
+        131139,
+        131140,
+        131094,
+        131095,
+        131100,
+        131103,
+        131112,
+        131115,
+        131076,
+        131126,
+        131083,
+        131074,
+        131123,
+        131124,
+        131075,
+        196609,
+        196610,
+        196611,
+        196612,
+        196613,
+        196614,
+        196615,
+        196616,
+        196617,
+        196618,
+        196619,
+        196620,
+        196621,
+        196622,
+        196623,
+        196624,
+        196625,
+        196626,
+        196627,
+        196628,
+        196629,
+        196630,
+        196631,
+        196632,
+        196633,
+        196634,
+        196635,
+        196636,
+        131146,
+        131147,
+        131148,
+        131149,
+        131150,
+        131151
+      ],
+      "CAB_MODELS": [
+        16908288,
+        16908289,
+        16908290,
+        16908291,
+        16908292,
+        16908293,
+        16908294,
+        16908295,
+        16908296,
+        16908297,
+        16908298,
+        16908299,
+        16908300,
+        16908301,
+        16908302,
+        16908303,
+        16908304,
+        16908305,
+        16908306,
+        16908307,
+        16908308,
+        16908309,
+        16908310,
+        16908312,
+        16908314,
+        16973825,
+        16973826,
+        16973827,
+        16973828,
+        16973829,
+        16973830,
+        16973831,
+        16973832,
+        16973833,
+        16973834,
+        16973835,
+        16973836,
+        16973837,
+        16973838,
+        16973839,
+        16973840,
+        16973841,
+        16973842,
+        16973843,
+        16973844,
+        16973845,
+        16973846
+      ],
+      "STOMP_MODELS": [
+        33882112,
+        33882114,
+        33882115,
+        33882117,
+        33882116,
+        33554434,
+        33554436,
+        33554437,
+        33554439,
+        34209792,
+        33882118,
+        33882113,
+        33554438,
+        33882119,
+        33554435,
+        34209802,
+        34209803,
+        34209804,
+        34209800,
+        34209797,
+        34209798,
+        34209799,
+        34209795,
+        34209796,
+        34209801,
+        34209793,
+        34209794,
+        33882120,
+        33882121,
+        34209805,
+        34209806
+      ],
+      "MOD_MODELS": [
+        33751044,
+        33751045,
+        33751046,
+        33751047,
+        33751048,
+        33751049,
+        33751050,
+        33751051,
+        33751052,
+        33751053,
+        33751054,
+        33751061,
+        33751058,
+        33751070,
+        33751060,
+        33751071,
+        33751059,
+        33751057,
+        33751066,
+        33751067,
+        33751063,
+        33751064,
+        33751065,
+        33751068
+      ],
+      "DELAY_MODELS": [
+        33685506,
+        33685507,
+        33685508,
+        33685509,
+        33685510,
+        33685511,
+        33685512,
+        33685513,
+        33685514,
+        33685516,
+        33685515,
+        33685517,
+        33685518,
+        33685519
+      ],
+      "REVERB_MODELS": [
+        33816578,
+        33816579,
+        33816580,
+        33816581,
+        33816582,
+        33816583,
+        33816584,
+        33816585,
+        33816586,
+        33816587,
+        33816588,
+        33816589,
+        33816590,
+        33816591,
+        33816592
+      ],
+      "WAH_MODELS": [
+        33947648,
+        33947651,
+        33947652,
+        33947653,
+        33947654,
+        33947655,
+        33947656,
+        33947657
+      ]
+    },
+    "bass": {
+      "AMP_MODELS": [
+        196608,
+        196609,
+        196610,
+        196611,
+        196612,
+        196613,
+        196614,
+        196615,
+        196616,
+        196617,
+        196618,
+        196619,
+        196620,
+        196621,
+        196622,
+        196623,
+        196624,
+        196625,
+        196626,
+        196627,
+        196628,
+        196629,
+        196630,
+        196631,
+        196632,
+        196633,
+        196634,
+        196635,
+        196636
+      ],
+      "CAB_MODELS": [
+        16973824,
+        16973825,
+        16973826,
+        16973827,
+        16973828,
+        16973829,
+        16973830,
+        16973831,
+        16973832,
+        16973833,
+        16973834,
+        16973835,
+        16973836,
+        16973837,
+        16973838,
+        16973839,
+        16973840,
+        16973841,
+        16973842,
+        16973843,
+        16973844,
+        16973845,
+        16973846
+      ],
+      "STOMP_MODELS": [
+        33882120,
+        33882115,
+        33882117,
+        33882112,
+        33882114,
+        33882116,
+        33882121,
+        33554434,
+        33554436,
+        33554437,
+        34209792,
+        34209802,
+        34209797,
+        34209804,
+        34209798,
+        34209799,
+        34209795,
+        34209796,
+        34209801,
+        34209793,
+        34209794,
+        34209800
+      ],
+      "MOD_MODELS": [
+        33751062,
+        33751045,
+        33751046,
+        33751047,
+        33751048,
+        33751049,
+        33751050,
+        33751051,
+        33751052,
+        33751066,
+        33751067,
+        33751064,
+        33751065
+      ],
+      "DELAY_MODELS": [
+        33685506,
+        33685507,
+        33685508,
+        33685509,
+        33685510,
+        33685511,
+        33685514,
+        33816578,
+        33816579,
+        33816580,
+        33816581,
+        33816582,
+        33816583,
+        33816584,
+        33816585,
+        33816586,
+        33816587,
+        33816588,
+        33816589,
+        33816590,
+        33816591,
+        33816592
+      ],
+      "REVERB_MODELS": []
+    },
+    "flextone_iii": {
+      "AMP_MODELS": [
+        131073,
+        131126,
+        131079,
+        131084,
+        131111,
+        131092,
+        131090,
+        131093,
+        131106,
+        131117,
+        131098,
+        131099,
+        131104,
+        131108,
+        131113,
+        131095,
+        131123,
+        131074,
+        131082,
+        131128,
+        131097,
+        131089,
+        131138,
+        131088,
+        131134,
+        131116,
+        131100,
+        131141,
+        131144,
+        131109,
+        131120,
+        131114
+      ],
+      "CAB_MODELS": [
+        16908288,
+        16908289,
+        16908291,
+        16908294,
+        16908295,
+        16908317,
+        16908299,
+        16908300,
+        16908301,
+        16908302,
+        16908304,
+        16908306,
+        16908307,
+        16908308,
+        16908309,
+        16908310
+      ],
+      "STOMP_MODELS": [],
+      "MOD_MODELS": [
+        33751050,
+        33751044,
+        33751047,
+        33751048,
+        33751049,
+        33751052
+      ],
+      "DELAY_MODELS": [
+        33685508,
+        33685509,
+        33685507,
+        33685511,
+        33685513,
+        33685510
+      ],
+      "REVERB_MODELS": [
+        33816578,
+        33816579,
+        33816580,
+        33816581,
+        33816582,
+        33816583,
+        33816584,
+        33816585,
+        33816586,
+        33816587,
+        33816588,
+        33816589,
+        33816590,
+        33816591,
+        33816592
+      ]
+    },
+    "hd147": {
+      "AMP_MODELS": [
+        131073,
+        131124,
+        131126,
+        131084,
+        131127,
+        131085,
+        131131,
+        131111,
+        131092,
+        131093,
+        131099,
+        131104,
+        131134,
+        131108,
+        131119,
+        131136,
+        131123,
+        131079,
+        131080,
+        131083,
+        131130,
+        131133,
+        131145,
+        131117,
+        131091,
+        131090,
+        131098,
+        131144,
+        131141,
+        131109,
+        131120,
+        131137
+      ],
+      "CAB_MODELS": [
+        16908288,
+        16908289,
+        16908291,
+        16908294,
+        16908295,
+        16908317,
+        16908299,
+        16908300,
+        16908301,
+        16908302,
+        16908304,
+        16908306,
+        16908307,
+        16908308,
+        16908309,
+        16908310
+      ],
+      "STOMP_MODELS": [],
+      "MOD_MODELS": [
+        33751050,
+        33751044,
+        33751047,
+        33751048,
+        33751049,
+        33751052
+      ],
+      "DELAY_MODELS": [
+        33685508,
+        33685509,
+        33685507,
+        33685511,
+        33685513,
+        33685510
+      ],
+      "REVERB_MODELS": [
+        33816578,
+        33816579,
+        33816580,
+        33816581,
+        33816582,
+        33816583,
+        33816584,
+        33816585,
+        33816586,
+        33816587,
+        33816588,
+        33816589,
+        33816590,
+        33816591,
+        33816592
+      ]
+    },
+    "comparisons": {
+      "flextone_iii_hd147_shared_tables_equal": true,
+      "amp_lists_equal": false,
+      "amp_ids_only_flextone_iii": [
+        131106,
+        131113,
+        131095,
+        131074,
+        131082,
+        131128,
+        131097,
+        131089,
+        131138,
+        131088,
+        131116,
+        131100,
+        131114
+      ],
+      "amp_ids_only_hd147": [
+        131124,
+        131127,
+        131085,
+        131131,
+        131119,
+        131136,
+        131080,
+        131083,
+        131130,
+        131133,
+        131145,
+        131091,
+        131137
+      ],
+      "shared_amp_id_count": 19,
+      "bass_ids_also_in_guitar": {
+        "AMP_MODELS": [
+          196609,
+          196610,
+          196611,
+          196612,
+          196613,
+          196614,
+          196615,
+          196616,
+          196617,
+          196618,
+          196619,
+          196620,
+          196621,
+          196622,
+          196623,
+          196624,
+          196625,
+          196626,
+          196627,
+          196628,
+          196629,
+          196630,
+          196631,
+          196632,
+          196633,
+          196634,
+          196635,
+          196636
+        ],
+        "CAB_MODELS": [
+          16973825,
+          16973826,
+          16973827,
+          16973828,
+          16973829,
+          16973830,
+          16973831,
+          16973832,
+          16973833,
+          16973834,
+          16973835,
+          16973836,
+          16973837,
+          16973838,
+          16973839,
+          16973840,
+          16973841,
+          16973842,
+          16973843,
+          16973844,
+          16973845,
+          16973846
+        ],
+        "STOMP_MODELS": [
+          33554434,
+          33554436,
+          33554437,
+          33882112,
+          33882114,
+          33882115,
+          33882116,
+          33882117,
+          33882120,
+          33882121,
+          34209792,
+          34209793,
+          34209794,
+          34209795,
+          34209796,
+          34209797,
+          34209798,
+          34209799,
+          34209800,
+          34209801,
+          34209802,
+          34209804
+        ],
+        "MOD_MODELS": [
+          33751045,
+          33751046,
+          33751047,
+          33751048,
+          33751049,
+          33751050,
+          33751051,
+          33751052,
+          33751064,
+          33751065,
+          33751066,
+          33751067
+        ],
+        "DELAY_MODELS": [
+          33685506,
+          33685507,
+          33685508,
+          33685509,
+          33685510,
+          33685511,
+          33685514
+        ],
+        "REVERB_MODELS": []
+      },
+      "guitar_amp_count": 107,
+      "bass_amp_overlap_count": 28
+    },
+    "pod2": {
+      "m_amp_model_list": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31
+      ],
+      "m_cab_model_list": [
+        16777216,
+        16777217,
+        16777218,
+        16777219,
+        16777220,
+        16777221,
+        16777222,
+        16777223,
+        16777224,
+        16777225,
+        16777226,
+        16777227,
+        16777228,
+        16777229,
+        16777230,
+        16777231
+      ],
+      "m_fx_model_list": [
+        null,
+        33554432,
+        33554440,
+        33751040,
+        33751055,
+        33751041,
+        33751056,
+        33751043,
+        33751042
+      ],
+      "m_reverb_model_list": [
+        33816577,
+        33816576
+      ]
+    },
+    "vetta": {
+      "amp_pairs": [
+        [
+          131072,
+          49
+        ],
+        [
+          131118,
+          45
+        ],
+        [
+          131122,
+          50
+        ],
+        [
+          131086,
+          13
+        ],
+        [
+          131087,
+          14
+        ],
+        [
+          131073,
+          0
+        ],
+        [
+          131123,
+          51
+        ],
+        [
+          131074,
+          1
+        ],
+        [
+          131124,
+          52
+        ],
+        [
+          131125,
+          53
+        ],
+        [
+          131075,
+          2
+        ],
+        [
+          131076,
+          3
+        ],
+        [
+          131078,
+          5
+        ],
+        [
+          131077,
+          4
+        ],
+        [
+          131079,
+          6
+        ],
+        [
+          131083,
+          10
+        ],
+        [
+          131126,
+          54
+        ],
+        [
+          131081,
+          8
+        ],
+        [
+          131082,
+          9
+        ],
+        [
+          131127,
+          55
+        ],
+        [
+          131080,
+          7
+        ],
+        [
+          131128,
+          56
+        ],
+        [
+          131129,
+          57
+        ],
+        [
+          131130,
+          58
+        ],
+        [
+          131131,
+          59
+        ],
+        [
+          131132,
+          60
+        ],
+        [
+          131133,
+          61
+        ],
+        [
+          131084,
+          11
+        ],
+        [
+          131085,
+          12
+        ],
+        [
+          131120,
+          47
+        ],
+        [
+          131119,
+          46
+        ],
+        [
+          131088,
+          15
+        ],
+        [
+          131134,
+          62
+        ],
+        [
+          131135,
+          63
+        ],
+        [
+          131136,
+          64
+        ],
+        [
+          131137,
+          65
+        ],
+        [
+          131121,
+          48
+        ],
+        [
+          131089,
+          16
+        ],
+        [
+          131090,
+          17
+        ],
+        [
+          131091,
+          18
+        ],
+        [
+          131138,
+          66
+        ],
+        [
+          131092,
+          19
+        ],
+        [
+          131093,
+          20
+        ],
+        [
+          131139,
+          67
+        ],
+        [
+          131140,
+          68
+        ],
+        [
+          131094,
+          21
+        ],
+        [
+          131095,
+          22
+        ],
+        [
+          131096,
+          23
+        ],
+        [
+          131097,
+          24
+        ],
+        [
+          131098,
+          25
+        ],
+        [
+          131099,
+          26
+        ],
+        [
+          131100,
+          27
+        ],
+        [
+          131101,
+          28
+        ],
+        [
+          131102,
+          29
+        ],
+        [
+          131103,
+          30
+        ],
+        [
+          131104,
+          31
+        ],
+        [
+          131141,
+          69
+        ],
+        [
+          131105,
+          32
+        ],
+        [
+          131142,
+          70
+        ],
+        [
+          131143,
+          71
+        ],
+        [
+          131144,
+          72
+        ],
+        [
+          131106,
+          33
+        ],
+        [
+          131107,
+          34
+        ],
+        [
+          131110,
+          37
+        ],
+        [
+          131108,
+          35
+        ],
+        [
+          131109,
+          36
+        ],
+        [
+          131145,
+          73
+        ],
+        [
+          131111,
+          38
+        ],
+        [
+          131112,
+          39
+        ],
+        [
+          131113,
+          40
+        ],
+        [
+          131114,
+          41
+        ],
+        [
+          131115,
+          42
+        ],
+        [
+          131116,
+          43
+        ],
+        [
+          131117,
+          44
+        ],
+        [
+          131146,
+          74
+        ],
+        [
+          131147,
+          75
+        ],
+        [
+          131148,
+          76
+        ],
+        [
+          131149,
+          77
+        ],
+        [
+          131150,
+          78
+        ],
+        [
+          131151,
+          79
+        ]
+      ],
+      "cab_ids": [
+        16908288,
+        16908289,
+        16908290,
+        16908291,
+        16908292,
+        16908294,
+        16908295,
+        16908293,
+        16908311,
+        16908296,
+        16908312,
+        16908297,
+        16908313,
+        16908299,
+        16908298,
+        16908300,
+        16908301,
+        16908314,
+        16908302,
+        16908304,
+        16908315,
+        16908305,
+        16908306,
+        16908307,
+        16908308,
+        16908309,
+        16908310,
+        16908316
+      ]
+    }
+  },
+  "pack_model_ids": {
+    "metal_shop": {
+      "bit": 1,
+      "model_ids": [
+        131081,
+        131085,
+        131109,
+        131119,
+        131121,
+        131125,
+        131127,
+        131128,
+        131129,
+        131130,
+        131134,
+        131136,
+        131137,
+        131141,
+        131142,
+        131143,
+        131144,
+        131145
+      ]
+    },
+    "collector_classics": {
+      "bit": 2,
+      "model_ids": [
+        131074,
+        131075,
+        131076,
+        131083,
+        131094,
+        131095,
+        131100,
+        131103,
+        131112,
+        131115,
+        131120,
+        131123,
+        131124,
+        131126,
+        131135,
+        131138,
+        131139,
+        131140
+      ]
+    },
+    "fx_junkie": {
+      "bit": 4,
+      "model_ids": [
+        33554435,
+        33554438,
+        33685515,
+        33685516,
+        33685517,
+        33685518,
+        33685519,
+        33751057,
+        33751058,
+        33751059,
+        33751060,
+        33751061,
+        33751063,
+        33751064,
+        33751065,
+        33751066,
+        33751067,
+        33751068,
+        33751070,
+        33751071,
+        33882113,
+        33882118,
+        33882119,
+        34209793,
+        34209794,
+        34209795,
+        34209796,
+        34209797,
+        34209798,
+        34209799,
+        34209800,
+        34209801,
+        34209802,
+        34209803,
+        34209804
+      ]
+    },
+    "bass_pack": {
+      "bit": 8,
+      "model_ids": [
+        196609,
+        196610,
+        196611,
+        196612,
+        196613,
+        196614,
+        196615,
+        196616,
+        196617,
+        196618,
+        196619,
+        196620,
+        196621,
+        196622,
+        196623,
+        196624,
+        196625,
+        196626,
+        196627,
+        196628,
+        196629,
+        196630,
+        196631,
+        196632,
+        196633,
+        196634,
+        196635,
+        196636,
+        16973825,
+        16973826,
+        16973827,
+        16973828,
+        16973829,
+        16973830,
+        16973831,
+        16973832,
+        16973833,
+        16973834,
+        16973835,
+        16973836,
+        16973837,
+        16973838,
+        16973839,
+        16973840,
+        16973841,
+        16973842,
+        16973843,
+        16973844,
+        16973845,
+        16973846
+      ]
+    }
+  },
+  "issues": [
+    {
+      "number": 482,
+      "title": "Sharc profile and identity",
+      "family": "sharc",
+      "windows_macos": "byte-identical for every class in classes[]",
+      "classes": [
+        "modules/sharctone/device/L6SharcToneDevice.java",
+        "modules/sharctone/device/L6SharcTonePatchManager.java",
+        "modules/sharctone/device/L6SharcToneMIDITranscoder.java",
+        "modules/sharctone/device/podxt/L6PODxtDevice.java",
+        "line6editbase/app/L6EditorAppDeviceMap.java",
+        "cmn/l6java/device/L6ProductConstants.java",
+        "modules/sharctone/device/basspodxt/L6BassPODxtDevice.java",
+        "modules/sharctone/device/flex3/L6Flextone3Device.java",
+        "modules/sharctone/device/hd147/L6HD147Device.java",
+        "cmn/l6java/core/L6Version.java"
+      ],
+      "methods": [
+        "L6SharcTonePatchManager.RequestPatch",
+        "L6SharcTonePatchManager.TranslateAddr",
+        "L6SharcTonePatchManager.EndSendPatchBlock",
+        "L6SharcToneMIDITranscoder.EncodePatch",
+        "L6SharcToneMIDITranscoder.DecodePatch",
+        "L6SharcToneDevice.CheckConnectionStatus",
+        "L6MIDIManager.SendSysex",
+        "L6MIDIManager.SetSysexHeader",
+        "L6PODxtDevice.<init>",
+        "L6BassPODxtDevice.<init>",
+        "L6Flextone3Device.<init>",
+        "L6HD147Device.<init>",
+        "L6ProductConstants.IsPODxt",
+        "L6ProductConstants.IsBassPODxt",
+        "L6ProductConstants.IsSharcTone",
+        "L6Version.ParseVersionString",
+        "L6EditorAppDeviceMap.GetEntryForDeviceID"
+      ],
+      "messages": [
+        "products[]",
+        "sharc_wire.edit_buffer_request",
+        "identity request F0 7E 7F 06 01 F7"
+      ],
+      "differs_from_podxt_live": [
+        "Admit eight profiles. Live stays member 0x000A and firmware 3.01.",
+        "Java id, dump member, and USB PID are three fields. Member is java_id & 0x7F for these Sharc ids.",
+        "Capabilities 7 = get patch | send patch | tuner. POD2 and Vetta return 3 and omit the tuner bit."
+      ],
+      "topology": "products[].topology",
+      "catalogs": "none beyond the product table",
+      "parameter_map": "Identity is the universal reply, family 0x0003, member little-endian at bytes 10..11. The tone dump member is a different byte.",
+      "file_targets": "PINF device id is the Java id, not the USB PID.",
+      "refusals": [
+        "Wrong identity member: no tone traffic.",
+        "Java firmware int below the profile floor: CheckConnectionStatus returns -2.",
+        "Wrong id: returns -1.",
+        "Live below 3.01 still refused even though the Java floor is 3.00.",
+        "L6OtherSTDevice stays off. OPT_OTHER_ST_DEV defaults false."
+      ],
+      "reuse": [
+        "mod.rs profile table",
+        "identity.rs",
+        "procedures.rs check_live_identity unchanged for Live"
+      ],
+      "fixtures": [
+        "Empty edit dump for member 0x02 and 0x05: header, 0x74, member, 32 bytes of 0x20, 128 zero CC bytes, F7, length 168.",
+        "Same skeleton with member 0x0A while the selected profile is PODxt: refuse before a follow-up request.",
+        "Identity reply family 0x0003 member 0x0005 accepted only by the Pro profile."
+      ],
+      "unverified": [
+        "Physical identity version bytes for every SKU except the already verified PODxt Live 3.01.",
+        "Whether the Java MIDI version int equals Workbench's four identity version bytes.",
+        "USB endpoint pairing for the five SKUs that are not Live."
+      ]
+    },
+    {
+      "number": 483,
+      "title": "Guitar XT file targets",
+      "family": "sharc",
+      "windows_macos": "byte-identical for every class in classes[]",
+      "classes": [
+        "cmn/l6java/patch/L6ToneFileIFFMap.java",
+        "modules/sharctone/device/L6SharcToneMIDITranscoder.java"
+      ],
+      "methods": [
+        "L6ToneFileIFFMap.CreateContainer",
+        "PodTone::parse_with_target",
+        "PodTone::import_editor_tone"
+      ],
+      "messages": [
+        "no new device message"
+      ],
+      "differs_from_podxt_live": [
+        "import_editor_tone rewrites PINF+4 from 0x00030002 or 0x00030005 to 0x0003000A when allow_compatible is set.",
+        "parse() already rejects those ids. Same-target save must write the source id back."
+      ],
+      "topology": "Guitar XT 128/107/64. L6AS and L6FS are legal on this topology.",
+      "catalogs": "guitar_xt",
+      "parameter_map": "PINF version word, device id, UTF-16 name, device version word.",
+      "file_targets": {
+        "PODxt": 196610,
+        "PODxt Pro": 196613,
+        "PODxt Live": 196618,
+        "Bass PODxt": 196614,
+        "Bass PODxt Pro": 196615,
+        "Bass PODxt Live": 196619,
+        "Flextone III": 196611,
+        "HD147": 196612,
+        "Vetta II Combo": 196616,
+        "Vetta II Head": 196617,
+        "POD 2.0": 768,
+        "POD Pro": 1024,
+        "Flextone II": 512
+      },
+      "refusals": [
+        "A Bass, Vetta, or POD2 target opened as guitar XT is WrongTarget.",
+        "An unknown target is WrongTarget.",
+        "Translation to Live happens only through an explicit call, and the fixture names that call.",
+        "The existing GuitarPort id 0x00080001 retag is outside this issue. Do not drop its current test without replacing it."
+      ],
+      "reuse": [
+        "src/families/podxt/file/tone.rs"
+      ],
+      "fixtures": [
+        "Three minimal FORM/L6PA fixtures whose PINF device ids are 196610, 196613 and 196618. Round trip keeps each id, the version word, and an unknown trailing chunk.",
+        "One invalid id 0x00030006 on the guitar path is refused."
+      ],
+      "unverified": [
+        "A captured vendor tone is not in this packet. Build the fixtures synthetically from the PINF layout."
+      ]
+    },
+    {
+      "number": 484,
+      "title": "Guitar XT member-aware read",
+      "family": "sharc",
+      "windows_macos": "byte-identical for every class in classes[]",
+      "classes": [
+        "modules/sharctone/device/L6SharcToneDevice.java",
+        "modules/sharctone/device/L6SharcTonePatchManager.java",
+        "modules/sharctone/device/L6SharcToneMIDITranscoder.java",
+        "modules/sharctone/device/podxt/L6PODxtDevice.java",
+        "line6editbase/app/L6EditorAppDeviceMap.java",
+        "cmn/l6java/device/L6ProductConstants.java"
+      ],
+      "methods": [
+        "L6SharcTonePatchManager.RequestPatch",
+        "L6SharcTonePatchManager.TranslateAddr",
+        "L6SharcTonePatchManager.EndSendPatchBlock",
+        "L6SharcToneMIDITranscoder.EncodePatch",
+        "L6SharcToneMIDITranscoder.DecodePatch",
+        "L6SharcToneDevice.CheckConnectionStatus",
+        "L6MIDIManager.SendSysex",
+        "L6MIDIManager.SetSysexHeader",
+        "L6PODxtDevice.UpdateInstalledPacks",
+        "L6PODxtDevice.IsModelInstalled",
+        "L6SharcTonePatchManager.ChangeDeviceProgram",
+        "L6SharcTonePatchManager.OnPC"
+      ],
+      "messages": [
+        "sharc_wire edit, stored, dump, block end, pack, program"
+      ],
+      "differs_from_podxt_live": [
+        "Parameterize the expected dump member. Live tests still require 0x0A.",
+        "PODxt and Pro use the same opcodes and the same 0x72 wait.",
+        "Program change stays zero-based for all three guitar ids."
+      ],
+      "topology": {
+        "evidence": "static: L6SharcTonePatchManager.TranslateAddr",
+        "tone_slot_below_64": "slot",
+        "tone_slot_64_to_127": "slot+128",
+        "amp_slot_below_64": "slot+64",
+        "amp_slot_64_and_above": "slot+192",
+        "fx_slot_below_64": "slot+128",
+        "examples": [
+          {
+            "bank": 0,
+            "slot": 0,
+            "addr": 0,
+            "request": "f0 00 01 0c 03 73 00 00 00 00 f7"
+          },
+          {
+            "bank": 0,
+            "slot": 64,
+            "addr": 192,
+            "request": "f0 00 01 0c 03 73 01 40 00 00 f7"
+          },
+          {
+            "bank": 0,
+            "slot": 127,
+            "addr": 255,
+            "request": "f0 00 01 0c 03 73 01 7f 00 00 f7"
+          },
+          {
+            "bank": 1,
+            "slot": 0,
+            "addr": 64,
+            "request": "f0 00 01 0c 03 73 00 40 00 00 f7"
+          },
+          {
+            "bank": 1,
+            "slot": 64,
+            "addr": 256,
+            "request": "f0 00 01 0c 03 73 02 00 00 00 f7"
+          },
+          {
+            "bank": 2,
+            "slot": 0,
+            "addr": 128,
+            "request": "f0 00 01 0c 03 73 01 00 00 00 f7"
+          }
+        ]
+      },
+      "catalogs": "guitar_xt plus pack_model_ids",
+      "parameter_map": "Pack query is guitar XT only. Reply byte[7] bits select model ids.",
+      "file_targets": "Same guitar targets as #483. A dump is not a file target.",
+      "refusals": [
+        "Dump member 0x05 while the profile is PODxt (0x02): Workbench refuses, even though RequestPatch would accept it.",
+        "Address past the bank size is not sent.",
+        "FX slot 64 uses address 256 and is in range for guitar XT only."
+      ],
+      "reuse": "crates/line6-devices/src/family/podxt/{mod,transfer,store,procedures,current_read}.rs as the Live baseline to parameterize",
+      "fixtures": [
+        "Edit request f0 00 01 0c 03 75 f7.",
+        "Stored tone 64 request f0 00 01 0c 03 73 01 40 00 00 f7, then a 168-byte 0x74 dump with member 0x02 and a 7-byte 0x72.",
+        "Pack query f0 00 01 0c 03 0e 00 f7 and a 9-byte reply with byte[7]=0x01.",
+        "Program 0 is c0 00 for all three guitar members.",
+        "Live transcript bytes stay as they are."
+      ],
+      "unverified": [
+        "The 1300 ms OnInit sleep is original timing. Do not add a new retry.",
+        "Pack bits on a real unit are unverified."
+      ]
+    },
+    {
+      "number": 485,
+      "title": "Guitar XT member-aware writes",
+      "family": "sharc",
+      "windows_macos": "byte-identical for every class in classes[]",
+      "classes": [
+        "modules/sharctone/device/L6SharcToneMIDITranscoder.java",
+        "modules/sharctone/device/L6SharcTonePatchManager.java"
+      ],
+      "methods": [
+        "L6SharcToneMIDITranscoder.EncodePatch",
+        "L6SharcTonePatchManager.SendDeviceEditBuffer",
+        "L6SharcTonePatchManager.SendDevicePatch",
+        "L6SharcTonePatchManager.EndSendPatchBlock",
+        "L6SharcToneMIDITranscoder.EncodeParamChange"
+      ],
+      "messages": [
+        "sharc_wire.edit_send",
+        "sharc_wire.addressed_send",
+        "sharc_wire.store_ack",
+        "sharc_wire.store_refusal"
+      ],
+      "differs_from_podxt_live": [
+        "Live store hardcodes member 0x0A. XT uses 0x02 and Pro uses 0x05 in the same position.",
+        "Cancellation must not send 0x72 or a second tone after the caller stops."
+      ],
+      "topology": "Same guitar topology. Bank 1 overwrites body[44] with the slot.",
+      "catalogs": "guitar_xt",
+      "parameter_map": "Amp model CC 12, cab CC 71, and the shared CC table. Live-only linked CC 96..127 and 99..101 stay out of the desktop and Pro fixtures.",
+      "file_targets": "Writes do not change the file target.",
+      "refusals": [
+        "A reply whose member is 0x0A during a PODxt store is a failed store.",
+        "0x51 fails the store.",
+        "Timeout at 7000 ms fails the store.",
+        "Native writes stay unavailable."
+      ],
+      "reuse": [
+        "store.rs",
+        "transfer.rs send_editor_patch"
+      ],
+      "fixtures": [
+        "Edit send length 168: f0 00 01 0c 03 74 02, 32 spaces, 128 zero bytes, f7.",
+        "Addressed tone 0 length 170: f0 00 01 0c 03 71 05 00 00, then 160 body bytes, f7.",
+        "Then f0 00 01 0c 03 72 f7 and accept only f0 00 01 0c 03 50 f7.",
+        "Refusal fixture is 0x51.",
+        "A Live linked CC such as 120 must not appear in the PODxt desktop body."
+      ],
+      "unverified": [
+        "Flash refusal on hardware is unverified. The opcode is static."
+      ]
+    },
+    {
+      "number": 486,
+      "title": "PODxt desktop and Pro layouts",
+      "family": "sharc",
+      "windows_macos": "byte-identical for every class in classes[]",
+      "classes": [
+        "modules/sharctone/editor/L6SharcToneEditor.java"
+      ],
+      "methods": [
+        "L6SharcToneEditor.<init>",
+        "L6SharcToneEditor.SetupGetBackgroundImage",
+        "L6SharcToneEditor.SetupAllPanels",
+        "L6SharcToneEditor.OnInit"
+      ],
+      "messages": [
+        "loop toggle is CC 107 from param 786438, only on the Pro flag"
+      ],
+      "differs_from_podxt_live": [
+        "Desktop omits the Live Variax panel and uses bg_xt.png.",
+        "Pro adds the loop toggle and still omits the Live panel.",
+        "The loop fixture may be the follow-up row if this issue stops at panel visibility."
+      ],
+      "topology": "Same 128/107/64. Layout does not change topology.",
+      "catalogs": "guitar_xt",
+      "parameter_map": {
+        "evidence": "static: L6SharcToneEditor constructor and Setup* methods",
+        "backgrounds": {
+          "xt": "bg_xt.png",
+          "live": "bg_xtlive.png",
+          "bass": "bg_bassxt.png",
+          "bass_live": "bg_bassxtlive.png",
+          "flextone_iii": "bg_flex3.png",
+          "hd147": "bg_hd147.png"
+        },
+        "hidden_on_flex_and_hd": [
+          "stomp panel",
+          "EQ panel",
+          "DI subpanel",
+          "amp bypass enabled"
+        ],
+        "loop_toggle_param_786438_cc_107": "Shown only when pro or flex3hd147 is set. Guitar desktop, guitar Live, Bass desktop and Bass Live do not show it.",
+        "compressor": "Bass and Flextone III (java id 196611) show one knob, param 393219. Guitar XT and HD147 show two knobs, params 393217 and 393216. This replaces the earlier note that HD147 omits the compressor.",
+        "bass_eq_bands": 6,
+        "other_eq_bands": 4,
+        "bass_omits": [
+          "separate reverb toggle",
+          "reverb pre/post",
+          "wah model encode"
+        ],
+        "live_variax_cc": {
+          "family": 101,
+          "family0_model": 120,
+          "family0_param1": 121,
+          "family1_model": 96,
+          "family1_param1": 97,
+          "family1_param2": 98,
+          "family2_model": 122,
+          "family2_param1": 123,
+          "family2_param2": 124,
+          "family2_param3": 125,
+          "family3_model": 126,
+          "family3_param1": 127,
+          "family4_model": 99,
+          "family4_param1": 100
+        },
+        "artwork": "Background filenames are original resource names. Ship only project-approved art with a source record. Do not commit the extracted images."
+      },
+      "file_targets": "Unchanged.",
+      "refusals": [
+        "Desktop must not show the Live Variax combos or the loop toggle.",
+        "Live must not show the Pro loop toggle."
+      ],
+      "reuse": [
+        "src/families/podxt/editor",
+        "CLI registry for any new visible control"
+      ],
+      "fixtures": [
+        "A headless visibility table: PODxt has no loop and no Variax family CC. Pro has loop param 786438. Live has the variax CC map and no loop.",
+        "If the loop ships here, CC 107 value 127 and 0, and a desktop transcript that lacks CC 107."
+      ],
+      "unverified": [
+        "Artwork bytes are not in this packet. Provenance stays with the asset source record.",
+        "Physical Pro loop range is unverified beyond the boolean CC."
+      ]
+    },
+    {
+      "number": 487,
+      "title": "Sharc route admission per USB SKU",
+      "family": "sharc",
+      "windows_macos": "byte-identical for every class in classes[]",
+      "classes": [
+        "line6editbase/app/L6EditorAppDeviceMap.java",
+        "modules/sharctone/device/L6SharcToneDevice.java"
+      ],
+      "methods": [
+        "L6EditorAppDeviceMap.GetEntryForDeviceID",
+        "L6SharcToneDevice.CheckConnectionStatus",
+        "L6SharcToneDevice.OnInit"
+      ],
+      "messages": [
+        "identity request only, then stop"
+      ],
+      "differs_from_podxt_live": [
+        "Five separate cards: PODxt 0x5044, Pro 0x5050, Bass 0x4250, Bass Pro 0x4252, Bass Live 0x4642.",
+        "Live 0x4650 is already admitted and is the regression card.",
+        "Java editor I/O is an L6MIDIManager port pair. USB discovery is a preference, not proof of an endpoint."
+      ],
+      "topology": "Per product in products[].",
+      "catalogs": "none",
+      "parameter_map": "Route admission does not parse a tone.",
+      "file_targets": "Wrong USB PID is not opened.",
+      "refusals": [
+        "Fake discovery of PID 0x5050 must not bind the Live profile.",
+        "Disconnect releases the fake port.",
+        "A second product on the same fake bus is refused.",
+        "Read-only-first hardware cards are documents. This issue does not enable the route."
+      ],
+      "reuse": [
+        "src/device_probe.rs",
+        "src/app/registry.rs",
+        "the shared checked-release path"
+      ],
+      "fixtures": [
+        "One fake descriptor per PID with VID 0x0E41 and the expected identity member.",
+        "A Live member on a 0x5044 descriptor is refused."
+      ],
+      "unverified": [
+        "Interface numbers, alternates, and endpoint directions for the non-Live PIDs.",
+        "OS MIDI port names.",
+        "Firmware bytes."
+      ]
+    },
+    {
+      "number": 488,
+      "title": "Bass amp, cab and EQ",
+      "family": "sharc",
+      "windows_macos": "byte-identical for every class in classes[]",
+      "classes": [
+        "modules/sharctone/device/basspodxt/L6BassPODxtParamMap.java",
+        "modules/sharctone/device/L6AX3ParamFormats.java",
+        "modules/sharctone/device/L6SharcToneMIDITranscoder.java"
+      ],
+      "methods": [
+        "L6BassPODxtParamMap getters",
+        "L6SharcToneMIDITranscoder bass CC fields",
+        "L6SharcToneParamMap.GetAmpParamDef",
+        "L6AX3ParamFormats.Init",
+        "L6SharcToneEditor.SetupCompGatePanel"
+      ],
+      "messages": [
+        "no new opcode; CC positions in body_layout.bass_cc"
+      ],
+      "differs_from_podxt_live": [
+        "Guitar CC 5 is comp param 393216 and CC 9 is 393217. Bass uses CC 5 for param 393219 and does not encode CC 9 as that pair.",
+        "Guitar wah CC 91 becomes the bass volume-pedal minimum. Bass wah encode is skipped and decode forces the single inherited wah id.",
+        "EQ is six bands. Guitar and HD use four."
+      ],
+      "topology": "64 tones, 29 amp setups, 64 FX setups.",
+      "catalogs": "catalogs.bass and catalogs.comparisons.bass_ids_also_in_guitar",
+      "parameter_map": "Mid knobs are normalized 0..1. Mic list is the bass cab branch. EQ pre/post is CC 46, param 537460749.",
+      "file_targets": "Bass target 196614. Do not accept a guitar pack id as a native bass model id just because the numbers overlap.",
+      "refusals": [
+        "A guitar-only amp id absent from the 29-id list is refused.",
+        "EQ band 5 and 6 CCs 68 and 118 must not be read with the guitar four-band map."
+      ],
+      "reuse": [
+        "edit_buffer.rs conversions, parameterized",
+        "docs/reference/podxt-live-control-matrix.md as the guitar baseline, not the bass table"
+      ],
+      "fixtures": [
+        "CC 20, 32, 42, 60, 68, 77 at body offsets 52, 64, 74, 92, 100, 109 hold the six frequencies.",
+        "Display endpoints are bass_eq_hz.",
+        "CC 46 on means post when the bass flag is set.",
+        "Amp list order is catalogs.bass.AMP_MODELS, 29 ids, 28 of which also occur in the guitar list."
+      ],
+      "unverified": [
+        "Hardware quantization of the nine-point tables.",
+        "Rendered names. Use ids, not asset strings."
+      ]
+    },
+    {
+      "number": 489,
+      "title": "Bass dynamics, effects and pedal",
+      "family": "sharc",
+      "windows_macos": "byte-identical for every class in classes[]",
+      "classes": [
+        "modules/sharctone/device/basspodxt/L6BassPODxtParamMap.java",
+        "modules/sharctone/editor/L6SharcToneEditor.java"
+      ],
+      "methods": [
+        "L6SharcToneMIDITranscoder.EncodeParamChange",
+        "L6BassPODxtParamMap",
+        "L6SharcToneEditor.OnInit block toggles"
+      ],
+      "messages": [
+        "CC messages only"
+      ],
+      "differs_from_podxt_live": [
+        "Delay and reverb share DELAY_MODELS. REVERB_MODELS is empty. The reverb toggle and reverb pre/post are not created.",
+        "Stomp, mod and delay lists differ from guitar even where some ids overlap.",
+        "Volume pedal minimum moves from CC 46 to CC 91."
+      ],
+      "topology": "Same bass topology.",
+      "catalogs": "catalogs.bass.STOMP_MODELS, MOD_MODELS, DELAY_MODELS, REVERB_MODELS",
+      "parameter_map": "Combined selector is the delay model list, including ids whose high byte is the reverb group 0x0204.",
+      "file_targets": "Effect ids do not retarget the file.",
+      "refusals": [
+        "A guitar reverb id that is not in the bass delay list is refused.",
+        "Sending a separate reverb CC 37 model change is out of the bass layout."
+      ],
+      "reuse": [
+        "The guitar effect coders, with bass lists and the bass CC map"
+      ],
+      "fixtures": [
+        "One fixture per list boundary: index 0 and index len-1 of stomp, mod and delay.",
+        "Pedal min CC 91 value 0 and 127.",
+        "Compressor CC 5."
+      ],
+      "unverified": [
+        "Per-effect knob meaning where the coder table was not expanded in this packet. Pin it from L6BassPODxtParamMap before registering a control."
+      ]
+    },
+    {
+      "number": 490,
+      "title": "Bass topology and files",
+      "family": "sharc",
+      "windows_macos": "byte-identical for every class in classes[]",
+      "classes": [
+        "modules/sharctone/device/basspodxt/L6BassPODxtDevice.java",
+        "modules/sharctone/device/L6SharcTonePatchManager.java"
+      ],
+      "methods": [
+        "L6BassPODxtDevice.<init>",
+        "L6SharcTonePatchManager.<init>",
+        "L6SharcToneMIDITranscoder.<init>",
+        "L6ProductConstants.GetNameForID"
+      ],
+      "messages": [
+        "sharc_wire with member 0x06, 0x07 and 0x0B",
+        "program c0 <slot+1>"
+      ],
+      "differs_from_podxt_live": [
+        "Topology 64/29/64.",
+        "PC offset stays 1 because those ids are not in the zero-offset switch.",
+        "No pack query and no 1300 ms sleep. The class does not override OnInit.",
+        "Read still waits for 0x72."
+      ],
+      "topology": {
+        "tones": 64,
+        "amp_setups": 29,
+        "fx_setups": 64,
+        "pc_offset": 1
+      },
+      "catalogs": "catalogs.bass",
+      "parameter_map": "Bass transcoder flag from IsBassPODxt.",
+      "file_targets": "Three targets 196614, 196615, 196619. A round trip keeps the one that was opened. Guitar pack bit 8 is not a Bass PODxt file.",
+      "refusals": [
+        "Tone slot 64 is out of range.",
+        "Amp slot 29 is out of range.",
+        "A guitar XT pack-query transcript must not be emitted.",
+        "Opening target 196610 on a bass profile is WrongTarget."
+      ],
+      "reuse": [
+        "The parameterized read and write from #484 and #485",
+        "tone.rs target check"
+      ],
+      "fixtures": [
+        "Program for slot 0 is c0 01.",
+        "Stored tone 63 address is 63: f0 00 01 0c 03 73 00 3f 00 00 f7.",
+        "Empty dump member 0x06, 0x07 and 0x0B.",
+        "A guitar pack query is absent from the bass session log."
+      ],
+      "unverified": [
+        "Whether a Bass PODxt Live can link a guitar. Do not propose a VDI card in this issue."
+      ]
+    },
+    {
+      "number": 491,
+      "title": "Bass presentation and Live linked scope",
+      "family": "sharc",
+      "windows_macos": "byte-identical for every class in classes[]",
+      "classes": [
+        "modules/sharctone/editor/L6SharcToneEditor.java"
+      ],
+      "methods": [
+        "L6SharcToneEditor.<init>",
+        "L6SharcToneEditor.SetupGetBackgroundImage",
+        "L6SharcToneEditor.OnInit"
+      ],
+      "messages": [
+        "Live bass still uses the bass CC map. Linked CC constants exist on the shared transcoder. Presence in the panel is not evidence the guitar answers."
+      ],
+      "differs_from_podxt_live": [
+        "Desktop bass uses bg_bassxt.png and has neither loop nor the Live panel.",
+        "Bass Pro adds the loop toggle.",
+        "Bass Live uses bg_bassxtlive.png, the amp/comp footswitch control, and the Live panel, and omits the extra XT-only control the guitar Live panel adds.",
+        "Split Pro loop and Live footswitch if the first patch is only the shared bass layout."
+      ],
+      "topology": "Same 64/29/64 for all three.",
+      "catalogs": "catalogs.bass",
+      "parameter_map": "editor_layout",
+      "file_targets": "Each layout saves its own target.",
+      "refusals": [
+        "Bass desktop shows no loop and no Variax family combo.",
+        "Do not enable a bass Live VDI route from this layout."
+      ],
+      "reuse": [
+        "editor visibility table",
+        "CLI twins for controls that become visible"
+      ],
+      "fixtures": [
+        "Visibility rows for the three flags.",
+        "Loop CC 107 only on Bass Pro.",
+        "A note on each linked CC: panel present, transport unverified."
+      ],
+      "unverified": [
+        "Which linked operations the original actually sends on Bass PODxt Live.",
+        "Physical amp/comp footswitch."
+      ]
+    },
+    {
+      "number": 492,
+      "title": "Flextone III and HD147 read and store policy",
+      "family": "sharc",
+      "windows_macos": "byte-identical for every class in classes[]",
+      "classes": [
+        "modules/sharctone/device/L6SharcTonePatchManager.java",
+        "modules/sharctone/device/flex3/L6Flextone3Device.java",
+        "modules/sharctone/device/hd147/L6HD147Device.java"
+      ],
+      "methods": [
+        "L6SharcTonePatchManager.<init>",
+        "L6SharcTonePatchManager.RequestPatch",
+        "L6Flextone3Device.<init>",
+        "L6HD147Device.<init>"
+      ],
+      "messages": [
+        "sharc_wire dump without requiring 0x72",
+        "sharc_wire.flex_read_pause",
+        "store still uses 0x72, 0x50 and 0x51"
+      ],
+      "differs_from_podxt_live": [
+        "Topology 36/32 and no FX bank.",
+        "PC offset 1.",
+        "Java firmware floor 0, so CheckConnectionStatus accepts any version once the id matches. Workbench must not treat floor 0 as owner approval.",
+        "Member 0x03 and 0x04."
+      ],
+      "topology": {
+        "tones": 36,
+        "amp_setups": 32,
+        "fx_setups": null,
+        "pc_offset": 1,
+        "wait_read_block_end": false
+      },
+      "catalogs": "flextone_iii and hd147 tables, compared",
+      "parameter_map": "Same 168-byte body. Catalog ids differ.",
+      "file_targets": "Targets 196611 and 196612. No L6FS bank.",
+      "refusals": [
+        "A request for bank 2 is refused before traffic.",
+        "A 0x72 is optional on read and required on store.",
+        "Wrong member refused.",
+        "Native writes stay unavailable."
+      ],
+      "reuse": [
+        "procedures.rs stored-read wait, branched on the profile",
+        "store.rs commit path unchanged in shape"
+      ],
+      "fixtures": [
+        "Tone 35 request f0 00 01 0c 03 73 00 23 00 00 f7.",
+        "Dump member 0x03, then no 0x72, and the read still completes after the 100 ms pause.",
+        "Store still sends 0x72 and waits for 0x50.",
+        "Program slot 0 is c0 01.",
+        "An FX setup request is absent."
+      ],
+      "unverified": [
+        "Direct USB.",
+        "Whether a unit ever sends 0x72 on read anyway. The editor must not wait for it."
+      ]
+    },
+    {
+      "number": 493,
+      "title": "Sharc amplifier catalogs and controls",
+      "family": "sharc",
+      "windows_macos": "byte-identical for every class in classes[]",
+      "classes": [
+        "modules/sharctone/device/flex3/L6Flextone3ParamMap.java",
+        "modules/sharctone/device/hd147/L6HD147ParamMap.java",
+        "modules/sharctone/editor/L6SharcToneEditor.java"
+      ],
+      "methods": [
+        "L6Flextone3ParamMap",
+        "L6HD147ParamMap",
+        "L6SharcToneEditor.SetupAmpCabPanel",
+        "L6SharcToneEditor.SetupCompGatePanel",
+        "L6SharcToneEditor.OnInit"
+      ],
+      "messages": [
+        "loop CC 107 on both, because both set flex3hd147",
+        "no stomp CC in the layout",
+        "no EQ CC in the layout"
+      ],
+      "differs_from_podxt_live": [
+        "Cab, stomp, mod, delay and reverb arrays are equal, and stomp is empty.",
+        "Amp arrays differ. Use amp_ids_only_flextone_iii and amp_ids_only_hd147.",
+        "Flextone III uses the single bass-style compressor knob. HD147 uses the two guitar knobs.",
+        "Amp bypass toggle is created and then disabled."
+      ],
+      "topology": "36/32.",
+      "catalogs": "catalogs.flextone_iii, catalogs.hd147, catalogs.comparisons",
+      "parameter_map": "Inherited wah is the single id 0x2060000. Mic combo still exists. Room overlay is present but its background is cleared.",
+      "file_targets": "Keep 196611 and 196612 on round trip.",
+      "refusals": [
+        "An HD147-only amp id is refused on Flextone III and accepted on HD147, and the reverse.",
+        "Selector index 32 is refused.",
+        "Stomp and EQ controls are absent."
+      ],
+      "reuse": [
+        "catalog tables",
+        "editor visibility"
+      ],
+      "fixtures": [
+        "Equal-table assertion for cab, mod, delay and reverb.",
+        "One fixture for an id in only one amp list.",
+        "Compressor branch: Flextone param 393219, HD147 params 393217 and 393216."
+      ],
+      "unverified": [
+        "Rendered choice order versus array order. The arrays are the selector order.",
+        "Physical loop on these amps."
+      ]
+    },
+    {
+      "number": 494,
+      "title": "DIN MIDI route and amplifier profiles",
+      "family": "sharc",
+      "windows_macos": "byte-identical for every class in classes[]",
+      "classes": [
+        "cmn/l6java/midi/L6MIDIManager.java",
+        "modules/sharctone/device/L6SharcToneDevice.java"
+      ],
+      "methods": [
+        "L6SharcToneDevice.OnInit",
+        "L6MIDIManager.SetTransmitChannel",
+        "L6MIDIManager.SetReceiveChannel",
+        "L6EditorAppDeviceMap"
+      ],
+      "messages": [
+        "same Sharc bytes on an input/output pair, not on a USB PID"
+      ],
+      "differs_from_podxt_live": [
+        "No USB product id is declared for these two models.",
+        "The editor binds a MIDI in/out pair. Which OS ports those are is unverified.",
+        "Profiles from #492 and #493 are required before a card is meaningful."
+      ],
+      "topology": "36/32 each.",
+      "catalogs": "the amplifier catalogs",
+      "parameter_map": "Channel default 0. Header status nibble becomes the transmit channel only when the send path rewrites it. Default leaves F0.",
+      "file_targets": "Cross-model file targets are refused.",
+      "refusals": [
+        "A fake Flextone III port must not accept an HD147 identity.",
+        "Closing the pair releases both directions.",
+        "Cancel does not send another SysEx.",
+        "Separate read-only-first cards. Do not enable the route here."
+      ],
+      "reuse": [
+        "shared MIDI adapter",
+        "checked release"
+      ],
+      "fixtures": [
+        "Two fake port pairs.",
+        "Identity member 0x03 on the HD147 pair is refused.",
+        "A cancelled read leaves no second 0x75."
+      ],
+      "unverified": [
+        "The physical DIN pairing, port names, and whether any USB interface exists.",
+        "Artwork for the two backgrounds."
+      ]
+    },
+    {
+      "number": 495,
+      "title": "Vetta identity and read",
+      "family": "vetta",
+      "windows_macos": "byte-identical for every class in classes[]",
+      "classes": [
+        "modules/vetta/device/L6VettaDevice.java",
+        "modules/vetta/device/L6VettaPatchManager.java",
+        "modules/vetta/device/L6VettaMIDITranscoder.java",
+        "modules/vetta/device/L6VettaParamMap.java",
+        "cmn/l6java/device/L6ProductConstants.java"
+      ],
+      "methods": [
+        "L6VettaDevice.CheckConnectionStatus",
+        "L6VettaDevice.UpdateGlobals",
+        "L6VettaPatchManager.RequestDevicePatch",
+        "L6VettaMIDITranscoder.DecodePatch",
+        "L6ProductConstants.IsVetta"
+      ],
+      "messages": [
+        {
+          "name": "globals_request",
+          "direction": "send",
+          "bytes": "f0 00 01 0c 03 0c 00 f7",
+          "evidence": "static",
+          "wait_ms": 1000,
+          "accept": "length 27 and byte[5]==0x0d",
+          "note": "L6VettaDevice.UpdateGlobals. Bytes 6..25 are the globals fields listed in vetta_globals."
+        },
+        {
+          "name": "edit_request",
+          "direction": "send",
+          "bytes": "f0 00 01 0c 03 0c 01 f7",
+          "evidence": "static",
+          "wait_ms": 3000,
+          "accept": "length 1031 and byte[5]==0x01",
+          "note": "Nibble payload starts at byte 6. 1024 nibbles, 512 packed bytes."
+        },
+        {
+          "name": "stored_request",
+          "direction": "send",
+          "bytes": "f0 00 01 0c 03 00 <bank*64+slot> f7",
+          "evidence": "static",
+          "wait_ms": 3000,
+          "accept": "length 1032 and byte[5]==0x03",
+          "note": "Nibble payload starts at byte 7. Address is one byte, so bank 1 slot 63 is 127."
+        },
+        {
+          "name": "edit_or_store_upload",
+          "direction": "send",
+          "bytes": "f0 00 01 0c 03 01 <1024 nibbles> f7",
+          "evidence": "static",
+          "note": "EncodePatch always sends opcode 0x01. It ignores the destination. Length 1031."
+        }
+      ],
+      "differs_from_podxt_live": [
+        "crates/line6-devices/src/family/podxt/mod.rs fixes member 0x000A, topology 128/107/64, and 168-byte dumps.",
+        "procedures.rs admits only PODxt Live firmware 3.01. Keep that floor. The Java guitar floor is 3.00 and must not replace it.",
+        "Request bytes for 0x75, 0x73, 0x0E and 0x57 already match this packet for family 0x03. The Live path rejects a dump whose byte[6] is not 0x0A; the original matcher does not.",
+        "store.rs sends 0x71 with member 0x0A and waits for 0x72 then 0x50. That matches guitar XT, with the member byte changed per product.",
+        "A stored read waits for 0x72. Flextone III and HD147 must not.",
+        "Program change is zero-based. Bass, Flextone III, HD147 and the amplifier profiles add 1.",
+        "src/families/podxt/file/tone.rs import_editor_tone retags PINF device ids 0x00030002 and 0x00030005 to 0x0003000A. Same-target round trips must stop doing that.",
+        "There is no Vetta or POD2 codec. Do not parse those dumps with the 168-byte decoder."
+      ],
+      "topology": {
+        "user": 64,
+        "factory": 64,
+        "address": "bank*64+slot",
+        "family_constant_not_a_model": 196608
+      },
+      "catalogs": "catalogs.vetta.amp_pairs (80 choices) and cab_ids (28)",
+      "parameter_map": "Decode keeps the connected device id. Name is 16 packed bytes at offset 18.",
+      "file_targets": "Combo 196616 and Head 196617 stay distinct. Family constant 196608 is not a file target.",
+      "refusals": [
+        "CheckConnectionStatus returns 1 and does not apply the 2.50 field. Do not invent a firmware admission.",
+        "Factory bank may be read. Do not write it here.",
+        "A 168-byte Live dump is not a Vetta reply.",
+        "Globals are the follow-up slice."
+      ],
+      "reuse": [
+        "new family module",
+        "identity and session types",
+        "not the 168-byte decoder"
+      ],
+      "fixtures": [
+        "Edit reply length 1031, byte[5]=0x01, 1024 nibbles.",
+        "Stored user slot 0 request f0 00 01 0c 03 00 00 f7, reply length 1032, byte[5]=0x03.",
+        "Factory slot 0 address 64: f0 00 01 0c 03 00 40 f7.",
+        "A short reply is ignored until timeout at 3000 ms."
+      ],
+      "unverified": [
+        "Firmware on a unit.",
+        "Whether factory slots are writable.",
+        "Globals field units beyond the byte assignments."
+      ]
+    },
+    {
+      "number": 496,
+      "title": "Vetta live edit and store",
+      "family": "vetta",
+      "windows_macos": "byte-identical for every class in classes[]",
+      "classes": [
+        "modules/vetta/device/L6VettaDevice.java",
+        "modules/vetta/device/L6VettaPatchManager.java",
+        "modules/vetta/device/L6VettaMIDITranscoder.java",
+        "modules/vetta/device/L6VettaParamMap.java",
+        "cmn/l6java/device/L6ProductConstants.java"
+      ],
+      "methods": [
+        "L6VettaPatchManager.SendDeviceEditBuffer",
+        "L6VettaPatchManager.SendDevicePatch",
+        "L6VettaPatchManager.WaitForACK",
+        "L6VettaPatchManager.SendDeviceParamChange",
+        "L6VettaMIDITranscoder.EncodePatch",
+        "L6VettaMIDITranscoder.EncodeParamChange",
+        "L6VettaMIDITranscoder.DecodeSysexParamChange"
+      ],
+      "messages": [
+        {
+          "name": "edit_or_store_upload",
+          "direction": "send",
+          "bytes": "f0 00 01 0c 03 01 <1024 nibbles> f7",
+          "evidence": "static",
+          "note": "EncodePatch always sends opcode 0x01. It ignores the destination. Length 1031."
+        },
+        {
+          "name": "addressed_save",
+          "direction": "send",
+          "bytes": "f0 00 01 0c 03 0b 00 <bank*64+slot> f7",
+          "evidence": "static",
+          "note": "SAVE_CURRENT_PATCH_MSG. Byte 1 is forced to 0. Sent only by SendDevicePatch, after the upload ACK."
+        },
+        {
+          "name": "ack",
+          "direction": "expect",
+          "bytes": "f0 00 01 0c 03 14 f7",
+          "evidence": "static",
+          "accept": "length 7 and byte[5]==0x14",
+          "note": "Edit-buffer send waits 2000 ms and only prints on timeout. Stored send waits 3000 ms then throws, then 4500 ms for the save ACK and throws. No separate refusal opcode was found."
+        },
+        {
+          "name": "cpn",
+          "direction": "expect",
+          "bytes": "f0 00 01 0c 03 07 <3 id bytes> <4 nibble value bytes> f7",
+          "evidence": "static",
+          "accept": "length 14 and byte[5]==0x07"
+        },
+        {
+          "name": "routing",
+          "direction": "expect",
+          "bytes": "f0 00 01 0c 03 09 <6 parameter bytes> f7",
+          "evidence": "static",
+          "accept": "length 12 and byte[5]==0x09"
+        },
+        {
+          "name": "post_fx_routing",
+          "direction": "expect",
+          "bytes": "f0 00 01 0c 03 0e <16 bytes> f7",
+          "evidence": "static",
+          "accept": "length 22 and byte[5]==0x0e"
+        },
+        {
+          "name": "program",
+          "direction": "send",
+          "bytes": "c0 <bank*64+slot>",
+          "evidence": "static",
+          "note": "OnPC collects further program changes for 500 ms and notifies bank = program/64, slot = program%64."
+        }
+      ],
+      "differs_from_podxt_live": [
+        "Two ACKs of opcode 0x14, not Live's 0x50.",
+        "Upload is always opcode 0x01. The save is a second message 0x0B.",
+        "Edit-buffer timeout is a warning in the original. The issue asks the store path to fail closed on either ACK timeout.",
+        "Split the CC/SysEx routing slice from the store slice if both do not fit."
+      ],
+      "topology": "64/64. Store address is the same bank*64+slot byte.",
+      "catalogs": "catalogs.vetta",
+      "parameter_map": "CPN id is three bytes. Routing uses opcodes 0x09 and 0x0E. CC 1 and 7 are retargeted for params 1638402 and 1638408.",
+      "file_targets": "Refuse a destination whose file id is not the connected Combo or Head id.",
+      "refusals": [
+        "First ACK missing at 3000 ms: no 0x0B follows.",
+        "Second ACK missing at 4500 ms: failure, no further write.",
+        "Factory-bank protection stays until a later owner decision.",
+        "Checked release on every path."
+      ],
+      "reuse": [
+        "session cancel and release",
+        "not store.rs 0x71"
+      ],
+      "fixtures": [
+        "Upload f0 00 01 0c 03 01 plus 1024 nibbles plus f7.",
+        "ACK f0 00 01 0c 03 14 f7.",
+        "Save slot 1: f0 00 01 0c 03 0b 00 01 f7.",
+        "A CC-only edit fixture sends no 0x01 and no 0x0B."
+      ],
+      "unverified": [
+        "Which CC numbers the full param map emits. The packet pins the message shapes, not every coder.",
+        "A distinct hardware refusal byte was not found."
+      ]
+    },
+    {
+      "number": 497,
+      "title": "Vetta files and editor slices",
+      "family": "vetta",
+      "windows_macos": "byte-identical for every class in classes[]",
+      "classes": [
+        "modules/vetta/device/L6VettaParamMap.java",
+        "modules/vetta/device/tonetranslation/L6VettaToneTranslation.java",
+        "modules/vetta/editor/L6VettaEditor.java"
+      ],
+      "methods": [
+        "L6VettaMIDITranscoder.DecodePatch",
+        "L6VettaDevice.AddTranslators",
+        "L6VettaToneTranslation",
+        "L6VettaEditor",
+        "L6VettaParamMap.CreateModelListCoderAndParamDef"
+      ],
+      "messages": [
+        "no device I/O in the file slice"
+      ],
+      "differs_from_podxt_live": [
+        "Dual amp is two model paths, not a second Sharc tone.",
+        "Effect, pedal, globals and linked Variax panels are separate follow-up slices.",
+        "Asset names are looked up for product 196608. Do not copy those strings into the repo."
+      ],
+      "topology": "User and factory banks. No Amp Setup or FX Setup bank was found.",
+      "catalogs": "amp pairs and cab ids. Effect lists are built inside the L6VettaParamMap constructor and are not fully extracted here.",
+      "parameter_map": "Paired catalogs use (model id, wire value). Flat catalogs use list position as the wire value.",
+      "file_targets": "Round trip keeps 196616 or 196617. Translation is L6VettaToneTranslation and must be an explicit call. SysEx import is a separate editor action.",
+      "refusals": [
+        "An implicit Combo-to-Head rewrite is a failure.",
+        "A Sharc L6PA target is refused."
+      ],
+      "reuse": [
+        "IFF container primitives",
+        "new Vetta file module",
+        "CLI twins per slice"
+      ],
+      "fixtures": [
+        "Synthetic long-dump name at packed offset 18, 16 bytes, spaces padded.",
+        "File fixtures with both Vetta ids.",
+        "Amp pair 0 is model 131072 wire 49. Cab index 0 is 0x1020000."
+      ],
+      "unverified": [
+        "The constructor-local stomp, mod, delay, reverb and wah tables. Extract them as integers in the effect slice.",
+        "Complete selector ranges.",
+        "Project-approved artwork."
+      ]
+    },
+    {
+      "number": 498,
+      "title": "Vetta interface acceptance",
+      "family": "vetta",
+      "windows_macos": "byte-identical for every class in classes[]",
+      "classes": [
+        "modules/vetta/device/L6VettaDevice.java",
+        "modules/vetta/device/L6VettaPatchManager.java"
+      ],
+      "methods": [
+        "L6VettaDevice.CheckConnectionStatus",
+        "L6VettaDevice.UpdateConnectedVariaxID",
+        "L6VettaPatchManager.OnSysex variax id",
+        "L6EditorAppDeviceMap"
+      ],
+      "messages": [
+        "identity and port ownership only",
+        {
+          "name": "variax_id",
+          "direction": "expect",
+          "bytes": "f0 00 01 0c 03 11 <3 id bytes> <flag> f7",
+          "evidence": "static",
+          "accept": "length 11 and byte[5]==0x11",
+          "note": "A zero flag clears the id. This is editor state, not a license to open VDI."
+        }
+      ],
+      "differs_from_podxt_live": [
+        "Combo and Head share the class and the header byte 0x03, and they differ by Java id.",
+        "VDI evidence in the cross-product notes is a manual list. It does not open a guitar route.",
+        "Tuner and setup banks were not found as their own Vetta topology."
+      ],
+      "topology": "64/64.",
+      "catalogs": "none new",
+      "parameter_map": "Connected identity is the MIDI device id the stack reports. The method that returns 1 does not read it.",
+      "file_targets": "A Combo session refuses a Head file and the reverse.",
+      "refusals": [
+        "Fake DIN pair per model.",
+        "Cross-pair traffic refused.",
+        "Variax id SysEx updates editor state only.",
+        "Unknown firmware, tuner and setup exposure stay recorded, not enabled."
+      ],
+      "reuse": [
+        "shared MIDI adapter",
+        "checked release"
+      ],
+      "fixtures": [
+        "Two fake pairs.",
+        "SysEx f0 00 01 0c 03 11 00 00 01 01 f7 sets a linked id in state and sends no guitar command."
+      ],
+      "unverified": [
+        "Physical ports.",
+        "Whether CheckConnectionStatus was intentionally unconditional.",
+        "VDI operations."
+      ]
+    },
+    {
+      "number": 499,
+      "title": "POD2 identity, read and file normalization",
+      "family": "pod2",
+      "windows_macos": "byte-identical for every class in classes[]",
+      "classes": [
+        "modules/pod2/device/L6POD2Device.java",
+        "modules/pod2/device/L6POD2PatchManager.java",
+        "modules/pod2/device/L6POD2MIDITranscoder.java",
+        "modules/pod2/device/L6POD2ParamMap.java",
+        "modules/pod2/device/L6POD2ParamDefs.java",
+        "cmn/l6java/device/L6ProductConstants.java"
+      ],
+      "methods": [
+        "L6POD2Device.CheckConnectionStatus",
+        "L6POD2Device.OnInit",
+        "L6POD2PatchManager.RequestDevicePatch",
+        "L6POD2PatchManager.TranslateAddrSyx",
+        "L6POD2MIDITranscoder.DecodePatch",
+        "L6ProductConstants.IsPOD2"
+      ],
+      "messages": [
+        {
+          "name": "edit_request",
+          "direction": "send",
+          "bytes": "f0 00 01 0c 01 00 01 f7",
+          "evidence": "static",
+          "wait_ms": 1000,
+          "accept": "DecodePatch: if byte[6]!=0, 142 nibbles start at byte 8. Minimum length 150.",
+          "note": "One wait. No retry and no block end."
+        },
+        {
+          "name": "stored_request",
+          "direction": "send",
+          "bytes": "f0 00 01 0c 01 00 00 <bank*64+slot> f7",
+          "evidence": "static",
+          "wait_ms": 1000,
+          "accept": "If byte[6]==0, 142 nibbles start at byte 9. Minimum length 151."
+        }
+      ],
+      "differs_from_podxt_live": [
+        "Family byte is 0x01, not 0x03.",
+        "No 168-byte dump, no 0x72, no pack query.",
+        "Decoder always constructs the patch with device id 768 and version 0.",
+        "Connected ids 768, 1024 and 512 stay distinct from that file target.",
+        "Poll interval is 1000 ms and there is no version floor."
+      ],
+      "topology": {
+        "tones": 36,
+        "address": "bank*64+slot",
+        "banks_in_topology": 1
+      },
+      "catalogs": "catalogs.pod2",
+      "parameter_map": "71 packed bytes from 142 nibbles. Name at packed offset 55, 16 bytes. FX sentinel in the list is null in this JSON and is Java Integer.MAX_VALUE, not a model.",
+      "file_targets": "Same-source round trip of a decoded patch keeps target 768. The session still knows which of the three ids is connected. A file alone must not select Flextone II.",
+      "refusals": [
+        "Wrong connected id returns -1 and sends nothing.",
+        "A reply shorter than the nibble minimum is a failed read.",
+        "Sharc dumps are not decoded as POD2."
+      ],
+      "reuse": [
+        "new POD2 family codec",
+        "IFF primitives",
+        "identity compare"
+      ],
+      "fixtures": [
+        "Edit request f0 00 01 0c 01 00 01 f7.",
+        "Slot 0 request f0 00 01 0c 01 00 00 00 f7.",
+        "A 151-byte edit reply whose byte[6] is 0x01, nibbles from byte 8, decodes to target 768.",
+        "The same payload on a Flextone II session still reports connected id 512."
+      ],
+      "unverified": [
+        "Hardware acceptance of any firmware.",
+        "MIDI port pairing."
+      ]
+    },
+    {
+      "number": 500,
+      "title": "POD2 edit and store messages",
+      "family": "pod2",
+      "windows_macos": "byte-identical for every class in classes[]",
+      "classes": [
+        "modules/pod2/device/L6POD2Device.java",
+        "modules/pod2/device/L6POD2PatchManager.java",
+        "modules/pod2/device/L6POD2MIDITranscoder.java",
+        "modules/pod2/device/L6POD2ParamMap.java",
+        "modules/pod2/device/L6POD2ParamDefs.java",
+        "cmn/l6java/device/L6ProductConstants.java",
+        "modules/pod2/editor/L6POD2Editor.java"
+      ],
+      "methods": [
+        "L6POD2MIDITranscoder.EncodeParamChange",
+        "L6POD2MIDITranscoder.DecodeCCParamChange",
+        "L6POD2MIDITranscoder.EncodePatch",
+        "L6POD2PatchManager.SendDevicePatch",
+        "L6POD2Editor.OnTapTempo",
+        "L6POD2ParamMap.DefineParam gate"
+      ],
+      "messages": [
+        {
+          "name": "edit_send",
+          "direction": "send",
+          "bytes": "f0 00 01 0c 01 01 01 00 <142 nibbles> f7",
+          "evidence": "static",
+          "note": "Prefix {1,1,0}. Length 151. Then the caller sleeps 700 ms. No ACK."
+        },
+        {
+          "name": "stored_send",
+          "direction": "send",
+          "bytes": "f0 00 01 0c 01 01 00 <slot> 00 <142 nibbles> f7",
+          "evidence": "static",
+          "note": "Prefix {1,0,slot,0}. Length 152. Same 700 ms sleep. EndSendPatchBlock is empty."
+        },
+        {
+          "name": "program",
+          "direction": "send",
+          "bytes": "c0 <bank*64+slot+1>",
+          "evidence": "static",
+          "note": "OnPC notifies program-1. Program 37 calls OnTuner, which is empty."
+        },
+        {
+          "name": "tap",
+          "direction": "expect",
+          "bytes": "b0 40 <value>",
+          "evidence": "static",
+          "note": "CC 64 calls OnTapTempo: sleep 100 ms, then MergeEditBuffer(true), which is a working-buffer read."
+        },
+        {
+          "name": "save_notice",
+          "direction": "expect",
+          "bytes": "f0 00 01 0c 01 24 <bank> <slot> f7",
+          "evidence": "static",
+          "accept": "length 9 and byte[5]==0x24",
+          "note": "Sleeps 700 ms and re-reads. Bank is byte[6], not byte[6]-1."
+        }
+      ],
+      "differs_from_podxt_live": [
+        "Stores are a separate follow-up. This issue pins the encoders and the tap refresh, and the write follow-up owns the two destinations.",
+        "There is no ACK.",
+        "After either encode the original sleeps 700 ms. A cancelled edit must not start that sleep's follow-up.",
+        "CC 12 is remapped to CC 11 on receive.",
+        "CC 19 runs MapFXType."
+      ],
+      "topology": "36 slots. Working destination is TranslateAddrSyx -1. Stored destination is the slot byte.",
+      "catalogs": "catalogs.pod2.m_fx_model_list",
+      "parameter_map": "Gate threshold param 197376, CC 23, RangeMapCoder(-96, 0, 127, 0, 0, 96): CC 127 is -96 dB and CC 0 is 0 dB. A second controller is used when cc2 > 0.",
+      "file_targets": "Do not write a store in this issue's fixtures.",
+      "refusals": [
+        "Identity mismatch refuses before either destination.",
+        "Tap tempo sleeps 100 ms and then requests the edit buffer, in that order.",
+        "Checked release."
+      ],
+      "reuse": [
+        "CLI for the edit action",
+        "session cancel"
+      ],
+      "fixtures": [
+        "A one-CC edit and a split two-CC edit with the high 7 bits on cc2.",
+        "Gate CC 23 values 127 and 0.",
+        "Tap fixture: CC 64, then 100 ms, then f0 00 01 0c 01 00 01 f7.",
+        "Encode prefixes are recorded so the write follow-up can reuse them: edit f0 00 01 0c 01 01 01 00 plus 142 nibbles; stored adds the slot byte and a zero."
+      ],
+      "unverified": [
+        "Which params set cc2. The field exists; the full assignment table was not extracted.",
+        "Hardware timing of the 700 ms gap."
+      ]
+    },
+    {
+      "number": 501,
+      "title": "POD2 editor",
+      "family": "pod2",
+      "windows_macos": "byte-identical for every class in classes[]",
+      "classes": [
+        "modules/pod2/editor/L6POD2Editor.java",
+        "modules/pod2/device/L6POD2ParamMap.java"
+      ],
+      "methods": [
+        "L6POD2Editor.OnTapTempo",
+        "L6POD2Editor.OnTuner",
+        "L6POD2Editor.OnTweak",
+        "L6POD2ParamMap model lists"
+      ],
+      "messages": [
+        "no new wire beyond #499 and #500"
+      ],
+      "differs_from_podxt_live": [
+        "OnTuner is empty. Program 37 still notifies the handler.",
+        "Panel visibility follows the selected amp, cab and FX model. The FX list has a sentinel then 8 ids.",
+        "Physical admission of POD Pro and Flextone II is a separate card."
+      ],
+      "topology": "36 tones, no setup banks, no Live Variax panel.",
+      "catalogs": "catalogs.pod2",
+      "parameter_map": "Amp ids 0..31. Cab ids 0x01000000..0x0100000F. Reverb ids 33816577 and 0x02040000.",
+      "file_targets": "File target remains the normalized 768. The editor title follows the connected name from GetNameForID.",
+      "refusals": [
+        "An effect control hidden for FX type A must not accept a value.",
+        "CLI twins for the visible controls.",
+        "Artwork needs a provenance record."
+      ],
+      "reuse": [
+        "shared widgets",
+        "CLI registry"
+      ],
+      "fixtures": [
+        "Visibility fixture for two FX ids that the layout treats differently, using the ids in m_fx_model_list.",
+        "Range fixture for gate -96..0 and a knob at 0 and 127.",
+        "OnTuner produces no SysEx."
+      ],
+      "unverified": [
+        "The effect-dependent control matrix beyond the gate, reverb and FX list. Read L6POD2Editor before binding a knob.",
+        "Physical model differences."
+      ]
+    }
+  ]
+}

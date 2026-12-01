@@ -36,6 +36,11 @@ Row detail is [research/workbench-hd-parity.json](../research/workbench-hd-parit
 The original Line 6 editor for each supported device is
 [line6-editor-map.md](reference/line6-editor-map.md)
 ([#480](https://github.com/guirossibrum/VariaxWorkbench/issues/480)).
+The 13-model coverage note is
+[line6-edit-model-coverage.md](research/line6-edit-model-coverage.md)
+([#481](https://github.com/guirossibrum/VariaxWorkbench/issues/481)).
+Packet detail for #482–#501 is
+[research/line6-edit-models.json](../research/line6-edit-models.json).
 [Test cards](test-cards/) are procedures.
 [Rig Check](rig-check/) contains the catalogue and [wizard design](rig-check/design.md).
 [Archive](archive/) contains finished notes, including the
