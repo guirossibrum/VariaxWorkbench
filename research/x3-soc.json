@@ -1,0 +1,118 @@
+{
+  "audit": "POD X3 LPC-shaped address map",
+  "issue": 502,
+  "thumb_packing": "The low halfword of each big-endian word is the Thumb instruction at the lower address.",
+  "entry_word_0x800400d4": "0x4d054c04",
+  "pll_feed_halfwords": {
+    "0x80049bd0": "0x20aa",
+    "0x80049bd2": "0x64e8",
+    "0x80049bd4": "0x2155",
+    "0x80049bd6": "0x64e9"
+  },
+  "init_function": "0x80049ba0",
+  "bean_pll_feed": "0x80049980",
+  "bean_default_handler_pool": "0x40009904",
+  "init_pools": {
+    "0x80049cb4": "0xe01fc040",
+    "0x80049cb8": "0xffe00000",
+    "0x80049cbc": "0x12001ce0",
+    "0x80049cc0": "0x12000800",
+    "0x80049cc4": "0xe002c000",
+    "0x80049cc8": "0x80025505",
+    "0x80049ccc": "0x15400403",
+    "0x80049cd0": "0x0fe149d4",
+    "0x80049cd4": "0xe01fc1a0",
+    "0x80049cd8": "0x3fffc000",
+    "0x80049cdc": "0x01d60600",
+    "0x80049ce0": "0xe0028028",
+    "0x80049ce4": "0x01120600",
+    "0x80049ce8": "0x80040014",
+    "0x80049cec": "0x40000004",
+    "0x80049cf0": "0xfffff00c",
+    "0x80049cf4": "0x40009b08",
+    "0x80049cf8": "0x057e3fff",
+    "0x80049cfc": "0x40004cf4",
+    "0x80049d18": "0xe01fc0c4"
+  },
+  "sram_trampolines": {
+    "0x80071864": "0x40009b2c",
+    "0x8007186c": "0x40009b90",
+    "0x80071874": "0x40009bd8"
+  },
+  "bank_writer": {
+    "entry": "0x8007188c",
+    "epilogue": "0x80071b0a",
+    "base_immediate": "0x82<<24",
+    "strh_through_r5": 15,
+    "ldrh_through_r5": 0,
+    "loop_compare_immediate": "0x40",
+    "pools": {
+      "0x80071b0c": "0x4000062c",
+      "0x80071b10": "0x0000fdff",
+      "0x80071b14": "0xfffffdff",
+      "0x80071b18": "0x4000052c"
+    },
+    "flash_call_sites": [
+      "0x8007187e"
+    ],
+    "base_constructions": 18,
+    "each_construction_has_a_following_strh": true,
+    "each_construction_has_a_following_ldrh": false
+  },
+  "vic_installer": {
+    "entry": "0x800717f8",
+    "flash_call_sites": [
+      "0x80074582",
+      "0x800746d8"
+    ],
+    "source_immediate": 5,
+    "handler_pool": "0x800745a8",
+    "handler_pointer": "0x4000cc74"
+  },
+  "extint_flash_call_sites": [],
+  "memcpy_flash_call_sites": [
+    "0x8004009a",
+    "0x80047c04",
+    "0x80047d02",
+    "0x80047d0e",
+    "0x80048506",
+    "0x80048574",
+    "0x80049c70",
+    "0x8004a568",
+    "0x8004a5ce",
+    "0x8004a622",
+    "0x80051f62",
+    "0x80051f70",
+    "0x80051fa2",
+    "0x80051fb0",
+    "0x800522fa",
+    "0x80052308"
+  ],
+  "vic_slot_table": {
+    "start": "0x800540d0",
+    "pairs": 16,
+    "first_vectaddr": "0xfffff100",
+    "first_vectcntl": "0xfffff200",
+    "last_vectaddr": "0xfffff13c",
+    "last_vectcntl": "0xfffff23c"
+  },
+  "on_chip_usb_and_lpc23_words": {
+    "0xffe0c000": 0,
+    "0xffe0c200": 0,
+    "0xffe0c210": 0,
+    "0xffe0c218": 0,
+    "0xffe0c21c": 0,
+    "0xe0090000": 0,
+    "0xe0090010": 0,
+    "0xe0090018": 0,
+    "0x7fd00000": 0,
+    "0xffe0cff4": 0,
+    "0xe01fc1c0": 0,
+    "0xffe08000": 0,
+    "0xffe04000": 0,
+    "0xe0018000": 0,
+    "0xe001c000": 0
+  },
+  "live_high_copy_end": "0x80075288",
+  "bean_high_copy_end": "0x80072460"
+}
