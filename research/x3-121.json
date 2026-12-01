@@ -1,0 +1,428 @@
+{
+  "audit": "POD X3 bean 1.21 index and opcode table",
+  "issue": 502,
+  "claim": "static where a byte or halfword is named; the host opcode names are the #509 catalog",
+  "archive": {
+    "sha256": "73be4a8d8889a535b8fb4177e3b2e8dacb88d3b472b43735bac21873102579b0",
+    "bytes": 587644,
+    "product_id": "0x000c0000",
+    "version_word": "0x01210000",
+    "head_md5": "0e8fd48d42ff6ee1ebbe4abed3c9add0",
+    "image_bytes": 3183684,
+    "image_sha256": "6fb556dcf58c881c54d8600f2276ff63d075dd9ea3fa237876ae3b6da24dd531",
+    "ascii_version": "0121",
+    "vector_file_offsets": [
+      "0x4c",
+      "0x2cc58"
+    ],
+    "reset_literals": [
+      "0x80040048",
+      "0x80004048"
+    ],
+    "stack_literals": [
+      "0x40007ce0",
+      "0x40007ae0"
+    ],
+    "l6ia_word_0x48_matches_be_word_sum": true,
+    "per_tone_word_sum_field_offset": null
+  },
+  "blocks": [
+    {
+      "id": "0x0",
+      "file_offset": "0x18",
+      "word_count": "0xb2fa",
+      "checksum": "0xe661b77a",
+      "tone_records": null,
+      "payload_sha256": "100cbf40556885c21e8614d76ed1790107983b581ff42574cf39c0566000e4a2",
+      "payload_matches_bean_2_00": false
+    },
+    {
+      "id": "0x1",
+      "file_offset": "0x2cc24",
+      "word_count": "0xb2fa",
+      "checksum": "0xdeb6b77a",
+      "tone_records": null,
+      "payload_sha256": "a4a03da98731b9e624e0377eafcb30e90e9bac0112da3b3c01ef7f9fbfd09632",
+      "payload_matches_bean_2_00": false
+    },
+    {
+      "id": "0xe",
+      "file_offset": "0x59830",
+      "word_count": "0x20000",
+      "checksum": "0x7d9a289c",
+      "tone_records": 256,
+      "payload_sha256": "11e9b1a53dd6c050e2df68ca0db61b654c70280d344024c7313a7f4dfa0e1d9f",
+      "payload_matches_bean_2_00": true
+    },
+    {
+      "id": "0x2",
+      "file_offset": "0xd9854",
+      "word_count": "0x20000",
+      "checksum": "0x7d9a289c",
+      "tone_records": 256,
+      "payload_sha256": "11e9b1a53dd6c050e2df68ca0db61b654c70280d344024c7313a7f4dfa0e1d9f",
+      "payload_matches_bean_2_00": true
+    },
+    {
+      "id": "0x3",
+      "file_offset": "0x159878",
+      "word_count": "0x7800",
+      "checksum": "0xa9a39213",
+      "tone_records": 60,
+      "payload_sha256": "459ce96c468579cd37bfef35d8d97b8e0003957bba929c2ba9f27a3b5018c817",
+      "payload_matches_bean_2_00": true
+    },
+    {
+      "id": "0x4",
+      "file_offset": "0x17789c",
+      "word_count": "0x7800",
+      "checksum": "0x88c3a362",
+      "tone_records": 60,
+      "payload_sha256": "ff657757399f5bb60964d706f24897fa9c61bcff6251002b889cdca424940adc",
+      "payload_matches_bean_2_00": true
+    },
+    {
+      "id": "0x5",
+      "file_offset": "0x1958c0",
+      "word_count": "0x5000",
+      "checksum": "0x52df2a37",
+      "tone_records": 40,
+      "payload_sha256": "48b9711c23b53fc5595e5007a35ecb9d077178a32f9615a03b0957d19f87b773",
+      "payload_matches_bean_2_00": true
+    },
+    {
+      "id": "0x6",
+      "file_offset": "0x1a98e4",
+      "word_count": "0xa000",
+      "checksum": "0x49f9098d",
+      "tone_records": 80,
+      "payload_sha256": "2587d6e55d259beb831ade616074acba0000f06e91bd692a120fad8a19262fbf",
+      "payload_matches_bean_2_00": true
+    },
+    {
+      "id": "0x7",
+      "file_offset": "0x1d1908",
+      "word_count": "0x7800",
+      "checksum": "0x8523487d",
+      "tone_records": 60,
+      "payload_sha256": "86074a48adec7e4da715622e44fe4796b59dcc64cf2798534459f4d92e2d9204",
+      "payload_matches_bean_2_00": true
+    },
+    {
+      "id": "0x8",
+      "file_offset": "0x1ef92c",
+      "word_count": "0x7800",
+      "checksum": "0x470f7ed9",
+      "tone_records": 60,
+      "payload_sha256": "dd5f640ff95da827904cb57fd7c0227d6fcf0beb39fb1491fbf1e1dd2cf67c75",
+      "payload_matches_bean_2_00": true
+    },
+    {
+      "id": "0x9",
+      "file_offset": "0x20d950",
+      "word_count": "0x3c00",
+      "checksum": "0xba1aff72",
+      "tone_records": 30,
+      "payload_sha256": "f48f499968d8a475a90d14f942e79a64533b16404a4b18a68da05a6f1d7adb83",
+      "payload_matches_bean_2_00": true
+    },
+    {
+      "id": "0xa",
+      "file_offset": "0x21c974",
+      "word_count": "0xa000",
+      "checksum": "0x2730bd59",
+      "tone_records": 80,
+      "payload_sha256": "60f3eb060cdc7fd2c52cb6243d8eb7d8c284f0553b4f2debd7f83c1728baf525",
+      "payload_matches_bean_2_00": true
+    },
+    {
+      "id": "0xb",
+      "file_offset": "0x244998",
+      "word_count": "0x3c00",
+      "checksum": "0x9f533998",
+      "tone_records": 30,
+      "payload_sha256": "8869d657ec5f99ac3e62bb02b0c52cf97a8ac7a76e6f18099e3d724793b14c70",
+      "payload_matches_bean_2_00": true
+    },
+    {
+      "id": "0xc",
+      "file_offset": "0x2539bc",
+      "word_count": "0x40",
+      "checksum": "0x75e1e603",
+      "tone_records": null,
+      "payload_sha256": "006dab9033c6a4ac55246de5a9161185b962892887554aa48118358b42852a2c",
+      "payload_matches_bean_2_00": true
+    },
+    {
+      "id": "0xd",
+      "file_offset": "0x253ae0",
+      "word_count": "0x2d650",
+      "checksum": "0x72e9fffb",
+      "tone_records": null,
+      "payload_sha256": "f00d272aceab4554f25e7f4ac50eb1c7f8d51aa0067b772814083c2607eafc9a",
+      "payload_matches_bean_2_00": false
+    }
+  ],
+  "models": {
+    "count": 206,
+    "bean_2_00_count": 218,
+    "kind_counts": {
+      "Amp": 107,
+      "Preamp": 6,
+      "Dynamics": 8,
+      "Delay": 14,
+      "Mod": 24,
+      "Reverb": 14,
+      "Distortion": 10,
+      "Wah": 8,
+      "Filter": 15
+    },
+    "names_added_in_bean_2_00": [
+      {
+        "kind": "Delay",
+        "id_be": "0x02020029",
+        "name": "Dynamic Dly"
+      },
+      {
+        "kind": "Filter",
+        "id_be": "0x020a0023",
+        "name": "Frequency Shifter"
+      },
+      {
+        "kind": "Filter",
+        "id_be": "0x020a0024",
+        "name": "Q Filter"
+      },
+      {
+        "kind": "Filter",
+        "id_be": "0x020a0025",
+        "name": "V Tron"
+      },
+      {
+        "kind": "Mod",
+        "id_be": "0x0203004e",
+        "name": "Pitch Vibrato"
+      },
+      {
+        "kind": "Mod",
+        "id_be": "0x0203004f",
+        "name": "Barberpole Phaser"
+      },
+      {
+        "kind": "Mod",
+        "id_be": "0x02030050",
+        "name": "Dimension"
+      },
+      {
+        "kind": "Mod",
+        "id_be": "0x02030051",
+        "name": "Pattern Tremolo"
+      },
+      {
+        "kind": "Mod",
+        "id_be": "0x02030052",
+        "name": "Script Phase"
+      },
+      {
+        "kind": "Mod",
+        "id_be": "0x02030053",
+        "name": "Voice Box"
+      },
+      {
+        "kind": "Mod",
+        "id_be": "0x02030054",
+        "name": "Octisynth"
+      },
+      {
+        "kind": "Mod",
+        "id_be": "0x02030055",
+        "name": "Vocoder"
+      }
+    ]
+  },
+  "opcode_table": {
+    "add_pc": {
+      "bean_2_00": "0x80048c8a",
+      "live_2_00": "0x80048f02",
+      "bean_1_21": "0x800487aa"
+    },
+    "index": "byte 3 of the first word loaded from the pointer returned by the message trampoline",
+    "limit_halfword": "0x2927",
+    "limit_immediate": "0x27",
+    "entry_count": 40,
+    "offsets": [
+      "0x004e",
+      "0x0282",
+      "0x0096",
+      "0x0282",
+      "0x00e4",
+      "0x0282",
+      "0x0282",
+      "0x0282",
+      "0x0282",
+      "0x0282",
+      "0x0282",
+      "0x0282",
+      "0x0282",
+      "0x0282",
+      "0x0282",
+      "0x0282",
+      "0x0126",
+      "0x0152",
+      "0x015a",
+      "0x01ae",
+      "0x0200",
+      "0x024e",
+      "0x0256",
+      "0x0282",
+      "0x0282",
+      "0x0282",
+      "0x0282",
+      "0x0282",
+      "0x0282",
+      "0x0282",
+      "0x0282",
+      "0x0282",
+      "0x025e",
+      "0x0266",
+      "0x0282",
+      "0x0282",
+      "0x0282",
+      "0x0282",
+      "0x0282",
+      "0x0270"
+    ],
+    "exit_offset": "0x0282",
+    "active_indexes": {
+      "0x00": "stored or current read",
+      "0x02": "both tones",
+      "0x04": "one tone",
+      "0x10": "unnamed",
+      "0x11": "unnamed",
+      "0x12": "two values",
+      "0x13": "boolean parameter",
+      "0x14": "parameter sentinel",
+      "0x15": "parameter full",
+      "0x16": "parameter table",
+      "0x20": "session command",
+      "0x21": "session query",
+      "0x27": "slot select"
+    },
+    "reply_stores": {
+      "byte_1": "0x40",
+      "byte_3": "0x01"
+    },
+    "both_tone_copy_bytes": "0x1000",
+    "one_tone_copy_bytes": "0x800",
+    "edit_buffer_word": "0xffffffff",
+    "tone_index_immediates": [
+      0,
+      1
+    ],
+    "slot_byte_address": "0x400077d9",
+    "live_slot_byte_address": "0x40007999",
+    "slot_byte_value": 2,
+    "dispatcher_push": {
+      "bean_2_00": "0x80048c50",
+      "live_2_00": "0x80048ec8",
+      "bean_1_21": "0x80048770"
+    },
+    "tone_sram_base": {
+      "bean_2_00": "0x400010c8",
+      "live_2_00": "0x400011a0",
+      "bean_1_21": "0x400010c8"
+    },
+    "r6_literal": {
+      "bean_2_00": "0x40006ac4",
+      "live_2_00": "0x40006c0c",
+      "bean_1_21": "0x40006ac4"
+    },
+    "flag_byte": {
+      "bean_2_00": "0x40006ae7",
+      "live_2_00": "0x40006c2f",
+      "bean_1_21": "0x40006ae7"
+    },
+    "slot_word_address": {
+      "bean_2_00": "0x40006af4",
+      "live_2_00": "0x40006c3c",
+      "bean_1_21": "0x40006af4"
+    },
+    "trampolines": {
+      "bean_2_00": {
+        "message": "0x8004f580",
+        "message_sram": "0x40008b35",
+        "gate": "0x8004f658",
+        "gate_sram": "0x40007544",
+        "send": "0x8004ff40",
+        "send_sram": "0x4000a181"
+      },
+      "live_2_00": {
+        "message": "0x80051cd8",
+        "message_sram": "0x40008d35",
+        "gate": "0x80051db0",
+        "gate_sram": "0x40007700",
+        "send": "0x80052698",
+        "send_sram": "0x4000a3fd"
+      },
+      "bean_1_21": {
+        "message": "0x8004f0a0",
+        "message_sram": "0x40008b35",
+        "gate": "0x8004f178",
+        "gate_sram": "0x40007544",
+        "send": "0x8004f9ec",
+        "send_sram": "0x4000a185"
+      }
+    },
+    "status_word_on_zero_return": "0xffffffff",
+    "status_word_on_nonzero_return": "0x0",
+    "reply_03": {
+      "byte_1": "0x40",
+      "byte_3": "0x03",
+      "entry": {
+        "bean_2_00": "0x8004833c",
+        "live_2_00": "0x800485b4",
+        "bean_1_21": "0x80047e5c"
+      }
+    },
+    "reply_22_byte_3": "0x22",
+    "command_3_byte_address": "0x40000043",
+    "slot_function": {
+      "bean_2_00": "0x8004a4c0",
+      "live_2_00": "0x8004a728",
+      "bean_1_21": "0x80049fe0"
+    },
+    "range_compare_immediate": "0x80000000",
+    "setup_trampoline": {
+      "bean_2_00": {
+        "flash": "0x8004ff48",
+        "sram": "0x4000a0bd"
+      },
+      "live_2_00": {
+        "flash": "0x800526a0",
+        "sram": "0x4000a339"
+      },
+      "bean_1_21": {
+        "flash": "0x8004f9f4",
+        "sram": "0x4000a0c1"
+      }
+    }
+  },
+  "fx2_and_sram": {
+    "mov_dptr_cpucs_all_views": 0,
+    "vid_pid_pairs_all_views": 0,
+    "descriptor_vid_windows": 0,
+    "eeprom_boot_marks": 0,
+    "raw_image_dptr_e4_e7_offsets": [
+      "0x2d5fd9",
+      "0x2e3a81",
+      "0x2e9079"
+    ],
+    "live_handler_addresses_in_1_21": 0,
+    "default_handler_literal": "0x40009908",
+    "default_handler_aligned_count": 2
+  },
+  "compared_archives": {
+    "bean_2_00_sha256": "9b7dcb2c2561a36125a226d5c934ccbfe49c746dd982e0f38cc677427ac1d6c6",
+    "live_2_00_sha256": "b884ec51b17adb9fa9eaa17cf54dc586daff788f7a8a6ecfa171607e0f12a2d4"
+  }
+}
