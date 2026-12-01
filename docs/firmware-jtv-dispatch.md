@@ -366,3 +366,80 @@ or SysEx fields. A separate sender audit is needed for those joins.
 python3 scripts/map_jtv_factory_crosscheck.py /path/to/TylerVariax_2.23.vxf \
   /path/to/FactoryPresets.bun
 ```
+
+## Flash and code-load call chains
+
+These observations describe the archived control flow. SPI offsets and
+loop limits below are firmware operands. Actual part geometry,
+interruptibility and power-loss behavior remain unverified.
+
+| Static call chain | Boundaries and effects |
+| --- | --- |
+| `61 → 282A → 2793 → 2677` | For accepted slot/terminator, the slot writer sends a byte-program at the destination base, invokes the sector erase for `0x40 + slot`, then calls the packed-word program helper for 1,092 words. This path addresses the selected sector directly. The handler also reaches the same `71` on bad slot/terminator. |
+| `56 → 27AA → 2793 / 25FB` | Erases sector 4, then calls the settings writer. The outer handler emits `71` after the helper returns. |
+| `60 → 37D4 → 28B5` | Sets the code-load flag through `3B0D` before validating the entire message. Stages a counted word stream, computes the sum over the data words, and compares against the received final word after testing F7. On success it calls the main image writer with `Y:0x030000`, delays, and emits `71`; otherwise it emits `73`. Both branches enter the restart helper. |
+| `5D → 3A61 → 3B14 → 28B5` | Calls the packed-stream receiver in staging mode with image base operand `0x00C000`. Reorders the staged words and calculates an additive sum, consumes a byte, then calls the main image writer if the receiver returned 1. The eventual `71` reflects that local parser result. |
+| `62 → 3AB0 → 2810 / 3B14 / 27AA` | Writes the selected bank-directory defaults before the packed-stream parser runs. Calls the parser in flash-write mode with base operand 4. Sends `71` or `73` from its return value, rebuilds the tuning defaults and writes settings, then enters the restart helper on both paths. The exact relationship between the incoming stream coordinates and the archive's packed `89` tail remains unverified. |
+| `67 → 3AE9 → 3B14` | Calls the shared parser in flash-write mode with base operand `0x022000`, then emits `71` or `73` and enters the restart helper on both paths. This is the same address used by the peer-image reader. |
+
+`P:0x3B14` rejects a calculated final sector above `0x7F` before
+processing the packed stream. It reconstructs 8-bit data from 7-bit
+inputs, accumulates per-chunk check evidence, and stages words in RAM.
+In write mode, the accepted chunk-header path at `P:0x3D37` walks the
+affected sectors and calls `P:0x2793` on the newly crossed sectors
+before emitting a chunk `7F` frame. At `P:0x3CD5`, `0x3CE2` and
+`0x3CEF` it programs complete words as three byte writes, then a separate
+final path can flush bytes up to the bound at `0x080000`. The final
+accumulated check is at `P:0x3DE5`, after these writes. A later failed
+check can therefore follow erase or program effects. An early F7 can
+return zero from the parser. Its intermediate error path emits `6E`
+and rolls back parser state before retrying, with `73` after the
+recorded retry counter reaches 3. This does not imply rollback of
+previous flash effects.
+
+The shared main writer at `P:0x28B5` compares the sum of the first
+count-minus-one staged words before erasing sectors 12–31. It calls
+`P:0x2677` at base `0x00C000` and writes the checksum and data-word
+count near `0x01FFFF`. Its final sum loop reads staging Y memory.
+It is a staging consistency check, with no flash read-back on that path.
+Both the pre-write and post-write mismatch branches reach the debug
+instruction at `P:0x2910`. The physical effect of that instruction
+depends on debug configuration.
+
+`P:0x2793` shifts its sector argument by 12 and submits the erase to
+the SPI helper. Byte programming through `P:0x270B` and erase both
+reach `P:0x259E`. The status loop services `P:0x52EC` and exits on a
+status bit; it contains no independent deadline. The shared completion
+path `P:0x3A3F` waits for the TX indices to agree, then waits for
+`X:0x14DF` to become nonzero, clears it, and waits for it again. It
+delays and calls `P:0x4CBB`, which clears the CPU stack registers and
+jumps indirectly through the high address loaded at `P:0x4CE0`.
+These waits have no explicit timeout. Flash-loop MIDI responsiveness
+and a restart after a hardware failure are unverified.
+
+## Relay state and unsolicited output
+
+The external `2A` handler and the relay state machine use separate
+fields. The session flag `X:0x14CA` gates three output helpers. A
+transition to 1 sets `Y:0x0862`, which permits the non-07 relay path
+at `P:0x31FE`. That parser branch sets `Y:0x0DAB` and calls
+`P:0x2F8C`. The helper uses `Y:0x0860`, `Y:0x0DAB` and
+`X:0x14D0` to refresh `Y:0x0DA8–0x0DAC` (four written fields).
+`P:0x2FB5` can first send a `52` subcode 5 frame with the current
+`Y:0x0860` value if `Y:0x0DAB == 1`. It then updates the state and
+calls `P:0x2F5F`, which changes the peripheral or restarts local
+handling as needed. `55` separately writes `Y:0x0C8B` from the
+received Boolean and emits the identity-style response. The `4C`
+branch tests that field before echoing identity.
+
+| Output | Direct firmware evidence |
+| --- | --- |
+| SysEx `28` | `P:0x18B4` calls `0x380F`, which sends only if the session flag is 1. |
+| SysEx `74` | The RX producer at `P:0x5857` advances a 1,024-position ring index. If it catches the consumer index, it sets `X:0x14C4`. The service loop at `P:0x4AE0` sends the notice and clears the flag. |
+| SysEx `4D` | The timing-check path at `P:0x1994` computes a quotient from a peripheral-counter delta. At quotient `>= 0x7F` it sets `Y:0x0001` bit 20 and `X:0x146A`. The service loop at `P:0x4AEC` sends the notice and clears the pending flag. |
+| Control Change | `0x3819` emits a B-status on the configured channel and two data bytes when the session flag is 1. Direct call sites supply controls `07`, `4F`, `54` and `55`, including the tuning selector on the `54` path. |
+| Program Change | `P:0x2E26` calls `0x3966`. That helper tests the session flag, then emits a C-status on the configured channel and one data byte. |
+
+The call-site index enumerates the direct callers of the session and
+notice helpers. Indirect calls and messages emitted through other
+constructors remain separate evidence.

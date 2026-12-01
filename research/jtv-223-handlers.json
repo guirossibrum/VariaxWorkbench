@@ -822,5 +822,626 @@
         "target": "P:0x5604"
       }
     ]
+  },
+  "helper_sections": {
+    "spi_status_poll": {
+      "start": "P:0x259E",
+      "end_exclusive": "P:0x25B5",
+      "calls": [
+        {
+          "call_site": "P:0x25A1",
+          "target": "P:0x4677"
+        },
+        {
+          "call_site": "P:0x25A5",
+          "target": "P:0x52EC"
+        },
+        {
+          "call_site": "P:0x25A8",
+          "target": "P:0x4677"
+        }
+      ]
+    },
+    "spi_single_byte_program": {
+      "start": "P:0x270B",
+      "end_exclusive": "P:0x2731",
+      "calls": [
+        {
+          "call_site": "P:0x270E",
+          "target": "P:0x255F"
+        },
+        {
+          "call_site": "P:0x2711",
+          "target": "P:0x2592"
+        },
+        {
+          "call_site": "P:0x2717",
+          "target": "P:0x4677"
+        },
+        {
+          "call_site": "P:0x271B",
+          "target": "P:0x25B5"
+        },
+        {
+          "call_site": "P:0x2721",
+          "target": "P:0x4677"
+        },
+        {
+          "call_site": "P:0x2725",
+          "target": "P:0x259E"
+        },
+        {
+          "call_site": "P:0x2727",
+          "target": "P:0x2598"
+        },
+        {
+          "call_site": "P:0x272A",
+          "target": "P:0x2580"
+        }
+      ]
+    },
+    "spi_sector_erase": {
+      "start": "P:0x2793",
+      "end_exclusive": "P:0x27AA",
+      "calls": [
+        {
+          "call_site": "P:0x2796",
+          "target": "P:0x255F"
+        },
+        {
+          "call_site": "P:0x2798",
+          "target": "P:0x2592"
+        },
+        {
+          "call_site": "P:0x279C",
+          "target": "P:0x4677"
+        },
+        {
+          "call_site": "P:0x279F",
+          "target": "P:0x25B5"
+        },
+        {
+          "call_site": "P:0x27A2",
+          "target": "P:0x259E"
+        },
+        {
+          "call_site": "P:0x27A4",
+          "target": "P:0x2598"
+        },
+        {
+          "call_site": "P:0x27A7",
+          "target": "P:0x2580"
+        }
+      ]
+    },
+    "settings_store": {
+      "start": "P:0x27AA",
+      "end_exclusive": "P:0x27B7",
+      "calls": [
+        {
+          "call_site": "P:0x27AC",
+          "target": "P:0x2793"
+        },
+        {
+          "call_site": "P:0x27B4",
+          "target": "P:0x25FB"
+        }
+      ]
+    },
+    "bank_directory_store": {
+      "start": "P:0x2810",
+      "end_exclusive": "P:0x2822",
+      "calls": [
+        {
+          "call_site": "P:0x2812",
+          "target": "P:0x2793"
+        },
+        {
+          "call_site": "P:0x2819",
+          "target": "P:0x25FB"
+        },
+        {
+          "call_site": "P:0x281F",
+          "target": "P:0x270B"
+        }
+      ]
+    },
+    "slot_store": {
+      "start": "P:0x282A",
+      "end_exclusive": "P:0x2842",
+      "calls": [
+        {
+          "call_site": "P:0x2833",
+          "target": "P:0x270B"
+        },
+        {
+          "call_site": "P:0x2839",
+          "target": "P:0x2793"
+        },
+        {
+          "call_site": "P:0x283F",
+          "target": "P:0x2677"
+        }
+      ]
+    },
+    "main_code_store": {
+      "start": "P:0x28B5",
+      "end_exclusive": "P:0x2913",
+      "calls": [
+        {
+          "call_site": "P:0x28C9",
+          "target": "P:0x2793"
+        },
+        {
+          "call_site": "P:0x28D3",
+          "target": "P:0x2677"
+        },
+        {
+          "call_site": "P:0x28DB",
+          "target": "P:0x270B"
+        },
+        {
+          "call_site": "P:0x28E4",
+          "target": "P:0x270B"
+        },
+        {
+          "call_site": "P:0x28ED",
+          "target": "P:0x270B"
+        },
+        {
+          "call_site": "P:0x28F7",
+          "target": "P:0x270B"
+        },
+        {
+          "call_site": "P:0x2901",
+          "target": "P:0x270B"
+        }
+      ]
+    },
+    "relay_update": {
+      "start": "P:0x2F8C",
+      "end_exclusive": "P:0x2FB5",
+      "calls": []
+    },
+    "relay_publish": {
+      "start": "P:0x2FB5",
+      "end_exclusive": "P:0x2FF4",
+      "calls": [
+        {
+          "call_site": "P:0x2FBA",
+          "target": "P:0x3830"
+        },
+        {
+          "call_site": "P:0x2FBE",
+          "target": "P:0x3123"
+        },
+        {
+          "call_site": "P:0x2FC2",
+          "target": "P:0x3123"
+        },
+        {
+          "call_site": "P:0x2FC6",
+          "target": "P:0x3123"
+        },
+        {
+          "call_site": "P:0x2FCA",
+          "target": "P:0x3123"
+        },
+        {
+          "call_site": "P:0x2FCC",
+          "target": "P:0x2F8C"
+        },
+        {
+          "call_site": "P:0x2FCD",
+          "target": "P:0x2F5F"
+        },
+        {
+          "call_site": "P:0x2FE0",
+          "target": "P:0x528F"
+        },
+        {
+          "call_site": "P:0x2FEB",
+          "target": "P:0x528F"
+        },
+        {
+          "call_site": "P:0x2FEE",
+          "target": "P:0x5257"
+        }
+      ]
+    },
+    "word_code_load": {
+      "start": "P:0x37D4",
+      "end_exclusive": "P:0x380F",
+      "calls": [
+        {
+          "call_site": "P:0x37D7",
+          "target": "P:0x319C"
+        },
+        {
+          "call_site": "P:0x37DA",
+          "target": "P:0x3B0D"
+        },
+        {
+          "call_site": "P:0x37E2",
+          "target": "P:0x319C"
+        },
+        {
+          "call_site": "P:0x37ED",
+          "target": "P:0x319C"
+        },
+        {
+          "call_site": "P:0x37F3",
+          "target": "P:0x3160"
+        },
+        {
+          "call_site": "P:0x3800",
+          "target": "P:0x28B5"
+        },
+        {
+          "call_site": "P:0x3802",
+          "target": "P:0x2F7D"
+        },
+        {
+          "call_site": "P:0x3809",
+          "target": "P:0x3A33"
+        },
+        {
+          "call_site": "P:0x380C",
+          "target": "P:0x3A3F"
+        }
+      ]
+    },
+    "session_notice": {
+      "start": "P:0x380F",
+      "end_exclusive": "P:0x3819",
+      "calls": [
+        {
+          "call_site": "P:0x3816",
+          "target": "P:0x3A33"
+        }
+      ]
+    },
+    "session_control_change": {
+      "start": "P:0x3819",
+      "end_exclusive": "P:0x3830",
+      "calls": [
+        {
+          "call_site": "P:0x3826",
+          "target": "P:0x3123"
+        },
+        {
+          "call_site": "P:0x3829",
+          "target": "P:0x3123"
+        },
+        {
+          "call_site": "P:0x382C",
+          "target": "P:0x3123"
+        }
+      ]
+    },
+    "session_program_change": {
+      "start": "P:0x3966",
+      "end_exclusive": "P:0x3978",
+      "calls": [
+        {
+          "call_site": "P:0x3971",
+          "target": "P:0x3123"
+        },
+        {
+          "call_site": "P:0x3974",
+          "target": "P:0x3123"
+        }
+      ]
+    },
+    "post_load_restart": {
+      "start": "P:0x3A3F",
+      "end_exclusive": "P:0x3A60",
+      "calls": [
+        {
+          "call_site": "P:0x3A40",
+          "target": "P:0x52EC"
+        },
+        {
+          "call_site": "P:0x3A49",
+          "target": "P:0x52EC"
+        },
+        {
+          "call_site": "P:0x3A54",
+          "target": "P:0x52EC"
+        },
+        {
+          "call_site": "P:0x3A5B",
+          "target": "P:0x2F7D"
+        },
+        {
+          "call_site": "P:0x3A5D",
+          "target": "P:0x4CBB"
+        }
+      ]
+    },
+    "packed_main_code_load": {
+      "start": "P:0x3A61",
+      "end_exclusive": "P:0x3AB0",
+      "calls": [
+        {
+          "call_site": "P:0x3A62",
+          "target": "P:0x3B0D"
+        },
+        {
+          "call_site": "P:0x3A63",
+          "target": "P:0x319C"
+        },
+        {
+          "call_site": "P:0x3A66",
+          "target": "P:0x319C"
+        },
+        {
+          "call_site": "P:0x3A69",
+          "target": "P:0x3156"
+        },
+        {
+          "call_site": "P:0x3A74",
+          "target": "P:0x3B14"
+        },
+        {
+          "call_site": "P:0x3A79",
+          "target": "P:0x00AC"
+        },
+        {
+          "call_site": "P:0x3A9A",
+          "target": "P:0x3160"
+        },
+        {
+          "call_site": "P:0x3AA5",
+          "target": "P:0x28B5"
+        },
+        {
+          "call_site": "P:0x3AAC",
+          "target": "P:0x3A33"
+        },
+        {
+          "call_site": "P:0x3AAE",
+          "target": "P:0x3A3F"
+        }
+      ]
+    },
+    "packed_slot_load": {
+      "start": "P:0x3AB0",
+      "end_exclusive": "P:0x3AE9",
+      "calls": [
+        {
+          "call_site": "P:0x3AB1",
+          "target": "P:0x3B0D"
+        },
+        {
+          "call_site": "P:0x3AC3",
+          "target": "P:0x2810"
+        },
+        {
+          "call_site": "P:0x3AC5",
+          "target": "P:0x319C"
+        },
+        {
+          "call_site": "P:0x3AC8",
+          "target": "P:0x319C"
+        },
+        {
+          "call_site": "P:0x3ACB",
+          "target": "P:0x3156"
+        },
+        {
+          "call_site": "P:0x3AD5",
+          "target": "P:0x3B14"
+        },
+        {
+          "call_site": "P:0x3AD7",
+          "target": "P:0x3160"
+        },
+        {
+          "call_site": "P:0x3AE1",
+          "target": "P:0x3A33"
+        },
+        {
+          "call_site": "P:0x3AE2",
+          "target": "P:0x27B7"
+        },
+        {
+          "call_site": "P:0x3AE4",
+          "target": "P:0x27AA"
+        },
+        {
+          "call_site": "P:0x3AE7",
+          "target": "P:0x3A3F"
+        }
+      ]
+    },
+    "packed_peer_code_load": {
+      "start": "P:0x3AE9",
+      "end_exclusive": "P:0x3B0D",
+      "calls": [
+        {
+          "call_site": "P:0x3AEA",
+          "target": "P:0x3B0D"
+        },
+        {
+          "call_site": "P:0x3AEB",
+          "target": "P:0x319C"
+        },
+        {
+          "call_site": "P:0x3AEE",
+          "target": "P:0x319C"
+        },
+        {
+          "call_site": "P:0x3AF1",
+          "target": "P:0x3156"
+        },
+        {
+          "call_site": "P:0x3AFD",
+          "target": "P:0x3B14"
+        },
+        {
+          "call_site": "P:0x3AFF",
+          "target": "P:0x3160"
+        },
+        {
+          "call_site": "P:0x3B09",
+          "target": "P:0x3A33"
+        },
+        {
+          "call_site": "P:0x3B0B",
+          "target": "P:0x3A3F"
+        }
+      ]
+    },
+    "packed_chunk_receive": {
+      "start": "P:0x3B14",
+      "end_exclusive": "P:0x3DF4",
+      "calls": [
+        {
+          "call_site": "P:0x3B57",
+          "target": "P:0x3156"
+        },
+        {
+          "call_site": "P:0x3B76",
+          "target": "P:0x3156"
+        },
+        {
+          "call_site": "P:0x3CD5",
+          "target": "P:0x270B"
+        },
+        {
+          "call_site": "P:0x3CE2",
+          "target": "P:0x270B"
+        },
+        {
+          "call_site": "P:0x3CEF",
+          "target": "P:0x270B"
+        },
+        {
+          "call_site": "P:0x3D0E",
+          "target": "P:0x3156"
+        },
+        {
+          "call_site": "P:0x3D11",
+          "target": "P:0x3156"
+        },
+        {
+          "call_site": "P:0x3D4F",
+          "target": "P:0x2793"
+        },
+        {
+          "call_site": "P:0x3D55",
+          "target": "P:0x3830"
+        },
+        {
+          "call_site": "P:0x3D59",
+          "target": "P:0x3123"
+        },
+        {
+          "call_site": "P:0x3D60",
+          "target": "P:0x3830"
+        },
+        {
+          "call_site": "P:0x3D64",
+          "target": "P:0x3123"
+        },
+        {
+          "call_site": "P:0x3D7F",
+          "target": "P:0x313E"
+        },
+        {
+          "call_site": "P:0x3DAA",
+          "target": "P:0x270B"
+        },
+        {
+          "call_site": "P:0x3DBD",
+          "target": "P:0x270B"
+        },
+        {
+          "call_site": "P:0x3DCD",
+          "target": "P:0x270B"
+        },
+        {
+          "call_site": "P:0x3DE1",
+          "target": "P:0x319C"
+        },
+        {
+          "call_site": "P:0x3DE9",
+          "target": "P:0x3830"
+        },
+        {
+          "call_site": "P:0x3DED",
+          "target": "P:0x3123"
+        },
+        {
+          "call_site": "P:0x3DEF",
+          "target": "P:0x313E"
+        }
+      ]
+    },
+    "pending_notice_dispatch": {
+      "start": "P:0x4ACF",
+      "end_exclusive": "P:0x4AF1",
+      "calls": [
+        {
+          "call_site": "P:0x4ACF",
+          "target": "P:0x4DAA"
+        },
+        {
+          "call_site": "P:0x4AD1",
+          "target": "P:0x511D"
+        },
+        {
+          "call_site": "P:0x4AD3",
+          "target": "P:0x29AD"
+        },
+        {
+          "call_site": "P:0x4AD5",
+          "target": "P:0x5142"
+        },
+        {
+          "call_site": "P:0x4AD7",
+          "target": "P:0x29AD"
+        },
+        {
+          "call_site": "P:0x4AE0",
+          "target": "P:0x3A33"
+        },
+        {
+          "call_site": "P:0x4AEC",
+          "target": "P:0x3A33"
+        }
+      ]
+    }
+  },
+  "direct_notice_helper_callers": {
+    "P:0x380F": [
+      "P:0x18B4"
+    ],
+    "P:0x3819": [
+      "P:0x2A44",
+      "P:0x2A63",
+      "P:0x2AEA",
+      "P:0x2BF2",
+      "P:0x2E2D",
+      "P:0x393D"
+    ],
+    "P:0x3966": [
+      "P:0x2E26"
+    ],
+    "P:0x3A33": [
+      "P:0x325E",
+      "P:0x32BD",
+      "P:0x33F0",
+      "P:0x35CD",
+      "P:0x3786",
+      "P:0x3809",
+      "P:0x3816",
+      "P:0x3AAC",
+      "P:0x3AE1",
+      "P:0x3B09",
+      "P:0x4AE0",
+      "P:0x4AEC"
+    ]
   }
 }
