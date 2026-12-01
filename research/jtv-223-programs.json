@@ -4,7 +4,7 @@
   "type_1_sector_count": 64,
   "named_program_bytes": 3276,
   "checksum_offset": 3273,
-  "checked_programs": 61,
+  "checked_programs": 65,
   "name_offset": 2553,
   "name_bytes": 18,
   "identical_program_sector_groups": [
@@ -397,12 +397,38 @@
       "offset_in_type_1": 241664,
       "name": "Spank-1",
       "program_sha256": "9f913fc4c85dfa54eaec6adbf8cd1f20cd59eb7fe55afe5033e2ccdfa91062d7"
-    },
+    }
+  ],
+  "packed_tail_programs": [
     {
-      "sector": 60,
+      "index": 0,
       "offset_in_type_1": 245760,
       "name": "89-NECK",
       "program_sha256": "2f1c1bbaf024da723188a857efefab4182cc7e23de4b7ea6fe3cc8e4bc082325"
+    },
+    {
+      "index": 1,
+      "offset_in_type_1": 249036,
+      "name": "89-NECK TAP",
+      "program_sha256": "0f8a1681b0c9b0c49ee5074e1edafe1f5ecbb226c2121eb1434c39fb624a2134"
+    },
+    {
+      "index": 2,
+      "offset_in_type_1": 252312,
+      "name": "89-BRDG/NECK",
+      "program_sha256": "3496b07edf64ccd0dbfbaeb0c22501fa1b87645cf65541b6ba2d62422cf1ea18"
+    },
+    {
+      "index": 3,
+      "offset_in_type_1": 255588,
+      "name": "89-BRIDGE TAP",
+      "program_sha256": "96282532dc72faaca32ed4b2527d5865b06af1c359e7b1eb7d32d18c9fb22a9a"
+    },
+    {
+      "index": 4,
+      "offset_in_type_1": 258864,
+      "name": "89-Bridge",
+      "program_sha256": "e3d20f33583c3e4448dcb45151fe85bfef95ecf7fda57c0b2fad9341486ad21d"
     }
   ],
   "bank_directories": [

@@ -96,13 +96,20 @@ python3 scripts/map_jtv_dispatch.py /path/to/TylerVariax_2.23.vxf \
 
 ## Stored programs and tables
 
-Type 1 contains 64 consecutive 4,096-byte sectors. Sectors 0–59 hold
-3,276-byte named programs followed by FF padding. Each program's first
-1,091 little-endian 24-bit words sum modulo `2^24` to the stored
-checksum at byte `0xCC9`. Sector 60 begins with another named record
-that passes the same check and has a different tail. Sectors 61–63 are
-outside this named-record inventory. The 18-byte name at byte `0x9F9`
-is stored with bytes reversed within every word. Both the name field and
+Type 1 spans 64 consecutive 4,096-byte sectors. Sectors 0–59 hold
+3,276-byte named programs followed by FF padding. The last four sectors
+are a separate packed group of five 3,276-byte `89` programs. They begin
+at type-1 offsets `0x3C000`, `0x3CCCC`, `0x3D998`, `0x3E664` and
+`0x3F330`. Four trailing bytes remain after the fifth program. The
+last program's checksum is at `0x3FFF9`, inside the program.
+All 65 programs pass the same check. The first 1,091 little-endian
+24-bit words sum modulo `2^24` to the checksum at program byte
+`0xCC9`. The 18-byte name at byte `0x9F9` is stored with bytes
+reversed within every word. The packed programs are outside the
+ordinary 0–59 slot writer's bounds. Their runtime selection path
+remains unverified.
+
+Both the name field and
 the 3,276-byte extent match the [3.10 factory format](factory-extraction.md).
 That agreement leaves field-by-field compatibility unverified.
 
@@ -158,8 +165,8 @@ documented here is in the type-0 program. The complete peer protocol
 and coefficient meanings remain unverified.
 
 Blocks 1–5 start with their selector as a big-endian 24-bit word,
-then contain 6,176 more words and FF padding. The six archived acoustic
-programs (including a duplicated slot) set the acoustic marker at
+then contain 6,176 more words and FF padding. The six acoustic
+programs in sectors 0–59 (including a duplicated slot) set the acoustic marker at
 `Y:0x137C` and use selectors 1–5 at `Y:0x137D`. The apply path at
 `P:0x533D` checks that marker and calls `P:0x51EA`, which scans five
 selector words at `0x027000 + i * 0x5000` and transfers 386 groups of

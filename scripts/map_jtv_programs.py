@@ -23,6 +23,20 @@ def name_of(program):
     return text.decode("ascii").rstrip()
 
 
+def checked_program(program, offset):
+    payload = program[:-3]
+    stored = int.from_bytes(program[-3:], "little")
+    checksum = sum(int.from_bytes(payload[i:i + 3], "little")
+                   for i in range(0, len(payload), 3)) & 0xFFFFFF
+    if len(program) != PROGRAM_BYTES or checksum != stored:
+        raise ValueError(f"program checksum or length mismatch at type-1 offset {offset:#x}")
+    return {
+        "offset_in_type_1": offset,
+        "name": name_of(payload),
+        "program_sha256": hashlib.sha256(program).hexdigest(),
+    }
+
+
 def bank_directories(archive):
     y = memory_images(archive)[2]
     directories = []
@@ -74,31 +88,29 @@ def inventory(archive):
     records = []
     acoustic_sectors = defaultdict(list)
     copies = defaultdict(list)
-    for index in range(61):
-        start = offset + index * SECTOR_BYTES
-        sector = data[start:start + SECTOR_BYTES]
-        payload = sector[:PROGRAM_BYTES - 3]
-        stored = int.from_bytes(sector[PROGRAM_BYTES - 3:PROGRAM_BYTES], "little")
-        checksum = sum(
-            int.from_bytes(payload[i:i + 3], "little")
-            for i in range(0, len(payload), 3)
-        ) & 0xFFFFFF
-        if checksum != stored:
-            raise ValueError(f"program checksum mismatch in sector {index}")
-        if index < 60 and sector[PROGRAM_BYTES:] != b"\xff" * (SECTOR_BYTES - PROGRAM_BYTES):
+    for index in range(60):
+        relative = index * SECTOR_BYTES
+        sector = data[offset + relative:offset + relative + SECTOR_BYTES]
+        program = sector[:PROGRAM_BYTES]
+        record = checked_program(program, relative)
+        if sector[PROGRAM_BYTES:] != b"\xff" * (SECTOR_BYTES - PROGRAM_BYTES):
             raise ValueError(f"unexpected padding in sector {index}")
-        acoustic_marker = int.from_bytes(payload[0x72F:0x732], "little")
-        acoustic_selector = int.from_bytes(payload[0x732:0x735], "little")
+        acoustic_marker = int.from_bytes(program[0x72F:0x732], "little")
+        acoustic_selector = int.from_bytes(program[0x732:0x735], "little")
         if acoustic_marker == 0x100001:
             acoustic_sectors[acoustic_selector].append(index)
-        digest = hashlib.sha256(sector[:PROGRAM_BYTES]).hexdigest()
-        copies[digest].append(index)
-        records.append({
-            "sector": index,
-            "offset_in_type_1": index * SECTOR_BYTES,
-            "name": name_of(payload),
-            "program_sha256": digest,
-        })
+        copies[record["program_sha256"]].append(index)
+        records.append({"sector": index, **record})
+
+    tail_start = 60 * SECTOR_BYTES
+    tail_programs = []
+    for index in range(5):
+        relative = tail_start + index * PROGRAM_BYTES
+        program = data[offset + relative:offset + relative + PROGRAM_BYTES]
+        tail_programs.append({"index": index, **checked_program(program, relative)})
+    tail_padding = data[offset + tail_start + 5 * PROGRAM_BYTES:offset + size]
+    if tail_padding != b"\xff" * 3 + b"\0":
+        raise ValueError("unexpected padding after the packed type-1 programs")
 
     _, _, model_offset, model_size = next(region for region in regions if region[0] == 2)
     if model_size != 6 * 0x5000:
@@ -156,11 +168,12 @@ def inventory(archive):
         "type_1_sector_count": 64,
         "named_program_bytes": PROGRAM_BYTES,
         "checksum_offset": PROGRAM_BYTES - 3,
-        "checked_programs": len(records),
+        "checked_programs": len(records) + len(tail_programs),
         "name_offset": NAME_OFFSET,
         "name_bytes": NAME_BYTES,
         "identical_program_sector_groups": [group for group in copies.values() if len(group) > 1],
         "named_programs": records,
+        "packed_tail_programs": tail_programs,
         "bank_directories": bank_directories(archive),
         "tuning_directories": tuning_directories(archive),
         "type_2_checksum_blocks_in_first_block": checksummed_blocks,
