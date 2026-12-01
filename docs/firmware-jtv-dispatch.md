@@ -20,7 +20,7 @@ reproducibility.
 | Region type | Offset in data | Length | Static evidence |
 | --- | ---: | ---: | --- |
 | 0 | `0x00000` | `0x13FF0` | DSP56300-compatible 24-bit load records, additive checksum and padding |
-| 2 | `0x13FF0` | `0x1E000` | Exact byte range verified, load mapping pending |
+| 2 | `0x13FF0` | `0x1E000` | DSP56300-compatible code at the front, checksummed sub-blocks and table candidates |
 | 1 | `0x31FF0` | `0x40000` | Exact byte range verified, records and load mapping pending |
 
 The three regions cover the chunk exactly. Every `dinf` declares version
@@ -35,8 +35,7 @@ tag 1, and 17 with tag 2. The terminator declares entry `0x15B8`, covered by
 a tag-0 load. The sum of the little-endian 24-bit words up to and including
 the terminator, reduced modulo `2^24`, matches the trailer word
 `0x11E452` at byte `0x13E7B`. The next 370 bytes are all FF. This verifies
-the type-0 checksum. Checksums or validation rules for the other regions
-remain unverified. The loader shape supports the DSP56300-compatible
+the type-0 checksum. Type-1 programs and five type-2 sub-blocks also have verified checksums, described below. The loader shape supports the DSP56300-compatible
 interpretation, with the exact fitted part still unverified.
 
 The [container index](../research/jtv-223-container.json) lists each
@@ -120,7 +119,12 @@ separate from the region's offset in the container. The load path at
 before continuing through its common apply path.
 
 Type 2 has six `0x5000`-byte blocks. The first starts with coherent
-DSP56300 instructions in a file-relative decode. Blocks 1–5 start
+DSP56300 instructions. A candidate base of `P:0x0300` makes the first
+two absolute loop endpoints land on their loop bodies and calls
+`0x07A5` and `0x07AE` land on local setup routines. The same front
+sequence in the type-0 image is explicitly loaded at `P:0x0300`, with
+different absolute calls. That supports a second code segment for the
+same ISA. How it is selected and loaded remains unverified. Blocks 1–5 start
 with their block number in the high byte of a little-endian word, then
 contain 6,176 more words and FF padding. The five equal-length payloads
 are table candidates. Their body/pickup assignments and mapping to
@@ -145,3 +149,16 @@ padding, reduce modulo `2^24`, and compare against the three-byte
 big-endian word there. A zero byte follows. The first `0x549` bytes
 contain the non-padding extent in each record. This is distinct from
 the little-endian type-0 and type-1 checksums.
+
+## Private disassembly reproduction
+
+Pass the local DSP56300 decoder named above and a fresh directory under
+the ignored firmware analysis tree. The script writes disassembly there.
+The remaining ranges in the type-2 first block include data lacking a
+verified runtime mapping. Type 1 is inventoried as data.
+
+```sh
+python3 scripts/map_jtv_disassembly.py /path/to/TylerVariax_2.23.vxf \
+  --decoder /path/to/dsp56300-disasm \
+  --private-output 'analysis/decompiled/firmware/Tyler Variax 2.23/reproduction'
+```
