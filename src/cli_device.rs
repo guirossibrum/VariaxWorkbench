@@ -2,8 +2,8 @@
 use crate::outputln;
 use line6_devices::{
     family::{podxt, variax},
-    transport::TEST_DEVICE_REFUSAL,
     session::RouteClass,
+    transport::TEST_DEVICE_REFUSAL,
 };
 use serde::Serialize;
 use std::{ffi::OsString, fmt::Write as _, path::PathBuf};

@@ -26,7 +26,11 @@ pub fn open_variax_handle(
     expected: Option<(&DeviceLock, &str, u8)>,
 ) -> Result<rusb::DeviceHandle<rusb::GlobalContext>, String> {
     let open = |device: rusb::Device<rusb::GlobalContext>| {
-        open_device_handle(&device, |e| format!("Cannot open PODxt Live USB control: {e}. USB device access permission may be required."))
+        open_device_handle(&device, |e| {
+            format!(
+                "Cannot open PODxt Live USB control: {e}. USB device access permission may be required."
+            )
+        })
     };
     let handle = if let Some((rig, path, address)) = expected {
         with_attachment(rig, USB, path, address, open)?
