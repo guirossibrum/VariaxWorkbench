@@ -34,6 +34,8 @@ parity audit is [workbench-hd-parity-audit.md](research/workbench-hd-parity-audi
 The original Line 6 editor for each supported device is
 [line6-editor-map.md](reference/line6-editor-map.md)
 ([#480](https://github.com/guirossibrum/VariaxWorkbench/issues/480)).
+How closely the CLI matches the desktop app is
+[cli-parity-audit.md](cli-parity-audit.md).
 [Test cards](test-cards/) are procedures.
 [Rig Check](rig-check/) contains the catalogue and [wizard design](rig-check/design.md).
 [Archive](archive/) contains finished notes, including the
