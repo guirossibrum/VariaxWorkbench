@@ -110,7 +110,7 @@ except where the parameter table says a position was found.
 | Stomp | Select, then the Distortion, Dynamics, or Filter list in chapter 5. The list is longer than four knobs. Factory tones leave unused tag slots at 0. |
 | Mod, Delay, Reverb, Wah | Select, then model-dependent parameters. The guide does not print a numeric grid. Wah position is the pedal. |
 | Volume | Min, Max, Config Pre or Post. Chapter 5, 5•16. |
-| EQ | Selected from the Home page in the tutorial. Four bands are the shape implied by the MIDI EQ frequency rows. `FUN_0047b9f0` stores the 10 Hz–22 kHz map in the parameter table. **Emulated** for that function. Which knob calls it is **unverified**. |
+| EQ | Selected from the Home page in the tutorial. Four bands are the shape implied by the MIDI EQ frequency rows. `FUN_0047b9f0` is virtual slot `+0x154` of vtable `0x5C43A0`, control type `0x2000014`, object size `0x1ec`, constructed by `FUN_0047b510` from `FUN_004765d0`. **Static.** The hertz table on the parameter page is **emulated** under Unicorn's x87 helpers. The on-screen name of that control is **unverified**. |
 | Gate and compressor | Present as processing blocks and as footswitch assignments. Threshold and decay endpoints are the MIDI notes above. |
 | FX Loop | Live and Pro only. Ranges in the product table. |
 
