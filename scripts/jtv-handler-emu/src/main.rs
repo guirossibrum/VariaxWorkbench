@@ -23,7 +23,8 @@ fn store_word(words: &mut [u32], index: usize, value: u32) {
 }
 
 use dsp56300_emu::core::{
-    DspState, MS_BIT, MemoryMap, MemoryRegion, PowerState, RegionKind, interrupt, reg,
+    DspState, MS_BIT, MemoryMap, MemoryRegion, PowerState, RegionKind, SEN_BIT, XYS_BIT, interrupt,
+    reg,
 };
 use dsp56300_emu::jit::JitEngine;
 
@@ -488,10 +489,14 @@ fn execute(
     let mut dsp = DspState::new(map.clone());
     dsp.pc = STUB;
     dsp.registers[reg::R7] = STACK;
-    // Boot writes OMR $200085 at P:0x15B8, which sets MS, then jumps to
-    // P:0x5A. The stub does not boot. MS is set here so the handler sees
-    // the post-boot memory view. MA, MC, bit 21 and SEN stay at reset.
-    dsp.registers[reg::OMR] |= MS_BIT;
+    // Boot writes OMR $200085 at P:0x15B8 (MA, MC, MS, bit 21), then
+    // P:0x69 sets XYS and P:0x6A sets SEN. The stub does not boot.
+    // MS, XYS, and SEN are set here so the handler sees the post-boot
+    // memory view and the extended stack. EP and SZ are the immediates
+    // at P:0x66 and P:0x68. MA, MC, and bit 21 stay at reset.
+    dsp.registers[reg::OMR] |= MS_BIT | SEN_BIT | XYS_BIT;
+    dsp.registers[reg::EP] = 0x0E24;
+    dsp.registers[reg::SZ] = 0x010D;
     let trace_from = env::var("JTV_TRACE_FROM")
         .ok()
         .and_then(|text| text.parse::<u64>().ok())
@@ -1127,7 +1132,7 @@ fn load_byte(bytes: &[u8], index: usize) -> u8 {
 
 fn write_json(path: &Path, results: &[String]) {
     let mut body = String::from(
-        "{\n  \"label\": \"emulated on a local copy of dsp56300-emu aab3649 with DSP56364 SC=0 memory switch; post-boot MS set; three-instruction switch delay not modeled\",\n  \"archive_sha256\": \"2fef487fa9e16ff0db123d8c7a53ffc8bfdcdf0cf7e100d20f91f305f10f01cf\",\n  \"image\": \"synthetic flash and program seed, not factory presets\",\n  \"effects_policy\": \"runs that would publish more than 8 loaded-image words omit the effects array; other runs omit those words and replace a non-seed old image word with image; effects_sha256 is the full private diff\",\n  \"runs\": [\n",
+        "{\n  \"label\": \"emulated on a local copy of dsp56300-emu aab3649 with DSP56364 SC=0 memory switch and stack extension; post-boot MS, SEN, XYS, EP $0E24, SZ $010D; three-instruction switch delay and stack-extension delay cycles not modeled\",\n  \"archive_sha256\": \"2fef487fa9e16ff0db123d8c7a53ffc8bfdcdf0cf7e100d20f91f305f10f01cf\",\n  \"image\": \"synthetic flash and program seed, not factory presets\",\n  \"effects_policy\": \"runs that would publish more than 8 loaded-image words omit the effects array; other runs omit those words and replace a non-seed old image word with image; effects_sha256 is the full private diff\",\n  \"runs\": [\n",
     );
     for (index, result) in results.iter().enumerate() {
         body.push_str(result);

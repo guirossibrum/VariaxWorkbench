@@ -48,15 +48,32 @@ Nothing in the public tree names a machine path.
 
 The first fixture matches that unmodified tree. The second fixture needs
 [research/jtv-56364-ms.patch](../../research/jtv-56364-ms.patch) applied to
-that same emulator commit. The patch is the DSP56364 SC=0 memory switch.
-Upstream is <https://github.com/xemu-project/dsp56300> at
-`aab3649fc452daf03da8b5e36fdc0c308d874101`. Those files are MIT-licensed,
+that same emulator commit. The patch is the DSP56364 SC=0 memory switch
+and stack extension. Upstream is <https://github.com/xemu-project/dsp56300>
+at `aab3649fc452daf03da8b5e36fdc0c308d874101`. Those files are MIT-licensed,
 Copyright (c) 2026 Matt Borgerson. The patch header repeats that
 copyright and the MIT permission notice from the upstream `LICENSE`.
-The shared emulator tree this machine already has is left unchanged. The
-harness sets the switch flag on its memory map and sets OMR bit 7 after
-reset. That is the post-boot view. The manual's three-instruction delay
-after the OMR write is not modeled.
+The shared emulator tree this machine already has is left unchanged.
+
+Stack extension follows the public DSP56300 Family Manual, document
+DSP56300FM, Rev. 5, April 2005 (SHA-256
+`b2e8e346fe55b05d20ad0e6bc03d45fd1e080d46d9a9cd9540271c0c37f5a31e`).
+The PDF stays in the main checkout's ignored `vendor/manuals/dsp56300/`
+and is not committed. Sections 4.3.2, 5.4.2, and A.2.5 describe EP, SEN,
+XYS, WRP, EOV, EUN, SZ, and the spill and fill. Two points are inference,
+because the manual does not state them: SSH is stored at the lower of
+the two extension words, and a pop does not read before EP when the
+extension is empty. Table A-3's extra delay cycles are not added. A
+direct write to SC does not itself spill or fill. The manual's
+three-instruction delay after an OMR write is not modeled either.
+
+The harness sets the switch flag on its memory map. After reset it sets
+MS, SEN, and XYS, then EP `$0E24` and SZ `$010D`. Reset OMR `$0300`
+becomes `$110380`. MA, MC, and bit 21 stay clear. Those are the values
+boot would have left: EP and SZ are the immediates at `P:0x66` and
+`P:0x68`, XYS is bit 16 at `P:0x69`, and SEN is bit 20 at `P:0x6A`.
+SZ `$010D` is 15 plus 254, so the extension is 508 words. From EP that
+runs through `$101F`, before the loaded Y image at `$1032`. Static.
 
 The archive is the local `TylerVariax_2.23.vxf`
 (SHA-256 `2fef487fa9e16ff0db123d8c7a53ffc8bfdcdf0cf7e100d20f91f305f10f01cf`).
@@ -239,9 +256,9 @@ not a description of a longer message.
 `P:0x5A` is `move #$21704d,x0`. It is the instruction after boot, not the
 OMR write. Reset at `P:0` jumps to `P:0x15B8`, which is
 `movec #$200085,omr` (MA, MC, MS, and bit 21). `P:0x15C0` jumps to
-`P:0x5A`. `P:0x69` sets OMR bit 16 and `P:0x6A` sets SEN. The handler stub
-does not take that path. The harness only sets MS, so the switch window
-matches the post-boot view while MA, MC, bit 16, bit 21, SEN, EP, and SZ
+`P:0x5A`. `P:0x69` sets OMR bit 16 (XYS) and `P:0x6A` sets SEN. The handler
+stub does not take that path. The harness sets MS, SEN, XYS, EP, and SZ
+itself, so the handler sees that post-boot view while MA, MC, and bit 21
 stay at reset.
 
 With the patch, MS=1 shows P `$200`–`$4FF` from the P buffer and leaves
@@ -249,34 +266,43 @@ Y `$300`–`$5FF` on the Y buffer. MS=0 hides that P window and aliases it
 onto Y `$300`–`$5FF`. X is not switched. The flag defaults off, so the
 emulator's own suite keeps the flat map. The harness turns it on.
 
-Forty-six of the original fifty runs match the first fixture on stop, PC,
-cycles, reply, program-buffer hash, SPI count, flash program bytes, and
-`Y:0x155A`. The other four are the partial `0x43` transcripts that had
-false-stalled inside the delay at `P:0x2F85`. That delay is a real `DO`
-loop. With LC in the stall mark it runs, and those four then enter boot
-and exhaust a 200,000,000-cycle budget with an empty reply. Their SPI
-count, flash program count, program-buffer hash, and `Y:0x155A` are the
-same as the first fixture. The extra cycles do not finish the apply.
+Forty-six of the original fifty runs still match the first fixture on
+stop, PC, cycles, reply, program-buffer hash, SPI count, flash program
+bytes, and `Y:0x155A`. With stack extension enabled, fifty-three of the
+fifty-seven rows in the second fixture are unchanged from the SEN-clear
+rerun, including those forty-six and the host-rendered program.
 
-The one-word transcript was single-stepped across the two stack events.
-At cycle 14,869 the `DO #$18` at `P:0x56FF` has overflowed the 16-deep
-hardware stack. The interrupted PC is `P:0x5701` (`div x1,a`), SP is
-`0x10`, and OMR is still `0x0380`, so SEN is clear. `STACK_ERROR` vectors
-to `P:2` (`clr a; rts`) and that `rts` returns to the `div` with SP
-`0x3F` (underflow and the error bit both set). The top of stack is no
-longer the loop PC.
-At cycle 867,951, `rts` at `P:0x1DC5` pops a zero return address. PC
-becomes 0. Reset is not pending and stack error is not pending. `P:0`
-jumps through `P:0x15B8` into boot, `P:0x6A` sets SEN, and the budget
-ends in boot init (`P:0x5112` for the one-word transcript, `P:0x505E`
-for the other three). This is emulated. It is not a completed apply.
+The other four are the partial `0x43` transcripts. With SEN clear they
+left the real `DO` delay at `P:0x2F85`, overflowed the 16-deep hardware
+stack inside `DO #$18` at `P:0x56FF`, and entered boot. That SEN-clear
+trace is unchanged: at cycle 14,869 the interrupted PC is `P:0x5701`
+(`div x1,a`), SP is `0x10`, and OMR is `0x0380`. The later `rts` at
+`P:0x1DC5` pops a zero return address and boot spends the rest of the
+200,000,000-cycle budget. Emulated. Not a completed apply.
+
+With SEN, XYS, EP, and SZ set before the stub, those four do not enter
+boot and do not touch SPI. Each consumes its request and then stalls,
+empty reply, P changed 0, X changed 493:
+
+| Run | Cycles | Y changed | `Y:0x155A` | Program-buffer SHA-256 |
+| --- | --- | --- | --- | --- |
+| `pitch-fx-43-six-zero` | 20,103,186 | 208 | `98B1CD` | `b7bfdf9344ca4f067def1b5ba1a745a3838e6a97d7e3e2925c474a12142ff9ed` |
+| `alt-tuning-43-six-zero` | 20,103,186 | 208 | `98B515` | `c8576ded64591c130e472363a4c7d9650067ac18c59108fdd3852b835821e7c7` |
+| `pitch-fx-mix-43-twelve-zero` | 20,106,312 | 214 | `94CC4A` | `e6842e8c45a2038ebf831ea82c61d96197fa401de7fb54ebb40abacd9fb9790b` |
+| `one-word-43` | 20,100,581 | 203 | `AE22FF` | `51398b0c272823319bd6a2fa085801b7f148d9bcc9a8645e80b47fa0181e16d8` |
+
+The recorded PC is `P:0x548D`. That is inside the same wait as the
+host-rendered program. `jclr #20,r1` targets `P:0x5487`, and a 4,000-cycle
+slice ends on whichever instruction of that wait it lands on. `Y:0x0757`
+is 0. There is no `0x71` reply. Emulated. Not a completed apply.
 
 The all-zero 6,572-byte `0x43` still returns `F0 00 01 0C 07 05 71 F7`,
 stores checksum 0, and issues no SPI. It never sets the underflow bit.
 
 One host-rendered factory program was applied from a private 1,092-word
-file. The step is `host-render-43-program0`. It stalls at `P:0x5487`
-after 814,679 cycles, which is `jclr #20` of `Y:1`. There is no reply and
+file. The step is `host-render-43-program0`. It still stalls at `P:0x5487`
+after 814,679 cycles. That address is the target of `jclr #20,r1` in the
+same wait. There is no reply and
 no SPI. The public row stores the request hash
 `a122c426569eb6b8af6106f374ae6f8c8569c7448440caf87a866d0c6507222f`, the
 program-buffer hash
@@ -330,11 +356,9 @@ fixture shows the token `image` instead. Emulated.
 
 The owner has not read these replies on a guitar. Instant flash status,
 the held `X:0xFFFFBD` bit, and the chip-select polarity are inferred.
-The partial `0x43` apply is unverified: with MS set it still overflows
-the hardware stack, because the stub does not execute boot and SEN stays
-clear. The local emulator notes name the extension thresholds (SC 14 full,
-SC 2 empty) and say the spill uses EP. They do not specify the copy width
-or the memory space, so this lane does not invent that spill. The
-host-rendered program is stalled on bit 20 of `Y:1`. Opcode `0x5D` still
-needs the flag byte its second read waits for. Physical page-wrap, flash
-faults, and real time are outside this model.
+Stack extension is implemented from DSP56300FM Rev. 5, with the two
+inferences named above. The partial `0x43` apply is still unverified:
+with SEN set, those four stall in the bit-20 wait instead of finishing,
+and the host-rendered program still stalls there. Neither sends `0x71`.
+Opcode `0x5D` still needs the flag byte its second read waits for.
+Physical page-wrap, flash faults, and real time are outside this model.
