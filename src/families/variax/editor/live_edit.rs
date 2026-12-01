@@ -1,10 +1,8 @@
 //! Serialize editor sends across attachment-scoped USB sessions.
-#[cfg(test)]
-use super::TUNING;
 use super::diagnostics::{
-    self, Command, Disposition, EditorAction, LiveStage, Operation, WidgetInput,
+    self, Command, Decision, Dialog, Disposition, EditorAction, LiveStage, Operation, WidgetInput,
 };
-use super::{FamilyTab, PresetFile, VariaxEditor, egui, live_attachment::Attachment};
+use super::{FamilyTab, PresetFile, TUNING, VariaxEditor, egui, live_attachment::Attachment};
 use crate::editor::{
     detection::DeviceKey,
     tabs::{Connection as TabConnection, DeviceTab},
@@ -601,7 +599,11 @@ impl VariaxEditor {
         let Some((position, after)) = document.restore_target(restore, true) else {
             return false;
         };
-        if !after.is_legacy_electric() || before.preset.as_bytes() == after.as_bytes() {
+        if !after.is_legacy_electric()
+            || before.preset.as_bytes() == after.as_bytes()
+            || (position == before.position
+                && before.preset.same_except_disabled_tuning_values(after))
+        {
             return false;
         }
         let action = Action::History {
@@ -629,7 +631,37 @@ impl VariaxEditor {
     }
 
     pub(super) fn live_control_changed(&mut self, edit: EditorAction, trace: &Operation) {
+        let tuning_values = matches!(
+            edit,
+            EditorAction::TuningShift { .. }
+                | EditorAction::TuningShifts { .. }
+                | EditorAction::ResetDetune { .. }
+                | EditorAction::ParameterNumber { slot: TUNING, .. }
+                | EditorAction::Decision {
+                    dialog: Dialog::TuningPresets,
+                    decision: Decision::Load,
+                    ..
+                }
+        );
+        // #459: the Enable control gates automatic tuning-value sends.
+        if tuning_values
+            && self
+                .document
+                .as_ref()
+                .and_then(|document| document.selected_preset())
+                .and_then(|preset| preset.model(TUNING))
+                .is_some_and(|tuning| !tuning.enabled)
+        {
+            dispatch(
+                trace,
+                Action::Automatic,
+                LiveStage::Admission,
+                Disposition::NoOp,
+            );
+            return;
+        }
         let action = match edit {
+            _ if tuning_values => Action::Automatic,
             EditorAction::ParameterNumber {
                 slot: super::WIRING,
                 parameter: 0x200004,
@@ -642,10 +674,6 @@ impl VariaxEditor {
             | EditorAction::ParameterInteger { .. }
             | EditorAction::ParameterNumber { .. }
             | EditorAction::PickupPosition { .. }
-            | EditorAction::TuningShift { .. }
-            | EditorAction::TuningSelection { .. }
-            | EditorAction::TuningShifts { .. }
-            | EditorAction::ResetDetune { .. }
             | EditorAction::AutoSelectControls { .. } => Action::Automatic,
             _ => return,
         };
@@ -2182,10 +2210,173 @@ mod tests {
     }
 
     #[test]
+    fn disabled_tuning_edits_are_saved_and_enable_uploads_the_complete_program() {
+        use super::super::{BODY, procedure_device::tests::TuningWire};
+        use variax_workbench::variax_tuning::{MIX, PITCH, Tuning, TwelveString};
+
+        if !matches!(
+            variax_workbench::math::PROFILE,
+            "pinned-glibc-corpus-v1" | "host-std-v1"
+        ) {
+            return;
+        }
+        for body in [0x03100003, 0x0310000d] {
+            let (_, mut app) = app();
+            let editor = app.variax_mut();
+            editor.open_example();
+            let mut preset = editor.document.as_ref().unwrap().preset().clone();
+            preset.select_model(BODY, body).unwrap();
+            preset.set_enabled(TUNING, false).unwrap();
+            editor.document = Some(super::super::EditorDocument::from_preset(
+                preset,
+                "example.vwm".into(),
+            ));
+            connect(editor, None);
+            editor.live_edit.remember_recall(editor.live_model());
+            let wire = Arc::new(TuningWire::default());
+            editor.live_edit.device = Some(wire.clone());
+
+            let outcome = editor
+                .apply_change(|preset| preset.set_parameter(TUNING, PITCH, 0, (-5_i32) as u32));
+            editor.record_edit(
+                EditorAction::TuningShift {
+                    string: 0,
+                    old: Some(0),
+                    new: -5,
+                    release: false,
+                },
+                outcome,
+            );
+            complete(editor);
+            wire.assert_no_writes();
+            assert!(editor.document.as_ref().unwrap().is_dirty());
+            editor.undo();
+            complete(editor);
+            wire.assert_no_writes();
+            assert!(!editor.document.as_ref().unwrap().is_dirty());
+            editor.redo();
+            complete(editor);
+            wire.assert_no_writes();
+
+            let tuning = Tuning {
+                shifts: [-2, -1, 0, 1, 2, 3],
+                twelve_string: (body == 0x0310000d).then_some(TwelveString {
+                    detune_bits: [12.0_f32.to_bits(); 6],
+                    mix_bits: [0.25_f32.to_bits(); 6],
+                }),
+            };
+            let outcome = editor.apply_change(|preset| tuning.apply(preset));
+            editor.record_edit(
+                EditorAction::Decision {
+                    dialog: Dialog::TuningPresets,
+                    decision: Decision::Load,
+                    input: WidgetInput::Other,
+                },
+                outcome,
+            );
+            if tuning.twelve_string.is_some() {
+                let outcome = editor
+                    .apply_change(|preset| preset.set_parameter(TUNING, MIX, 1, 0.5_f32.to_bits()));
+                editor.record_edit(
+                    EditorAction::ParameterNumber {
+                        slot: TUNING,
+                        parameter: MIX,
+                        old: Some(0.25),
+                        new: 0.5,
+                        input: WidgetInput::Other,
+                        gesture: diagnostics::NumericGesture::Dial,
+                    },
+                    outcome,
+                );
+            }
+            complete(editor);
+            wire.assert_no_writes();
+            let path = tempfile::tempdir().unwrap();
+            let document = editor.document.as_mut().unwrap();
+            document.save_as(&path.path().join("tuning")).unwrap();
+            let saved = super::super::EditorDocument::open(&document.source).unwrap();
+            assert_eq!(saved.preset().as_bytes(), document.preset().as_bytes());
+            assert!(!saved.preset().model(TUNING).unwrap().enabled);
+            let saved_tuning = Tuning::capture(saved.preset()).unwrap();
+            assert_eq!(saved_tuning.shifts, tuning.shifts);
+            if let Some(twelve) = saved_tuning.twelve_string {
+                assert_eq!(twelve.mix_bits[0], 0.5_f32.to_bits());
+                assert_eq!(twelve.detune_bits, [12.0_f32.to_bits(); 6]);
+            }
+
+            for enabled in [true, false] {
+                let outcome = editor.apply_change(|preset| preset.set_enabled(TUNING, enabled));
+                editor.record_edit(
+                    EditorAction::ModelEnabled {
+                        slot: TUNING,
+                        old: !enabled,
+                        new: enabled,
+                        input: WidgetInput::Other,
+                    },
+                    outcome,
+                );
+                complete(editor);
+                assert!(editor.error.is_none());
+                let preset = editor.document.as_ref().unwrap().preset();
+                assert_eq!(Tuning::capture(preset).unwrap(), saved_tuning);
+                wire.assert_transition(preset);
+            }
+        }
+    }
+
+    #[test]
+    fn sitar_controls_remain_unavailable_with_a_stored_tuning() {
+        use super::super::{BODY, procedure_device::tests::TuningWire};
+        use variax_workbench::{
+            host::ModelLibrary,
+            variax_live_buffer::render,
+            variax_tuning::{PITCH, set_shifts},
+        };
+
+        let (_, mut app) = app();
+        let editor = app.variax_mut();
+        editor.open_example();
+        let document = editor.document.as_mut().unwrap();
+        document
+            .apply(|preset| {
+                set_shifts(preset, [-2; 6], true)?;
+                preset.select_model(BODY, 0x03100018)
+            })
+            .unwrap();
+        connect(editor, None);
+        let wire = Arc::new(TuningWire::default());
+        editor.live_edit.device = Some(wire.clone());
+
+        let preset = editor.document.as_ref().unwrap().preset();
+        let models = ModelLibrary::built_in().unwrap();
+        let image = render(preset, models, false).unwrap();
+        let mut disabled = preset.clone();
+        assert!(!editor.tuning_parameter(PITCH, 0));
+        assert_eq!(
+            editor.apply_change(|preset| preset.set_enabled(TUNING, false)),
+            Disposition::Failed
+        );
+        complete(editor);
+        wire.assert_no_writes();
+
+        // Workbench's forced sitar keeps the sitar and drone coefficients
+        // with the pitch section off, even for an imported enabled flag.
+        disabled.select_model(BODY, 0x03100003).unwrap();
+        set_shifts(&mut disabled, [0; 6], false).unwrap();
+        disabled.set_enabled(TUNING, false).unwrap();
+        disabled.select_model(BODY, 0x03100018).unwrap();
+        let unshifted = render(&disabled, models, false).unwrap();
+        let metadata = line6_devices::family::variax::procedures::METADATA;
+        assert_eq!(image[..metadata.start], unshifted[..metadata.start]);
+        assert_ne!(image[metadata.clone()], unshifted[metadata]);
+    }
+
+    #[test]
     fn queued_drag_keeps_latest_sample_and_preserves_tone_and_tuning_order() {
         let (_, mut app) = app();
         let editor = app.variax_mut();
         editor.open_example();
+        editor.change(|preset| preset.set_enabled(TUNING, true));
         let device = connect(editor, None);
         let first = editor.document.as_ref().unwrap().preset().name().to_owned();
         editor.live_control_changed(
@@ -2366,6 +2557,7 @@ mod tests {
         let editor = app.variax_mut();
         let (tx, rx) = mpsc::channel();
         editor.open_example();
+        editor.change(|preset| preset.set_enabled(TUNING, true));
         let device = connect(editor, Some(tx));
         editor.live_control_changed(
             EditorAction::TuningShift {

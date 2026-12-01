@@ -4,3 +4,9 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 description = "Passive IOKit USB registry inventory"
+
+[features]
+test-support = []
+
+[dev-dependencies]
+macos-usb-inventory = { path = ".", features = ["test-support"] }

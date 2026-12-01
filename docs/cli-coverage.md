@@ -151,9 +151,9 @@ variax-workbench variax convert-backup LEGACY_BACKUP_DIR converted.vwb
 variax-workbench variax export-html imported.vwb models.html
 ```
 
-Tuning strings are numbered from 0 (low E) to 5 (high E). Built-in and saved
-tuning loads enable alternate tuning. Explicit shifts, reset and semitone
-transposition preserve its enable state. Twelve-string mix uses fractions from
+Tuning strings are numbered from 0 (low E) to 5 (high E). Tuning presets,
+explicit shifts, reset and semitone transposition preserve the enable setting.
+Use `--tuning on` or `--tuning off` to change it. Twelve-string mix uses fractions from
 0 to 1, and detune uses cents. On a twelve-string body, `--mix-all` sets the
 six mixes together, and `--reset-detune` zeros all six detunes. Standard pickup
 positions use the selected body. Pass `--body-definitions DIRECTORY` to use

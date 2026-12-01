@@ -495,8 +495,16 @@ const MAX_USB_ENTRIES: usize = 512;
 /// `read_to_string` on the attributes above and `read_link` on `driver`: no
 /// rusb, libusb, usbfs (`/dev/bus/usb`), ALSA library or device node, and no
 /// writes. Every read goes through `run_if_unlocked(Gate::OsDiscovery, …)`.
-/// G1 is open in this build, so the closure runs. If that constant were locked
-/// the closure would not run and nothing would be opened.
+/// Test builds refuse the default root before opening any file.
+///
+/// ```
+/// # #[cfg(feature = "test-support")]
+/// # {
+/// use variax_workbench::device_probe::{LinuxSysfs, OsMetadataSource};
+/// assert!(LinuxSysfs::new().usb_devices().is_err());
+/// assert!(LinuxSysfs::new().sound_cards().is_err());
+/// # }
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinuxSysfs {
     root: PathBuf,
@@ -518,8 +526,19 @@ impl LinuxSysfs {
         Self::default()
     }
 
+    #[cfg(any(test, not(feature = "test-support")))]
     pub fn with_root(root: impl Into<PathBuf>) -> Self {
         Self { root: root.into() }
+    }
+
+    fn metadata_root(&self) -> Result<&Path, MetadataError> {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.root == Path::new(DEFAULT_ROOT) {
+            return Err(MetadataError::Unreadable(
+                line6_devices::transport::TEST_DEVICE_REFUSAL.into(),
+            ));
+        }
+        Ok(&self.root)
     }
 
     /// Cached Linux USB enumeration address at a detected bus and port path.
@@ -538,7 +557,12 @@ impl LinuxSysfs {
         }
         hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
             let address = read_attribute(
-                &self.root.join(SYS_USB_DEVICES).join(path).join("devnum"),
+                &self
+                    .metadata_root()
+                    .map_err(|error| error.to_string())?
+                    .join(SYS_USB_DEVICES)
+                    .join(path)
+                    .join("devnum"),
                 path,
             )
             .map_err(|error| error.to_string())?;
@@ -569,9 +593,10 @@ impl OsMetadataSource for LinuxSysfs {
     }
 
     fn usb_devices(&self) -> Result<Vec<UsbDevice>, MetadataError> {
+        let root = self.metadata_root()?;
         let mut inner = None;
         hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
-            inner = Some(read_usb_tree(&self.root));
+            inner = Some(read_usb_tree(root));
             Ok(())
         })
         .map_err(locked_error)?;
@@ -579,9 +604,10 @@ impl OsMetadataSource for LinuxSysfs {
     }
 
     fn sound_cards(&self) -> Result<Vec<SoundCard>, MetadataError> {
+        let root = self.metadata_root()?;
         let mut inner = None;
         hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
-            inner = Some(read_cards_file(&self.root));
+            inner = Some(read_cards_file(root));
             Ok(())
         })
         .map_err(locked_error)?;

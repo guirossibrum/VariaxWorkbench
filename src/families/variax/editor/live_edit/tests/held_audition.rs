@@ -76,8 +76,13 @@ fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
         let mut bundle = BundleFile::new_default_bundle().unwrap();
         let mut preset = bundle.banks()[0].presets()[0].clone();
         preset.set_parameter(WIRING, 0x200005, 0, 1).unwrap();
+        let selection_preset = preset.clone();
+        preset.set_enabled(TUNING, true).unwrap();
+        // The live-shift fixtures use slots 0–2. Keep the original tuning
+        // flag on slots 3 and 4 so #453's selection transcript stays exact.
         for slot in 0..5 {
-            bundle.replace(0, slot, &preset).unwrap();
+            let slot_preset = if slot < 3 { &preset } else { &selection_preset };
+            bundle.replace(0, slot, slot_preset).unwrap();
         }
         editor
             .adopt_startup_library(

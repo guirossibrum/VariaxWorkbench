@@ -1,6 +1,9 @@
-//! Device commands with explicit consent. The native adapter is excluded from unit tests.
+//! Device commands with explicit consent. Test builds refuse before native discovery.
 use crate::outputln;
-use line6_devices::family::{podxt, variax};
+use line6_devices::{
+    family::{podxt, variax},
+    transport::TEST_DEVICE_REFUSAL,
+};
 use serde::Serialize;
 use std::{ffi::OsString, fmt::Write as _, path::PathBuf};
 
@@ -818,7 +821,7 @@ fn list(bridges: &[Bridge]) -> Report {
     Report { units, error: None }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", any(test, not(feature = "test-support"))))]
 fn linux_inventory(
     source: &dyn crate::device_probe::OsMetadataSource,
     address: impl Fn(&str) -> Option<u8>,
@@ -856,17 +859,21 @@ fn linux_inventory(
 }
 
 fn system_inventory() -> Result<Vec<Bridge>, String> {
-    #[cfg(test)]
-    return Err("Test builds require an injected device inventory.".into());
-    #[cfg(all(not(test), target_os = "linux"))]
+    #[cfg(any(test, feature = "test-support"))]
+    return Err(TEST_DEVICE_REFUSAL.into());
+    #[cfg(all(not(any(test, feature = "test-support")), target_os = "linux"))]
     {
         let source = crate::device_probe::LinuxSysfs::new();
         linux_inventory(&source, |path| source.usb_device_address(path))
     }
-    #[cfg(all(not(test), feature = "usb", target_os = "macos"))]
+    #[cfg(all(
+        not(any(test, feature = "test-support")),
+        feature = "usb",
+        target_os = "macos"
+    ))]
     return native::mac_inventory();
     #[cfg(all(
-        not(test),
+        not(any(test, feature = "test-support")),
         not(target_os = "linux"),
         not(all(feature = "usb", target_os = "macos"))
     ))]
@@ -1051,6 +1058,13 @@ pub fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), CommandEr
     result
 }
 
+fn require_native_devices() -> Result<(), CommandError> {
+    if cfg!(any(test, feature = "test-support")) {
+        return Err(CommandError::refused(TEST_DEVICE_REFUSAL));
+    }
+    Ok(())
+}
+
 fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), CommandError> {
     use WorkbenchCommand as W;
     if matches!(
@@ -1077,7 +1091,7 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
     }
     let request = if command == WorkbenchCommand::DeviceCheck {
         #[cfg(test)]
-        return Err("Test builds require an injected Device Check session.".into());
+        return require_native_devices();
         #[cfg(not(test))]
         {
             let _guard = crate::session_log::start(crate::session_log::default_data_root());
@@ -1088,6 +1102,11 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
     } else {
         parse(command, args).map_err(CommandError::usage)?
     };
+    if matches!(request.action, Action::List)
+        || (request.yes && (request.confirm || !command.spec().arguments.contains("--confirm")))
+    {
+        require_native_devices()?;
+    }
     let _guard = crate::session_log::start(crate::session_log::default_data_root());
     let trace = crate::session_log::Operation::begin(crate::session_log::Endpoint::Workbench);
     if let Action::CancelPodxt(action) = request.action {

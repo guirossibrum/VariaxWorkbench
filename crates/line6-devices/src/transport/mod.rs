@@ -5,8 +5,21 @@
 pub mod rawmidi;
 #[cfg(feature = "usb")]
 pub mod usb;
-#[cfg(any(test, all(target_os = "windows", feature = "winmm-candidate")))]
+#[cfg(any(
+    test,
+    all(
+        target_os = "windows",
+        feature = "winmm-candidate",
+        not(feature = "test-support")
+    )
+))]
 pub mod winmm;
+
+/// Also visible to probe executables linked by a Cargo integration harness.
+pub const TEST_DEVICE_ACCESS_DISABLED: bool = cfg!(any(test, feature = "test-support"));
+
+/// Native device entry points return this in offline test builds.
+pub const TEST_DEVICE_REFUSAL: &str = "Test builds disable native device access.";
 
 use crate::session::Path;
 use std::time::Duration;

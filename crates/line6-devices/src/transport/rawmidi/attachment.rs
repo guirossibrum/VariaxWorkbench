@@ -19,7 +19,7 @@ use inventory::{AttachmentIdentity, NodeIdentity, probe};
 use std::fs::File;
 use std::{
     fmt, io,
-    os::{fd::OwnedFd, unix::fs::OpenOptionsExt},
+    os::fd::OwnedFd,
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -402,11 +402,27 @@ impl Drop for ScopedRawMidiInput<'_> {
     }
 }
 
+#[cfg(not(any(test, feature = "test-support")))]
 fn open_read_only(device: &std::path::Path) -> io::Result<File> {
+    open_read_only_file(device)
+}
+
+// The unit suite uses this with temporary files to verify its descriptor flags.
+#[cfg(any(test, not(feature = "test-support")))]
+fn open_read_only_file(device: &std::path::Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
     std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
         .open(device)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn open_read_only(_: &std::path::Path) -> io::Result<File> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        crate::transport::TEST_DEVICE_REFUSAL,
+    ))
 }
 
 fn open_verified_port(

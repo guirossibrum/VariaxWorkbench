@@ -1,13 +1,17 @@
 //! Kernel metadata that relates a USB attachment to one ALSA raw MIDI node.
 
+#[cfg(any(test, not(feature = "test-support")))]
 use crate::family::podxt::transport::PODXT_LIVE_MIDI;
+#[cfg(any(test, not(feature = "test-support")))]
+use std::{fs, path::Path};
 use std::{
-    fs::{self, Metadata},
+    fs::Metadata,
     io,
     os::unix::fs::{FileTypeExt, MetadataExt},
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
+#[cfg(any(test, not(feature = "test-support")))]
 const PODXT_LIVE: (u16, u16) = (0x0e41, 0x4650);
 
 #[derive(Debug, PartialEq, Eq)]
@@ -28,6 +32,7 @@ impl Inode {
         Self(metadata.dev(), metadata.ino())
     }
 
+    #[cfg(any(test, not(feature = "test-support")))]
     fn read(path: &Path) -> Result<Self, String> {
         metadata(path).map(|metadata| Self::from_metadata(&metadata))
     }
@@ -54,15 +59,19 @@ impl NodeIdentity {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub(super) fn probe(_: &str, _: u8) -> Result<AttachmentIdentity, String> {
+    Err(crate::transport::TEST_DEVICE_REFUSAL.into())
+}
+
+#[cfg(not(any(test, feature = "test-support")))]
 pub(super) fn probe(usb_path: &str, address: u8) -> Result<AttachmentIdentity, String> {
-    if cfg!(test) {
-        return Err("Test builds do not inspect Linux MIDI attachments.".into());
-    }
     probe_with(Path::new("/sys"), usb_path, address, |node| {
         NodeIdentity::from_metadata(&fs::symlink_metadata(node)?)
     })
 }
 
+#[cfg(any(test, not(feature = "test-support")))]
 pub(super) fn probe_with(
     sys: &Path,
     usb_path: &str,
@@ -142,6 +151,7 @@ pub(super) fn probe_with(
     Ok(identity)
 }
 
+#[cfg(any(test, not(feature = "test-support")))]
 fn unique_podxt(devices: &Path) -> Result<PathBuf, String> {
     let mut found = None;
     for entry in entries(devices)? {
@@ -168,6 +178,7 @@ fn unique_podxt(devices: &Path) -> Result<PathBuf, String> {
     found.ok_or_else(|| "no PODxt Live USB attachment".into())
 }
 
+#[cfg(any(test, not(feature = "test-support")))]
 fn unique_card(sound: &Path) -> Result<u32, String> {
     let mut found = None;
     for entry in entries(sound)? {
@@ -189,6 +200,7 @@ fn unique_card(sound: &Path) -> Result<u32, String> {
     found.ok_or_else(|| "no PODxt Live ALSA MIDI card".into())
 }
 
+#[cfg(any(test, not(feature = "test-support")))]
 fn read_attr(path: &Path, name: &str) -> Result<String, String> {
     let path = path.join(name);
     fs::read_to_string(&path)
@@ -196,14 +208,17 @@ fn read_attr(path: &Path, name: &str) -> Result<String, String> {
         .map_err(|error| format!("{}: {error}", path.display()))
 }
 
+#[cfg(any(test, not(feature = "test-support")))]
 fn entries(path: &Path) -> Result<fs::ReadDir, String> {
     fs::read_dir(path).map_err(|error| format!("{}: {error}", path.display()))
 }
 
+#[cfg(any(test, not(feature = "test-support")))]
 fn metadata(path: &Path) -> Result<Metadata, String> {
     fs::metadata(path).map_err(|error| format!("{}: {error}", path.display()))
 }
 
+#[cfg(any(test, not(feature = "test-support")))]
 fn canonical(path: &Path) -> Result<PathBuf, String> {
     fs::canonicalize(path).map_err(|error| format!("{}: {error}", path.display()))
 }

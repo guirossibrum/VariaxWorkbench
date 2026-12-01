@@ -83,6 +83,7 @@ fn request(options: &[String], mode: Mode) -> Result<Request<'_>, String> {
     if !(yes && confirm) {
         return Err(CONSENT.into());
     }
+    super::require_native_devices().map_err(|error| error.detail)?;
     mode.admission()?;
     Ok(Request::Send { unit })
 }
@@ -178,7 +179,7 @@ impl VariaxLiveEdit {
 
 #[cfg(test)]
 #[test]
-fn live_edit_requires_consent_and_confirmation_and_shares_the_gui_switch() {
+fn live_edit_requires_consent_and_confirmation_before_the_test_boundary() {
     use crate::preset::PresetFile;
     let mut session = VariaxLiveEdit::default();
     let document = EditorDocument::from_preset(
@@ -197,12 +198,9 @@ fn live_edit_requires_consent_and_confirmation_and_shares_the_gui_switch() {
         );
     }
     let flags = ["--yes".into(), "--confirm".into()];
-    let expected = live_edit_admission()
-        .err()
-        .unwrap_or("Variax live editing requires a supported Linux USB build.");
     assert_eq!(
         session.send(&document, &flags, &trace).unwrap_err(),
-        expected
+        super::TEST_DEVICE_REFUSAL
     );
     assert!(
         session
@@ -230,7 +228,7 @@ fn manual_send_requires_both_flags_and_reaches_the_platform_boundary() {
         session
             .send_edit_buffer(&document, &["--yes".into(), "--confirm".into()], &trace)
             .unwrap_err(),
-        "Variax live editing requires a supported Linux USB build."
+        super::TEST_DEVICE_REFUSAL
     );
     assert!(
         session

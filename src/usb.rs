@@ -12,7 +12,7 @@ use crate::{
 use line6_devices::device_lock::DeviceLock;
 use line6_devices::family::variax::transport::VARIAX_VIA_PODXT_LIVE as USB;
 use line6_devices::session::{Boundary, IdentityInput, Stage, observe_boundary};
-use line6_devices::transport::usb::UsbInterfaceLink;
+use line6_devices::transport::usb::{UsbInterfaceLink, claim_interface, open_device_handle};
 use std::{
     collections::VecDeque,
     sync::atomic::{AtomicBool, Ordering},
@@ -50,12 +50,16 @@ impl Session {
     #[cfg(not(target_os = "macos"))]
     fn open_handle(expected: Option<(&DeviceLock, &str, u8)>) -> Result<Self, String> {
         let open = |device: rusb::Device<rusb::GlobalContext>| {
-            device.open().map_err(|e| format!("Cannot open PODxt Live USB control: {e}. USB device access permission may be required."))
+            open_device_handle(&device, |e| {
+                format!(
+                    "Cannot open PODxt Live USB control: {e}. USB device access permission may be required."
+                )
+            })
         };
         let handle = if let Some((rig, path, address)) = expected {
             line6_devices::transport::usb::with_attachment(rig, USB, path, address, open)?
         } else {
-            let devices = rusb::devices().map_err(|e| e.to_string())?;
+            let devices = line6_devices::transport::usb::enumerate_devices(|e| e.to_string())?;
             let matches: Vec<_> = devices
                 .iter()
                 .filter(|d| {
@@ -106,7 +110,7 @@ impl Session {
                 .map_err(|e| e.to_string())?;
             self.detached = true;
         }
-        if let Err(error) = self.handle.claim_interface(USB.interface) {
+        if let Err(error) = claim_interface(&self.handle, USB.interface) {
             return Err(error.to_string());
         }
         self.claimed = true;
@@ -299,7 +303,7 @@ impl IdentityTransport for Session {
         observe_boundary(
             self.route_class(),
             Stage::Boundary(Boundary::UsbClaim),
-            || self.handle.claim_interface(USB.interface),
+            || claim_interface(&self.handle, USB.interface),
         )
         .map_err(|_| IdentityFailure::ClaimFailed)
         .inspect(|_| self.claimed = true)

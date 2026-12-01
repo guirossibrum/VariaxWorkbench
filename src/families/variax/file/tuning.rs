@@ -63,7 +63,7 @@ impl Tuning {
             set_tuning_values(preset, MIX, 1, twelve.mix_bits)?;
             set_tuning_values(preset, DETUNE, 1, twelve.detune_bits)?;
         }
-        preset.set_enabled(TUNING, true)
+        Ok(())
     }
 }
 

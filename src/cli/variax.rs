@@ -28,7 +28,7 @@ pub(super) fn print_help() -> Result<(), CommandError> {
          \x20 --apply-pickup-control-defaults sets electrical values from both pickup types.\n\
          \x20 --tuning on|off | --shift STRING STEPS | --shifts S0 S1 S2 S3 S4 S5\n\
          \x20 --flatten | --sharpen | --reset-shifts (preserve the tuning on/off state)\n\
-         \x20 --tuning-preset NAME | --load-tuning LIBRARY_DIR NAME (enable alternate tuning)\n\
+         \x20 --tuning-preset NAME | --load-tuning LIBRARY_DIR NAME (keep the alternate-tuning enable setting)\n\
          \x20 --detune STRING CENTS | --reset-detune | --mix STRING FRACTION | --mix-all FRACTION\n\
          \x20 --pickup-position 1|2 bridge|middle|neck [--body-definitions DIRECTORY]\n\
          STRING is 0 (low E) through 5 (high E). Mix uses fractions from 0 to 1.\n\

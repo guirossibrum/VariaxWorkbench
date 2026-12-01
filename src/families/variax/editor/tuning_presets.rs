@@ -308,7 +308,7 @@ impl VariaxEditor {
             let outcome = if let Some(tuning) = saved_tuning {
                 self.apply_change(|preset| tuning.apply(preset))
             } else if let Some(shifts) = builtin {
-                self.apply_tuning(shifts, true)
+                self.apply_tuning(shifts, false)
             } else {
                 Disposition::Blocked
             };
@@ -458,7 +458,6 @@ mod tests {
             tuning.shifts.map(|shift| shift as u32),
         )
         .unwrap();
-        expected.set_enabled(TUNING, true).unwrap();
         tuning.apply(&mut before).unwrap();
         assert_eq!(before.as_bytes(), expected.as_bytes());
         assert_eq!(Tuning::capture(&before).unwrap().twelve_string, None);
@@ -562,7 +561,7 @@ mod tests {
         assert_eq!(app.variax().error, None);
         let preset = app.variax().document.as_ref().unwrap().preset();
         assert_eq!(Tuning::capture(preset).unwrap(), original);
-        assert!(preset.model(TUNING).unwrap().enabled);
+        assert!(!preset.model(TUNING).unwrap().enabled);
         click(&ctx, &mut app, "Done");
         app.variax_mut().undo();
         assert_eq!(app.variax().document.as_ref().unwrap().as_bytes(), before);
