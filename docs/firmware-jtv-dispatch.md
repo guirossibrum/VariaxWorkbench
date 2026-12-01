@@ -26,8 +26,9 @@ reproducibility.
 The three regions cover the chunk exactly. Every `dinf` declares version
 2.23. The archive contains one declared product and has no per-model image
 directory in the container. The internal bank-directory selector described below demonstrates
-variant-specific data in that image. The host's exact applicability
-checks for each guitar remain unverified.
+variant-specific data in that image. The host product grouping and
+the separately identified subtypes are documented under
+[Product applicability and variant data](#product-applicability-and-variant-data).
 
 Type 0 has 144 records with the same three little-endian 24-bit header
 fields as the 3.10 main loader. There are 119 records with tag 0, eight with
@@ -171,8 +172,7 @@ programs in sectors 0–59 (including a duplicated slot) set the acoustic marker
 `P:0x533D` checks that marker and calls `P:0x51EA`, which scans five
 selector words at `0x027000 + i * 0x5000` and transfers 386 groups of
 16 words from the selected payload. This matches the archive stride
-and the payload length after the prefix. The destination-side coefficient
-layout and field meanings remain unverified. The tuning path has a
+and the payload length after the prefix. The tuning path has a
 runtime six-word lookup at `Y:0x07DA + 6 * selector`; its apply routine
 at `P:0x54D0` caps the selector at 11 before looking up the values.
 `P:0x27B7` builds this table by copying 72 words (12 tunings × six
