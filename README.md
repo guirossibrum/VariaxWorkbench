@@ -134,7 +134,8 @@ Earlier captures from floating windows using test presets with device discovery 
 - **Saving to the guitar.** Variax preset stores have been tested on hardware
   with an owner-run tool: a rename, a restore, a factory preset, and a preset
   edited in this app (with alternate tuning), each read back byte for byte.
-  The editor offers preset Write to device and Sync with a verified backup.
+  The editor offers preset Write to device, Sync and bank-name writes. The app
+  offers one library backup on the first connection; stores don't require one.
   Those editor store paths are untested on hardware.
 - **Recording.** Try the recorder with synthetic audio or a WAV file and save
   a take from the desktop or CLI. This workflow is offline only.

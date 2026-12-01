@@ -75,8 +75,7 @@ The PODxt backup reads stored tones and setup banks. The Variax settings
 backup switches presets to read the library and attempts to return to the
 original selection. On supported builds `--full` requests the separate
 Variax backup with raw images. Check both the exit code and the backup
-result's `complete` flag before using it for a workflow that requires a
-verified backup. See the [backup procedures](cli-coverage.md#device-reads).
+result's `complete` flag before relying on the backup. See the [backup procedures](cli-coverage.md#device-reads).
 
 ### Recall a channel during a set
 
