@@ -25,6 +25,7 @@ use variax_workbench::session_log::LiveSubmitEvent;
 use variax_workbench::{
     HistoryAction,
     hardware_gates::{Gate, VARIAX_PRESET_SELECT_LOCKED, run_if_unlocked},
+    session_patch::{PatchSelection, SelectionSource, SlotSync},
     variax_live_buffer::{
         LIBRARIAN_AUDITION_LOCKED, MANUAL_EDIT_BUFFER_SEND_LOCKED, MANUAL_SEND_LOCK_REASON,
         Previous, live_edit_admission, tone_only_change,
@@ -834,19 +835,21 @@ impl VariaxEditor {
         if !preset.is_legacy_electric() {
             return None;
         }
-        let unsent = document.slot_is_unsent(bank, slot);
-        let action = if physical {
-            if !unsent || !self.live_edit.permits_follow_replay() {
+        let sync = SlotSync::from_modified(document.slot_is_unsent(bank, slot));
+        let source = if physical {
+            SelectionSource::Hardware
+        } else {
+            SelectionSource::Editor
+        };
+        let action = match sync.selection(source) {
+            PatchSelection::Follow => return None,
+            PatchSelection::EditBuffer if physical && !self.live_edit.permits_follow_replay() => {
                 return None;
             }
-            Action::Select
-        } else if self.has_current_guitar_library() && !unsent {
-            Action::Program(Preset::new(
-                u8::try_from(bank).ok()?,
-                u8::try_from(slot).ok()?,
-            )?)
-        } else {
-            Action::Select
+            PatchSelection::ProgramChange if self.has_current_guitar_library() => Action::Program(
+                Preset::new(u8::try_from(bank).ok()?, u8::try_from(slot).ok()?)?,
+            ),
+            PatchSelection::ProgramChange | PatchSelection::EditBuffer => Action::Select,
         };
         Some((
             action,

@@ -11,6 +11,7 @@ use line6_devices::{
     midi::{Assembler, Event},
     session::Request as _,
 };
+use sha2::{Digest, Sha256};
 use std::thread;
 use variax_workbench::{
     bundle::BundleFile, library_preferences::LibraryPreferences, variax_preferences::settings_path,
@@ -239,6 +240,10 @@ fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
                 );
             }
 
+            if admitted_profile {
+                assert_selection_transcript(editor, &companion);
+            }
+
             editor.follow.stop();
             let deadline = Instant::now() + WAIT;
             while editor.follow.busy() {
@@ -266,13 +271,19 @@ fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
             .count()
     };
     assert_eq!(count("backup_required"), 0);
-    let expected_program_sends = if admitted_profile { 22 } else { 0 };
+    let expected_program_sends = if admitted_profile { 26 } else { 0 };
     assert_eq!(
         count("coefficient_profile"),
         if admitted_profile { 0 } else { 16 }
     );
-    assert_eq!(count("submitted"), 8 + expected_program_sends);
-    assert_eq!(count("executing"), 8 + expected_program_sends);
+    assert_eq!(
+        count("submitted"),
+        8 + expected_program_sends + if admitted_profile { 2 } else { 0 }
+    );
+    assert_eq!(
+        count("executing"),
+        8 + expected_program_sends + if admitted_profile { 2 } else { 0 }
+    );
     let rendered: Vec<_> = rows
         .iter()
         .filter(|row| row["action"]["id"] == "rendered_send")
@@ -300,6 +311,61 @@ fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
                 })
                 .count(),
             2
+        );
+    }
+}
+
+fn assert_selection_transcript(
+    editor: &mut VariaxEditor,
+    companion: &crate::editor::detection::variax_companion::Dispatch,
+) {
+    let clean = (0, 3);
+    let dirty = (0, 4);
+    let document = editor.document.as_mut().unwrap();
+    document.select(dirty.0, dirty.1).unwrap();
+    document
+        .apply(|preset| preset.rename("Wire draft"))
+        .unwrap();
+    document.select(clean.0, clean.1).unwrap();
+    editor.live_edit.fake_follow_replay_unlocked = true;
+    let start = companion.fixture_writes().len();
+
+    assert!(editor.live_select_explicit(dirty, WidgetInput::Pointer, diagnostics::begin()));
+    complete(editor);
+    assert_eq!(editor.document.as_ref().unwrap().selection(), Some(dirty));
+
+    assert!(editor.live_select_explicit(clean, WidgetInput::Pointer, diagnostics::begin()));
+    complete(editor);
+    assert_eq!(editor.document.as_ref().unwrap().selection(), Some(clean));
+
+    editor.follow_physical_selection(dirty).unwrap();
+    complete(editor);
+    assert_eq!(editor.document.as_ref().unwrap().selection(), Some(dirty));
+    editor.follow_physical_selection(clean).unwrap();
+    assert_eq!(editor.document.as_ref().unwrap().selection(), Some(clean));
+
+    let writes = companion.fixture_writes();
+    let mut assembler = Assembler::default();
+    let events: Vec<_> = writes[start..]
+        .iter()
+        .flat_map(|packet| assembler.feed(packet).unwrap())
+        .collect();
+    let [
+        Event::Sysex(selected),
+        Event::Short(pc),
+        Event::Sysex(replayed),
+    ] = events.as_slice()
+    else {
+        panic!("expected edit-buffer, PC, edit-buffer, got {events:?}");
+    };
+    assert_eq!(pc, &[0xc0, Preset::new(0, 3).unwrap().program_number()]);
+    assert_eq!(selected[6], 0x43);
+    assert_eq!(replayed, selected);
+    if variax_workbench::math::PROFILE == "pinned-glibc-corpus-v1" {
+        // Full synthetic frame recorded before the selection policy refactor.
+        assert_eq!(
+            format!("{:x}", Sha256::digest(selected)),
+            "ad5416c82b8eef5e613c2b0e32bfe34a0581ce607b4e8ce00ae55c2b6522e785"
         );
     }
 }

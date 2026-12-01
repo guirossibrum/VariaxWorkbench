@@ -11,7 +11,11 @@ use podxt::{EditorBuffer, LiveTarget, Target, TonePayload, VerifiedToneBackup};
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 use podxt::{EditorEdit, WholeToneSource};
 use variax_workbench::podxt_live_drafts::{Drafts, SessionDraft, stage_control};
-use variax_workbench::{HistoryAction, podxt_live_actions::restore::Restore};
+use variax_workbench::{
+    HistoryAction,
+    podxt_live_actions::restore::Restore,
+    session_patch::{PatchSelection, SelectionSource, SlotSync},
+};
 
 const EDIT_INTERVAL: Duration = Duration::from_millis(150);
 const UNDO_PENDING: &str = "Undo pending while the live control change finishes";
@@ -893,6 +897,10 @@ impl LiveEditor {
             action: PodxtAction::ReplaySessionDraft,
             input: None,
         };
+        if self.slot_sync(target).selection(SelectionSource::Hardware) != PatchSelection::EditBuffer
+        {
+            return false;
+        }
         self.select_draft(
             target,
             device,
@@ -1294,6 +1302,10 @@ impl LiveEditor {
         }
     }
 
+    fn slot_sync(&self, slot: Location) -> SlotSync {
+        SlotSync::from_modified(self.draft(slot).is_some())
+    }
+
     fn select_draft(
         &mut self,
         target: Location,
@@ -1656,7 +1668,9 @@ impl LiveEditor {
             self.message = Some(Err(
                 "Send or clear staged edits before selecting another channel.".into(),
             ));
-        } else if self.draft(slot).is_some() {
+        } else if self.slot_sync(slot).selection(SelectionSource::Editor)
+            == PatchSelection::EditBuffer
+        {
             self.select_draft(
                 slot,
                 device,
