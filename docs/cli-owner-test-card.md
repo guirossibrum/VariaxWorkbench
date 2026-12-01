@@ -281,7 +281,7 @@ editor changes. Verify the PODxt and guitar have returned to their
 baselines before moving on.
 
 For the tuner, pluck one string and verify the PODxt enters tuner mode. Its
-samples have `event: tuner`, `note`, signed `cents` and `status`.
+samples have `event: tuner`, `note`, signed `cents` and `pitch_status`.
 The analog command displays a text meter. It ends automatically within
 the 60-second sampling bound or on Ctrl+C. Verify normal playing mode
 returns. Both streams provide an `ended` event with `outcome` after

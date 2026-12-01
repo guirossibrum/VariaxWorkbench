@@ -11,9 +11,9 @@ Each lane edits only the files it owns. A change needed in another lane's files
 is reported to the reviewer and goes to that lane's queue; it is not made
 directly.
 
-| Lane | Owns | Queue, in order |
+| Lane | Owns | 2026-11-24 snapshot (see GitHub for current assignments) |
 | --- | --- | --- |
-| **1. Shell and devices** | `src/app/` (shell, registry, detection), `src/tools/device_check/` and Device check code, `crates/line6-devices` session, gate, transport, identity and backup code, the device lock in `tools/reso5-test` and `tools/variax-probe` (lock only) | Done: #212–#214, #228, #201 work, #235, #233 (shell part), opener-borrow, #236, #199 (window/quit), #239 (driver return, merged 71aeffb; hardware verification pending). Next: hardware checks (#201 notice probe, #239 card); #209 packaging when the owner calls the final phase |
+| **1. Shell and devices** | `src/app/` (shell, registry, detection), `src/app/shell/device_check_stage.rs` and related Device Check code, `crates/line6-devices` session, gate, transport, identity and backup code, the device lock in `tools/reso5-test` and `tools/variax-probe` (lock only) | Done: #212–#214, #228, #201 work, #235, #233 (shell part), opener-borrow, #236, #199 (window/quit), #239 (driver return, merged 71aeffb; hardware verification pending). Next: hardware checks (#201 notice probe, #239 card); #209 packaging when the owner calls the final phase |
 | **2. Design and layout** | `docs/design/`, `src/shared/ui/` (theme and components), `assets/ui/` (committed art); after #213, the visuals of `src/app/shell/` | Done: #215, #216, #217, Variax components and tuning panel. Queue empty: new design work only on owner request |
 | **3. Variax editor** | `src/families/variax/` (editor and file) | Done: #192–#200, #203, #224, #237, #240, #241, #188. Now: #204 (live editing) → #205 (Write to device, Read unmodified, Copy/Paste, Sync, copied from Workbench 1.75), against lane 5's shared API (#245). Then #189–#191, #206, #230. |
 | **4. PODxt editor** | `src/families/podxt/`, `crates/line6-devices/src/family/podxt/` | Done offline: #210, #218, #219, #220, #221, #222, #223. Now: #242 (open on the POD's current tone, librarian beside the stage, device actions in context). Hardware coverage pending: #220 reads, #221 live edit, #222 stages a and b |

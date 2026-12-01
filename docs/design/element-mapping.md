@@ -3,7 +3,9 @@
 Each current screen element, and where it goes in the design in
 [app-design.md](app-design.md). "Remove" means it leaves the primary surface.
 The behavior stays until the issue that implements that surface changes it.
-This map does not change code.
+The Current columns throughout this map describe the UI before #216. The
+current guitar download button is **Download from guitar…**
+(`src/families/variax/editor/refresh.rs`).
 
 ## Shell
 

@@ -269,7 +269,7 @@ NOW. The return is not printed during the first countdown.
 
 ## Accidental Skip, for #276
 
-See the [focused Skip recovery design and checklist](../rig-check/skip-recovery.md)
+See the [Skip recovery design](../rig-check/design.md#recover-an-accidental-skip-276)
 for the owner review checkpoint, including the keyboard flow and generated
 Practice screens.
 
@@ -328,8 +328,8 @@ the lines are:
 The progress tag stays SKIP. A second line under the title repeats
 "Expected skip, kept." A skip the person chose keeps "Skipped by you.
 Can need attention." and stays off this heading. The #276 control
-"Run this skipped step" remains the review path for that skip, and
-only after the revalidation in the Skip section.
+**Run skipped check** is available during review after the revalidation
+described in the [Rig Check design](../rig-check/design.md#recover-an-accidental-skip-276).
 
 Passed steps that the continuation reuses stay on "Passed checks
 eligible for reuse," and their tag stays REUSED.

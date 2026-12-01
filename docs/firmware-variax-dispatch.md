@@ -162,7 +162,7 @@ source.
 
 | Trigger | Address | Consequence | Our editor can send it | How the editor avoids it |
 | --- | --- | --- | --- | --- |
-| A start and a nonzero count whose last word is above 1,091, under a plain sum. | `P:0x144B1` | The handler reads Y past `Y:0xE8A` and still sends the normal `0x3C` frame. The first such address is initialized image data through `Y:0xEA6`. This case does not send `0x72`. | No. `Metadata1` and `Metadata2` are the only `0x3C` requests, and they end at words 882 and 914. | Keep those two shapes. Do not add a start or count the firmware does not bound. |
+| A start and a nonzero count whose last word is above 1,091, under a plain sum. | `P:0x144B1` | The handler reads Y past `Y:0xE8A` and still sends the normal `0x3C` frame. The first such address is initialized image data through `Y:0xEA6`. This case does not send `0x72`. | No. `Metadata1` and `Metadata2` end at words 882 and 914. Backup and shared procedures also use bounded `0x3C` preset spans. | Keep the bounded request shapes. Do not add a start or count the firmware does not bound. |
 | A count of 0. | `P:0x144C2` | The image does not test it. A skipped body would send an eight-byte frame and read no Y word. A count that instead runs the body would walk far past the buffer and hold `P:0x1241`. The instrument's choice is unknown. | No. The request bytes contain no `0x3C` count of 0. | Do not send a zero count. |
 | The host stops reading a reply longer than 63 bytes. | `P:0x1241` | The sender waits with no deadline. Queued input is not parsed until the wait returns. This loop does not mask interrupts. A count of 32 already produces 200 bytes. | Yes, if the host stops reading. The normal metadata read waits for all 200 bytes. | Keep reading the reply through `F7`. Do not add an unbounded `0x3C`. |
 
@@ -375,7 +375,7 @@ preceding erase.
   leaves the buffer uncopied. The reload copies that value to `Y:0xD0`.
   Bit 20 selects the short mix. Listening level is **unknown**.
   The mismatch branch does not read the spare. The
-  [checksum-failure answer](#6-corrupted-slot-at-boot-or-on-load) records
+  [checksum-failure answer](#6-what-does-a-corrupted-slot-play) records
   the path.
 
 `P:0x148B9` can form a sector address from a supplied index through

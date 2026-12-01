@@ -34,8 +34,9 @@ from the interaction work; they do not relax device access.
 `tests/document.rs`, `tests/bank_document.rs` and `tests/edit_domains.rs` separately
 exercise atomic non-overwriting persistence, unchanged originals, grouped edits,
 whole-container history and validation failures. Native rfd dialogs are not used
-in those tests either. Both host/software local configurations pass the full
-127-test suite, including all twelve GUI tests, with Clippy and formatting clean.
+in those tests either. At this checkpoint, both host/software configurations passed the full
+127-test suite and both Clippy and formatting. The twelve cases above
+record the original GUI coverage.
 The three-platform core CI excludes GUI/USB and is not a native-window test.
 
 Remaining manual checks are the OS shell's actual open/save/folder picker,
