@@ -1,7 +1,7 @@
 {
   "issue": 505,
   "title": "Short live commands and global dialogs",
-  "label": "static host bytes for the headers and for words produced by the emulated formulas",
+  "label": "static host bytes for the headers. Level words are Linux libm, pending #504. Name words are emulated on macOS and static on Windows.",
   "sleep_rules": {
     "SendParam non-0x43": "SendMIDI then Sleep 500",
     "SendParam opcode 0x43": "queue transfer type 5, 5000 ms ACK wait, no 500 ms sleep",
@@ -16,7 +16,7 @@
       "sha256": "04a2f172fe90a82a00b49796356d0335657770e5c2512a91778679782bd8975d",
       "hex": "f000010c0705540f0f0f0f0f070f0f0f0f0f070f0f0f0f0f070f0f0f0f0f070f0f0f0f0f070f0f0f0f0f07f7",
       "opcode": "54",
-      "note": "0 dB encodes as word 7FFFFF, nibbles 0F 0F 0F 0F 0F 07, on each of the six strings. The setter also writes those nibbles when a computed word is all zeros. None of the sampled finite dB values encoded as zero. No reply wait."
+      "note": "Linux libm, pending #504: 0 dB encodes as word 7FFFFF, nibbles 0F 0F 0F 0F 0F 07, on each of the six strings. The setter also writes those nibbles when a computed word is all zeros. That substitution is static. None of the sampled finite dB values encoded as zero. No reply wait."
     },
     "global_string_set_minus_6_db_six_strings": {
       "dir": "out",
@@ -25,7 +25,7 @@
       "hex": "f000010c070554060e06020004060e06020004060e06020004060e06020004060e06020004060e06020004f7",
       "opcode": "54",
       "word": "4026E6",
-      "note": "same word on all six strings. Word comes from this host's libm, not from Apple libm."
+      "note": "same word on all six strings. Word is Linux libm, pending #504."
     },
     "global_string_get": {
       "dir": "out",
@@ -136,5 +136,18 @@
       "accepted_reply_length": "0x51",
       "copy": "0x48 bytes from offset 8"
     }
+  },
+  "name_words": {
+    "label": "emulated on macOS, static on Windows. High byte is the first character. Empty name is six words of 0x202020.",
+    "function_mac": "0x10003055c",
+    "function_windows": "FUN_00404e90",
+    "rows": [
+      {"bytes": "", "words": ["202020", "202020", "202020", "202020", "202020", "202020"]},
+      {"bytes": "A", "words": ["412020", "202020", "202020", "202020", "202020", "202020"]},
+      {"bytes": "Ab", "words": ["416220", "202020", "202020", "202020", "202020", "202020"]},
+      {"bytes": "ABC", "words": ["414243", "202020", "202020", "202020", "202020", "202020"]},
+      {"bytes": "DROP D", "words": ["44524F", "502044", "202020", "202020", "202020", "202020"]},
+      {"bytes": "123456789012345678", "words": ["313233", "343536", "373839", "303132", "333435", "363738"]}
+    ]
   }
 }

@@ -2,12 +2,32 @@
   "issue": 505,
   "title": "Variax USB Interface framing below the MIDI SysEx",
   "evidence": "static",
-  "image": {
-    "file": "standalone Windows x86 L6SM.sys",
-    "sha256": "b109c86093a54a33b8eff7f677053f3ca1960c3c304a137ed6ea776f4f17c5d7",
-    "image_base": "0x10000",
-    "decompile_note": "Ghidra pseudocode of this image only. WBHD-bundled L6SM.sys and L6SM64.sys have different hashes and were not instruction-compared."
-  },
+  "images": [
+    {
+      "file": "Workbench HD 2.15 and Variax Workbench 1.75 bundled x86 L6SM.sys",
+      "sha256": "a6bc1c679e2cc5f551b6f4d6a2eff0c2f96aafc4cb0bf9832cf4265a26919dc7",
+      "bytes": 39296
+    },
+    {
+      "file": "standalone Variax USB 1.0.7.2 x86 L6SM.sys",
+      "sha256": "b109c86093a54a33b8eff7f677053f3ca1960c3c304a137ed6ea776f4f17c5d7",
+      "bytes": 39296,
+      "image_base": "0x10000",
+      "pdb": "l6sm.pdb GUID 1c3189c1-f5b2-4ee5-8dd6-5158ebb7d808 age 1, names absent"
+    },
+    {
+      "file": "both products bundled x64 L6SM64.sys",
+      "sha256": "46fa39b889ed159aa47a346c76b01e712537feeb0c796de831e5683821b7dc8a",
+      "bytes": 66176
+    },
+    {
+      "file": "standalone Variax USB 1.0.7.2 x64 L6SM64.sys",
+      "sha256": "9310af69e22afd33a3e044bafcdd0a0fd142b1631f7dc679d234deeca2a0c774",
+      "bytes": 66176,
+      "pdb": "GUID d2c38a0f-974d-4ed7-b192-aba7cb3600cd age 1"
+    }
+  ],
+  "image_compare": "File hashes differ, so the four files are not byte-identical. Within one bitness the decompiled bodies match for the constructor, IOCTL dispatch, 32-byte slicer and read start. x86: 0x11b24, 0x11c78, 0x120ce, 0x1263a. x64: 0x12530, 0x12810, 0x17f50, 0x13720. This is not a claim that every instruction matches.",
   "match": {
     "vid": "0x0E41",
     "pid": "0x534D"
@@ -20,15 +40,44 @@
       "endpoint_address": "0x01",
       "size_argument": "0x20",
       "function": "0x11b24 calls 0x1688d",
-      "label": "static registration. Transfer type and payload are unverified. The MIDI IOCTLs below do not use this pipe."
+      "label": "static registration on bundled and standalone x86, and on both x64 images through FUN_0001a1d0. IOCTL 0x222008 submits this pipe. Vendor IOCTLs 0x22200c and 0x222010 do not."
     },
     {
       "endpoint_address": "0x82",
       "size_argument": "0x20",
       "function": "0x11b24 calls 0x1688d",
-      "label": "static registration. Transfer type and payload are unverified."
+      "label": "static registration on all four images. IOCTL 0x222004 reads the queue filled from this pipe."
     }
   ],
+  "endpoint_0x01": {
+    "ioctl": "0x222008",
+    "x86_path": "FUN_00010cfc then FUN_000120ce. Chunks of 0x20, last chunk the remainder, each length below 0x21, submitted by FUN_00011d42 on the pipe registered as 0x01.",
+    "urb": {
+      "builder": "FUN_000157f4",
+      "length_field": "0x48",
+      "function": 9,
+      "function_name": "URB_FUNCTION_BULK_OR_INTERRUPT_TRANSFER",
+      "transfer_buffer": "caller pointer",
+      "transfer_length": "caller chunk length",
+      "added_header": "none",
+      "transfer_flags": 3,
+      "flag_bits": "bit 0 USBD_TRANSFER_DIRECTION_IN because the last character argument is 1; bit 1 USBD_SHORT_TRANSFER_OK because the short-ok character is 1"
+    },
+    "direction_note": "Address 0x01 has USB direction bit 7 clear, the usual OUT encoding, while TransferFlags say IN. Both numbers are static. The pipe is not renamed here.",
+    "timeout_ms": 5000,
+    "status_0x102": "0xC0000001",
+    "cancel": "byte this+0x8e returns -0x3ffffd4a",
+    "x64": "FUN_00012cd0 uses the same 0x20 slice. FUN_00017f50 writes function 9 and URB length field 0x80, which is the 64-bit URB size. FUN_00012ac0 calls it with length 0x20 and last character 1. FUN_000129c0 flag characters were not disassembled.",
+    "above_driver": "Workbench HD does not call this IOCTL. Who turns a SysEx slice into the SystemBuffer is unverified."
+  },
+  "endpoint_0x82": {
+    "ioctl": "0x222004",
+    "x86_submit": "FUN_0001263a reads 0x20 bytes into reader+0x2c, completion FUN_000125e4. PE of FUN_00012a7a calls FUN_000157f4 with the pipe at reader+8, registered as 0x82, direction-in 1, short-ok 1, flags 3. The decompile of FUN_00012a7a is not the evidence.",
+    "completion": "On URB status 0, FUN_00012336 copies URB length at +0x18 from the 0x2c buffer into the queue and resubmits 0x20.",
+    "read_ioctl": "FUN_00010d4e then FUN_00012398 copies queued bytes into SystemBuffer and writes the count to IRP.IoStatus at +0x1c. No SysEx or USB-MIDI header is added in these functions.",
+    "x64": "FUN_00013720 submits a 0x20 read through FUN_00013d50.",
+    "class_packets": "Whether the 32 bytes are USB-MIDI class packets is not decided."
+  },
   "pool": {
     "bytes": 512,
     "tag": "0x206d6457"
@@ -70,6 +119,6 @@
       "poll": "same 1 second timer between the stages"
     }
   },
-  "app_boundary": "Workbench HD on macOS calls L6MIDIDeviceIO::SendSysexMessage. That call is not these IOCTLs. Who splits a SysEx message into 8-byte 0x222010 records on Windows is unverified. The macOS Line6VariaxUSB.kext Info.plist is an AppleUSBMergeNub match for VID 3649 PID 21325 and has no endpoint table.",
-  "would_settle": "A Windows USB capture of PID 0x534D during one short SysEx, or an instruction compare of the WBHD-bundled L6SM.sys URB setup against this image."
+  "app_boundary": "Workbench HD calls SendSysexMessage and does not call these IOCTLs. On macOS the USB Interface port forwards the slice pointer and length. On Windows WinMM sits above L6SM. Who fills the 0x222008 buffer is unverified. The macOS Line6VariaxUSB.kext Info.plist is an AppleUSBMergeNub match for VID 3649 PID 21325 and has no endpoint table.",
+  "would_settle": "A Windows USB capture of PID 0x534D during one short SysEx would show whether the 32-byte payloads are USB-MIDI class packets, and whether endpoint address 0x01 really transfers IN. The URB function, the 32-byte slice, and the four-image function compare are already recorded."
 }

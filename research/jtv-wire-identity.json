@@ -2,7 +2,7 @@
   "issue": 505,
   "title": "Identity and program change",
   "device_id_byte": "05",
-  "device_id_label": "SetCurrentGuitar stores 0x05 after a MIDI product id 0x70005. The failure path stores 0x7F and sends nothing. Fixtures use 0x05.",
+  "device_id_label": "Mac SetCurrentGuitar stores 0x05 at +0x62 after MIDI product id 0x70005. The Mac failure path stores 0x7F and sends nothing. Windows FUN_0040b240 returns 0x80000008 when product 0x70005 is missing and sends nothing. The Windows success-path store from the scan stack was not confirmed in the PE. Fixtures use 0x05.",
   "detect_timing_ms": {
     "before_scan": 1000,
     "usb_scan_budget": 500,
@@ -42,7 +42,7 @@
           "opcode": "2A",
           "send_timeout_ms": 500,
           "reply_wait_ms": null,
-          "note": "return value ignored; not SendMIDI"
+          "note": "return value ignored; not SendMIDI. Windows FUN_0040b240 passes (buffer, 9, 500). Same bytes."
         },
         {
           "dir": "out",
@@ -52,7 +52,7 @@
           "opcode": "18",
           "send_timeout_ms": 500,
           "reply_wait_ms": 5000,
-          "note": "event +0x210. JTVDetectCallback stores param_4 at GuitarComm+0x218."
+          "note": "JTVDetectCallback stores SysEx index 6, the first byte after F0 00 01 0C 07 id. Mac 0x100013d92 writes (char)param_4 at +0x218 and fires +0x210. Windows FUN_0040df70 writes (char)param_4 at param_2+0x140 and fires through FUN_0045ca60. Log: Got JTV branding prodid 0x%x, opcode %d."
         }
       ]
     },
@@ -68,7 +68,7 @@
           "hex": "c00000",
           "status": "C0",
           "sleep_after_success_ms": 500,
-          "note": "no SysEx"
+          "note": "no SysEx. Windows FUN_0040b7a0 passes the same 3-byte struct to vtable +0x44. The third byte is the struct field, written 0."
         }
       ]
     },
@@ -89,6 +89,27 @@
       ]
     }
   ],
+  "stored_sysex_byte": {
+    "index": 6,
+    "meaning": "first payload byte after F0 00 01 0C 07 id. Firmware 2.23 opcode 0x18 selector 0 returns Y:0757 there and does not echo 0x18.",
+    "mac_parser": "CheckNextSysexPacket 0x1000a5476 requires bytes 1..3 to be 00 01 0C. When byte 4 is neither 1 nor 3 it calls vtable +0xe0 with (byte4<<16)|byte5, byte 6, packet index, length. HandleSysexPacket 0x1000a5022 is the matching filter and passes byte 6 as callback param_4. The Mach-O was not searched for a pointer that installs that function in slot 0xe0.",
+    "windows_parser": "FUN_00469460 uses the same four arguments on vtable +0x6c. FUN_00469990 is the filter. PE 0x469a15-0x469a2e pushes the compared opcode, which is parser argument 2, which is SysEx byte 6, as callback param_4.",
+    "label": "static. Slot numbers 0xe0 and 0x6c are not claimed to be the same pointer."
+  },
+  "cancel_wait": {
+    "message": "0x3EA",
+    "wait_ms": 10000,
+    "mac": "MessageMap 0x100012e38 fires this+0x1e0. Branches 1000, 0x3E9 and 0x3EA each return.",
+    "windows": "FUN_0040cd80 calls FUN_0045ca60 on 0x3EA. The decompile shows no explicit event argument. Abort flag is +0x120. FUN_0040b0f0 and SetCurrentGuitar post the same message when a guitar is already selected.",
+    "label": "static"
+  },
+  "windows_host": {
+    "image_sha256": "be268d1a7e22ce792e9055152a81bb013edd8047fb87c2236dd4bce057f8a3cd",
+    "set_current_guitar": "FUN_0040b240",
+    "on_detect_guitars": "FUN_0040cdc0. Sleeps and the status-word table match the Mac function. Scan callback FUN_0040d4a0 was not read through the version compares.",
+    "change_preset": "FUN_0040b7a0",
+    "flags": "POD HD +0x38, Helix +0x39. Mac flags are +0x60 and +0x61. Layout only."
+  },
   "incoming": {
     "direct_and_pod_hd": "status nibble B0 or C0, any channel",
     "helix": "exact BF or CF",
