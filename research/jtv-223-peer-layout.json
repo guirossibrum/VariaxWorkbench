@@ -1,0 +1,39 @@
+{
+  "archive_sha256": "2fef487fa9e16ff0db123d8c7a53ffc8bfdcdf0cf7e100d20f91f305f10f01cf",
+  "main_transfer_groups": 386,
+  "words_per_group": 16,
+  "first_group_destination": "Y:0x0010\u20130x001F",
+  "second_group": "Consumed by the decode loop at P:0x0386 with no coefficient store",
+  "coefficient_ranges": [
+    {
+      "receive_call": "P:0x039D",
+      "stream_word_offset": 32,
+      "group_count": 64,
+      "tap_count": 1024,
+      "y_start": "Y:0x0800",
+      "y_end_inclusive": "Y:0x0BFF",
+      "tap_order": "Even input words descend in the lower half. Odd input words ascend in the upper half.",
+      "mac_loop": "P:0x0638"
+    },
+    {
+      "receive_call": "P:0x03A2",
+      "stream_word_offset": 1056,
+      "group_count": 256,
+      "tap_count": 4096,
+      "y_start": "Y:0x0C00",
+      "y_end_inclusive": "Y:0x1BFF",
+      "tap_order": "Even input words descend in the lower half. Odd input words ascend in the upper half.",
+      "mac_loop": "P:0x0675"
+    },
+    {
+      "receive_call": "P:0x03A7",
+      "stream_word_offset": 5152,
+      "group_count": 64,
+      "tap_count": 1024,
+      "y_start": "Y:0x1C00",
+      "y_end_inclusive": "Y:0x1FFF",
+      "tap_order": "Even input words descend in the lower half. Odd input words ascend in the upper half.",
+      "mac_loop": "P:0x06B4"
+    }
+  ]
+}

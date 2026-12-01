@@ -459,3 +459,37 @@ branch tests that field before echoing identity.
 The call-site index enumerates the direct callers of the session and
 notice helpers. Indirect calls and messages emitted through other
 constructors remain separate evidence.
+
+## Peer DSP acoustic coefficient layout
+
+The main DSP writes each 16-word group to `X:0x37F80` and toggles
+the port handshake at `P:0x5222`. The peer acknowledges each group
+through the paired port. The first group is decoded into
+`Y:0x0010–0x001F`. The second follows the decode loop at
+`P:0x0386` without a coefficient store. The third and later groups go
+through `P:0x077D`. That helper reverses the order of the even-position
+words into the lower half of each range and loads the odd-position
+words forward into its upper half after XOR decoding. Stream offsets
+below start after the flash selector word.
+
+| Stream word offset | Groups | Destination in peer Y memory | FIR tap count | Multiply-accumulate loop |
+| ---: | ---: | --- | ---: | --- |
+| 32 | 64 | `0x0800–0x0BFF` | 1,024 | `P:0x0638` |
+| 1,056 | 256 | `0x0C00–0x1BFF` | 4,096 | `P:0x0675` |
+| 5,152 | 64 | `0x1C00–0x1FFF` | 1,024 | `P:0x06B4` |
+
+The two header groups and the three FIR ranges account for all 386
+groups from the main sender. Each FIR loop combines a Y-space coefficient
+with X-space history, performs a right shift of five on its accumulator,
+rounds, and stores a result. The loops process 16, 8 and 2 results
+respectively per local batch. The resulting rates in hertz and the
+roles of the first two groups remain unverified.
+
+The [peer layout index](../research/jtv-223-peer-layout.json) is reproduced
+by checking the decoded count, destination and MAC-loop operands in both
+programs.
+
+```sh
+python3 scripts/map_jtv_peer.py /path/to/TylerVariax_2.23.vxf \
+  --decoder /path/to/dsp56300-disasm --check research/jtv-223-peer-layout.json
+```
