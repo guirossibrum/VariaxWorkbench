@@ -358,7 +358,7 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
         }
     }
     if request.action == Action::Follow
-        && (request.follow_draft.is_some() != request.follow_backup.is_some()
+        && (request.follow_backup.is_some() && request.follow_draft.is_none()
             || (request.follow_draft.is_some() || request.confirm)
                 && request.family != Some(DeviceFamily::VariaxWorkbench)
             || request.follow_draft.is_none() && request.confirm)
@@ -1059,7 +1059,7 @@ pub fn print_stream_help(command: WorkbenchCommand) -> Result<(), CommandError> 
         )?;
     } else {
         outputln!(
-            "For Variax draft replay, provide --draft FILE.vwb --backup DIR --confirm. Use the verified backup of the selected guitar as the draft baseline."
+            "For Variax draft replay, provide --draft FILE.vwb --confirm. Follow downloads the guitar library as the baseline; optionally use --backup DIR to supply a verified backup instead."
         )?;
     }
     Ok(())

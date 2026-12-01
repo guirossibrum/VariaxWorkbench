@@ -131,7 +131,7 @@ command_specs! { WorkbenchCommand {
     DeviceVariaxReadUnmodified => ["device", "read-unmodified", "variax"], "DRAFT.vwb NEW.vwb (--slot BANK SLOT | --bank BANK)... [--playing-slot BANK SLOT] [--playing-model FILE] --yes --confirm [--unit ID] [--json] | --cancel [--json]", "Reload saved Variax models or bank names into a new library copy", Device;
     DeviceVariaxRevert => ["device", "revert", "variax"], "DRAFT.vwb NEW.vwb (--slot BANK SLOT | --bank BANK)... [--playing-slot BANK SLOT] [--playing-model FILE] --yes --confirm [--unit ID] [--json] | --cancel [--json]", "Revert selected models or bank names to saved guitar values in a new library copy", Device;
     DeviceVariaxSync => ["device", "sync", "variax"], "DRAFT.vwb [BASELINE_DIR] (--slot BANK SLOT | --bank BANK)... [--playing-slot BANK SLOT] [--playing-model FILE] --yes --confirm [--unit ID] [--json] | --cancel [--json]", "Store selected modified Variax models or bank names", Device;
-    DeviceFollow => ["device", "follow"], "variax|podxt --yes [--unit ID] [--json] [--draft FILE.vwb --backup DIR --confirm]", "Stream Follow events and optionally replay Variax drafts", Device;
+    DeviceFollow => ["device", "follow"], "variax|podxt --yes [--unit ID] [--json] [--draft FILE.vwb [--backup DIR] --confirm]", "Stream Follow events and optionally replay Variax drafts", Device;
     DeviceTuner => ["device", "tuner"], "podxt --yes [--unit ID] [--json | --analog]", "Stream the PODxt Live tuner until stopped", Device;
     DeviceCapabilities => ["device", "capabilities"], "[FAMILY]", "List declared models, firmware and capabilities offline", Device;
     EditorHelp => ["editor-help"], "variax|podxt [--topic TOPIC]", "Print local editor help", Workbench;
