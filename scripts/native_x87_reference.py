@@ -52,9 +52,29 @@ class NativeX87:
         self.function = self.library.x87_reference
         self.function.argtypes = [ctypes.c_int,ctypes.c_double,ctypes.c_int]
         self.function.restype = ctypes.c_double
+        self.step_function = self.library.x87_step
+        self.step_function.argtypes = [ctypes.c_int,ctypes.POINTER(ctypes.c_ubyte),
+                                       ctypes.POINTER(ctypes.c_int),ctypes.c_ushort]
+        self.step_function.restype = ctypes.c_int
 
     def evaluate(self, name, value):
         if name not in ('sin','sinf','cos','cosf','tan','tanf') or not -1048576 < value < 1048576:
             raise ValueError('input is outside the bounded native-instruction comparison')
         operation = 0 if name.startswith('sin') else (1 if name.startswith('cos') else 2)
         return self.function(operation,value,int(name.endswith('f')))
+
+    def step(self, operation, regs, depth, fpcw):
+        """Run one real x87 instruction. regs is ST0-first 10-byte little-endian values."""
+        if operation not in (1, 2, 3, 4, 5) or not 1 <= depth <= 8:
+            raise ValueError('x87 step is limited to FYL2X, F2XM1, FSCALE, FRNDINT and FSTP')
+        raw = bytes(regs)
+        if len(raw) < depth * 10:
+            raise ValueError('x87 stack image is shorter than its depth')
+        buffer = (ctypes.c_ubyte * 80).from_buffer_copy(raw[:depth * 10].ljust(80, b'\x00'))
+        count = ctypes.c_int(depth)
+        status = self.step_function(int(operation), buffer, ctypes.byref(count), int(fpcw))
+        if status != 0:
+            raise RuntimeError('owned x87 step rejected the stack image')
+        if operation == 5:
+            return bytes(buffer[:8])
+        return bytes(buffer[:count.value * 10]), count.value
