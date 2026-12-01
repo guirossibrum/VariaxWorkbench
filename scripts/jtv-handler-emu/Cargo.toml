@@ -1,0 +1,14 @@
+[package]
+name = "jtv-handler-emu"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Run Tyler Variax 2.23 SysEx handlers in the local DSP56300 emulator"
+
+[[bin]]
+name = "jtv-handler-emu"
+path = "src/main.rs"
+
+[dependencies]
+# Ignored local tree. Setup is in docs/jtv-handler-emulation.md.
+dsp56300-emu = { path = "../../.tools/dsp56300-research/crates/emu", default-features = false }
