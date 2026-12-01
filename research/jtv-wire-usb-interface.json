@@ -1,0 +1,75 @@
+{
+  "issue": 505,
+  "title": "Variax USB Interface framing below the MIDI SysEx",
+  "evidence": "static",
+  "image": {
+    "file": "standalone Windows x86 L6SM.sys",
+    "sha256": "b109c86093a54a33b8eff7f677053f3ca1960c3c304a137ed6ea776f4f17c5d7",
+    "image_base": "0x10000",
+    "decompile_note": "Ghidra pseudocode of this image only. WBHD-bundled L6SM.sys and L6SM64.sys have different hashes and were not instruction-compared."
+  },
+  "match": {
+    "vid": "0x0E41",
+    "pid": "0x534D"
+  },
+  "not_these_endpoints": [
+    "The PODxt Live pairs 0x03/0x84 and 0x05/0x86 are a different product. Do not copy them onto PID 0x534D."
+  ],
+  "pipes_registered": [
+    {
+      "endpoint_address": "0x01",
+      "size_argument": "0x20",
+      "function": "0x11b24 calls 0x1688d",
+      "label": "static registration. Transfer type and payload are unverified. The MIDI IOCTLs below do not use this pipe."
+    },
+    {
+      "endpoint_address": "0x82",
+      "size_argument": "0x20",
+      "function": "0x11b24 calls 0x1688d",
+      "label": "static registration. Transfer type and payload are unverified."
+    }
+  ],
+  "pool": {
+    "bytes": 512,
+    "tag": "0x206d6457"
+  },
+  "urb": {
+    "function_code": "0x17",
+    "length": "0x50",
+    "wdk_name": "URB_FUNCTION_VENDOR_DEVICE is the public constant for 0x17. The number is static; the name is that constant.",
+    "direction_field": "0 when bmRequestType bit 7 is clear; 3 when that bit is set, because the caller passes the short-transfer flag as 1."
+  },
+  "ioctl": {
+    "0x222010": {
+      "role": "host-to-device vendor control, at most 8 data bytes",
+      "bmRequestType": "0x40",
+      "bRequest": "0x67",
+      "wValue": "0x0022",
+      "wIndex": "little-endian uint16 at the caller buffer offset 0",
+      "wLength": "count byte at caller offset 2, and count must be below 9",
+      "data": "caller bytes at offset 3",
+      "poll": "relative timer immediate 0xFF676980, which is -10000000 in 100 ns units, so 1 second, until the status byte is not 0xFF",
+      "status_0xAA": "returns 0xC0000001"
+    },
+    "0x22200c": {
+      "role": "zero-length host-to-device vendor control, then a device-to-host vendor control",
+      "stage1": {
+        "bmRequestType": "0x40",
+        "bRequest": "0x67",
+        "wValue": "0x0021 with the count in the high byte",
+        "wIndex": "the caller uint16",
+        "wLength": 0
+      },
+      "stage2": {
+        "bmRequestType": "0xC0",
+        "bRequest": "0x67",
+        "wValue": "0x0013",
+        "wIndex": 0,
+        "wLength": "the count, rewritten to 1 when the count is 0 before a later compare that then skips the read"
+      },
+      "poll": "same 1 second timer between the stages"
+    }
+  },
+  "app_boundary": "Workbench HD on macOS calls L6MIDIDeviceIO::SendSysexMessage. That call is not these IOCTLs. Who splits a SysEx message into 8-byte 0x222010 records on Windows is unverified. The macOS Line6VariaxUSB.kext Info.plist is an AppleUSBMergeNub match for VID 3649 PID 21325 and has no endpoint table.",
+  "would_settle": "A Windows USB capture of PID 0x534D during one short SysEx, or an instruction compare of the WBHD-bundled L6SM.sys URB setup against this image."
+}

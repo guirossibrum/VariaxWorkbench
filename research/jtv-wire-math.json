@@ -1,0 +1,233 @@
+{
+  "issue": 505,
+  "title": "Nibble codec and level math",
+  "nibble": {
+    "label": "emulated",
+    "method": "Unicorn executed Mach-O VXWORDToNibbleized at 0x100030049 and NibbleizedToVXWORD at 0x100030066 in private memory. No libc call. Each listed word matched a low-nibble-first Python twin and decoded back to the same 24 bits.",
+    "image_sha256": "531bbcf1a187afe4243c9e48af491acb64841f3986383bb099c69fd9a0be1fe8",
+    "rows": [
+      {
+        "word": "000000",
+        "nibbles_low_first": "000000000000",
+        "round_trip": "000000"
+      },
+      {
+        "word": "000001",
+        "nibbles_low_first": "010000000000",
+        "round_trip": "000001"
+      },
+      {
+        "word": "00000F",
+        "nibbles_low_first": "0f0000000000",
+        "round_trip": "00000F"
+      },
+      {
+        "word": "000010",
+        "nibbles_low_first": "000100000000",
+        "round_trip": "000010"
+      },
+      {
+        "word": "000111",
+        "nibbles_low_first": "010101000000",
+        "round_trip": "000111"
+      },
+      {
+        "word": "0002A8",
+        "nibbles_low_first": "080a02000000",
+        "round_trip": "0002A8"
+      },
+      {
+        "word": "0002AE",
+        "nibbles_low_first": "0e0a02000000",
+        "round_trip": "0002AE"
+      },
+      {
+        "word": "0002F0",
+        "nibbles_low_first": "000f02000000",
+        "round_trip": "0002F0"
+      },
+      {
+        "word": "000332",
+        "nibbles_low_first": "020303000000",
+        "round_trip": "000332"
+      },
+      {
+        "word": "000333",
+        "nibbles_low_first": "030303000000",
+        "round_trip": "000333"
+      },
+      {
+        "word": "00041C",
+        "nibbles_low_first": "0c0104000000",
+        "round_trip": "00041C"
+      },
+      {
+        "word": "000444",
+        "nibbles_low_first": "040404000000",
+        "round_trip": "000444"
+      },
+      {
+        "word": "00004E",
+        "nibbles_low_first": "0e0400000000",
+        "round_trip": "00004E"
+      },
+      {
+        "word": "000665",
+        "nibbles_low_first": "050606000000",
+        "round_trip": "000665"
+      },
+      {
+        "word": "000666",
+        "nibbles_low_first": "060606000000",
+        "round_trip": "000666"
+      },
+      {
+        "word": "000998",
+        "nibbles_low_first": "080909000000",
+        "round_trip": "000998"
+      },
+      {
+        "word": "000999",
+        "nibbles_low_first": "090909000000",
+        "round_trip": "000999"
+      },
+      {
+        "word": "000CC9",
+        "nibbles_low_first": "090c0c000000",
+        "round_trip": "000CC9"
+      },
+      {
+        "word": "000CCB",
+        "nibbles_low_first": "0b0c0c000000",
+        "round_trip": "000CCB"
+      },
+      {
+        "word": "123456",
+        "nibbles_low_first": "060504030201",
+        "round_trip": "123456"
+      },
+      {
+        "word": "7FFFFF",
+        "nibbles_low_first": "0f0f0f0f0f07",
+        "round_trip": "7FFFFF"
+      },
+      {
+        "word": "800000",
+        "nibbles_low_first": "000000000008",
+        "round_trip": "800000"
+      },
+      {
+        "word": "800001",
+        "nibbles_low_first": "010000000008",
+        "round_trip": "800001"
+      },
+      {
+        "word": "FFFFFF",
+        "nibbles_low_first": "0f0f0f0f0f0f",
+        "round_trip": "FFFFFF"
+      }
+    ]
+  },
+  "bias_doubles_in_macho": {
+    "string_nonneg": 0.5,
+    "string_neg": -0.5,
+    "scalar_nonneg": 0.5,
+    "scalar_neg": -0.5,
+    "pitch_nonneg": 0.5,
+    "pitch_neg": -0.5,
+    "gain_nonneg": 0.5,
+    "gain_neg": -0.5,
+    "volume_nonneg": 0.5,
+    "volume_neg": -0.5
+  },
+  "bias_label": "static. Each pair is +0.5 and -0.5.",
+  "string_level": {
+    "label": "emulated formula on this machine's libm",
+    "not": "The Mach-O calls libSystem pow and log10. Those calls were not executed. This is gcc -O0 of the decompiled casts linked with the host libm.",
+    "formula": "word = trunc(clamp(pow(10, dB/20), -1, 1) * 8388607 + bias) & 0xFFFFFF, bias +0.5 when the clamped float is >= 0.",
+    "inverse": "if bit 23 is set, sign-extend to 32 bits; dB = float(20 * log10(float(value) / 8388607)). The callback then keeps the value only inside [-18, 0] and uses 0 otherwise. Six zero nibbles skip the log and display 0.",
+    "zero_word_substitution": "0F0F0F0F0F07, which is 0x7FFFFF, the same encoding as 0 dB.",
+    "rows": [
+      {
+        "db": 0.0,
+        "word": "7FFFFF",
+        "inverse_db": 0.0,
+        "pickup_gain_word": "080000",
+        "preset_volume_word": "400000"
+      },
+      {
+        "db": -1.0,
+        "word": "721482",
+        "inverse_db": -0.9999997,
+        "pickup_gain_word": "072148",
+        "preset_volume_word": "390A41"
+      },
+      {
+        "db": -6.0,
+        "word": "4026E6",
+        "inverse_db": -6.00000143,
+        "pickup_gain_word": "04026E",
+        "preset_volume_word": "201373"
+      },
+      {
+        "db": -12.0,
+        "word": "2026F3",
+        "inverse_db": -11.99999905,
+        "pickup_gain_word": "02026F",
+        "preset_volume_word": "101379"
+      },
+      {
+        "db": -18.0,
+        "word": "101D3F",
+        "inverse_db": -18.0,
+        "pickup_gain_word": "0101D4",
+        "preset_volume_word": "080E9F"
+      },
+      {
+        "db": -24.0,
+        "word": "081385",
+        "inverse_db": -24.00000572,
+        "pickup_gain_word": "008138",
+        "preset_volume_word": "0409C3"
+      },
+      {
+        "db": 1.0,
+        "word": "7FFFFF",
+        "inverse_db": 0.0,
+        "pickup_gain_word": "08F9E5",
+        "preset_volume_word": "47CF26"
+      }
+    ]
+  },
+  "pitch": {
+    "label": "emulated formula, no pow. Bias doubles were read from the Mach-O. The PitchToFractionalVXWORD instructions were not executed.",
+    "formula": "clamp(semitones/12, -1, 1) * 8388607 with the same trunc-and-bias step",
+    "rows": [
+      {
+        "semitones": -12.0,
+        "word": "800001"
+      },
+      {
+        "semitones": -1.0,
+        "word": "F55555"
+      },
+      {
+        "semitones": 0.0,
+        "word": "000000"
+      },
+      {
+        "semitones": 1.0,
+        "word": "0AAAAB"
+      },
+      {
+        "semitones": 12.0,
+        "word": "7FFFFF"
+      },
+      {
+        "semitones": 24.0,
+        "word": "7FFFFF"
+      }
+    ]
+  },
+  "would_settle_os_math": "Execute GlobalStringLevelToFractionalVXWORD and FractionalVXWORDToGlobalStringLevel from the Mach-O with the original libSystem pow and log10, then compare the uint24 and the float bits."
+}
