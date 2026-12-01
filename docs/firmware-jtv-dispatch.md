@@ -303,3 +303,33 @@ model applicability, remains pending its delivery.
 python3 scripts/map_jtv_history.py /path/to/TylerVariax_2.23.vxf \
   --check research/jtv-223-opcode-history.json
 ```
+
+## Workbench HD factory data cross-check
+
+The Windows Workbench HD 2.15 install resource
+`Workbench HD/res/FactoryPresets.bun` is a separate host-side archive.
+Its WB2B bundle has 12 WB2K banks and 60 WB2P programs. All 60 INAM
+fields match firmware type-1 slots 0–59 in order. This independently
+confirms the 12 groups of five for this factory bundle.
+
+Every host program contains three five-parameter pickup groups, an
+11-parameter BODY group, six STRG parameters, seven ALTT parameters,
+13 PIFX parameters and one SYST parameter. Four integer BODY parameters
+match the firmware record exactly across all 60 joined programs:
+
+| Host BODY parameter index | Firmware word | Byte offset | Working-buffer address |
+| ---: | ---: | ---: | --- |
+| 8 | 999 | `0xBB5` | `Y:0x14FE` |
+| 1 | 1000 | `0xBB8` | `Y:0x14FF` |
+| 3 | 1002 | `0xBBE` | `Y:0x1501` |
+| 4 | 1003 | `0xBC1` | `Y:0x1502` |
+
+The host model IDs are 32 bits and require their own mapping to the
+compiled firmware coefficients. The pickup and tuning group boundaries
+in the host bundle do not establish the corresponding firmware offsets
+or SysEx fields. A separate sender audit is needed for those joins.
+
+```sh
+python3 scripts/map_jtv_factory_crosscheck.py /path/to/TylerVariax_2.23.vxf \
+  /path/to/FactoryPresets.bun
+```
