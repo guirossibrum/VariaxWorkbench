@@ -4,6 +4,7 @@
 //! peripheral behaviour those handlers poke. Claims that depend on the
 //! flash byte-lane choice are marked in the JSON.
 
+use std::collections::HashSet;
 use std::env;
 use std::fs;
 use std::io::{self, Write};
@@ -21,7 +22,10 @@ fn store_word(words: &mut [u32], index: usize, value: u32) {
     unsafe { std::ptr::write_volatile(words.as_mut_ptr().add(index), value) }
 }
 
-use dsp56300_emu::core::{DspState, MemoryMap, MemoryRegion, PowerState, RegionKind, reg};
+use dsp56300_emu::core::{
+    DspState, MS_BIT, MemoryMap, MemoryRegion, PowerState, RegionKind, SEN_BIT, XYS_BIT, interrupt,
+    reg,
+};
 use dsp56300_emu::jit::JitEngine;
 
 const P_WORDS: usize = 0x8000;
@@ -85,6 +89,10 @@ fn main() {
         if (*addr as usize) < Y_WORDS {
             yram[*addr as usize] = *word;
         }
+    }
+    let mut image_words = HashSet::new();
+    for (_, word) in p_image.iter().chain(x_image.iter()).chain(y_image.iter()) {
+        image_words.insert(*word & 0x00FF_FFFF);
     }
     // jsr ENTRY; jmp self. The self-branch is the halt once the handler returns.
     pram[STUB as usize] = 0x0B_F080;
@@ -216,21 +224,21 @@ fn main() {
         &mut plan,
         "pitch-fx-43-six-zero",
         "f000010c070543060000000000080a02000000000000000000000000000000000000000000000000000000000000000000000000000000f7",
-        20_000_000,
+        200_000_000,
         true,
     );
     push_hex(
         &mut plan,
         "alt-tuning-43-six-zero",
         "f000010c0705430600000000000c0104000000000000000000000000000000000000000000000000000000000000000000000000000000f7",
-        20_000_000,
+        200_000_000,
         true,
     );
     push_hex(
         &mut plan,
         "pitch-fx-mix-43-twelve-zero",
         "f000010c0705430c0000000000000f02000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f7",
-        20_000_000,
+        200_000_000,
         true,
     );
     push_hex(
@@ -244,20 +252,22 @@ fn main() {
         &mut plan,
         "one-word-43",
         "f000010c070543010000000000030201000000060504030201f7",
-        20_000_000,
+        200_000_000,
         true,
     );
     plan.push(Step {
         id: "upload-43-all-zero",
         bytes: upload_43(),
-        budget: 40_000_000,
+        budget: 200_000_000,
         fresh: true,
+        redact: false,
     });
     plan.push(Step {
         id: "store-61-after-43-slot0",
         bytes: hex_bytes("f000010c07056100f7"),
         budget: 80_000_000,
         fresh: false,
+        redact: false,
     });
     push_hex(
         &mut plan,
@@ -308,7 +318,57 @@ fn main() {
             bytes,
             budget: 1_000_000,
             fresh: true,
+            redact: false,
         });
+    }
+    // Full frames, from the 2.23 listing. The one-byte probes above stay so
+    // the earlier 50 runs remain comparable. Each payload below is what that
+    // handler reads; a trailing F7 the handler does not read stays in the ring.
+    push_frame(
+        &mut plan,
+        "catalog-14-words",
+        0x14,
+        &frame_words(&[0, 1]),
+        8_000_000,
+    );
+    push_frame(
+        &mut plan,
+        "catalog-19-selector0",
+        0x19,
+        &[0x00, 0x00],
+        8_000_000,
+    );
+    let mut body_3d = vec![0x00];
+    body_3d.extend(frame_words(&[0; 12]));
+    push_frame(
+        &mut plan,
+        "catalog-3d-twelve-zero",
+        0x3D,
+        &body_3d,
+        20_000_000,
+    );
+    push_frame(&mut plan, "catalog-55-zero", 0x55, &[0x00, 0xF7], 8_000_000);
+    let mut body_5d = frame_words(&[0, 0]);
+    body_5d.extend_from_slice(&[0x00, 0x00]);
+    push_frame(&mut plan, "catalog-5d-minimum", 0x5D, &body_5d, 20_000_000);
+    push_frame(
+        &mut plan,
+        "catalog-7b-thirty-zero",
+        0x7B,
+        &frame_words(&[0; 30]),
+        20_000_000,
+    );
+    if let Ok(path) = env::var("JTV_HOST_PROGRAM") {
+        if !path.is_empty() {
+            let words = load_host_words(Path::new(&path));
+            plan.push(Step {
+                id: "host-render-43-program0",
+                bytes: upload_43_words(&words),
+                budget: 200_000_000,
+                fresh: true,
+                redact: true,
+            });
+        }
     }
 
     let mut results: Vec<String> = Vec::new();
@@ -333,7 +393,7 @@ fn main() {
             "{} pc={} cycles={}",
             result.stop, result.stop_pc, result.cycles
         );
-        results.push(result.json(step));
+        results.push(result.json(step, &image_words));
         carry = result.stop == "returned";
         write_json(Path::new(&out), &results);
     }
@@ -345,6 +405,9 @@ struct Step {
     bytes: Vec<u8>,
     budget: u64,
     fresh: bool,
+    /// Drop reply bytes and memory words from the public JSON. The private
+    /// effect file still has them. Used for the host-rendered program.
+    redact: bool,
 }
 
 fn push_hex(plan: &mut Vec<Step>, id: &'static str, hex: &str, budget: u64, fresh: bool) {
@@ -353,7 +416,31 @@ fn push_hex(plan: &mut Vec<Step>, id: &'static str, hex: &str, budget: u64, fres
         bytes: hex_bytes(hex),
         budget,
         fresh,
+        redact: false,
     });
+}
+
+fn push_frame(plan: &mut Vec<Step>, id: &'static str, op: u8, payload: &[u8], budget: u64) {
+    let mut bytes = vec![0xF0, 0x00, 0x01, 0x0C, 0x07, 0x05, op];
+    bytes.extend_from_slice(payload);
+    if payload.last() != Some(&0xF7) {
+        bytes.push(0xF7);
+    }
+    plan.push(Step {
+        id,
+        bytes,
+        budget,
+        fresh: true,
+        redact: false,
+    });
+}
+
+fn frame_words(words: &[u32]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(words.len() * 6);
+    for word in words {
+        out.extend_from_slice(&nibble_word(*word));
+    }
+    out
 }
 
 struct Outcome {
@@ -381,10 +468,12 @@ struct Outcome {
     hot_y: Vec<(u32, u32, u32)>,
     power: String,
     notes: Vec<String>,
+    effects: Vec<String>,
+    effects_sha: String,
 }
 
 fn execute(
-    _pram: &mut [u32],
+    pram: &mut [u32],
     xram: &mut [u32],
     yram: &mut [u32],
     map: &MemoryMap,
@@ -394,19 +483,147 @@ fn execute(
 ) -> Outcome {
     let mut cursor = 0usize;
     rx_fill(xram, &step.bytes, &mut cursor);
+    let p_before = snapshot(pram);
+    let x_before = snapshot(xram);
+    let y_before = snapshot(yram);
     let mut dsp = DspState::new(map.clone());
     dsp.pc = STUB;
     dsp.registers[reg::R7] = STACK;
+    // Boot writes OMR $200085 at P:0x15B8 (MA, MC, MS, bit 21), then
+    // P:0x69 sets XYS and P:0x6A sets SEN. The stub does not boot.
+    // MS, XYS, and SEN are set here so the handler sees the post-boot
+    // memory view and the extended stack. EP and SZ are the immediates
+    // at P:0x66 and P:0x68. MA, MC, and bit 21 stay at reset.
+    dsp.registers[reg::OMR] |= MS_BIT | SEN_BIT | XYS_BIT;
+    dsp.registers[reg::EP] = 0x0E24;
+    dsp.registers[reg::SZ] = 0x010D;
+    let trace_from = env::var("JTV_TRACE_FROM")
+        .ok()
+        .and_then(|text| text.parse::<u64>().ok())
+        .unwrap_or(0);
+    let trace_until = env::var("JTV_TRACE_UNTIL")
+        .ok()
+        .and_then(|text| text.parse::<u64>().ok())
+        .unwrap_or(0);
+    let coarse = env::var_os("JTV_TRACE_COARSE").is_some();
+    let mut sen_seen = false;
+    let mut prev_pc = dsp.pc;
+    let mut prev_uf = false;
     let mut reply = Vec::new();
     let mut stop = "budget";
     let mut quiet = 0u32;
-    let mut last_mark = progress_mark(xram, yram, peri, &reply, dsp.pc);
+    let mut last_mark = progress_mark(
+        xram,
+        yram,
+        peri,
+        &reply,
+        dsp.pc,
+        dsp.registers[reg::LC],
+        dsp.registers[reg::LA],
+    );
     while (dsp.cycle_count as u64) < step.budget {
         rx_fill(xram, &step.bytes, &mut cursor);
         let before = dsp.cycle_count;
         dsp.cycle_budget = 0;
-        dsp.run(jit, SLICE);
+        let tracing = trace_until > trace_from
+            && (dsp.cycle_count as u64) >= trace_from
+            && (dsp.cycle_count as u64) < trace_until;
+        if tracing {
+            let pc_before = dsp.pc;
+            let omr_before = dsp.registers[reg::OMR];
+            let sp_before = dsp.registers[reg::SP];
+            let ssh_before = dsp.registers[reg::SSH];
+            let stack_err = dsp.interrupts.pending(interrupt::STACK_ERROR);
+            let reset = dsp.interrupts.pending(interrupt::RESET);
+            let sen_before = omr_before & (1 << 20) != 0;
+            let uf_now = sp_before & 0x20 != 0;
+            let watch = matches!(
+                pc_before,
+                0 | 2 | 0x5A | 0x6A | 0x6F | 0x15B8 | 0x15C0 | 0x4A3D
+            ) || (uf_now && !prev_uf);
+            dsp.execute_one(jit);
+            let sen_now = dsp.registers[reg::OMR] & (1 << 20) != 0;
+            if watch || (sen_now && !sen_before) {
+                eprintln!(
+                    "trace prev=0x{prev_pc:04X} pc=0x{pc_before:04X} next=0x{:04X} cycles={} sp={} ssh=0x{:06X} omr=0x{:06X} stack_err={} reset={}",
+                    dsp.pc,
+                    dsp.cycle_count,
+                    sp_before & 0xFF,
+                    ssh_before & 0x00FF_FFFF,
+                    dsp.registers[reg::OMR],
+                    stack_err,
+                    reset
+                );
+            }
+            prev_pc = pc_before;
+            prev_uf = uf_now;
+            if sen_now {
+                sen_seen = true;
+            }
+            if sen_seen && pc_before == 0x4A3D {
+                stop = "trace";
+                break;
+            }
+        } else {
+            dsp.run(jit, SLICE);
+        }
+        if trace_until > 0 && (dsp.cycle_count as u64) >= trace_until {
+            stop = "trace";
+            break;
+        }
         let drained = tx_drain(xram, &mut reply);
+        if coarse {
+            let sen_now = dsp.registers[reg::OMR] & (1 << 20) != 0;
+            if dsp.cycle_count / 1_000_000 != before / 1_000_000 {
+                eprintln!(
+                    "coarse pc=0x{:04X} cycles={} omr=0x{:06X} sp={}",
+                    dsp.pc,
+                    dsp.cycle_count,
+                    dsp.registers[reg::OMR],
+                    dsp.registers[reg::SP] & 0xFF
+                );
+            }
+            if dsp.registers[reg::SP] & 0x20 != 0 {
+                eprintln!(
+                    "coarse uf pc=0x{:04X} cycles={} sp={} omr=0x{:06X} stack_err={} reset={}",
+                    dsp.pc,
+                    dsp.cycle_count,
+                    dsp.registers[reg::SP] & 0xFF,
+                    dsp.registers[reg::OMR],
+                    dsp.interrupts.pending(interrupt::STACK_ERROR),
+                    dsp.interrupts.pending(interrupt::RESET)
+                );
+                stop = "trace";
+                break;
+            }
+            if sen_now && !sen_seen {
+                eprintln!(
+                    "coarse sen pc=0x{:04X} cycles={} sp={} omr=0x{:06X} stack_err={} reset={}",
+                    dsp.pc,
+                    dsp.cycle_count,
+                    dsp.registers[reg::SP] & 0xFF,
+                    dsp.registers[reg::OMR],
+                    dsp.interrupts.pending(interrupt::STACK_ERROR),
+                    dsp.interrupts.pending(interrupt::RESET)
+                );
+                stop = "trace";
+                break;
+            }
+            if (dsp.cycle_count as u64) > 40_000_000 && !sen_seen {
+                eprintln!(
+                    "coarse cap pc=0x{:04X} cycles={} omr=0x{:06X}",
+                    dsp.pc,
+                    dsp.cycle_count,
+                    dsp.registers[reg::OMR]
+                );
+                stop = "trace";
+                break;
+            }
+        }
+        if dsp.cycle_count / 2_000_000 != before / 2_000_000 {
+            eprint!(" {}M", dsp.cycle_count / 1_000_000);
+            let _ = io::stderr().flush();
+        }
         if dsp.pc == STUB + 2 {
             stop = "returned";
             break;
@@ -423,7 +640,15 @@ fn execute(
             stop = "power";
             break;
         }
-        let mark = progress_mark(xram, yram, peri, &reply, dsp.pc);
+        let mark = progress_mark(
+            xram,
+            yram,
+            peri,
+            &reply,
+            dsp.pc,
+            dsp.registers[reg::LC],
+            dsp.registers[reg::LA],
+        );
         if mark == last_mark && drained == 0 && dsp.pc != 0 {
             quiet += 1;
         } else {
@@ -448,21 +673,25 @@ fn execute(
     if load_word(yram, 0x1117) == 0x00A500 {
         notes.push("Y:1117 still holds the synthetic seed word 00A500".into());
     }
-    notes.push(format!(
-        "watch x14ca={:06X} y113b={:06X} x150b={:06X} y0699={:06X},{:06X},{:06X},{:06X},{:06X},{:06X} y153a={:06X} y1101={:06X} {}",
-        load_word(xram, 0x14CA),
-        load_word(yram, 0x113B),
-        load_word(xram, 0x150B),
-        load_word(yram, 0x0699),
-        load_word(yram, 0x069A),
-        load_word(yram, 0x069B),
-        load_word(yram, 0x069C),
-        load_word(yram, 0x069D),
-        load_word(yram, 0x069E),
-        load_word(yram, 0x153A),
-        load_word(yram, 0x1101),
-        program_diffs(yram)
-    ));
+    if !step.redact {
+        notes.push(format!(
+            "watch x14ca={:06X} y113b={:06X} x150b={:06X} y0699={:06X},{:06X},{:06X},{:06X},{:06X},{:06X} y153a={:06X} y1101={:06X} {}",
+            load_word(xram, 0x14CA),
+            load_word(yram, 0x113B),
+            load_word(xram, 0x150B),
+            load_word(yram, 0x0699),
+            load_word(yram, 0x069A),
+            load_word(yram, 0x069B),
+            load_word(yram, 0x069C),
+            load_word(yram, 0x069D),
+            load_word(yram, 0x069E),
+            load_word(yram, 0x153A),
+            load_word(yram, 0x1101),
+            program_diffs(yram)
+        ));
+    }
+    let effects = memory_effects(&p_before, pram, &x_before, xram, &y_before, yram);
+    let effects_sha = write_effects(step.id, &effects);
     Outcome {
         stop,
         stop_pc: format!("0x{:04X}", dsp.pc),
@@ -488,10 +717,20 @@ fn execute(
         hot_y: hot(&peri.y_reads, &peri.y_writes),
         power: format!("{:?}", dsp.power_state),
         notes,
+        effects,
+        effects_sha,
     }
 }
 
-fn progress_mark(xram: &[u32], yram: &[u32], peri: &Periph, reply: &[u8], pc: u32) -> u64 {
+fn progress_mark(
+    xram: &[u32],
+    yram: &[u32],
+    peri: &Periph,
+    reply: &[u8],
+    pc: u32,
+    lc: u32,
+    la: u32,
+) -> u64 {
     let mut stamp = (reply.len() as u64)
         .wrapping_mul(0x100000001B3)
         .wrapping_add(volatile_u64(&peri.spi_count))
@@ -500,7 +739,9 @@ fn progress_mark(xram: &[u32], yram: &[u32], peri: &Periph, reply: &[u8], pc: u3
         .wrapping_add(load_word(yram, 0x1117) as u64)
         .wrapping_add(load_word(xram, 0x14CB) as u64)
         .wrapping_add(load_word(xram, 0x14CD) as u64)
-        .wrapping_add(pc as u64);
+        .wrapping_add(pc as u64)
+        .wrapping_add(lc as u64)
+        .wrapping_add((la as u64) << 24);
     let base = (SLOT_BASE as usize) + 0xCC9;
     if base + 3 <= peri.flash.len() {
         stamp = stamp.wrapping_add(load_byte(&peri.flash, base) as u64);
@@ -649,6 +890,9 @@ fn memory_map(
         p_regions: vec![ram(pram)],
         x_regions: vec![ram(xram), hook(read_x, write_x)],
         y_regions: vec![ram(yram), hook(read_y, write_y)],
+        // DSP56364 SC=0 switch. The harness sets OMR.MS after reset so the
+        // bank at P:$200–$4FF stays program memory, matching post-boot.
+        memory_switch: true,
     }
 }
 
@@ -743,14 +987,91 @@ fn decode_nibbles(bytes: &[u8]) -> Option<u32> {
 }
 
 fn upload_43() -> Vec<u8> {
+    upload_43_words(&[0; 0x444])
+}
+
+fn upload_43_words(words: &[u32]) -> Vec<u8> {
     let mut msg = vec![0xF0, 0x00, 0x01, 0x0C, 0x07, 0x05, 0x43];
-    msg.extend_from_slice(&nibble_word(0x444));
+    msg.extend_from_slice(&nibble_word(words.len() as u32));
     msg.extend_from_slice(&nibble_word(0));
-    for _ in 0..0x444 {
-        msg.extend_from_slice(&nibble_word(0));
+    for word in words {
+        msg.extend_from_slice(&nibble_word(*word));
     }
     msg.push(0xF7);
     msg
+}
+
+fn load_host_words(path: &Path) -> Vec<u32> {
+    let blob = fs::read(path).expect("host program");
+    assert_eq!(
+        blob.len(),
+        0x444 * 4,
+        "host program must be 1092 little-endian words"
+    );
+    let words: Vec<u32> = blob
+        .chunks_exact(4)
+        .map(|chunk| u32::from_le_bytes(chunk.try_into().unwrap()) & 0x00FF_FFFF)
+        .collect();
+    assert_eq!(words.len(), 0x444);
+    words
+}
+
+fn snapshot(words: &[u32]) -> Vec<u32> {
+    (0..words.len())
+        .map(|index| load_word(words, index))
+        .collect()
+}
+
+fn memory_effects(
+    p_before: &[u32],
+    pram: &[u32],
+    x_before: &[u32],
+    xram: &[u32],
+    y_before: &[u32],
+    yram: &[u32],
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    push_effects(&mut lines, 'P', p_before, pram);
+    push_effects(&mut lines, 'X', x_before, xram);
+    push_effects(&mut lines, 'Y', y_before, yram);
+    lines
+}
+
+fn push_effects(lines: &mut Vec<String>, tag: char, before: &[u32], after: &[u32]) {
+    for index in 0..before.len() {
+        let now = load_word(after, index);
+        if now != before[index] {
+            lines.push(format!("{tag} {index:06X} {:06X} {now:06X}", before[index]));
+        }
+    }
+}
+
+fn write_effects(id: &str, lines: &[String]) -> String {
+    let mut body = String::new();
+    for line in lines {
+        body.push_str(line);
+        body.push('\n');
+    }
+    let dir = main_checkout().join("analysis/jtv-506/iter2/ms-effects");
+    fs::create_dir_all(&dir).expect("effects dir");
+    fs::write(dir.join(format!("{id}.txt")), &body).expect("effects");
+    sha256(body.as_bytes())
+}
+
+fn changed_count(lines: &[String], tag: char) -> u64 {
+    lines
+        .iter()
+        .filter(|line| line.as_bytes().first() == Some(&(tag as u8)))
+        .count() as u64
+}
+
+fn reply_class(reply: &[u8]) -> &'static str {
+    match reply {
+        [0xF0, 0x00, 0x01, 0x0C, 0x07, 0x05, 0x71, 0xF7] => "ack-71",
+        [0xF0, 0x00, 0x01, 0x0C, 0x07, 0x05, 0x66, 0xF7] => "nack-66",
+        [] => "empty",
+        _ => "other",
+    }
 }
 
 /// 8-bit SHI mode clocks one byte. Command immediates are in bits 7-0.
@@ -811,7 +1132,7 @@ fn load_byte(bytes: &[u8], index: usize) -> u8 {
 
 fn write_json(path: &Path, results: &[String]) {
     let mut body = String::from(
-        "{\n  \"label\": \"emulated on dsp56300-emu 4e86e4b9\",\n  \"archive_sha256\": \"2fef487fa9e16ff0db123d8c7a53ffc8bfdcdf0cf7e100d20f91f305f10f01cf\",\n  \"image\": \"synthetic flash and program seed, not factory presets\",\n  \"runs\": [\n",
+        "{\n  \"label\": \"emulated on a local copy of dsp56300-emu aab3649 with DSP56364 SC=0 memory switch and stack extension; post-boot MS, SEN, XYS, EP $0E24, SZ $010D; three-instruction switch delay and stack-extension delay cycles not modeled\",\n  \"archive_sha256\": \"2fef487fa9e16ff0db123d8c7a53ffc8bfdcdf0cf7e100d20f91f305f10f01cf\",\n  \"image\": \"synthetic flash and program seed, not factory presets\",\n  \"effects_policy\": \"runs that would publish more than 8 loaded-image words omit the effects array; other runs omit those words and replace a non-seed old image word with image; effects_sha256 is the full private diff\",\n  \"runs\": [\n",
     );
     for (index, result) in results.iter().enumerate() {
         body.push_str(result);
@@ -825,7 +1146,7 @@ fn write_json(path: &Path, results: &[String]) {
 }
 
 impl Outcome {
-    fn json(&self, step: &Step) -> String {
+    fn json(&self, step: &Step, image_words: &HashSet<u32>) -> String {
         let mut notes = self.notes.clone();
         let request_sha = sha256(&step.bytes);
         let reply_sha = sha256(&self.reply);
@@ -844,42 +1165,63 @@ impl Outcome {
         field(&mut text, "request_sha256", &request_sha, true);
         num(&mut text, "reply_bytes", self.reply.len() as u64);
         field(&mut text, "reply_sha256", &reply_sha, true);
-        field(&mut text, "reply_hex", &to_hex(&self.reply), true);
+        field(&mut text, "reply_class", reply_class(&self.reply), true);
+        if step.redact {
+            field(&mut text, "reply_hex", "", true);
+            field(&mut text, "rx_pending_hex", "", true);
+        } else {
+            field(&mut text, "reply_hex", &to_hex(&self.reply), true);
+            field(&mut text, "rx_pending_hex", &to_hex(&self.rx_pending), true);
+        }
         num(&mut text, "rx_unconsumed", self.rx_left as u64);
-        field(&mut text, "rx_pending_hex", &to_hex(&self.rx_pending), true);
-        field(&mut text, "y0757", &format!("{:06X}", self.y0757), true);
-        field(&mut text, "y155a", &format!("{:06X}", self.y155a), true);
-        field(&mut text, "y123a", &format!("{:06X}", self.y123a), true);
+        if !step.redact {
+            field(&mut text, "y0757", &format!("{:06X}", self.y0757), true);
+            field(&mut text, "y155a", &format!("{:06X}", self.y155a), true);
+            field(&mut text, "y123a", &format!("{:06X}", self.y123a), true);
+        }
         field(&mut text, "program_buffer_sha256", &self.program_sha, true);
+        num(&mut text, "p_changed", changed_count(&self.effects, 'P'));
+        num(&mut text, "x_changed", changed_count(&self.effects, 'X'));
+        num(&mut text, "y_changed", changed_count(&self.effects, 'Y'));
+        field(&mut text, "effects_sha256", &self.effects_sha, true);
         num(&mut text, "spi_transfers", self.spi_count);
-        field(&mut text, "spi_raw_head", &hex_words(&self.spi_raw), true);
-        field(&mut text, "spi_wire_head", &to_hex(&self.spi_wire), true);
-        field(
-            &mut text,
-            "spi_read_addrs",
-            &hex_words(&self.read_addrs),
-            true,
-        );
+        if step.redact {
+            field(&mut text, "spi_raw_head", "", true);
+            field(&mut text, "spi_wire_head", "", true);
+            field(&mut text, "spi_read_addrs", "", true);
+            field(&mut text, "spi_read_last", "", true);
+            field(&mut text, "flash_program_head", "", true);
+            field(&mut text, "flash_erase_addrs", "", true);
+        } else {
+            field(&mut text, "spi_raw_head", &hex_words(&self.spi_raw), true);
+            field(&mut text, "spi_wire_head", &to_hex(&self.spi_wire), true);
+            field(
+                &mut text,
+                "spi_read_addrs",
+                &hex_words(&self.read_addrs),
+                true,
+            );
+            field(
+                &mut text,
+                "spi_read_last",
+                &format!("{:06X}", self.read_last),
+                true,
+            );
+            field(
+                &mut text,
+                "flash_program_head",
+                &prog_hex(&self.prog_head),
+                true,
+            );
+            field(
+                &mut text,
+                "flash_erase_addrs",
+                &hex_words(&self.erase_addrs),
+                true,
+            );
+        }
         num(&mut text, "spi_read_count", self.read_count);
-        field(
-            &mut text,
-            "spi_read_last",
-            &format!("{:06X}", self.read_last),
-            true,
-        );
         num(&mut text, "flash_program_bytes", self.prog_count);
-        field(
-            &mut text,
-            "flash_program_head",
-            &prog_hex(&self.prog_head),
-            true,
-        );
-        field(
-            &mut text,
-            "flash_erase_addrs",
-            &hex_words(&self.erase_addrs),
-            true,
-        );
         text.push_str("      \"flash_slot_sha256\": {");
         for (index, (slot, sha)) in self.flash_sha.iter().enumerate() {
             if index != 0 {
@@ -907,8 +1249,27 @@ impl Outcome {
             ));
         }
         text.push_str("],\n");
+        if !step.redact {
+            let (effects, hidden) = publish_effects(&self.effects, image_words);
+            // A handful of copied image words can be dropped. A run that
+            // copies a table publishes counts and the private-diff hash.
+            if hidden <= 8 {
+                text.push_str("      \"effects\": [");
+                for (index, line) in effects.iter().enumerate() {
+                    if index != 0 {
+                        text.push_str(", ");
+                    }
+                    text.push('"');
+                    text.push_str(line);
+                    text.push('"');
+                }
+                text.push_str("],\n");
+            }
+        }
         if let Some(frame) = frame {
-            text.push_str(&frame);
+            if !step.redact {
+                text.push_str(&frame);
+            }
         }
         text.push_str("      \"notes\": [");
         for (index, note) in notes.iter().enumerate() {
@@ -922,6 +1283,46 @@ impl Outcome {
         text.push_str("]\n    }");
         text
     }
+}
+
+/// Public effect lines. Words that already occur in the load image stay
+/// out of the fixture. The synthetic program seed and the ring indexes
+/// stay, and so does a one-bit flag. A non-seed old image word that is
+/// cleared becomes the token `image`.
+fn publish_effects(lines: &[String], image_words: &HashSet<u32>) -> (Vec<String>, usize) {
+    let mut out = Vec::new();
+    let mut hidden = 0usize;
+    for line in lines {
+        let mut parts = line.split_whitespace();
+        let (Some(space), Some(addr_s), Some(old_s), Some(new_s)) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let addr = u32::from_str_radix(addr_s, 16).unwrap_or(0);
+        let old = u32::from_str_radix(old_s, 16).unwrap_or(0);
+        let new = u32::from_str_radix(new_s, 16).unwrap_or(0);
+        let seed = space == "Y"
+            && (0x1117..=0x155A).contains(&addr)
+            && old == (0x00A500 | ((addr - 0x1117) & 0xFF));
+        let ring = space == "X"
+            && matches!(
+                addr,
+                0x14C3 | 0x14C5 | 0x14C9 | 0x14CA | 0x14CB | 0x14CD | 0x14CE
+            );
+        let copied =
+            new >= 0x100 && image_words.contains(&new) && !seed && !ring && !new.is_power_of_two();
+        if copied {
+            hidden += 1;
+            continue;
+        }
+        if old != 0 && !seed && !ring {
+            out.push(format!("{space} {addr_s} image {new_s}"));
+        } else {
+            out.push(line.clone());
+        }
+    }
+    (out, hidden)
 }
 
 fn field(text: &mut String, key: &str, value: &str, comma: bool) {
