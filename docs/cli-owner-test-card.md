@@ -281,7 +281,7 @@ editor changes. Verify the PODxt and guitar have returned to their
 baselines before moving on.
 
 For the tuner, pluck one string and verify the PODxt enters tuner mode. Its
-samples have `event: tuner`, `note`, signed `cents` and `status`.
+samples have `event: tuner`, `note`, signed `cents` and `pitch_status`.
 The analog command displays a text meter. It ends automatically within
 the 60-second sampling bound or on Ctrl+C. Verify normal playing mode
 returns. Both streams provide an `ended` event with `outcome` after
@@ -571,10 +571,10 @@ being absent instead of the stated switch reason is a build mismatch.
 
 | Command | Switch evidence | Expected `error` |
 | --- | --- | --- |
-| PODxt `store`, `store-current` | `STORE_OWNER_APPROVED` and `PODXT_REPLACEMENT_STORE_OWNER_APPROVED` are false. | PODxt store is not approved. Backup verification is available offline. |
-| Variax Write and Sync | The separate `WRITE_TO_DEVICE_LOCKED` and `SYNC_TO_DEVICE_LOCKED` are true. [Variax shared admission](../src/families/variax/device_sync.rs) | The Variax store path reports that its switch is closed. |
-| Variax stored recall | `VARIAX_CHECKED_RECALL_LOCKED` is true. | Checked Variax recall reports that its switch is closed. |
-| Linked recall | `VARIAX_LINKED_RECALL_LOCKED` is true. | Linked Variax recall reports that its switch is closed. |
+| PODxt `store`, `store-current` | `STORE_OWNER_APPROVED` and `PODXT_REPLACEMENT_STORE_OWNER_APPROVED` are true. | With the corresponding approval disabled: This PODxt store path is disabled in this build. Backup verification is available offline. |
+| Variax Write and Sync | `WRITE_TO_DEVICE_LOCKED` and `SYNC_TO_DEVICE_LOCKED` are false. [Variax shared admission](../src/families/variax/device_sync.rs) | With the corresponding path locked: This Variax store path is disabled in this build. |
+| Variax stored recall | Checked recall requires native slot evidence and a separate diagnostic sequence. `VARIAX_CHECKED_RECALL_LOCKED` is true. | Checked Variax recall reports that its switch is closed. |
+| Linked recall | The separate linked Variax diagnostic sequence is disabled. | Linked Variax recall reports that its switch is closed. |
 
 Expect `units: []` and nonzero exit. Check typed blocked store, Sync or
 recall decisions (and the failed completion where emitted) and no

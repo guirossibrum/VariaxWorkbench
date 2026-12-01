@@ -183,7 +183,7 @@ Apple SDK reference is `IOKit/usb/IOUSBLib.h` for
 | Actual exclusive-access refusal during device open or interface claim | “macOS reports the PODxt Live is already in use” with the affected stage or interface. Ask the user to release the conflicting access if known. |
 | Verified conflicting binding or other access denial | Name the verified binding where available or report the specific denied stage. |
 | Attachment lost or changed | “The USB connection changed. Check again.” Keep the offline tab and inventory refresh available. |
-| Activation refused or accepted with missing interfaces | The Workbench card says “Couldn’t activate the PODxt Live’s USB connection on this Mac. Replug it and try again.” The log distinguishes the native outcome from publication. |
+| Activation refused or accepted with missing interfaces | The Workbench card says “Couldn't activate the PODxt Live's USB connection on this Mac. Replug it and try again.” The log distinguishes the native outcome from publication. |
 | Identity is unverified | Give reported and tested versions, with offline editing available. |
 
 Record the failed phase, whether configuration evidence was cached or

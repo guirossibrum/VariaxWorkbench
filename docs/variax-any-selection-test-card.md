@@ -1,6 +1,7 @@
 # Variax store from another selection (#238)
 
-Use the separate confirmation for each rung.
+Rungs 4a–4c passed on 2026-11-25. The owner dropped rungs 3a and 3b.
+The live approvals for another hardware pass are disabled.
 Use a Variax 600 on firmware 3.10 and a PODxt Live on firmware 3.01.
 Keep power stable and leave the preset selector and the PODxt channel alone
 while the tool is running.

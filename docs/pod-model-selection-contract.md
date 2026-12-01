@@ -456,8 +456,8 @@ Only offset 0x93 differs. Automated coverage exercises all 15 current IDs agains
 
 ## Delay model selector: source trace and proposed offline boundary
 
-This is a static, research-only contract for the next review. It does not add a
-Delay model selector or authorize a writer. The source is the already-retained
+The offline Delay selector uses `set_delay_model_choice` in
+`src/families/podxt/file/edit.rs`. The source trace below uses the already-retained
 Line6Edit 3.06 class payload in ignored `analysis/issue29-line6edit306-source/`;
 no new source was acquired and no vendor code was executed.
 

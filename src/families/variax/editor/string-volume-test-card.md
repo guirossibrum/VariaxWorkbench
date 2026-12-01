@@ -1,6 +1,6 @@
 # String Volume Setup · #206 owner test card
 
-All string-level switches are closed. Use the verified Variax 600 firmware
+Read and RAM edit are enabled. Store and Piezo remain disabled. Use the verified Variax 600 firmware
 3.10 through the verified PODxt Live firmware 3.01 when the owner approves a
 test. These six calibration-like levels affect every model. A preset-library
 backup excludes them.

@@ -87,7 +87,7 @@ when Feed is clicked.
 
 ## Tests
 
-`src/recording.rs` has thirteen tests: truthful WAV save and refusal to overwrite,
+`src/recording.rs` has 26 tests. They cover truthful WAV save and refusal to overwrite,
 rejection of `78125/2` without rounding, rejection of 39062, 39063, and 78125
 as WAV rates, file round-trip, dropout zeros and sidecar integrity, cancel
 before any save, cancel after a save keeping that copy, separate chunk and

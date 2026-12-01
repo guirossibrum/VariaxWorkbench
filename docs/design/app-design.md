@@ -504,6 +504,6 @@ prototype. They are not crops of the Workbench chrome sheet or of
 
 #216 builds the components in `src/shared/ui` from this inventory. #217 applies
 the shell, start page, tabs, status, and dialogs. The Variax and PODxt lanes
-restyle their own editors with those components. This issue does not edit
-`src/families/` or device code, and it does not change README.md, because the
-design is not an implemented behavior.
+restyle their own editors with those components. The shell layout shipped
+in `src/app/shell/`. The five-position factory selector is a read-only
+reference in `src/families/variax/editor/factory_selector.rs`.

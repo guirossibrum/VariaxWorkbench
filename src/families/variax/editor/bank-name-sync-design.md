@@ -89,7 +89,7 @@ waits 700 ms and compares a decoded `0x6D` reply. There is no bank-name
 acknowledgement. `0x6D` reads the selected name from RAM and carries no bank
 identifier. `rename_bank` leaves the changed selection in place. The current
 editor worker accepts only preset targets and its library policy omits
-`VariaxBankNameRead`. [#245 preset contract](../../../../docs/variax-shared-procedures.md#store-and-sync-205) · [Family helper](../../../../crates/line6-devices/src/family/variax/write.rs) · [Wire evidence](../../../../docs/variax-write-transactions.md)
+`VariaxBankNameRead`. [#245 preset Store and Sync contract](../../../../docs/variax-shared-procedures.md#store-and-sync-205) · [Family helper](../../../../crates/line6-devices/src/family/variax/write.rs) · [Wire evidence](../../../../docs/variax-write-transactions.md)
 
 | Prerequisite | Evidence required before bank-name storage can be offered |
 | --- | --- |

@@ -16,9 +16,8 @@ committed artwork set, so its connection row uses the neutral device icon.
 
 ## Lane 1 integration for #310
 
-The shell owns a `connections::Connections` presentation model. Its mount
-has no production event source in this delivery. Feed the model before
-`connection_window` renders in each frame.
+The shell owns `connections::Connections` in `src/app/shell/mod.rs` and
+presents it through `connection_window`.
 
 1. Report startup checking and its outcome through `detection`. Use
    `Complete` after a successful check, including an empty check. Pass the

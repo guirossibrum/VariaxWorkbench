@@ -18,7 +18,7 @@
 # Offline generator tests and PODxt Live downloads
 
 Date: 2026-11-15. No hardware access, driver installation or updater execution.
-The Rust, GUI and Python hardware locks remain unchanged.
+This page records the offline generator results from 2026-11-15.
 
 ## Original coefficient generator now executes
 
@@ -122,7 +122,9 @@ Images and individually hashed regions are extracted under
 `analysis/extracted/firmware/<source-sha256>/`, with manifests. Detailed evidence:
 `analysis/reports/firmware-containers.json`. Numeric region-type meanings,
 executable architectures, bootloader/recovery behavior, and factory preset tables
-are not yet established. No complete factory bank has been extracted.
+were still incomplete at this checkpoint. `src/factory_reference.rs` now
+extracts a factory bank from the local image. Backing up a connected guitar
+is a separate operation.
 
 The **Variax firmware** is a useful lead for factory defaults and the guitar's
 receiving DSP/data layout. The **POD firmware** is useful for later study of the
@@ -165,5 +167,4 @@ No additional guitar settings capture is required for this reference-testing
 stage. A future complete bank backup remains a separate preservation task requiring
 specific authorization. Next coefficient work is to port and differentially test
 body interpolation and pickup/electronics calculations in Rust, then integrate
-the omitted Java transformations and full patch assembly. The physical path stays
-locked throughout.
+the omitted Java transformations and full patch assembly. This work was offline.

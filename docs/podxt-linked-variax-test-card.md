@@ -13,7 +13,7 @@ Picking a panel leaves the tone's saved family and other fields intact.
 | Panel | Controls in the shipped editor | Scope of this delivery |
 | --- | --- | --- |
 | (no Variax) | No linked controls | Local panel selection |
-| Variax 300/500/700 | Model and Tone | Local file edits and closed playing-buffer sends for the supported electric family |
+| Variax 300/500/700 | Model and Tone | Local file edits and enabled playing-buffer sends for the supported electric family. A hardware run is pending. |
 | Variax Acoustic | Model, Mic Pos and Comp | Local panel and file controls |
 | Variax Bass | Model, Blend, Bass and Treble | Local panel and file controls |
 

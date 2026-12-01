@@ -62,7 +62,9 @@ before marking it verified. Treat an uncertain
 difference as a lost baseline and finish cleanup before reopening the link.
 There is no difference or full-write retry.
 
-## Verify stores
+## Store and Sync (#205)
+
+### Verify stores
 
 Compile a checksum-valid full `Program`. The original selection and the
 target are separate. Before a store preflight, confirm the target and

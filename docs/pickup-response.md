@@ -1,6 +1,6 @@
 # Pickup-response engine: sequential progress
 
-Issue [#2](https://github.com/guirossibrum/VariaxWorkbench/issues/2) is In Progress.
+The pickup-response component port for issue [#2](https://github.com/guirossibrum/VariaxWorkbench/issues/2) is complete. Remaining work is listed below. This work is offline.
 The passive circuit-combination primitive is implemented and verified; the full
 pickup/electronics engine is not complete. GitHub is the work-tracking source of
 truth. No hardware access or writer is involved.

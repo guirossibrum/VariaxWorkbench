@@ -264,7 +264,8 @@ before reset, waits for buffer returns before unprepare, and waits for the
 matching close callback after successful close. It retains allocations when
 ownership is uncertain. Portable tests exercise the callback bookkeeping
 and notification epochs; the x64 GNU no-run test links the native candidate.
-Shipping Windows device actions remain offline.
+Shipping Windows device actions remain offline. The macOS app uses direct
+USB. Sections 1–6 record the original transport recommendation.
 
 The native backend has no callable entry point. WinMM's interface query
 takes a numeric directional ID, while `midiInGetID` and `midiOutGetID`

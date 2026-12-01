@@ -129,10 +129,10 @@ byte preservation, unknown values, rejection, duplicate lookup, and library
 dirty/revert/save/reopen behavior. This is offline Rust behavior checked
 against the admitted static contract, not a vendor-runtime or hardware oracle.
 
-## Mod NOTE/SPEED source contract proposal — research only
+## Mod NOTE/SPEED offline behavior
 
-This is a proposed next bounded control contract, not an implementation or an
-acceptance claim. It is based on static bytecode from the already admitted
+The implemented offline controls follow the source contract below. It is
+based on static bytecode from the already admitted
 Line6Edit 3.06.0 artifact (SHA-256
 `426ddbb1559f445bfc8d0c29c316c80fe19f9bf8ff2e71d61b065342783dbe24`). No
 vendor class was executed.
@@ -254,7 +254,7 @@ remains independently locked.
 | Non-scalar Stomp controls; Mod, delay, reverb and EQ models | All 31 Stomp layouts expose 86 source-mapped percent fields; 24 Mod layouts expose 52 fields; 14 Delay layouts expose 37 fields; 15 Reverb layouts expose 42 fields with family-specific selector and PARM mappings. Delay HEADS/BITS, Stomp SYNWAVE, and the distinct Stomp harmony associations are implemented only for their source-traced layouts. WHAMMY_INTERVAL normalized Heel/Toe knob positions are implemented as described above; their separate formatted-text mapping and other association layouts remain outside those operations. Static Line6Edit 3.06 source traces PODxt four-band EQ model `0x020c0002` in slot `0x00030004`; editor IDs `0x00090001`–`08` map to semantic PARMs `0x00100000`–`07`. Frequency uses four per-band nine-point tables and 127-step read/display conversion; graph writes interpolate continuously. Gain maps to `-12.8..12.6 dB` using source float32 endpoint arithmetic. EQ enable control `0x40090000` is separately admitted for the existing fixed model/slot on the PODxt Live target. | `PodxtEqBand` reads preserved normalized words and applies a pair update only to existing canonical type-1 records at the admitted target/model/slot and host version `>=3.00`. Both frequency and gain inputs/current words validate before either value word is patched; unknown finite imported words remain unchanged on read, while out-of-range or nonfinite words reject editing. AMP/EQ enable edits accept typed booleans and patch only the existing applicable MINF byte 11; they require current byte `00`/`01` and reject unsupported, missing, duplicate, wrong EQ model, short or noncanonical targets before mutation. The source read interpretation remains signed `Read8() > 0`; noncanonical bytes are displayed but the toggles are disabled. AMP uses no extra model-id allowlist for this structural flag. Tone, individual library, bundle, session and GUI paths are connected. The source-derived EQ reset is narrowly implemented for `FORM/L6PA`, target `0x0003000a`, host profile `>=3.00`, one existing `0x020c0002` model in fixed slot `0x00030004`, and eight unique canonical type-1 PARMs; complete preflight, cloned patch, reparse, and postcondition validation preserve all bytes outside those eight words. The GUI stages reset against that entry's raw EQ model span and requires Apply or Discard; this remains offline and does not send. Synthetic coverage includes exact expected words, byte-only writes, invalid last-record atomicity, rendered staging/apply/discard, and quit continuation. EQ transmission, missing-record creation and model replacement remain excluded. These are offline source-derived software results, not device acceptance or audio behavior; no PODxt serializer oracle is established. |
 | Amp setup slots and model replacement | No setup-slot/model replacement API | Boolean/association contract for setup slots, optional-pack policy, replacement side effects and transaction/failure semantics. `CheckCanWritePatch`'s installed-pack check is not an edit-domain or serializer contract. |
 | Tone setup, bank/collection organization and POD Farm interchange | Existing L6BA/L6CO PODxt-only banks/collections can be inspected, navigated, edited, reverted and saved as a new copy in the offline GUI. Existing tones can be duplicated, removed and reordered only within L6CO/FLDR. A separate count-preserving operation reorders only existing target `0x0003000a` L6PA tones within one nonempty L6BA/BANK, retaining complete raw tone spans, opaque sibling positions and enclosing lengths. Reads are limited to 16 MiB plus one sentinel byte during I/O; parse and replacement enforce the same total cap transactionally. Mixed-target inputs reject. Fixed-bank duplicate/remove, mixed L6FS/L6AS banks, other root/bank combinations, bank/preset creation/deletion and POD Farm conversion remain unavailable. | Source-backed container schema for creation/deletion, broader membership operations, and a target-specific POD Farm conversion contract. The admitted reorder does not establish physical bank-slot layout or device acceptance. The negative POD Farm 1.12 receiver result is scoped to that package; see [its historical investigation](pod-farm-112-target-applicability.md). |
-| Send, switch, firmware, backup, audio and maintenance operations | Disabled or unimplemented | Separate future requirements and explicit authorization. No such live operation follows from the offline contracts here. |
+| Send, channel switch, library backup, firmware installation and audio | Send, channel switch and library backup are implemented. | Firmware installation and audio streams remain unavailable. |
 
 The current Rust implementation covers six shared amp controls across 106
 source-listed amp models (excluding No Amp), 86 source-mapped Stomp percent
@@ -268,7 +268,8 @@ rejected or unimplemented until their own source contract and synthetic
 compatibility tests are admitted. This matrix is not an issue-acceptance claim.
 The broader criteria for formats/models/effects, editor workflows and
 compatibility/preservation/rejection testing remain partial. Lack of physical
-testing is not an offline criterion gap; hardware remains locked independently.
+testing is tracked separately from offline acceptance. G1–G7 are open and
+audio streams remain disabled.
 
 ## Remaining source/input gaps — 2026-11-19
 

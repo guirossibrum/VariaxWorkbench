@@ -95,8 +95,8 @@ value from the advertised configuration when it sees an interface. Its
 regular Darwin `get_configuration` also returns the cache. Neither gives
 a fresh USB GET_CONFIGURATION value. The separate host-mediated activation
 has no path to update libusb's cached value directly.
-[Active descriptor and configuration check](../../third_party/usb/libusb1-sys-0.7.0/libusb/libusb/os/darwin_usb.c#L965) ·
-[Cached getter and legacy setter](../../third_party/usb/libusb1-sys-0.7.0/libusb/libusb/os/darwin_usb.c#L1497)
+[Active descriptor and configuration check](../../third_party/usb/libusb1-sys-0.7.0/libusb/libusb/os/darwin_usb.c#L981) ·
+[Cached getter and legacy setter](../../third_party/usb/libusb1-sys-0.7.0/libusb/libusb/os/darwin_usb.c#L1513)
 
 - **Repeat on the global context.** `rusb::devices()` uses the once-initialized
   global context. On Darwin's hotplug path, libusb polls and copies the

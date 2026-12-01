@@ -206,8 +206,7 @@ or pickup keys, show device-specific asset filtering, or resolve all loaded
 model definitions. The actual producer of the `EVUI` result and ALTT's
 nonnumeric metadata consumers and stored-value range/scaling path also remain
 unresolved. No device input is requested. Until these source edges are
-recovered, #31 remains pending. Keep `LIVE_ACCESS_LOCKED` and the Python probe
-guard locked.
+recovered, #31 remains pending. This static pass opens no device.
 
 ## Offline structural inspector and caller boundary
 

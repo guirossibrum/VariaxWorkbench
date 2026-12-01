@@ -67,9 +67,9 @@ Editor Get can reopen the same attachment after AskSave when the prompt
 outlives the read lease. Get uses cached model packs, when available,
 for the original substitutions and warning without sending a pack query.
 Merge retains a separate local librarian draft
-and does not replace the saved-slot image. The send switch for #393
-remains closed for Get, Send and applying Swap. The #222 and replay
-switches keep their separate approval.
+and does not replace the saved-slot image. Get, Send, and applying Swap use the enabled
+`EDIT_BUFFER_SEND_APPROVED` path. Diagnostic whole-tone resend remains
+disabled.
 
 The [terminal command and choice mapping](cli-coverage.md#podxt-editor-edit-buffer-393)
 covers the five menu commands and the event paths that trigger Merge. Offline fixtures distinguish a saved slot

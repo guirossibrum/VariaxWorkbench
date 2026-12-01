@@ -112,8 +112,7 @@ cargo run --bin variax-firmware-inspect -- --json \
 python scripts/inspect_firmware.py --self-test
 ```
 
-That command reads local files. It does not contact a device. Do not add a
-runtime switch that weakens `LIVE_ACCESS_LOCKED`.
+That command reads local files. It does not contact a device. Keep device paths out of this inspector.
 
 ## Decisions left for review
 

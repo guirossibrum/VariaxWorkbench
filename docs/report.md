@@ -27,7 +27,8 @@ reference-testing setup, and a documented firmware/factory-reference investigati
 This is a substantial working milestone, **not yet a complete replacement for
 Workbench's device programming and coefficient engine**.
 
-The guitar and POD remain protected by a source-level hardware lock. No preset
+This capture report records the 2026-11-14 investigation. The local 3.10
+image is the factory-reference input. No preset
 upload, flash write, firmware update, factory reset or bank switching was performed.
 No live access was attempted after the user imposed the offline-only boundary.
 The USB cable may remain disconnected for all functionality described here.

@@ -37,7 +37,7 @@ copyable; the existing legacy-electric edit guard still applies.
 ```sh
 cargo run -- inspect-bundle INPUT.vwb
 cargo run -- extract-preset INPUT.vwb PRESET.vwm 1 0
-cargo run -- replace-preset INPUT.vwb REPLACEMENT.vwm NEW.vwb 1 0
+cargo run -- replace-preset INPUT.vwb REPLACEMENT.vwm NEW.vwb 1 0 --confirm
 ```
 
 Indices are zero-based. Replacement can change preset length. Only the target

@@ -78,7 +78,11 @@ listed panel and file areas. Other existing paths can remain behind adapters or
 re-exports until their own scoped move. Public library paths and CLI entry
 points remain available to current callers.
 
-| Current path under `src/` unless shown otherwise | Target ownership |
+This table records the proposed ownership at the time of the split.
+Current Device Check shell code lives in
+[`src/app/shell/device_check_stage.rs`](../src/app/shell/device_check_stage.rs).
+
+| Path at the time of the proposal, under `src/` unless shown otherwise | Target ownership |
 | --- | --- |
 | `gui.rs` | See the section map below. |
 | `../app/main.rs`, `../app/connect_try.rs`, `main.rs`, `check_app.rs`, `firmware_inspect.rs` | Keep the entry points at their existing paths. The GUI calls the shell. The standalone connection experiment stays outside it. |
@@ -94,7 +98,7 @@ points remain available to current callers.
 | `podxt_live.rs`, `podxt_live_packs.rs` | `families/podxt/live/`, with Device check calling the wrappers through existing gates. |
 | `pod_hd500x.rs`, `pod_hd_independent.rs`, `rig/hd500x_audio.rs`, `rig/windows_descriptor.rs` | `families/hd500x/reference/`. Its discovery registration reuses the static HD500X USB match. Existing cross-profile descriptor inspection retains its offline entry point. |
 | `usb.rs`, `read_session.rs`, `identity_stage.rs` | Variax live ownership for the legacy USB/read adapters and step 2 exchange. Keep the three current paths through Step 2. Device check reports continue to consume identity exchange results. |
-| `device_probe.rs` | `tools/device_check/` owns the Device check state machine, consent and rehearsal backend. `app/detection/` reuses its G1 metadata reader and synthetic source through `OsMetadataSource`. |
+| `device_probe.rs` | Proposed `tools/device_check/` ownership for the Device Check state machine, consent and rehearsal backend. The detection proposal reused its G1 metadata reader and synthetic source through `OsMetadataSource`. |
 | `live_families.rs`, `library_backup.rs`, `manual_check.rs`, `probe_report.rs` | `tools/device_check/` owns combined read and backup orchestration, guided checks and reports. Family-specific read/backup procedures belong behind the existing family APIs. After #207, the Variax wrapper reports bank-name coverage and release failure and records partial sweeps. Keep those policies and reports at the current paths during Step 2. |
 | `recording.rs`, `recording/{aiff,capture,clock}.rs`, `recording/adapters/*` | `tools/recording/` owns panel and recorder. Keep current offline API paths and feature/OS boundaries. Opening the panel does not start capture. |
 | `midi.rs`, `linux_transport.rs` | `shared/transport/` owns legacy framing/identity primitives and the shared Linux-driver research record. |

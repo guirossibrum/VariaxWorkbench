@@ -28,9 +28,9 @@ the test Macs remain to be verified.
 
 ## What is available
 
-Variax Workbench supports offline editing. The Mac package omits the USB
-feature and device actions show “The Mac connection isn't available in this
-version yet”. The Mac file dialogs use macOS Standard Additions through
+The offline Mac disk image includes offline editing and omits USB. The owner
+USB image includes direct USB device actions. The computer-only Rig Check
+steps below describe the offline image. Mac file dialogs use macOS Standard Additions through
 `osascript`, which avoids a dependency on save-panel APIs introduced after
 Catalina. File types are checked when the app opens the selected path.
 

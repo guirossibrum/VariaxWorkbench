@@ -108,9 +108,9 @@ The two universal-header paths are separate from that table. A handler with an
 unattributed purpose is described by its observed action, with #181/#226
 tracking attribution. `0x45` has different meanings as a request and a reply.
 
-Code references distinguish the family receive surface
-(`crates/line6-devices/src/family/variax.rs:38`) and the family write surface
-(`crates/line6-devices/src/family/variax/write.rs:131`). These point to the
+The code baseline for this inventory is `c29ebcd`. It distinguishes
+the family receive surface (`crates/line6-devices/src/family/variax.rs`)
+and the family write surface (`crates/line6-devices/src/family/variax/write.rs`). These point to the
 request definitions when an opcode is absent. "Static" below describes firmware
 evidence with no device verification.
 

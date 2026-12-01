@@ -75,7 +75,9 @@ shared screen must never imply preset interchangeability, firmware compatibility
 or identical audio behavior. Unsupported operations should be explicit, with no
 automatic fallback to another model or unsafe generic device operation.
 
-Preserve the current source-level physical-access locks. Device discovery,
+Keep the source-level gate mechanism. G1–G7 are open. Checked recall and
+linked recall remain disabled. Firmware installation is out of scope and has
+no G8 constant. Device discovery,
 control, recording/playback and maintenance need independent operation policies
 and simulation coverage. Firmware availability must not trigger an update;
 entering a recording page must not open a stream automatically.

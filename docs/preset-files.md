@@ -2,9 +2,9 @@
 
 ## Implemented behavior
 
-`src/preset.rs` reads individual Workbench `FORM/L6PA` files, including the
+`src/families/variax/file/preset.rs` reads individual Workbench `FORM/L6PA` files, including the
 electric and acoustic default `.vwm` presets extracted from Workbench 1.75.
-A separate `src/bundle.rs` reader supports big-endian `L6BA` banks and `L6CO`
+A separate `src/families/variax/file/bundle.rs` reader supports big-endian `L6BA` banks and `L6CO`
 collections, preset extraction, and lossless embedded-preset replacement.
 Little-endian variants and other FORM types remain unsupported. These file operations do not contact the guitar. Separate offline coefficient rendering is documented in [host pipeline](host-pipeline.md).
 

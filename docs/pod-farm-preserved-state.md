@@ -7,7 +7,7 @@ The parent issue and its incomplete acceptance criteria remain open.
 
 ## Current source and reproducibility
 
-The task branch was advanced by authorized fast-forward from `685e75153713041c6483e928ed7650e58c1137be`
+For the historical check run at `0ae5c7ff`, the task branch was advanced by authorized fast-forward from `685e75153713041c6483e928ed7650e58c1137be`
 to fetched master `0ae5c7ff034e7d157f97b5aec8f1ad79eeb08a3e`, after proving
 ancestry and inclusion of PR #84 merge `05e03c75e69de69f6747634b02821d1b8f4d7bb1`.
 The old head is preserved by local checkpoint

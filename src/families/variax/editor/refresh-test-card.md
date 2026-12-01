@@ -20,7 +20,8 @@ switch back.
    result. Check the physical guitar's final model.
 
 The editor uses the G5 sweep and preset selection, G3 settings reads and the
-G7 bank-name read policy for `0x6D`. DSP stays active. Refresh switches presets
+G7 bank-name read policy for `0x6D`. Explicit Download and connection refresh bypass DSP. Backup-to-file reads
+keep DSP active. Refresh switches presets
 temporarily and attempts a verified switch back when it finds a unique match
 among the presets it read. It sends no preset edits or store commands.
 

@@ -2,9 +2,8 @@
 
 VariaxWorkbench issue #97 supplies the Rust registry/accounting foundation for
 VariaxWorkbench issue #96. Neither inventory membership nor this registry is
-working audio support. All stream opening, enumeration, capture/playback, driver
-actions and live operations remain locked. There is no backend initializer or
-new runtime dependency in this change.
+working audio support. `AUDIO_STREAMS_APPROVED` is false and the registry
+opens no stream. This change adds no backend initializer or runtime dependency.
 
 ## Source contract and identity
 

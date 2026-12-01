@@ -2,7 +2,8 @@
 
 ## Release 1.0 readiness
 
-Reviewed master **f68a410f55f9669b18ba6b44580dc0ea4929e015**.
+Historical review baseline **f68a410f55f9669b18ba6b44580dc0ea4929e015**.
+Later rows record work after that commit.
 The 32 action rows contain **18 Match**, **4 Approved deviation** and
 **10 Open**. The two additional release deliverables below are both
 **Open**, for **18 Match, 4 Approved deviation and 12 Open** across the

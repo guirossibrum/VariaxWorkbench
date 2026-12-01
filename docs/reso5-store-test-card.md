@@ -1,7 +1,7 @@
 # Reso-5 slot 50 store ladder test card
 
-Each step uses its own confirmation. Verify the result of each step before
-starting the next.
+The owner runs below are historical. The live approvals for another
+hardware pass are disabled. Each recorded step used its own confirmation.
 
 | Step | Mode | Program to send | Recorded result |
 | --- | --- | --- | --- |

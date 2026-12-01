@@ -261,7 +261,7 @@ fields. The library edits source-identified primary type-1 and selected numeric
 rows using recovered model/key mappings. The corrected full descriptor matrix
 has 364 populated primary type-1 model/key rows across 108 models; all are
 exposed through the common type-1 path. The earlier 184-row mapping covered a
-subset and is superseded. The library also exposes 79 non-type-1 numeric rows.
+subset and is superseded. The library also exposes 80 non-type-1 numeric rows.
 Type-1 values use the editor's shared integer 0..100, step-1 setup and
 normalized float path. These are editor values, not physical units or device
 defaults. Auxiliary widgets and the separate EDI widget path remain opaque;
@@ -611,8 +611,8 @@ claim complete callback, UI, or runtime parity.
 ### Additional selected numeric control contracts
 
 The retained Editor 2.27 callback matrix has 80 active non-type-1 numeric rows
-across 17 widget tags. The offline library now admits 79 source-joined rows
-across 16 tags and 65 descriptor model IDs. It exposes a known control label
+across 17 widget tags. The offline library now admits 80 source-joined rows
+across 17 tags and 65 descriptor model IDs. It exposes a known control label
 where an earlier static join established one; otherwise the UI uses the raw
 parameter key so it does not invent a name. Model IDs and labels are editor
 internal descriptor values, not physical-product capability claims.
@@ -821,7 +821,7 @@ The four configured exact-head checks passed on
 (`4611dc7c-154d-46a8-afcf-4210db78f3ce`), GUI/USB
 (`37d0e7ac-edef-446b-a7d5-41a4356a0909`), Clippy
 (`23e455c9-0a1b-4490-9298-8a8beebd5b63`), and formatting
-(`58b79dbc-7f7e-415c-9f96-16658c10cd59). Each functional profile passed
+(`58b79dbc-7f7e-415c-9f96-16658c10cd59`). Each functional profile passed
 277 tests: 223 library, 28 GUI, and 26 integration. GitHub Actions run
 [44510026483](https://github.com/guirossibrum/VariaxWorkbench/actions/runs/44510026483)
 passed Linux, macOS, and Windows jobs on that same implementation head.

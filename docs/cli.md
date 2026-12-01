@@ -248,7 +248,7 @@ when no unit result is available. Each unit has strings `id`, `family`,
 `operations` array of strings. `detail` is an optional display string.
 Unit `state` is one of `observed`, `bridge_candidate`, `verified`,
 `staged`, `unverified`, `incomplete`, `cleanup_failed`,
-`slot_state_unknown`, `cancelled` or `refused`. A unit can retain evidence
+`slot_state_unknown`, `cancelled`, `refused` or `sent`. A unit can retain evidence
 even when the command ends unsuccessfully. Extra fields are omitted when
 their evidence is unavailable.
 
