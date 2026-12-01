@@ -82,12 +82,16 @@ to work on this project does not grant gate permission. The owner does not
 authorize anything by signing a GitHub issue. If an older gate note omits a
 requested device option, ask the owner before dropping it.
 
-Stored writes, including Variax Write to device, Sync, Store and bank writes,
-require a verified backup (G5), the coefficient-parity decision recorded in
-#6/#22 and the applicable restore procedure. Variax live and working-buffer
-sends are exempt from G5 (#426). Use the required backup for PODxt
-edit-buffer test procedures. The test cards describe starting state, backups
-and restoration.
+**Backups (owner decision 2026-11-30, #470).** "Suggest one backup to the
+user when the application starts for the first time; after that no more
+backups are necessary. If the user does not want to back up, he can skip it,
+or back up in the future." The app offers one library backup on the first
+verified connection to each device family, with Yes focused, and remembers
+Yes or Skip. Stores (Variax Write to device, Sync, bank names, String Volume,
+and PODxt stores) then need no backup; backups stay available on demand.
+Stored writes still follow the coefficient-parity decision recorded in
+#6/#22. Owner-run test cards describe their own starting state, backups and
+restoration.
 
 **Editor sends and stores (owner decision 2026-11-25, after the #238 ladder and
 listen-list passed).** The Variax editor may send programs to the guitar's
