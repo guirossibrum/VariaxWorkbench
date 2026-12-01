@@ -85,7 +85,7 @@ widgets that handle input internally also need ordinary code review.
 
 The #374 audit follows widget responses through their callers. Existing
 shell, editor, Recording and Rig Check operations are cross-referenced in the
-[session log coverage](session-log.md#coverage). The controls below include
+[session log coverage](reference/session-log-inventory.md#coverage). The controls below include
 activation of a panel or menu whose contents already emit typed actions.
 Automatic dismissal, focus traversal and private unsubmitted text retain
 the existing logging rules.

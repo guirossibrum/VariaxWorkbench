@@ -152,4 +152,4 @@ evidence privately. Configured Workbench and Rig Check runtime parity, direct
 versus populated-hub coverage, and Intel/Catalina runtime acceptance remain
 open under [#298](https://github.com/guirossibrum/VariaxWorkbench/issues/298).
 
-[Existing recovery design](../podxt-macos-connection-design.md#recovery-when-unconfigured)
+[Existing recovery design](../research/podxt-macos-usb.md#recovery-when-unconfigured)

@@ -3,7 +3,8 @@
 ## If you use the app
 
 Read the repository [README](../README.md). To connect a guitar or a PODxt,
-read [Device check](device-check.md). Command details are in the
+read [Device check](device-check.md). See the [session log reference](session-log.md)
+for diagnostics. Command details are in the
 [CLI guide](cli.md). Recording is [here](recording.md).
 
 ## If you change the code
@@ -34,6 +35,7 @@ The original Line 6 editor for each supported device is
 [line6-editor-map.md](line6-editor-map.md)
 ([#480](https://github.com/guirossibrum/VariaxWorkbench/issues/480)).
 [Test cards](test-cards/) are procedures.
-[Rig Check](rig-check/) is the catalogue and the wizard.
-[Archive](archive/) is finished notes. Until the documentation move
-finishes, many of these pages are still directly in this folder.
+[Rig Check](rig-check/) contains the catalogue and [wizard design](rig-check/design.md).
+[Archive](archive/) contains finished notes, including the
+[retired coordinator roles](archive/roles/). Until the documentation move
+finishes, many pages are still directly in this folder.

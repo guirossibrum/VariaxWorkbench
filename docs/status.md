@@ -75,6 +75,13 @@ Other:
 - Recording: synthetic audio and WAV files only. No USB audio stream
   has been opened.
 
+## Documentation
+
+- [#466](https://github.com/guirossibrum/VariaxWorkbench/issues/466) consolidates
+  the [session log reference](session-log.md), [Rig Check design](rig-check/design.md),
+  and [macOS PODxt USB notes](research/podxt-macos-usb.md). The retired
+  coordinator roles are in the [archive](archive/roles/).
+
 ## Test builds
 
 Cargo test builds refuse every native device entry point, and a guard test

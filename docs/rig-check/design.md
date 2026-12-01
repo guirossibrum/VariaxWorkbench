@@ -1,13 +1,12 @@
 # Rig Check wizard design
 
-[#248](https://github.com/guirossibrum/VariaxWorkbench/issues/248) ·
-**Owner approval of this design is pending.** The screens below were drawn
-headless from the running code (`rig-check --mockups DIR`, a software
-renderer: no window, display server, GPU or device). They use the shared UI
-theme (`src/shared/ui/theme.rs`) and `section_panel`. The examples use
-generated demo data from the wizard's headless fixtures. The [owner review
-checklist](../design/rig-check-wizard-review.md) records the source revision
-and the remaining review gaps.
+The wizard and terminal share a background runner. Each card describes the action, evidence, risk, gate and prerequisites, and waits for Run or Start. **SEE** and **HEAR** use 34 logical points. Progress shows visit order and catalogue ID. Display differences lead the summary. Raw bytes and hashes stay in the saved report.
+
+Real mode shows the start, save and unverified Variax evidence notices. Saves require all applicable earlier checks to pass and exact typed confirmation. Failure makes the rest of the run read-only. See the [generated switch state](../switch-state.md) for path availability.
+
+## Screen index
+
+Mockups use generated Practice data and render offline. See [Owner review gaps](#owner-review-gaps).
 
 | Screen | File |
 | --- | --- |
@@ -26,22 +25,6 @@ and the remaining review gaps.
 | Reviewing the accepted start notice | [13-review-start.png](mockups/13-review-start.png) |
 | Recording a display mismatch | [14-display-difference.png](mockups/14-display-difference.png) |
 
-## Recover an accidental Skip (#276)
-
-Back opens recorded results. An eligible card Skip offers **Run skipped
-check**, followed by confirmation and the normal check card. **Continue**
-on the recovery result returns directly to the pending card or result.
-The [recovery design](skip-recovery.md) covers both front ends and the
-screens use synthetic Practice data.
-
-| Screen | Mockup |
-| --- | --- |
-| Review a user-skipped check with Return focused | [15-review-skipped.png](mockups/15-review-skipped.png) |
-| Confirm the recovery with Keep it skipped focused | [16-confirm-skipped.png](mockups/16-confirm-skipped.png) |
-| Review a skipped check whose prerequisites changed | [17-skipped-unavailable.png](mockups/17-skipped-unavailable.png) |
-| Return to the same pending backup card after the read | [18-return-after-skipped.png](mockups/18-return-after-skipped.png) |
-| Recovery result with the original Skip recorded | [19-recovered-result.png](mockups/19-recovered-result.png) |
-
 ## Laptop and Retina views
 
 The screen index above uses 1180×800 logical points at 1×. These Practice
@@ -58,117 +41,163 @@ The Retina PNGs are rendered at 2 pixels per point (2240×1520 pixels).
 | Open and give back the guitar interface | Step 6 of 36 | Catalogue ID 1.2 | [Card](mockups/laptop-guitar-interface-card.png) · [Result](mockups/laptop-guitar-interface-result.png) | [Card](mockups/retina-guitar-interface-card.png) · [Result](mockups/retina-guitar-interface-result.png) |
 | Rig back to its starting state and connections released | Step 35 of 35 | Catalogue ID 6.2 | [Card](mockups/laptop-rig-guard-card.png) · [Result](mockups/laptop-rig-guard-result.png) | [Card](mockups/retina-rig-guard-card.png) · [Result](mockups/retina-rig-guard-result.png) |
 
-**Step X of Y** follows the runner's visit order. The sidebar follows that
-same order and prefixes each row with its catalogue ID. The catalogue ID is
-the stable reference used in the report and by Resume. The examples show
-catalogue ID 7.4 at Step 21, then catalogue ID 4.7 later at Step 29.
-The total drops as the run records the expected firmware skips for PODxt
-Live 3.01 (2.7) and Variax 3.10 (3.7). The 0.2 fixture is before both
-decisions, the 1.2 fixture is after 2.7, and the 6.2 fixture is after both.
-
-The three paired Practice results show a synthetic USB list, a successful
-release with the Linux guitar driver back in place, and matching starting
-buffers with the guitar interface released. All three cards show Skip
-focused, and all three results show Continue focused. At both scales the
-central panels and actions fit. Some sidebar titles are shortened, and
-the 6.2 row is below the initial sidebar viewport.
-
-The 6.1 card describes listening for disconnect and reconnect through the
-PODxt Live and verifying the returning identity against 3.1. Get ready
-asks the player to wait for the countdown before unplugging the guitar end
-of the VDI cable. The action cue says to leave the PODxt Live USB cable
-connected. The reconnect phase gives its own countdown and cue. Identity
-checks may run between listening windows with the VDI cable held still.
+The total drops after the expected firmware skips for PODxt Live 3.01 (2.7)
+and Variax 3.10 (3.7). The 0.2 example precedes both decisions, 1.2 follows
+2.7, and 6.2 follows both. In those paired examples, cards focus Skip and
+results focus Continue. At both scales the main panels fit, and 6.2 needs
+sidebar scrolling.
 
 ## Blocked continuation at laptop and Retina scales
 
-These synthetic Practice screens show a read-only recheck of the PODxt Live
-starting tone (2.2) blocking the selected Variax starting-program check (3.3).
-Both channels are 5B. Byte 159, the linked Variax model (CC 120), has expected
-value `0x14` and observed value `0x15`. The wizard labels the observed value
-“actual.” The same 1120×760 logical viewport is used at 1× and 2×.
+The synthetic 2.2 starting-tone recheck blocks 3.3. Both channels are 5B. Byte 159 (linked Variax model, CC 120) shows expected `0x14` and actual `0x15`.
 
 | USB cleanup | Laptop 1× | Retina 2× | Actions |
 | --- | --- | --- | --- |
 | Release verified | [Laptop](mockups/laptop-resume-blocked.png) | [Retina](mockups/retina-resume-blocked.png) | **Open source report** has focus and returns to the source report. **Start fresh** starts a new run without the continuation plan. |
 | Release failed | [Laptop](mockups/laptop-resume-cleanup-failed.png) | [Retina](mockups/retina-resume-cleanup-failed.png) | **Open report** has focus and opens the attempt report inline. The screen asks for a manual rig and USB check. |
 
-Both screens label the synthetic attempt path as **Working report**.
-**Start fresh** is available only after verified USB release. Owner reports
-and screenshots stay private.
+Both screens label the attempt path **Working report**. **Start fresh** requires verified USB release.
 
-## Real mode
+## Prompt text the wizard uses
 
-The start and save notices and the extra notice before unverified Variax
-evidence apply in Real mode. A failed step makes the remaining run read-only.
-Every applicable earlier step must pass before a save card appears. Audio
-streams remain unavailable.
+The current 7.1–7.5 flow is **Start** → **Prepare** → **Get ready** → **NOW**.
+The step card shows what to do. Prepare says “Press OK when you're ready.
+A short countdown tells you when to start.” Get ready counts down from
+10 seconds and offers **+10 seconds**. NOW shows the action for a
+60-second window. A match during the countdown can complete a 7.1–7.5 phase.
+Continue checks evidence so far. **Try again** restarts with the existing
+checks. During device reads, keep controls still. Playing is fine.
 
-## Rules the design follows
+Step 6.1 opens its listening window after the countdown and shows the
+phase's cable cue. The unplug cue says “Unplug the VDI cable from the
+guitar. Leave the PODxt Live USB cable connected.” The reconnect cue says
+“Plug the VDI cable back into the guitar.” Identity fallback can run between
+windows with the cue cleared. Reconnect requires the starting identity.
 
-- Every step shows its card and waits. Focus starts on **Skip**, so Enter
-  never runs a step by accident. Nothing advances into a new step by itself.
-- **Keyboard:** Tab moves between buttons. Enter or Space presses the
-  focused control where applicable. Choose Run on a step card with R, Space
-  on the focused Run button, or a pointer. S skips and Q stops the run. The
-  start notice focuses Quit; the save notice focuses Skip and its Save button
-  is disabled until the typed confirmation matches.
-- After a step runs, the result screen shows its outcome and the values
-  named on the **SEE** card. A failure includes the reason and any known
-  hint. Display checks use Continue or Enter when the displayed value matches.
-  **Different…** opens a field for the exact displayed text. The terminal uses
-  **[d]**. A reported difference fails the step and blocks later live edits and
-  saves. The summary lists differences first, with the expected and reported
-  values together. With no typed difference, the report says “not reported
-  different”.
-- **Continue** starts with focus on the result screen. It returns to the next
-  card, which still requires its own Run choice. **Stop** ends the run and
-  offers the closing rig check in a normal run.
-- **Repeat this step** on a current read, guided or live result asks for
-  Start or Run again. Live repeats perform the complete action and verified
-  return. Saves have no repeat control. The report keeps the earlier
-  attempts, and the latest outcome governs later steps. Repeated backups get
-  their own evidence folders.
-- The running screen puts the current action and elapsed time up front.
-  Repeated work shows completed and total counts. Confirmation waits, the
-  silent-timeout hold and guided windows show time left. During device work,
-  leave the guitar selector, volume and tone knobs, and PODxt footswitches and
-  knobs alone. Playing is fine.
-- Guided cards say **Start**. Rig Check waits for **OK** before an action
-  countdown. You have 10 seconds
-  to get to the device, with **+10 seconds** available. The action screen shows
-  what to do, the remaining time and any decoded movement. Rig Check accepts
-  a detected movement early and gives the action 60 seconds after the
-  countdown. **Continue** checks the evidence so far. If the requested change
-  is missing, **Try again** repeats the action with its existing checks,
-  **Skip** records a skip, and **Stop** ends the run. Listening comparisons
-  use the same prompts and the player presses Continue after playing.
-- **Back** or **Backspace** opens the previous recorded result from a step
-  card or result. At the beginning, Back opens the accepted start notice
-  for review. The sidebar also opens recorded results.
-- **Return to current step** resumes the pending card or result. Press
-  **C** to return while reviewing, or Enter when the Return button has focus.
-  History navigation preserves the original outcomes and sends no device
-  messages. The save prerequisites stay in effect.
-- The terminal offers **[b] Back** and **[c] Continue / Return to current
-  step**, and uses the same result text. Raw bytes and full hashes stay
-  in the saved report. The summary preview shows the plain step results.
-- **HEAR / SEE** are 34 logical points. Readability from the playing
-  position is part of owner review.
-- Status is never colour alone: the progress list shows PASS / FAIL / SKIP /
-  STOP / N/A / RUN as words.
-- Risk is coloured by level (read green, live amber, save red) and always
-  spelled out with the gate and the steps it needs.
-- Guided instructions name the physical control and the value or preset the
-  player will see verified. The terminal and wizard use the same Follow checks.
-- The runner works on a background thread; the window only answers its
-  questions (`gui::ChannelOperator`), so the window, the terminal (`--text`)
-  and the tests run the same runner code.
+### Window keys
 
-## Open questions for the owner
+| Screen | Focus | Enter or Space | Other keys |
+| --- | --- | --- | --- |
+| Choose mode | Practice | Practice | The other button is Real rig, This Mac, or This computer, depending on the build |
+| Start notice | Quit | Quit | Accept and continue is the other button |
+| Step card | Skip (S) | Skip | R starts or runs, S skips, Q stops. Backspace reviews when a prior result exists. Back is a button. |
+| Save notice | Skip | Skip | Save stays disabled until the confirmation matches |
+| Prepare | OK | OK, which starts the countdown | Skip and Stop are buttons |
+| Get ready and NOW | The screen does not move focus | A click on Continue ends the wait during the countdown and during NOW. Tab can reach that button. | +10 seconds during Get ready. Stop asks the step to finish. |
+| Didn't see it | Skip | Skip | Try again and Stop are buttons |
+| Listen | Not sure | Not sure | Yes and No are buttons |
+| Current result | Continue | Continue | Different…, Repeat this step when `can_repeat`, Stop, Back. Backspace reviews. |
+| Review | Return to current step | Return | C returns. Back and Backspace move only through recorded screens. |
 
-1. Is a fixed progress list on the left the right place, or should it be a
-   compact bar so the card can be larger?
-2. Should the step card show the evidence ("Records: ...") or leave it to
-   the report?
-3. Should the summary offer "Save report..." only, or also "Open folder"?
+Closing the window on a card skips. Closing it on Prepare or Didn’t see it stops.
+
+### Terminal keys
+
+| Screen | Enter | Other input |
+| --- | --- | --- |
+| Start | Quits | `accept` or `a` starts |
+| Step card | Skip | `[r]` starts or runs, `[s]` skips, `[q]` stops, `[b]` reviews. Any other line also skips. |
+| Prepare | OK | `[s]` skips. `[q]`, Stop, or a closed input stops. Any other line skips. |
+| Countdown | Continue, which ends the wait | `[+10]` adds ten seconds. `[q]` stops. The line already names what is being watched. |
+| Didn't see it | Skip | `[t]` tries again. `[q]` or a closed input stops. |
+| Listen | Not sure | `[y]`, `[n]`, `[?]` |
+| Current result | Continue | `[b]` reviews, `[c]` continues, `[d]` records a display difference when offered, `[r]` repeats when `can_repeat`, `[q]` stops. |
+
+| Prompt | 7.3 channel change | 7.4 pedal sweep |
+| --- | --- | --- |
+| Card title | Switch the PODxt Live to a named channel | Move the PODxt Live pedal |
+| You do | Press the footswitch for the named channel, then switch back. | Rock the pedal from heel to toe and back, then leave it where it was. |
+| Act sentence, each phase | "On the PODxt Live, press the footswitch for channel {label}." then "press the footswitch for channel {label} again." | "Rock the PODxt Live pedal from heel to toe and back, then leave it where it was." |
+| Watched event | channel change to {label}, then channel change back | pedal sweep (CC 7 or CC 4) |
+| Live label for CC 4 and CC 7 | "pedal", on every PODxt listen, including 7.3 | "pedal" |
+
+**Proposed for #248.** For 7.1–7.5, Prepare would name the control and where
+to stand. Get ready would say “Do not act yet. The instruction appears at
+zero.” The action and Continue would appear at NOW. The one listening
+window would accept only fresh motion. 7.1 and 7.3 would keep their existing
+preflight before Prepare and 7.5 would remain receive-only. Step 6.1 would
+keep its cable countdown and identity order.
+
+The proposed 7.3 cue names the **channel footswitch** and asks the player to
+leave the expression pedal still. The trip out and back each have a prepare
+and countdown. The proposed 7.4 cue names the **expression pedal** and asks
+the player to leave the channel footswitches alone. Seen lines would label
+CC 4 and CC 7 as “expression pedal”.
+
+For #297 continuations, the proposed preview and progress copy distinguishes
+**Resume retries** (for example, 3.3 after a checksum mismatch), **Read
+again first** (3.2), and **Expected skip, kept** (2.7 and 3.7). User skips
+can need attention. Reused passes keep **REUSED**. The existing Resume
+confirmation and read-only starting-state revalidation govern admission.
+
+## Recover an accidental Skip
+
+Back reviews recorded results without device traffic. Choose **Run skipped check** → **Open check card** → **Run** or **Start**. Return, **Keep it skipped** and **Skip** are the default focus on the respective screens. Escape cancels confirmation. The terminal uses **run skipped**, **[o]** and **[r]**, with Enter keeping the skip at confirmation and on the card. Continue returns to the pending prompt. [Owner decision #276](https://github.com/guirossibrum/VariaxWorkbench/issues/276#issuecomment-7198373640).
+
+Recovery requires a stable prompt in the same run and an explicit card Skip before the check started. The offer uses recorded state. Run revalidates attachment, firmware, starting state, gates and prerequisites under run ownership using the existing preflight. A live check must still be safe in original order. Past sends, in-action or automatic skips, stores, the final rig guard and uncertain outcomes are ineligible. Failures and unresolved cleanup or stores retain their safety restrictions. A refusal shows the first reason and preserves the skip.
+
+| Check | Evidence required at explicit Run |
+| --- | --- |
+| Computer, inventory, engine, offline compatibility and audio inventory (0.1–0.3, 2.7, 8.1) | Ordinary catalogue prerequisites and build availability. |
+| Find the PODxt Live and first identity (1.1, 2.1) | Same unique USB attachment as 0.2. Step 2.1 obtains its identity through the ordinary route. |
+| Interface release, current tone, addressed channel, Variax identity and PODxt pedal (1.2, 2.2, 2.3, 3.1, 7.4) | Verified attachment and current PODxt Live identity. A recovered 2.3 also compares with the existing 2.5 backup when present. |
+| PODxt backup and editor Get (2.5, 2.6) | Verified attachment and PODxt identity, plus the 2.2 channel and tone. |
+| Variax settings, current program and knobs (3.2, 3.3, 7.2) | Verified attachment, PODxt relay, and Variax identity. |
+| PODxt tuner (4.8) | Original device order, verified attachment and PODxt identity, 2.2 channel and tone, and tuner verified off. |
+
+Snapshot reads require the starting state to be unused by later device
+checks. Out-of-order operations that need fresh position or restore
+evidence stay unavailable. The runner checkpoints before execution, keeps
+the original skip and any new attempt under the same catalogue ID, and
+reevaluates downstream Needs and save admission. Earlier blocked visits
+remain in history. A preflight refusal records zero executions. Failed
+executions keep their outcome and impose the ordinary failure policy.
+
+| Screen | Mockup |
+| --- | --- |
+| Review a user-skipped check with Return focused | [15-review-skipped.png](mockups/15-review-skipped.png) |
+| Confirm the recovery with Keep it skipped focused | [16-confirm-skipped.png](mockups/16-confirm-skipped.png) |
+| Review a skipped check whose prerequisites changed | [17-skipped-unavailable.png](mockups/17-skipped-unavailable.png) |
+| Return to the same pending backup card after the read | [18-return-after-skipped.png](mockups/18-return-after-skipped.png) |
+| Recovery result with the original Skip recorded | [19-recovered-result.png](mockups/19-recovered-result.png) |
+
+Offline Practice and headless checks cover unchanged navigation traffic,
+safe defaults, explicit recovery, checkpoint and attachment refusals, save
+admission and correlated reports. Hardware verification is pending.
+
+## Owner review gaps
+
+Owner design approval is pending for [#248](https://github.com/guirossibrum/VariaxWorkbench/issues/248).
+Mark each row **Approve** or **Change** and keep native screenshots private.
+The mockups provide headless evidence. Native focus, live countdowns and
+connection transitions still need review.
+
+| # | Criterion | Owner review | Mark |
+| --- | --- | --- | --- |
+| 1 | Choose a mode | Review the Practice focus default and native platform copy. |  |
+| 2 | Start notice and safe default | Check the native focus ring on Quit. |  |
+| 3 | Each step waits for its own confirmation | Confirm the flow with the keyboard in Practice. |  |
+| 4 | Step card explains the action and risk | Review readability and the Records line. |  |
+| 5 | Large SEE and HEAR | Check readability from playing position. |  |
+| 6 | Running status | Review a moving progress count if needed. |  |
+| 7 | Get ready and physical action | Review OK as the focus default and the countdown-to-action sequence. |  |
+| 8 | Retry after a missed action | Check the native focus ring. |  |
+| 9 | Listening question | Review the prompt and focus ring. |  |
+| 10 | Separate save notice | Check the Skip focus ring plus disabled and enabled Save states. |  |
+| 11 | Step outcome and display check | Review the focused Continue and the mismatch flow. |  |
+| 12 | Progress and stable references | Review progress-list placement and the run heading alongside the report IDs. |  |
+| 13 | Summary and report | Review a completed Practice summary and whether to offer Open folder. |  |
+| 14 | Back and Return | Review focus and wording in native Practice. |  |
+| 15 | Narrow laptop view | Review the native layout and whether the sidebar should follow the active step. |  |
+| 16 | Retina view | Review native scaling and focus on a Retina display. |  |
+| 17 | Screenshots of wizard states | Keep native screenshots privately, including focus states. |  |
+| 18 | Blocked continuation | Review the mismatch, cleanup instructions, focus and report destinations. |  |
+
+Review the Mac and Windows mode copy and the VDI reconnect and identity
+screens. The earlier 01, 02, 07 and 08 renders have focus disarmed.
+Review focus in native Practice. Open choices include progress placement,
+the Records line, Practice and Get ready defaults, and Open folder.
+
+The [original prompt proposal](https://github.com/guirossibrum/VariaxWorkbench/blob/235dfc56766db72c6bad5dfd147446fdc6917b01/docs/design/rig-check-guided-prompts.md)
+records candidate wording and the owner-run evidence. The [mockup reproduction and checklist evidence](https://github.com/guirossibrum/VariaxWorkbench/blob/235dfc56766db72c6bad5dfd147446fdc6917b01/docs/design/rig-check-wizard-review.md)
+records the render commands, revisions and checksum.

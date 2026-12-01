@@ -48,4 +48,4 @@ consent prompts and gate sequence.
   the reopen and a new check must select the attachment.
 
 Record these as hardware observations separately from the native build report
-and simulated tests. [Attachment contract](podxt-macos-usb-integration.md)
+and simulated tests. [Attachment contract](research/podxt-macos-usb.md#direct-connection-when-configured)

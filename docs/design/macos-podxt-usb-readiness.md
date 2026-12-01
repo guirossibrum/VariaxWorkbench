@@ -137,4 +137,4 @@ A refused open or changed selection ends that attempt. Configuration
 activation, recovery policy and repeat runs each remain separate decisions.
 No setting, driver change, probe run or retry is part of this checkpoint.
 Direct-versus-hub native comparison and Intel/Catalina runtime coverage
-remain open. [Prior connection design](../podxt-macos-connection-design.md)
+remain open. [Prior connection design](../research/podxt-macos-usb.md)
