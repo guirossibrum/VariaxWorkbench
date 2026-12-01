@@ -3,6 +3,7 @@ use crate::{
     History, HistoryAction,
     bundle::{Bank, BundleFile},
     preset::PresetFile,
+    session_patch::SessionCopies,
 };
 #[cfg(test)]
 use std::fs;
@@ -111,6 +112,32 @@ pub struct EditorDocument {
     pub source: PathBuf,
 }
 
+// The bundle owns the session's per-position working copies. Keep the
+// lookup tied to that bundle so Undo and Redo restore the same copies.
+impl SessionCopies<(usize, usize)> for EditorDocument {
+    type Patch = PresetFile;
+
+    fn modified_copy(&self, (bank, slot): (usize, usize)) -> Option<&PresetFile> {
+        self.slot_is_unsent(bank, slot)
+            .then(|| self.slot_model(bank, slot))
+            .flatten()
+    }
+}
+
+struct UnsavedCopies<'a>(&'a EditorDocument);
+
+impl SessionCopies<(usize, usize)> for UnsavedCopies<'_> {
+    type Patch = PresetFile;
+
+    fn modified_copy(&self, (bank, slot): (usize, usize)) -> Option<&PresetFile> {
+        if self.0.slot_has_unsaved_changes(bank, slot) {
+            self.0.slot_model(bank, slot)
+        } else {
+            None
+        }
+    }
+}
+
 impl EditorDocument {
     pub fn open(path: &Path) -> Result<Self, String> {
         Self::from_file_bytes(read_variax_file(path)?, path)
@@ -170,6 +197,27 @@ impl EditorDocument {
             },
             source,
         ))
+    }
+
+    #[cfg(any(
+        test,
+        all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+    ))]
+    pub(crate) fn use_guitar_baseline(&mut self, baseline: BundleFile) -> Result<(), String> {
+        use line6_devices::family::variax::{BANKS, PRESETS_PER_BANK};
+
+        if !self.bundle().is_some_and(|bundle| {
+            bundle.fixed
+                && bundle.banks().len() == BANKS.len()
+                && bundle
+                    .banks()
+                    .iter()
+                    .all(|bank| bank.presets().len() == usize::from(PRESETS_PER_BANK))
+        }) {
+            return Err("Choose a complete fixed Variax library draft (.vwb).".into());
+        }
+        self.library_baseline = Some(Arc::new(baseline));
+        Ok(())
     }
 
     fn from_state(state: DocumentState, source: PathBuf) -> Self {
@@ -284,6 +332,22 @@ impl EditorDocument {
     pub fn slot_is_unsent(&self, bank: usize, slot: usize) -> bool {
         self.state.pasted_positions.contains(&(bank, slot))
             || self.slot_differs_from_guitar(bank, slot)
+    }
+
+    fn slot_model(&self, bank: usize, slot: usize) -> Option<&PresetFile> {
+        self.banks()?.get(bank)?.presets().get(slot)
+    }
+
+    pub fn modified_guitar_models(
+        &self,
+        bank: usize,
+    ) -> impl Iterator<Item = (usize, &PresetFile)> {
+        let slots = self
+            .banks()
+            .and_then(|banks| banks.get(bank))
+            .map_or(0, |entry| entry.presets().len());
+        self.modified_items((0..slots).map(move |slot| (bank, slot)))
+            .map(|((_, slot), model)| (slot, model))
     }
 
     fn slot_differs_from_guitar(&self, bank: usize, slot: usize) -> bool {
@@ -480,6 +544,7 @@ impl EditorDocument {
             return pending;
         }
         if let Some(banks) = self.banks() {
+            let unsaved = UnsavedCopies(self);
             for (bank, entry) in banks.iter().enumerate() {
                 if self.bank_name_is_dirty(bank)
                     && (!self.verified_guitar_banks.contains(&bank)
@@ -487,16 +552,13 @@ impl EditorDocument {
                 {
                     pending.push(format!("Bank {} name: {}", bank + 1, entry.name));
                 }
-                for (slot, preset) in entry.presets().iter().enumerate() {
-                    if self.slot_has_unsaved_changes(bank, slot) {
-                        pending.push(format!(
-                            "Position {}-{}: {}",
-                            bank + 1,
-                            slot + 1,
-                            preset.name()
-                        ));
-                    }
-                }
+                pending.extend(
+                    unsaved
+                        .modified_items((0..entry.presets().len()).map(|slot| (bank, slot)))
+                        .map(|((_, slot), preset)| {
+                            format!("Position {}-{}: {}", bank + 1, slot + 1, preset.name())
+                        }),
+                );
             }
             if self.bundle_layout_is_dirty() {
                 pending.push("Variax bank or collection layout".into());

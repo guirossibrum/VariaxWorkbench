@@ -13,7 +13,7 @@ use variax_workbench::pod_preset::{
     PodBundleLibrary, PodTone, pod_variax_link, podxt_channel_link_warning,
 };
 use variax_workbench::podxt_live_drafts::{LockerDrafts, stage_bundle};
-use variax_workbench::session_log::PodxtDropDirection;
+use variax_workbench::{session_log::PodxtDropDirection, session_patch::SessionCopies};
 
 mod device;
 pub(super) use device::Transaction;
@@ -85,6 +85,19 @@ fn link_warning(snapshot: &Snapshot, slot: Location) -> Option<String> {
     )
 }
 
+struct SyncCopies<'a> {
+    locker: &'a Locker,
+    editor: &'a edit::LiveEditor,
+}
+
+impl SessionCopies<Location> for SyncCopies<'_> {
+    type Patch = TonePayload;
+
+    fn modified_copy(&self, slot: Location) -> Option<&TonePayload> {
+        self.locker.staged(slot).or_else(|| self.editor.draft(slot))
+    }
+}
+
 impl Locker {
     pub(super) fn dirty(&self) -> bool {
         self.modified_count() != 0
@@ -95,8 +108,9 @@ impl Locker {
     }
 
     pub(super) fn modified_items(&self) -> impl Iterator<Item = (Location, String)> + '_ {
-        Location::all(&BankKind::ALL)
-            .filter_map(|slot| self.staged(slot).map(|tone| (slot, tone.name())))
+        self.staging
+            .modified_items()
+            .map(|(slot, tone)| (slot, tone.candidate.name()))
     }
 
     pub(super) fn busy(&self) -> bool {
@@ -1134,11 +1148,13 @@ impl Locker {
             }
             return;
         }
-        let modified: Vec<_> = Location::all(&BankKind::ALL)
-            .filter(|&slot| {
-                self.staging.slots.contains_key(&slot.address()) || editor.draft(slot).is_some()
-            })
-            .collect();
+        let modified: Vec<_> = SyncCopies {
+            locker: self,
+            editor,
+        }
+        .modified_items(Location::all(&BankKind::ALL))
+        .map(|(slot, _)| slot)
+        .collect();
         if modified.is_empty() {
             return;
         }

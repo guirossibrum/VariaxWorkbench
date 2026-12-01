@@ -105,6 +105,8 @@ struct Request {
     confirm: bool,
     discard_playing_edits: bool,
     output: Option<std::path::PathBuf>,
+    follow_draft: Option<std::path::PathBuf>,
+    follow_backup: Option<std::path::PathBuf>,
 }
 
 impl Request {
@@ -119,6 +121,8 @@ impl Request {
             confirm: false,
             discard_playing_edits: false,
             output: None,
+            follow_draft: None,
+            follow_backup: None,
         }
     }
 }
@@ -282,6 +286,7 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
             | Action::PodxtReview(_)
             | Action::SelectPodxt(_)
             | Action::SelectVariax(_)
+            | Action::Follow
     ) || action.is_variax_recall();
     let mut request = Request::new(action, family);
     let mut args = args.iter().map(|arg| {
@@ -315,6 +320,21 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
                     .ok_or_else(usage)?;
                 request.output = Some(root.into());
             }
+            "--draft" | "--backup" if request.action == Action::Follow => {
+                let path = args
+                    .next()
+                    .transpose()?
+                    .filter(|path| !path.is_empty() && !path.starts_with('-'))
+                    .ok_or_else(usage)?;
+                let previous = if arg == "--draft" {
+                    request.follow_draft.replace(path.into())
+                } else {
+                    request.follow_backup.replace(path.into())
+                };
+                if previous.is_some() {
+                    return Err(usage());
+                }
+            }
             "--unit" if request.action != Action::List && request.unit.is_none() => {
                 let id = args
                     .next()
@@ -335,6 +355,14 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
             }
             _ => return Err(usage()),
         }
+    }
+    if request.action == Action::Follow
+        && (request.follow_draft.is_some() != request.follow_backup.is_some()
+            || (request.follow_draft.is_some() || request.confirm)
+                && request.family != Some(DeviceFamily::VariaxWorkbench)
+            || request.follow_draft.is_none() && request.confirm)
+    {
+        return Err(usage());
     }
     if (matches!(request.action, Action::ReadCurrent | Action::Follow)
         || request.action.is_backup())
@@ -1006,6 +1034,10 @@ pub fn print_stream_help(command: WorkbenchCommand) -> Result<(), CommandError> 
         outputln!(
             "The tuner streams note and deviation until you stop it or the PODxt leaves tuner mode."
         )?;
+    } else {
+        outputln!(
+            "For Variax draft replay, provide --draft FILE.vwb --backup DIR --confirm. Use the verified backup of the selected guitar as the draft baseline."
+        )?;
     }
     Ok(())
 }
@@ -1106,8 +1138,12 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
     } else {
         parse(command, args).map_err(CommandError::usage)?
     };
+    let confirmation_required = match request.action {
+        Action::Follow => request.follow_draft.is_some(),
+        _ => command.spec().arguments.contains("--confirm"),
+    };
     if matches!(request.action, Action::List)
-        || (request.yes && (request.confirm || !command.spec().arguments.contains("--confirm")))
+        || (request.yes && (request.confirm || !confirmation_required))
     {
         require_native_devices()?;
     }
