@@ -850,7 +850,8 @@ variax-workbench device backup variax --full --output BACKUP_ROOT --json --yes
   Ctrl+C stops the ladder. An in-flight settings read finishes its checked
   release before the command returns.
 - The Linux Device Check extension `backup variax --full` verifies the attached rig, then reads all
-  60 stored programs, bank names and metadata. It changes presets and
+  60 stored programs and their metadata. It reads each of the 12 bank names
+  twice and checks the exact name bytes before accepting it ([#461](https://github.com/guirossibrum/VariaxWorkbench/issues/461)). It changes presets and
   attempts to reselect the original. Verified program files contain 3,276
   bytes each, including the firmware checksum. A stopped sweep preserves
   completed files in an `-INCOMPLETE` folder and reports how many full

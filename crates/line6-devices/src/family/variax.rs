@@ -818,6 +818,25 @@ fn read_current_bank_name<L: Link>(session: &mut Session<L>) -> Result<BankName,
     }
 }
 
+fn verify_current_bank_name<L: Link>(
+    session: &mut Session<L>,
+    preset: Preset,
+    first: &BankName,
+) -> Result<(), String> {
+    let second = read_current_bank_name(session)?;
+    let field = 7..7 + BANK_NAME_SIZE;
+    let result = if first.reply[field.clone()] == second.reply[field] {
+        Ok(())
+    } else {
+        Err("The two Variax bank-name replies differ.".into())
+    };
+    Trace::BankRead
+        .event()
+        .preset(preset)
+        .reply(Reply::BankName)
+        .result(session, result, Reason::ReadbackMismatch)
+}
+
 /// Read the selected bank name without a program change.
 pub fn read_bank_name<L: Link>(session: &mut Session<L>) -> Result<String, String> {
     if !session.allows(Operation::VariaxBankNameRead) {
@@ -1194,7 +1213,25 @@ fn sweep_identified_library<L: Link>(
                                 break;
                             }
                             match read_current_bank_name(session) {
-                                Ok(name) => bank_names.push((preset.bank(), name)),
+                                Ok(name) => {
+                                    if programs.is_some() {
+                                        if cancelled() {
+                                            stop_reason.set(Reason::Cancelled);
+                                            stopped = Some(CANCELLED.into());
+                                            break;
+                                        }
+                                        if let Err(error) =
+                                            verify_current_bank_name(session, preset, &name)
+                                        {
+                                            stopped = Some(format!(
+                                                "{} bank-name verification: {error}",
+                                                preset.bank_name()
+                                            ));
+                                            break;
+                                        }
+                                    }
+                                    bank_names.push((preset.bank(), name));
+                                }
                                 Err(error) => {
                                     stopped =
                                         Some(format!("{} bank name: {error}", preset.bank_name()));

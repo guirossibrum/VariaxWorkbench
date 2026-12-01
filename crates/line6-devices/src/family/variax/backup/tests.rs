@@ -488,10 +488,9 @@ fn full_library_reads_exact_order_and_saves_big_endian_programs_with_settings() 
             select(&mut script, program, program);
             add_program(&mut script, program, false);
         }
-        bank(
-            &mut script,
-            packets(&bank_reply(format!("Bank {index}").as_bytes())),
-        );
+        let reply = packets(&bank_reply(format!("Bank {index}").as_bytes()));
+        bank(&mut script, reply.clone());
+        bank(&mut script, reply);
     }
     select(&mut script, 105, 105);
     end(&mut script);
