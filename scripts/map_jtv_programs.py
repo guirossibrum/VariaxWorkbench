@@ -69,6 +69,28 @@ def inventory(archive):
             "words_after_prefix": (used - 3) // 3,
             "sha256": hashlib.sha256(block[:used]).hexdigest(),
         })
+    checksummed_blocks = []
+    for index in range(5):
+        offset_in_type_2 = 0x1800 + index * 0x700
+        start = model_offset + offset_in_type_2
+        block = data[start:start + 0x700]
+        checksum_offset = 0x6FC
+        checksum = sum(
+            int.from_bytes(block[i:i + 3], "big")
+            for i in range(0, checksum_offset, 3)
+        ) & 0xFFFFFF
+        if checksum != int.from_bytes(block[checksum_offset:checksum_offset + 3], "big"):
+            raise ValueError(f"type-2 sub-block checksum mismatch at {offset_in_type_2:#x}")
+        if block[-1] != 0 or len(block[:checksum_offset].rstrip(b"\xff")) != 0x549:
+            raise ValueError(f"unexpected type-2 sub-block extent at {offset_in_type_2:#x}")
+        checksummed_blocks.append({
+            "offset_in_type_2": offset_in_type_2,
+            "bytes": 0x700,
+            "used_bytes_before_checksum": 0x549,
+            "checksum_offset": checksum_offset,
+            "checksum_matches": True,
+            "sha256": hashlib.sha256(block).hexdigest(),
+        })
     return {
         "archive_sha256": ARCHIVE_SHA256,
         "type_1_sector_bytes": SECTOR_BYTES,
@@ -80,6 +102,7 @@ def inventory(archive):
         "name_bytes": NAME_BYTES,
         "identical_program_sector_groups": [group for group in copies.values() if len(group) > 1],
         "named_programs": records,
+        "type_2_checksum_blocks_in_first_block": checksummed_blocks,
         "type_2_candidate_table_blocks": tables,
     }
 

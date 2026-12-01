@@ -137,3 +137,11 @@ sector offsets, names, identical-program groups and table boundaries.
 python3 scripts/map_jtv_programs.py /path/to/TylerVariax_2.23.vxf \
   --check research/jtv-223-programs.json
 ```
+
+Within the first type-2 block, five smaller records start at `0x1800`
+and repeat every `0x700` bytes. All five have an independent checksum.
+Sum big-endian 24-bit words across the first `0x6FC` bytes including
+padding, reduce modulo `2^24`, and compare against the three-byte
+big-endian word there. A zero byte follows. The first `0x549` bytes
+contain the non-padding extent in each record. This is distinct from
+the little-endian type-0 and type-1 checksums.
