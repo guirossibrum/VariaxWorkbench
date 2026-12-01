@@ -8,8 +8,9 @@ transcripts. The replies and memory effects are in
 The bytes there are synthetic. They are not factory presets and they are
 not a dump of the firmware image.
 
-The CPU is the local `dsp56300-emu` library at commit `4e86e4b9`
-(`research/181-variax-read-dispatch` in the emulator checkout). A
+The CPU is the local `dsp56300-emu` library that was present beside
+workbench commit `4e86e4b9` (`research/181-variax-read-dispatch`). That
+emulator tree's own HEAD was `aab3649`. A
 reimplementation of the handlers would not satisfy this record. The
 [receiver simulation](receiver-simulation.md) is an in-memory model and
 does not execute firmware. The [3.10 handler notes](firmware-variax-dispatch.md)
@@ -32,19 +33,32 @@ Cycle counts are emulator cycles. They are not device time.
 
 ## Reproduction
 
+The emulator is a local DSP56300 tree and is not part of this repository.
+`.gitignore` already ignores `.tools/`. Link or copy that tree so the
+checkout contains `.tools/dsp56300-research` at emulator commit `aab3649`.
+`scripts/jtv-handler-emu/Cargo.toml` depends on
+`../../.tools/dsp56300-research/crates/emu`, relative to the manifest.
+Nothing in the public tree names a machine path.
+
 The archive is the local `TylerVariax_2.23.vxf`
 (SHA-256 `2fef487fa9e16ff0db123d8c7a53ffc8bfdcdf0cf7e100d20f91f305f10f01cf`).
-The exporter writes a `JTV1` load image outside the worktree. The image
-is not committed.
+The exporter writes a `JTV1` load image to the main checkout's ignored
+`analysis/jtv-506/jtv-223-image.bin`. From a linked worktree, `git rev-parse
+--git-common-dir` still selects that main checkout. The image is not
+committed. The exporter refuses any other destination.
 
 ```sh
+ln -s /path/to/dsp56300-research .tools/dsp56300-research
 PYTHONPATH=scripts python3 scripts/export_jtv_handler_image.py \
-  /path/to/TylerVariax_2.23.vxf /tmp/jtv-223-image.bin
-CARGO_TARGET_DIR=/tmp/jtv-506-target \
-  cargo build --release --offline --manifest-path scripts/jtv-handler-emu/Cargo.toml
-/tmp/jtv-506-target/release/jtv-handler-emu \
-  /tmp/jtv-223-image.bin /tmp/jtv-506-runs.json
+  /path/to/TylerVariax_2.23.vxf
+export CARGO_TARGET_DIR="$(git rev-parse --git-common-dir)/../target/shared-builds/506-jtv-handlers"
+cargo build --release --offline --manifest-path scripts/jtv-handler-emu/Cargo.toml
+"$CARGO_TARGET_DIR/release/jtv-handler-emu" /path/to/jtv-506-runs.json
 ```
+
+The harness reads `analysis/jtv-506/jtv-223-image.bin` when it is given
+only the JSON output path. Pass an image path first to use another file
+under the same `analysis/` directory.
 
 `JTV_ONLY` keeps runs whose id contains that string. The harness is a
 research tool. It is not a product command and it is not in the CLI registry.

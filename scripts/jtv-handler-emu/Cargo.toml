@@ -10,4 +10,5 @@ name = "jtv-handler-emu"
 path = "src/main.rs"
 
 [dependencies]
-dsp56300-emu = { path = "/home/grbrum/.codex/worktrees/aa96/VariaxWorkbench/.tools/dsp56300-research/crates/emu", default-features = false }
+# Ignored local tree. Setup is in docs/jtv-handler-emulation.md.
+dsp56300-emu = { path = "../../.tools/dsp56300-research/crates/emu", default-features = false }

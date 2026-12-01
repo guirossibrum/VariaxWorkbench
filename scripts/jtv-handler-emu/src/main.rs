@@ -7,7 +7,7 @@
 use std::env;
 use std::fs;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// The emulator writes these buffers through the raw pointers in the memory
@@ -40,13 +40,36 @@ const HEAD: [u8; 16] = [
     0x00, 0x7F, 0x80, 0xFF, 0x01, 0x02, 0x40, 0x55, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x0A,
 ];
 
+fn main_checkout() -> PathBuf {
+    let output = Command::new("git")
+        .args(["rev-parse", "--git-common-dir"])
+        .output()
+        .expect("git rev-parse");
+    assert!(output.status.success(), "git rev-parse failed");
+    let raw = String::from_utf8(output.stdout).expect("git common dir");
+    let mut common = PathBuf::from(raw.trim());
+    if common.is_relative() {
+        common = env::current_dir().expect("cwd").join(common);
+    }
+    let common = common.canonicalize().expect("git common dir");
+    assert_eq!(common.file_name().and_then(|n| n.to_str()), Some(".git"));
+    common.parent().expect("main checkout").to_path_buf()
+}
+
+fn default_image() -> PathBuf {
+    main_checkout().join("analysis/jtv-506/jtv-223-image.bin")
+}
+
 fn main() {
     let mut args = env::args().skip(1);
-    let image = args.next().expect("image path");
-    let out = args.next().expect("output json path");
+    let first = args.next().expect("output json path, or IMAGE OUTPUT");
+    let (image, out) = match args.next() {
+        Some(out) => (PathBuf::from(first), out),
+        None => (default_image(), first),
+    };
     let only = env::var("JTV_ONLY").unwrap_or_default();
 
-    let (p_image, x_image, y_image) = load_image(Path::new(&image));
+    let (p_image, x_image, y_image) = load_image(&image);
     let mut pram = vec![0u32; P_WORDS];
     let mut xram = vec![0u32; X_WORDS];
     let mut yram = vec![0u32; Y_WORDS];
