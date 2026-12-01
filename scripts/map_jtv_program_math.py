@@ -443,7 +443,7 @@ def math_imports(blob, segments):
     return {"stub_count": len(stubs), "call_counts": {name: len(items) for name, items in calls.items()}}
 
 
-def emulate_mac_conversions(blob, samples):
+def emulate_mac_conversions(blob, samples, pow_function=None):
     from unicorn import Uc, UC_ARCH_X86, UC_MODE_64, UC_HOOK_CODE, UC_HOOK_MEM_UNMAPPED
     from unicorn.x86_const import (
         UC_X86_REG_EAX, UC_X86_REG_RIP, UC_X86_REG_RSP, UC_X86_REG_XMM0, UC_X86_REG_XMM1,
@@ -485,7 +485,11 @@ def emulate_mac_conversions(blob, samples):
             return
         left = struct.unpack("<d", uc.reg_read(UC_X86_REG_XMM0).to_bytes(16, "little")[:8])[0]
         right = struct.unpack("<d", uc.reg_read(UC_X86_REG_XMM1).to_bytes(16, "little")[:8])[0]
-        result = math.pow(left, right) if address == pow_stub else math.log10(left)
+        if address != pow_stub:
+            raise RuntimeError("log10 is not on the program path and was not hooked to an OS libm")
+        if pow_function is None:
+            raise RuntimeError("pass --apple-libm so factory floats use the Apple pow body")
+        result = pow_function(left, right)
         uc.reg_write(UC_X86_REG_XMM0, int.from_bytes(struct.pack("<d", result).ljust(16, b"\0"), "little"))
         return_address = struct.unpack("<Q", uc.mem_read(uc.reg_read(UC_X86_REG_RSP), 8))[0]
         uc.reg_write(UC_X86_REG_RSP, uc.reg_read(UC_X86_REG_RSP) + 8)
@@ -540,7 +544,11 @@ def emulate_mac_conversions(blob, samples):
             vx_mismatches.append({"input": value, "original": original, "python": python_value})
     return {
         "method": "Unicorn x86-64 of the original Mach-O instructions, MXCSR 0x1F80",
-        "pow_and_log10": "hooked to CPython math.pow and math.log10; no historical libSystem image was substituted",
+        "pow_and_log10": (
+            "Factory-float check only. pow is hooked to the Unicorn scalar body of the "
+            "supplied Apple libsystem_m when --apple-libm is set. log10 is not on the "
+            "program path and is not called. The UI-domain comparison is ui_domain_pow."
+        ),
         "libm_stub_inventory": imports,
         "compared_values": compared,
         "mismatches": mismatches + vx_mismatches,
@@ -586,9 +594,13 @@ def windows_conversions(exe, samples):
     halt = 0x30000000
     engine.mem_map(halt, 0x200000)
     stack = halt + 0x10000
-    # The executable selects cvttsd2si for the final truncation when this flag
-    # is set. The multiply and add stay on the x87 stack. Pow stays on the
-    # in-binary fyl2x path because its companion flag is left clear.
+    # Startup calls IsProcessorFeaturePresent(10) and stores EAX in both flags.
+    # A nonzero pow flag selects SSE pow at 0x4C47C0 when MXCSR and the x87
+    # control word match the wrapper's checks. One is the BOOL for SSE2 present.
+    # The ftol flag selects cvttsd2si the same way. The image leaves both in
+    # the uninitialized tail of .data, so the mapped file bytes are zero until
+    # this startup store.
+    engine.mem_write(0x525198, struct.pack("<I", 1))
     engine.mem_write(0x5252A0, struct.pack("<I", 1))
 
     def trap(_uc, _access, address, _size, _value, _data):
@@ -647,9 +659,10 @@ def windows_conversions(exe, samples):
         "emulated": True,
         "method": (
             "Unicorn i386 of the original PE32 instructions; x87 control word 0x027F; "
-            "ftol flag at 0x5252A0 set so the final truncate is cvttsd2si; "
-            "pow flag at 0x525198 clear so pow is the executable's fyl2x path. "
-            "The x87 ftol fallback and the SSE pow at 0x4C47C0 were not executed."
+            "MXCSR 0x1F80. Startup stores IsProcessorFeaturePresent(10) at 0x525198 "
+            "and 0x5252A0. Both flags are set to 1 here, so pow is the SSE body at "
+            "0x4C47C0 and the final truncate is cvttsd2si. The fyl2x fallback is the "
+            "path taken only when the pow flag is zero; the UI sweep compares it."
         ),
         "entries": {name: f"0x{address:08x}" for name, address in WINDOWS_FUNCTIONS.items()} | {"vxfloat": "0x004049b0"},
         "compared_values": compared,
@@ -851,20 +864,34 @@ def difference_cause(item):
     return "unclassified"
 
 
+def firmware_difference_sha256(items):
+    """SHA-256 of differing firmware words, ascending index, 3-byte little-endian."""
+    payload = bytearray()
+    for item in sorted(items, key=lambda row: row["word"]):
+        payload += (item["firmware"] & 0xFFFFFF).to_bytes(3, "little")
+    return hashlib.sha256(payload).hexdigest()
+
+
 def reports(result, emulation):
-    """Three committed JSON documents. None of them contains raw vendor bytes."""
+    """Committed JSON has no extracted program words. The private list does."""
     differences = []
+    private_differences = []
+    by_program = {}
     cause_counts = {}
     for item in result["mismatches"]:
         cause = difference_cause(item)
         cause_counts[cause] = cause_counts.get(cause, 0) + 1
-        differences.append({
+        by_program.setdefault(item["program"], []).append(item)
+        row = {
             "program": item["program"],
             "name": item["name"],
             "word": item["word"],
             "y_address": f"Y:0x{0x1117 + item['word']:04X}",
             "host_source": item["source"],
             "cause": cause,
+        }
+        differences.append(row)
+        private_differences.append(row | {
             "host_word": f"0x{item['reconstructed']:06x}",
             "firmware_word": f"0x{item['firmware']:06x}",
         })
@@ -917,6 +944,13 @@ def reports(result, emulation):
         "bundle_syst_word_equals_firmware_checksum": syst_equals_firmware,
         "programs_matching_after_observed_image_substitutions": len(explained),
         "image_substitutions_are_not_host_writes": True,
+        "differing_firmware_words_sha256": {
+            "encoding": "per program, ascending word index, each differing firmware word as 3 little-endian bytes; empty input hashes as SHA-256 of no bytes",
+            "programs": [
+                firmware_difference_sha256(by_program.get(row["index"], []))
+                for row in result["rendered"]
+            ],
+        },
         "programs": [
             {
                 "index": row["index"],
@@ -927,6 +961,7 @@ def reports(result, emulation):
                 "twelve_string_eq_overlay": row["twelve_string_eq_overlay"],
                 "matches_firmware_after_observed_image_substitutions": row["matches_firmware_after_observed_image_substitutions"],
                 "residual_words_after_substitutions": row["residual_words_after_substitutions"],
+                "differing_firmware_words_sha256": firmware_difference_sha256(by_program.get(row["index"], [])),
             }
             for row in result["rendered"]
         ],
@@ -948,18 +983,25 @@ def reports(result, emulation):
         ],
         "macos": {
             "method": emulation["method"],
-            "pow_and_log10": emulation["pow_and_log10"],
+            "pow": emulation["pow_and_log10"],
             "libm_stub_inventory": emulation["libm_stub_inventory"],
-            "compared_values": emulation["compared_values"],
-            "mismatch_count": len(emulation["mismatches"]),
+            "factory_float_compared_values": emulation["compared_values"],
+            "factory_float_mismatch_count": len(emulation["mismatches"]),
         },
         "windows": emulation.get("windows"),
+        "ui_domain_pow": emulation.get("ui_domain_pow"),
+    }
+    private = {
+        "label": "private",
+        "note": "Extracted 24-bit host and firmware words. Not committed.",
+        "differing_firmware_words_sha256": factory["differing_firmware_words_sha256"],
+        "differences": private_differences,
     }
     return {
         "jtv-math-word-map.json": word_map,
         "jtv-math-factory.json": factory,
         "jtv-math-conversions.json": conversions,
-    }
+    }, private
 
 
 def main():
@@ -969,8 +1011,10 @@ def main():
     parser.add_argument("assets", type=Path)
     parser.add_argument("macho", type=Path)
     parser.add_argument("--windows-exe", type=Path)
+    parser.add_argument("--apple-libm", type=Path)
     parser.add_argument("--write-dir", type=Path)
     parser.add_argument("--check-dir", type=Path)
+    parser.add_argument("--private-dir", type=Path)
     args = parser.parse_args()
     try:
         macho_blob = args.macho.read_bytes()
@@ -980,11 +1024,31 @@ def main():
             args.assets.read_bytes(),
             macho_blob,
         )
-        emulation = emulate_mac_conversions(macho_blob, result["samples"])
+        apple_pow = None
+        if args.apple_libm:
+            import jtv_os_math
+            apple_text = args.apple_libm.read_bytes()
+            digest = hashlib.sha256(apple_text).hexdigest()
+            if digest != jtv_os_math.APPLE_TEXT_SHA256:
+                raise ValueError("Apple libsystem_m text does not match the pinned SHA-256")
+            apple_pow = jtv_os_math.AppleScalarPow(apple_text)
+            if args.windows_exe:
+                emulation_ui = jtv_os_math.compare_os_math(macho_blob, args.windows_exe, apple_text)
+            else:
+                emulation_ui = None
+        else:
+            emulation_ui = None
+        emulation = emulate_mac_conversions(macho_blob, result["samples"], apple_pow)
+        emulation["ui_domain_pow"] = emulation_ui
         if args.windows_exe:
             emulation["windows"] = windows_conversions(args.windows_exe, result["samples"])
-        documents = reports(result, emulation)
+        documents, private = reports(result, emulation)
         factory = documents["jtv-math-factory.json"]
+        if args.private_dir:
+            args.private_dir.mkdir(parents=True, exist_ok=True)
+            (args.private_dir / "jtv-math-factory-words.json").write_text(
+                json.dumps(private, indent=2) + "\n"
+            )
         if args.check_dir:
             for name, document in documents.items():
                 encoded = json.dumps(document, indent=2) + "\n"

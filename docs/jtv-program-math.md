@@ -139,20 +139,23 @@ On the program path, `pow` is used only by pickup gain and preset volume.
 
 **Emulated.** The original Mac SSE converters were executed with Unicorn at
 MXCSR `0x1F80`: scalar `0x1000301DD`, pitch `0x10003024E`, pickup gain
-`0x100030312`, preset volume `0x1000303C1`, VXFLOAT `0x100030114`. The `pow`
-stub was hooked to the current CPython `math.pow`. No Apple 88.3.9 image was
-substituted. That runtime, described in
-[the Apple math note](apple-tiger-math.md), is an i386 slice built for the
+`0x100030312`, preset volume `0x1000303C1`, VXFLOAT `0x100030114`. For the
+factory floats, the `pow` stub is hooked to the scalar body of the Apple
+`libsystem_m` described below. `log10` is not called. The Apple 88.3.9 image
+in [the Apple math note](apple-tiger-math.md) is an i386 slice for the
 Workbench 1.75 coefficient library. It is the wrong ABI for this x86-64
-Workbench HD executable.
+executable, and it was not used.
 
 **Emulated.** The original Windows x87 converters were executed with Unicorn
 from the PE32 image, control word `0x027F`: scalar `0x404A70`, pitch
 `0x404B10`, pickup gain `0x404C20`, preset volume `0x404CF0`, VXFLOAT
-`0x4049B0`. The ftol flag at `0x5252A0` was set, so the final truncation is
-`cvttsd2si` of the stored double. The multiply and add stay on x87. The pow
-flag at `0x525198` was left clear, so `pow` is the executable's own `fyl2x`
-path. The x87 ftol fallback and the SSE `pow` at `0x4C47C0` were not run.
+`0x4049B0`. The on-disk image leaves `0x525198` and `0x5252A0` in the
+uninitialized tail of `.data`. Startup calls `IsProcessorFeaturePresent(10)`
+(`PF_XMMI64_INSTRUCTIONS_AVAILABLE`) and stores EAX in both flags. With the
+flags set to 1, MXCSR masked by `0x7F80` equal to `0x1F80`, and the x87
+control word's low 7 bits equal to `0x7F`, `pow` is the SSE body at
+`0x4C47C0` and the final truncation is `cvttsd2si`. The `fyl2x` body is the
+fallback taken only when the pow flag is zero. The UI sweep runs both.
 
 **Emulated.** On every distinct factory float those converters see, Mac,
 Windows and the formulas above returned the same word:
@@ -165,14 +168,34 @@ Windows and the formulas above returned the same word:
 | Preset volume | 1 | 0 | 0 | yes |
 | VXFLOAT | 149 | 0 | 0 | no |
 
-**Unverified.** This does not pin `pow` over the rest of its domain. The 60
-presets contain one pickup-gain float and one preset-volume float, and both
-OS paths agree on those two inputs. A one-ULP difference on any other input
-can change a quantized word. What would settle the Mac `pow` identity is an
-x86-64 Apple `libm` from the Workbench HD era, run on a wider corpus. What
-would settle the two unrun Windows paths is executing them. They are not the
-paths that produced the factory agreement above. Current CPython is a stand-in
-for the Mac stub only.
+**Emulated.** Pickup Level and Preset Volume are integer widget grids passed
+through the original `XGWidget::LinearCurve` at `0x1000bc568`. Pickup Level
+runs from widget −180 to 60 (241 values, parameter −18 to 6). Preset Volume
+runs from widget −200 to 60 (261 values, parameter −20 to 6). The forward
+curve is `divss` of those integers. Each of the 502 results calls `pow` once
+inside the original gain or volume converter. The Apple image is the
+`__TEXT` of `/usr/lib/system/libsystem_m.dylib` from the macOS 27.2.1
+(build 26B131) Rosetta `dyld_shared_cache_x86_64.06`, unslid
+`0x7ffe1e566000`, SHA-256
+`782b42c65919bc3b3de7878ad50ba5ea4a718378ade8efabe93f3b19c2ed2b72`.
+Its resolver tests bit `0x10` of the byte at comm-page `0x7fffffe00023`.
+Clear selects the scalar body at text+`0x16350`, which Unicorn executes.
+Set selects the FMA body at text+`0x15ea0`. Unicorn 2.1.4 rejects that
+body's `vfma` and `vfmsub` instructions, so those original bytes were
+executed by mapping the text at `0x7ffe1e566000` and calling the entry.
+No Mac OS X 10.8 x86-64 `libsystem` was local. This image is the current
+Rosetta `libm`, not the 10.8-era `libm`. What would settle the 10.8
+question is an x86-64 `libsystem_m` from OS X 10.8 or 10.9.
+
+**Emulated.** On all 502 inputs the 24-bit words agree across the Apple
+scalar body, the Apple FMA body, glibc `pow`, Windows SSE `pow`, the Windows
+`fyl2x` fallback, and Rust `libm` 0.2.16 `f64` `pow` built with
+`force-soft-floats` (`audit_rust_math` operation 6). That Rust function is
+the result that matches. The doubles are not all bit-identical. Apple and
+glibc differ by one ULP on one input, Preset Volume widget 46, whose
+LinearCurve exponent is the float64 `0.22999992370605468`. Rust `libm`
+differs from glibc by at most one ULP on 37 inputs. None of those gaps
+changes a 24-bit word. `log10` remains off the program path.
 
 **Static.** The Mach-O bind table has six libSystem math stubs. The call
 counts in the text segment are `cos` 1, `cosf` 4, `log10` 4, `pow` 3, `sin` 1
@@ -251,9 +274,11 @@ at word 1010 and therefore at the recomputed checksum. Ten of the 41 differ
 only there: Reso-2 (sectors 1 and 53), T-Model-5, Spank-3, Special-5,
 R-Billy-4, Chime-4, Semi-5, Reso-3 and Open D. The remaining 31 also differ
 in the body-asset region. Besides word 1010 there are 94 such indices, all
-between words 5 and 147, with gaps. The factory JSON lists each one. Words
-5–22 differ on T-Model-4 and T-Model-2 only. Of the 1,522 stored-body differences, 1,332 are 256 or more counts
-apart, 169 are one count, 18 are 2–15 counts, and 3 are 16–255 counts. At
+between words 5 and 147, with gaps. The committed factory JSON lists each
+index, host source and cause. The word values are in the private report.
+Words 5–22 differ on T-Model-4 and T-Model-2 only. Of the 1,522 stored-body
+differences, 1,332 are 256 or more counts apart, 169 are one count, 18 are
+2–15 counts, and 3 are 16–255 counts. At
 word 1010 specifically, 21 of the 41 gaps are within 3 counts and the other
 20 replace the mantissa. The same body id can go either way: Spank-5 matches
 the Spank asset, while Spank-2 does not, with the same pickup models.
@@ -264,13 +289,33 @@ at those positions. Of the 1,522 firmware values, 1,039 do not occur at any
 word of any body asset. Every one of the 1,522 words is tagged `body-asset`
 by the host writer. No 2.15 parameter writes words 5–147 or word 1010.
 
-**Unverified.** The tool that wrote `d211`, the disabled-pitch curve and the
-alternate body words was not recovered. What would settle it is that factory
-image builder, or a saved program produced by Workbench HD 2.15 itself.
-There is one factory bundle and one `WB2Base.ast` in the local Workbench HD
-2.15 extract. This pass does not invent a blend between pickup enables and
-the body filter. These are stored flash bytes. Whether the DSP reads the
-electric body-filter region at runtime remains the firmware question in
+**Static.** The 1,522 firmware words are not a second copy of a Workbench HD
+2.15 body. Every contiguous run of six or more differing words, packed as
+3-byte little-endian program words, occurs in `TylerVariax_2.23.vxf` only at
+that program's own sector. The same runs as 4-byte little-endian `uint32`s
+are absent from `WB2Base.ast`, both Workbench HD executables, `wb2.imb`,
+`FactoryPresets.bun`, and the GearBox 3.72 `GP2.ast`, `tw_app.ast` and
+`gp_app.ast` files. One 5-word Lester-4 fragment collides inside
+`WB2Base.ast`; the longer runs from that program do not. There is one
+`WB2Base.ast` in the local 2.15 extract and no older Workbench HD catalog
+beside it.
+
+**Static.** The gaps are patterned, not a scrambled catalog. Where words 48,
+50 and 52 differ, every one is the host word plus one count. Words 106, 110
+and several neighbors are exactly one count below the host word on every
+program that differs there. T-Model-4 and T-Model-2 share an 18-word run at
+words 5–22 in which every word congruent to 0 mod 3 is the host word minus
+`0x50505`, and every word congruent to 1 mod 3 is the host word minus
+`0x18E5B`. At word 1010, 21 of the 41 gaps are −2, −1, +1, +2 or +3. The
+larger word-1010 gaps come in sets two counts apart, so they are shared
+alternate values plus a one-or-two-count stamp.
+
+**Unverified.** No local asset file is the builder that wrote those words.
+What would settle byte-for-byte factory parity is that builder's catalog, or
+a program saved by Workbench HD 2.15. This pass does not invent a blend
+between pickup enables and the body filter. These are stored flash bytes.
+Whether the DSP reads the electric body-filter region at runtime remains the
+firmware question in
 [#473](https://github.com/guirossibrum/VariaxWorkbench/issues/473). Matching
 bytes are not an audio identification.
 
@@ -338,12 +383,20 @@ PYTHONPATH=scripts /path/to/.tools/python/bin/python scripts/map_jtv_program_mat
   /path/to/WB2Base.ast \
   "/path/to/Workbench HD" \
   --windows-exe "/path/to/Workbench HD.exe" \
+  --apple-libm /path/to/libsystem_m_x86_64_text.bin \
+  --private-dir /path/to/analysis/reports/504-jtv-math \
   --check-dir research
 ```
 
 `--check-dir` rebuilds the three JSON documents and requires exact text.
+`--apple-libm` must be the pinned `libsystem_m` text above. The private
+directory receives `jtv-math-factory-words.json`, the 2,826 host and firmware
+words. That file is not committed. Each program in the committed factory
+document carries one SHA-256 over its differing firmware words in ascending
+index, three little-endian bytes each. A program with no differences hashes
+the empty input.
 [research/jtv-math-factory.json](../research/jtv-math-factory.json) lists every
-differing word with its host source, cause and both 24-bit values.
+differing word with its host source and cause, and not the word values.
 [research/jtv-math-conversions.json](../research/jtv-math-conversions.json)
-records the emulation. The documents contain names, indices, hashes and those
-comparison words. They do not contain raw program or model payloads.
+records the emulation. The documents contain names, indices and hashes. They
+do not contain raw program or model payloads.
