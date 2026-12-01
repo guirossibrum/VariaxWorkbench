@@ -162,3 +162,86 @@ python3 scripts/map_jtv_disassembly.py /path/to/TylerVariax_2.23.vxf \
   --decoder /path/to/dsp56300-disasm \
   --private-output 'analysis/decompiled/firmware/Tyler Variax 2.23/reproduction'
 ```
+
+## Handler first pass
+
+The table describes static branches and direct effects. A dash means
+the listed branch has no identified reply. Effects reached through a
+helper whose role remains unknown are called out in the row. This is an
+entry-point inventory, with transitive side effects and solicited versus
+deferred replies still open where identified below. Addresses are P-space
+unless prefixed with X or Y.
+
+The common Line 6 reply helper `0x3830` emits six header bytes.
+`0x3142` emits six nibbles per 24-bit word, low nibble first.
+`0x319C` reconstructs a word from six inputs masked to four bits.
+`0x3123` uses a 64-position queue with one position reserved to
+detect a full queue. It calls `0x52EC` and rechecks while full. That loop
+has no timeout counter of its own.
+
+| Op | Entry | Static action | Reply |
+| --- | --- | --- | --- |
+| `14` | `3232` | Decodes two words into `Y:1541–1542`, then passes through `5637` to `X:21D3–21D4`. | — |
+| `18` | `323F` | Checks F7. Selector 0 queries `Y:0757`; selector `55` changes it and calls the persistence helpers. Meaning of the setting unverified. | One value as the first byte after the header |
+| `19` | `3264` | Reads selector and next byte. Selectors 0–4 and 5–9 use different `Y:10E4–10ED` table paths and queue different operations. | `6E` identity-style reply precedes selection |
+| `1A` | `32A2` | Compares four saved bytes against `X:2841–2844`. | A Boolean value after the header |
+| `1B` | `32C3` | Tests F7. Reads two six-word windows from `Y:07DA + 3s` and `Y:06E9 + 3s`; no selector bound in this branch. | `1B`, echoed selector, 72 nibbles |
+| `1D` | `32FC` | Assembles six three-byte big-endian values into `Y:146A–146F`, then consumes a byte. | — |
+| `1E` | `3319` | Reads the six values at `Y:146A–146F`, three output bytes each. | `1E` plus 18 bytes |
+| `1F` | `3321` | Reads four live version digits at `Y:1101` and four values at `X:2841`. | `1F` plus eight bytes |
+| `21` | `3329` | Sets `Y:0861` before validating F7. Reads a stored-program byte window with start/end clamped to at most `0xCCB`; no relative-order check seen. Packs seven input bytes into groups of eight output bytes. | `21`, slot, start/end/extent as 24-bit nibble words, packed data |
+| `2A` | `3345` | Writes requested bit 0 to `X:14CA`. Transition to 1 also sets `Y:0862`. A trailing byte is consumed. The flag is tested before unsolicited sends at `380F` and `3819`. | — |
+| `2D` | `3358` | Parameter 0 checks the saved program checksum against the current calculated checksum. | `2D 71` if equal, `2D 66` otherwise |
+| `32` | `378B` | Direct unwind. | — |
+| `36` | `337E` | Sets `X:150D`, consumes a byte and calls `40C7`. | Helper's full effects unverified |
+| `37` | `3385` | Writes `Y:113B` and `X:150B`, consumes a byte and calls `40C7`. | Helper's full effects unverified |
+| `3C` | `3393` | Decodes count then offset. On F7, reads from `Y:1117 + offset`. No count or offset comparison in this handler. | `3C` plus six nibbles per word; a 1,092-word request yields 6,560 frame bytes by instruction count |
+| `3D` | `33BD` | Overwrites two six-word windows using a selector, then calls `27AA`. The first window goes to two RAM copies. Calls the transmit terminator before the persistence helper. | Frame with `3D` after the helper |
+| `40` | `33F7` | Sets `Y:1118`, consumes a byte and calls `55F4`. | — |
+| `41` | `3404` | Reads `Y:0002` and calls the word reply helper. | `41` plus six nibbles |
+| `43` | `340E` | Writes count words at `Y:1117 + offset` before testing F7. No count or offset comparison in this handler. On success recalculates the checksum, calls `5314`, then takes the shared ACK path. | `71` on F7; `66` otherwise |
+| `48` | `3433` | Tests F7, reads `X:150C`, the selector used by the tuning apply routine. | `48` plus one byte |
+| `4C` | `344B` | Stores one byte at `X:146B` and consumes another. Takes the reply branch only if `Y:0C8B == 1`. A 3.10-style bypass interpretation remains unverified. | Conditional `6E` identity-style reply |
+| `4E` | `345E` | Selector 1 consumes another byte and calls the session-gated output helper via `3938`. | Conditional Control Change path with control value `4F` |
+| `50` | `378B` | Direct unwind. | — |
+| `52` | `3471` | Reads a subselector. 1–3 update three Boolean locations when the input is below 2. Subselector 4 decodes six signed two-nibble tuning values, checks −12 to +12, then calls `1601`. Subselector 5 updates `Y:0754` and `Y:0860`, then calls `2FB5`. | Subselector 0 returns `52`, three values and four zeros |
+| `54` | `353B` | Writes six nibble-coded words into `Y:0699–069E`, then consumes a byte. | — |
+| `55` | `354D` | Accepts values below 2 and sets `Y:0C8B`. Updates relay/session-related flags and calls `45B9`. | `6E` identity-style reply |
+| `56` | `3570` | Consumes a byte and calls `27AA`, shared with the `18` and `3D` persistence paths. | `71` from the shared ACK path |
+| `57` | `3578` | Consumes a byte, then reads the same six words written by `54`. | `57` plus 36 nibbles |
+| `5D` | `35A1` | Calls `3A61`; validated staged data can reach `28B5`, which checks a checksum before erase/program. | `71` or `73` at handler level |
+| `60` | `35A8` | Calls `37D4`; receives words into staging RAM and compares a received field before calling the same flash helper. | `71` or `73` at handler level |
+| `61` | `35AF` | Reads slot and terminator. For F7 and slot below 60, recalculates the working checksum and calls `282A` to program a slot sector. The helper calls `2793` with sector `0x40+slot`, then writes `0x444` words to the slot base. | `71` even on the local invalid-slot or bad-terminator branch |
+| `62` | `35D4` | Calls `3AB0`. Selects one of two 132-word templates, stages and calls the settings write path before processing the remaining input. | Result-dependent `71` or `73` |
+| `67` | `35DB` | Calls `3AE9` and the shared parser at `3B14`; reaches the post-reply helper `3A3F`. | Result-dependent `71` or `73`; parser side effects incomplete |
+| `69` | `35E2` | Selector 1 reads six words, four live version digits, and fixed/table fields. | Structured `69` reply |
+| `6A` | `35F1` | Selector 1 reads two words beginning at `Y:1110`. | Structured `6A` reply, two three-byte values |
+| `6B` | `3600` | Selector 1 reads no memory values in the reply helper. | `6B 02 78 79` |
+| `6D` | `360F` | Tests F7, gets a slot index, then sends three bytes per word from a six-word flash read. | `6D` plus 18 bytes; bank-name interpretation inferred from width and 3.10 counterpart |
+| `6F` | `361D` | Selector 1 reads eight consecutive flash bytes starting at address 0. | `6F 02`, 16 nibble bytes and two nibble bytes of the sum |
+| `75` | `362A` | Reads a selector and dispatches 0–7 to the field-read table. Out-of-range values get the echoed selector only. | `75`, echoed selector, and two value bytes for selectors 0–7 |
+| `7B` | `36BB` | Writes 30 decoded words to `X:16FF` before checking F7. | `66` on bad terminator |
+| `7F` | `36D0` | Subtypes 0–2 write two header words and 29 words per selected record; types 3 and 4 write different 12-word blocks. Type 5 writes six words to `Y:153A`, type 6 writes one to `Y:1342`, type 7 writes two to `Y:1480`, and type 8 writes one to `Y:1482`. Some paths call guarded apply helpers. | `66` on bad terminator; otherwise invokes the checksum helper |
+
+The `0x3C` size is conditional on that many loop iterations. The
+bus response to out-of-range memory operands, zero-count loop behavior,
+and full-TX-queue timing remain unverified. An ACK from the store branch
+does not establish that a flash write occurred. Flash fault recovery and
+physical memory geometry remain unverified.
+
+Universal identity draws a 3.10-incompatible product member from the
+loader's initialized table. The initial data includes a manufacturer
+ID of `0x00010C`, family `0x0007`, member `0x0005`, and revision
+digits for 2.23. The path through `0x378D` can also be called by
+manufacturer-specific handlers. `0x380F` emits unsolicited `0x28`
+when the session flag is set, and `0x3819` can emit a Control Change.
+This pass did not exhaustively enumerate asynchronous send sites.
+
+The handler [call-site index](../research/jtv-223-handlers.json) records
+direct branches with link in the dispatcher ranges. Tail jumps, helper
+transitivity and indirect destinations are outside that index.
+
+```sh
+python3 scripts/map_jtv_handlers.py /path/to/TylerVariax_2.23.vxf \
+  --decoder /path/to/dsp56300-disasm --check research/jtv-223-handlers.json
+```
