@@ -27,6 +27,9 @@ formats, protocol, and the CLI guide. [Research](research/) is firmware,
 math, and device traces. The Workbench HD 2.15 device, action, and artwork
 inventory is [workbench-hd-inventory.md](workbench-hd-inventory.md)
 ([#472](https://github.com/guirossibrum/VariaxWorkbench/issues/472)).
+The tab design is [workbench-hd-design.md](workbench-hd-design.md) and the
+parity audit is [workbench-hd-parity-audit.md](workbench-hd-parity-audit.md)
+([#476](https://github.com/guirossibrum/VariaxWorkbench/issues/476)).
 The original Line 6 editor for each supported device is
 [line6-editor-map.md](line6-editor-map.md)
 ([#480](https://github.com/guirossibrum/VariaxWorkbench/issues/480)).
