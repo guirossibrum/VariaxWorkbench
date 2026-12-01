@@ -302,7 +302,7 @@ or relax any hardware-access boundary.
 
 Claude Code and Codex are the Gatekeepers. The agent-coordinator dispatcher is
 retired: do not use its receipts, CI approval or auto-merge, and do not try to
-restore it. `AGENT_COORDINATOR.md` and `docs/roles/` are kept for history only;
+restore it. `AGENT_COORDINATOR.md` and `docs/archive/roles/` are kept for history only;
 where they disagree with this section, this section applies.
 
 Lane agents work as described in `docs/parallel-work.md`: one worktree per issue
