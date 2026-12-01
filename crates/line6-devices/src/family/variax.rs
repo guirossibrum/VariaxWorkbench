@@ -39,8 +39,8 @@ const WINDOW: Duration = Duration::from_secs(3);
 const BACKUP_BLOCK_WINDOW: Duration = Duration::from_millis(2500);
 const BANK_REPLY_WINDOW: Duration = Duration::from_secs(1);
 const BANK_NAME_SIZE: usize = 18;
-// The preset backup and restore procedure lacks full bank-name table coverage.
-const BANK_NAME_STORE_LOCKED: bool = true;
+// #461: Workbench 1.75 bank-name store. #470 makes library backups optional.
+const BANK_NAME_STORE_LOCKED: bool = false;
 const BRIDGE_CHUNK: usize = 256;
 /// Workbench waits 100 ms after session on.
 const SESSION_SETTLE: Duration = Duration::from_millis(100);
@@ -48,7 +48,7 @@ pub const LISTEN_MAX: Duration = Duration::from_secs(30);
 
 /// Admission for both bank-name write procedures.
 pub fn bank_name_store_refusal() -> Option<&'static str> {
-    BANK_NAME_STORE_LOCKED.then_some("Variax bank-name storage requires verified backup and recovery coverage for the name table.")
+    BANK_NAME_STORE_LOCKED.then_some("Variax bank-name storage is disabled in this build.")
 }
 
 pub fn member_name(member: u16) -> &'static str {

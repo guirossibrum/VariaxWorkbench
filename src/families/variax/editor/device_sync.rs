@@ -1123,8 +1123,15 @@ mod tests {
             editor.device_sync.fixture =
                 Some(super::super::procedure_device::tests::checked_sync_wire);
         }
-        assert!(!editor.sync_rows_ready(Action::Sync, &rows));
-        assert!(!editor.sync_rows_ready(Action::WriteSelected, &rows[..1]));
+        for (action, selection) in [
+            (Action::Sync, &rows[..]),
+            (Action::WriteSelected, &rows[..1]),
+        ] {
+            assert_eq!(
+                editor.sync_rows_ready(action, selection),
+                cfg!(target_os = "linux")
+            );
+        }
         assert_eq!(
             editor.sync_rows_ready(Action::Sync, &rows[2..]),
             cfg!(target_os = "linux")

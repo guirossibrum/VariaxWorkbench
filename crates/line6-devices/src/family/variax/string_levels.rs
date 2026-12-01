@@ -23,8 +23,8 @@ pub use editor::{APPROVED_STRING_LEVEL_PIEZO, EditorDialog, with_editor_dialog};
 // #450 opens reads and temporary RAM edits for String Volume Setup.
 pub const APPROVED_STRING_LEVEL_READ: bool = true;
 pub const APPROVED_STRING_LEVEL_EDIT: bool = true;
-// The preset-library backup excludes these saved global levels.
-pub const APPROVED_STRING_LEVEL_STORE: bool = false;
+// #461 opens the Workbench store after the optional-backup decision in #470.
+pub const APPROVED_STRING_LEVEL_STORE: bool = true;
 
 const READ: Operation = Operation::VariaxRead;
 const EDIT: Operation = Operation::VariaxEditBufferWrite;
@@ -332,7 +332,7 @@ impl<L: Link> Edit<'_, '_, L> {
     /// The caller is responsible for a separately approved persistence check.
     pub fn request_store(&mut self) -> Result<StoreRequestSent, String> {
         if !APPROVED_STRING_LEVEL_STORE {
-            return Err("Variax string-level storage requires a verified backup and recovery procedure for saved levels.".into());
+            return Err("Variax string-level storage is disabled in this build.".into());
         }
         self.request_store_on()
     }
