@@ -109,6 +109,8 @@ pub(in crate::editor) struct Dispatch {
     #[cfg(test)]
     fixture_follow_partial: AtomicBool,
     #[cfg(test)]
+    fixture_drop_next_follow_reply: AtomicBool,
+    #[cfg(test)]
     fixture_follow_silent: AtomicBool,
 }
 
@@ -474,6 +476,18 @@ impl Dispatch {
     #[cfg(test)]
     pub(in crate::editor) fn fixture_follow_silent(&self) -> bool {
         self.fixture_follow_silent.load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub(in crate::editor) fn fixture_drop_next_follow_reply(&self) {
+        self.fixture_drop_next_follow_reply
+            .store(true, Ordering::Release);
+    }
+
+    #[cfg(test)]
+    pub(in crate::editor) fn fixture_take_dropped_follow_reply(&self) -> bool {
+        self.fixture_drop_next_follow_reply
+            .swap(false, Ordering::AcqRel)
     }
 
     #[cfg(test)]

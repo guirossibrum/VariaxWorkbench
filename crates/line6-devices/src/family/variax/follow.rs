@@ -204,7 +204,14 @@ fn verify_follow_link<L: Link>(
         return Ok(false);
     }
     let packets = session.packets_in;
-    let identity = match super::identify_exchange(session, None, false, None) {
+    // Like discovery and refresh, let the identity exchange resend once on
+    // the already-armed link after complete silence. Only opted-in routes
+    // need this policy during Follow setup.
+    let silence_delay = session.link.route_caps().variax_identity_silence;
+    let stopping = silence_delay.map(|_| &cancelled as &dyn Fn() -> bool);
+    let exchange =
+        super::identify_exchange(session, silence_delay, silence_delay.is_some(), stopping);
+    let identity = match exchange {
         Ok(Some(identified)) => {
             super::require_variax(identified)
                 .inspect_err(|_| {
@@ -233,15 +240,22 @@ fn verify_follow_link<L: Link>(
                 "No reply to the identity request: nothing arrived from the guitar.".into(),
             );
         }
-        Err(super::IdentityExchangeError::IncompleteSecondReply) => {
+        Err(
+            error @ (super::IdentityExchangeError::IncompleteReply
+            | super::IdentityExchangeError::IncompleteSecondReply),
+        ) => {
             identity_missed(FollowIdentityMiss::Partial);
             event
                 .reply(Reply::Identity)
                 .reason(Reason::Incomplete)
                 .record(session, Outcome::Incomplete);
-            return Err(String::from(
-                super::IdentityExchangeError::IncompleteSecondReply,
-            ));
+            return Err(error.into());
+        }
+        Err(super::IdentityExchangeError::Other(error)) if error == super::IDENTITY_CANCELLED => {
+            event
+                .reason(Reason::Cancelled)
+                .record(session, Outcome::Succeeded);
+            return Ok(false);
         }
         Err(error) => {
             event

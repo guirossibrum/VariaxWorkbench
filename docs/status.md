@@ -38,6 +38,9 @@ Editors and CLI:
   Buffer playback, Refresh and Sync playback, librarian audition and Save
   Backup Bundle (#450, #460, #461, #463). Editor Write, Sync and
   working-buffer audition on macOS are still pending.
+- macOS Variax Follow retries a silent startup identity on the held PODxt
+  link. Scripted checks cover verification, live editing and preset selection
+  on that link (#511). Hardware verification is pending.
 - Variax String Volume read, temporary edit and store (#206, #461).
 - Variax tuning edits send live only while Alternate tuning is on (#459).
 - Follow draft replay: when the guitar selector reaches a slot with session
