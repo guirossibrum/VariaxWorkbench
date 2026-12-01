@@ -1,7 +1,7 @@
 # Original editor file transitions
 
 [#401](https://github.com/guirossibrum/VariaxWorkbench/issues/401) covers
-[S01–S04 and S08](original-parity-audit.md#shared-file-librarian-and-lifecycle-actions).
+[S01–S04 and S08](reference/original-parity-history.md#shared-file-librarian-and-lifecycle-actions).
 The source trace applies to Line 6 Edit 3.06 on PODxt Live and Variax
 Workbench 1.75 on Variax 300/600. Device behavior below is from static
 inspection. The fixture checks use headless original file codecs and a

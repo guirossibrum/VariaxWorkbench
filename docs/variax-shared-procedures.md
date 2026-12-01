@@ -36,7 +36,7 @@ word and names the settings field where possible.
 The editor and its matching CLI actions use `read_editor_buffer`,
 `read_editor_patch`, `write::edit_editor` and the ACK-only
 `write::store_editor_patch`. These follow the
-[original message sequences](original-parity-audit.md#editor-backups-and-read-backs-405).
+[original message sequences](reference/original-parity-history.md#editor-backups-and-read-backs-405).
 The checked procedures below apply to hardware test tools.
 
 ## Verify working-buffer edits
