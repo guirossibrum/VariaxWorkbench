@@ -533,7 +533,15 @@ impl Writer {
         let limit = self.limit - reserve;
         if self.bytes + self.buffer.len() > limit {
             let pending = std::mem::take(&mut self.buffer);
-            self.encode(system_record(Severity::Error, Event::SizeLimit))?;
+            let dropped = pending.len() > self.limit;
+            self.encode(system_record(
+                Severity::Error,
+                Event::SizeLimit {
+                    dropped_records: u64::from(dropped),
+                    dropped_bytes: if dropped { pending.len() as u64 } else { 0 },
+                    next_part: self.part_number.saturating_add(1),
+                },
+            ))?;
             if self.buffer.len() > self.limit - self.bytes {
                 return Err(io::Error::other(
                     "session size marker exceeds the part limit",
@@ -968,6 +976,9 @@ mod tests {
             if closed_part {
                 assert_eq!(records.last().unwrap()["category"], "size_limit");
                 assert_eq!(records.last().unwrap()["severity"], "ERROR");
+                assert_eq!(records.last().unwrap()["dropped_records"], 0);
+                assert_eq!(records.last().unwrap()["dropped_bytes"], 0);
+                assert_eq!(records.last().unwrap()["next_part"], index as u64 + 2);
             }
             total += records.len() - usize::from(closed_part);
         }

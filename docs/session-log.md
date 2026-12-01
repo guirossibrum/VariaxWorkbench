@@ -35,9 +35,9 @@ Owner, development and test builds use a 16 MiB limit per part. Public builds
 use 4 MiB per part and keep the ERROR default. The last 64 KiB of each part
 are reserved for WARN and above. When a record would exceed its budget, the
 writer records an ERROR `size_limit` event using space reserved for that
-marker. The triggering record goes into the next part, and recording
-continues. Queue overflow still produces a separate ERROR record with
-per-severity counts.
+marker. It reports the count and bytes dropped (zero when the triggering
+record continues in the next part) and names that next part number. Queue
+overflow still produces a separate ERROR record with per-severity counts.
 
 ## Retention and privacy
 
@@ -62,7 +62,11 @@ Session sends, poll results and reply waits carry route class, request kind
 and exchange sequence when available. Each received packet produces a poll
 record. Its reply kind can be `Multiple` when the packet completes several
 frames. Scoped waits also carry stage, outcome and duration. Passive
-listening suppresses empty polls outside an active request. Opens and checked
+listening suppresses empty polls outside an active request. Repeated identical
+poll and interrupt-rearm outcomes become one summary record with a `repeated`
+count and summed `total_duration_ms`; summaries flush before other transport
+records and at the end of the operation. Sends, replies, timeouts and failures
+stay individual records (#513). Opens and checked
 release have separate outcomes. Variax protocol phases add bounded family
 operation, reply, reason, retry, ordinal, slot and sweep counts.
 

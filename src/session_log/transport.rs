@@ -77,14 +77,87 @@ impl Operation {
         }
         let _restore = Restore(DEVICE_OBSERVER.replace(Some(self.clone())));
         let operation = self.clone();
-        session::with_observer(
+        let pending = Rc::new(RefCell::new(Vec::<Pending>::new()));
+        let callback_pending = Rc::clone(&pending);
+        let result = session::with_observer(
             Rc::new(move |observation| {
-                if !idle_poll(&observation) && retain(&observation) {
-                    operation.transport(observation);
+                if idle_poll(&observation) || !retain(&observation) {
+                    return;
                 }
+                if routine_repeat(&observation) {
+                    let key = repeat_key(&observation);
+                    let mut items = callback_pending.borrow_mut();
+                    if let Some(item) = items
+                        .iter_mut()
+                        .find(|item| repeat_key(&item.observation) == key)
+                    {
+                        item.count = item.count.saturating_add(1);
+                        item.duration_ms = item
+                            .duration_ms
+                            .saturating_add(observation.duration.map_or(0, millis));
+                    } else {
+                        items.push(Pending {
+                            observation,
+                            count: 1,
+                            duration_ms: observation.duration.map_or(0, millis),
+                        });
+                    }
+                    let full = items.len() >= 64;
+                    drop(items);
+                    if full {
+                        flush_repeats(&operation, &callback_pending);
+                    }
+                    return;
+                }
+                flush_repeats(&operation, &callback_pending);
+                operation.transport(observation);
             }),
             run,
-        )
+        );
+        flush_repeats(&self.clone(), &pending);
+        result
+    }
+}
+
+struct Pending {
+    observation: Observation,
+    count: u64,
+    duration_ms: u64,
+}
+
+fn routine_repeat(observation: &Observation) -> bool {
+    use line6_devices::session::{Boundary, Outcome};
+    matches!(
+        (observation.stage, observation.outcome),
+        (Stage::Poll, Outcome::Started | Outcome::NoPacket)
+            | (
+                Stage::Boundary(Boundary::InterruptRearm),
+                Outcome::Started | Outcome::Succeeded
+            )
+    )
+}
+
+fn repeat_key(observation: &Observation) -> String {
+    format!(
+        "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
+        observation.stage,
+        observation.request,
+        observation.outcome,
+        observation.route,
+        observation.request_kind,
+        observation.reply_kind,
+        observation.sequence,
+        observation.send_size
+    )
+}
+
+fn flush_repeats(operation: &Operation, pending: &Rc<RefCell<Vec<Pending>>>) {
+    for item in pending.borrow_mut().drain(..) {
+        if item.count > 1 {
+            operation.transport_summary(item.observation, item.count, item.duration_ms);
+        } else {
+            operation.transport(item.observation);
+        }
     }
 }
 
@@ -335,6 +408,30 @@ struct IdentityInputFacts {
 mod tests {
     use super::*;
     use crate::session_log::{ConnectionReason, Endpoint, SessionLog, Severity};
+
+    #[test]
+    fn routine_repeat_keys_ignore_duration_but_keep_result_and_sequence() {
+        let observation = Observation {
+            stage: Stage::Poll,
+            request: None,
+            outcome: Outcome::NoPacket,
+            duration: Some(std::time::Duration::from_millis(100)),
+            route: RouteClass::LinuxUsbInterrupt,
+            request_kind: Some(RequestKind::Identity),
+            send_size: None,
+            reply_kind: None,
+            sequence: Some(7),
+        };
+        let mut repeated = observation;
+        repeated.duration = Some(std::time::Duration::from_millis(101));
+        assert!(routine_repeat(&observation));
+        assert_eq!(repeat_key(&observation), repeat_key(&repeated));
+        repeated.outcome = Outcome::Timeout;
+        assert!(!routine_repeat(&repeated));
+        repeated.outcome = Outcome::NoPacket;
+        repeated.sequence = Some(8);
+        assert_ne!(repeat_key(&observation), repeat_key(&repeated));
+    }
 
     #[test]
     fn transport_boundary_records_keep_closed_names_and_quarantine_severity() {
