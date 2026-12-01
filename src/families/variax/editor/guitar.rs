@@ -1184,20 +1184,16 @@ impl VariaxEditor {
                         .as_ref()
                         .and_then(|doc| doc.preset().model(TUNING))
                         .is_some_and(|model| model.enabled);
-                    let outcome = self.apply_tuning(offsets, true);
+                    let outcome = self.apply_tuning(offsets, false);
                     self.record_edit(
                         EditorAction::TuningShifts {
                             old,
                             new: offsets,
                             old_enabled,
-                            new_enabled: true,
+                            new_enabled: old_enabled,
                             input,
                         },
-                        if old == offsets && old_enabled && outcome == Disposition::Applied {
-                            Disposition::NoOp
-                        } else {
-                            outcome
-                        },
+                        outcome,
                     );
                     ui.close();
                 }
@@ -1824,7 +1820,7 @@ mod tests {
         click(&ctx, &mut app, "Drop D");
         assert_eq!(offsets(&app), [-2, 0, 0, 0, 0, 0]);
         assert!(
-            app.variax()
+            !app.variax()
                 .document
                 .as_ref()
                 .unwrap()

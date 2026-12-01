@@ -305,6 +305,7 @@ fn script_edits_multiple_tabs_undoes_and_redoes_paste_and_saves() {
 open variax library.l6c
 variax edit --slot 1 0 --name 'Studio Draft'
 variax edit --slot 1 0 --tuning-preset 'Drop D'
+variax edit --slot 1 0 --tuning on
 variax copy model
 open variax "original model.vwm"
 variax edit --author 'Offline Author'

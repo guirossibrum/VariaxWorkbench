@@ -624,7 +624,7 @@ fn alternate_tuning_edits_use_low_to_high_order_and_preserve_twelve_string_rules
         "alternate.vwm",
     ]);
     let tuned = PresetFile::parse(f.read("alternate.vwm")).unwrap();
-    assert!(tuned.model(TUNING).unwrap().enabled);
+    assert!(!tuned.model(TUNING).unwrap().enabled);
     assert_eq!(
         tuning_bits(&tuned, PITCH).map(|bits| bits as i32),
         [-4, -2, -2, -3, -4, -12]
@@ -770,7 +770,7 @@ fn tuning_library_round_trips_gui_snapshots_and_requires_confirmation_for_replac
             output,
         ]);
         let model = PresetFile::parse(f.read(output)).unwrap();
-        assert!(model.model(TUNING).unwrap().enabled);
+        assert!(!model.model(TUNING).unwrap().enabled);
         assert_eq!(
             tuning_bits(&model, PITCH).map(|bits| bits as i32),
             [-2, 0, 0, 0, 0, 0]

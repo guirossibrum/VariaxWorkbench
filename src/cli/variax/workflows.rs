@@ -139,7 +139,7 @@ fn save_tuning(input: &Path, arguments: &[OsString]) -> Result<(), CommandError>
 }
 
 pub(in crate::cli) enum WorkflowEdit<'a> {
-    Shifts([i32; 6], bool),
+    Shifts([i32; 6]),
     Shift(u32, i32),
     Transpose(i32),
     SetString(u32, u32, f32),
@@ -161,10 +161,10 @@ impl<'a> WorkflowEdit<'a> {
                 for shift in &mut shifts {
                     *shift = semitones(text("semitones")?)?;
                 }
-                Self::Shifts(shifts, false)
+                Self::Shifts(shifts)
             }
             "--shift" => Self::Shift(string(text("string")?)?, semitones(text("semitones")?)?),
-            "--reset-shifts" => Self::Shifts([0; 6], false),
+            "--reset-shifts" => Self::Shifts([0; 6]),
             "--flatten" => Self::Transpose(-1),
             "--sharpen" => Self::Transpose(1),
             "--tuning-preset" => {
@@ -175,7 +175,7 @@ impl<'a> WorkflowEdit<'a> {
                     .ok_or_else(|| {
                         format!("Unknown built-in tuning {name:?}. See 'variax tunings'.")
                     })?;
-                Self::Shifts(*shifts, true)
+                Self::Shifts(*shifts)
             }
             "--load-tuning" => Self::SavedTuning(
                 Path::new(next(args, "tuning library directory")?),
@@ -222,7 +222,7 @@ impl<'a> WorkflowEdit<'a> {
         definitions: Option<&Path>,
     ) -> Result<(), String> {
         match self {
-            Self::Shifts(shifts, enable) => set_shifts(preset, shifts, enable),
+            Self::Shifts(shifts) => set_shifts(preset, shifts, false),
             Self::Shift(string, shift) => {
                 preset.set_parameter(TUNING, PITCH + string, 0, shift as u32)
             }
