@@ -14,7 +14,7 @@ use variax_workbench::podxt_live_drafts::{Drafts, SessionDraft, stage_control};
 use variax_workbench::{
     HistoryAction,
     podxt_live_actions::restore::Restore,
-    session_patch::{PatchSelection, SelectionSource, SlotSync},
+    session_patch::{PatchSelection, SelectionSource, SessionCopies, SlotSync},
 };
 
 const EDIT_INTERVAL: Duration = Duration::from_millis(150);
@@ -716,7 +716,7 @@ impl LiveEditor {
     pub(super) fn draft(&self, slot: Location) -> Option<&TonePayload> {
         self.drafts
             .attached
-            .get(&slot.address())
+            .modified_copy(slot)
             .map(|draft| &draft.payload)
     }
 
@@ -737,20 +737,19 @@ impl LiveEditor {
     }
 
     pub(super) fn draft_items(&self, previous: bool) -> Vec<(Location, String)> {
-        let mut items = Vec::new();
         let attachments = if previous {
             self.drafts.previous_attachments.as_slice()
         } else {
             std::slice::from_ref(&self.drafts.attached)
         };
-        for drafts in attachments {
-            for slot in Location::all(&[BankKind::Tones]) {
-                if let Some(draft) = drafts.get(&slot.address()) {
-                    items.push((slot, draft.payload.name()));
-                }
-            }
-        }
-        items
+        attachments
+            .iter()
+            .flat_map(|drafts| {
+                drafts
+                    .modified_items(Location::all(&[BankKind::Tones]))
+                    .map(|(slot, draft)| (slot, draft.payload.name()))
+            })
+            .collect()
     }
 
     pub(super) fn apply_patch_models(&mut self, payload: TonePayload) {
@@ -1303,7 +1302,7 @@ impl LiveEditor {
     }
 
     fn slot_sync(&self, slot: Location) -> SlotSync {
-        SlotSync::from_modified(self.draft(slot).is_some())
+        self.drafts.attached.slot_sync(slot)
     }
 
     fn select_draft(

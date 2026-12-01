@@ -677,3 +677,101 @@ fn every_stream_event_matches_schema_one() {
         .collect::<Vec<_>>();
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn variax_follow_replays_only_the_settled_draft_before_publishing_the_slot() {
+    use crate::{preset::PresetFile, variax_live_buffer::prepare_send};
+
+    let folder = tempfile::tempdir().unwrap();
+    let preferences = folder.path().join("editor-preferences.txt");
+    let mut model = PresetFile::default_legacy_model().unwrap();
+    model.rename("Wire draft").unwrap();
+    let draft = prepare_send(Some(&preferences), &model, None).unwrap();
+    let abandoned = variax::Preset::new(0, 2).unwrap();
+    let settled = variax::Preset::new(0, 4).unwrap();
+    let clean = variax::Preset::new(0, 3).unwrap();
+
+    // Workbench encodes the full program as a count and reversed nibbles
+    // per 24-bit word. No Program Change, readback or ACK is expected.
+    let program = draft.program().unwrap();
+    let mut expected = vec![0xf0, 0, 1, 0x0c, 7, 0, 0x43, 4, 4, 4, 0, 0, 0];
+    for word in program.bytes().as_chunks::<3>().0 {
+        for byte in word.iter().rev() {
+            expected.extend([byte & 0xf, byte >> 4]);
+        }
+    }
+    expected.push(0xf7);
+    assert_eq!(program.bytes().len() / 3, 0x444);
+
+    let mut steps = variax_steps(
+        [abandoned, clean, settled]
+            .into_iter()
+            .map(|preset| vec![0xc0, preset.program_number()])
+            .collect(),
+    );
+    steps.splice(
+        3..3,
+        expected.chunks(256).map(|chunk| (chunk.to_vec(), vec![])),
+    );
+    let fake = Fake {
+        steps,
+        ..Fake::default()
+    };
+    let drafts = replay::Drafts::from([
+        (
+            replay::position(abandoned),
+            prepare_send(Some(&preferences), &model, None).unwrap(),
+        ),
+        (replay::position(settled), draft),
+    ]);
+    let trace = Trace::begin(Endpoint::Variax);
+    let mut selections = Vec::new();
+    let result = fake
+        .with_link(
+            &(),
+            inventory()[0].location.as_ref().unwrap(),
+            ProductProfile::Variax600,
+            &trace,
+            |link| {
+                Stream::Variax.on_link(
+                    link,
+                    &trace,
+                    &drafts,
+                    || fake.stopping(),
+                    |event| {
+                        if let Event::Preset { slot, .. } = event {
+                            selections.push(slot);
+                            if slot == settled.slot() + 1 {
+                                fake.stop.set(true);
+                            }
+                        }
+                    },
+                )
+            },
+        )
+        .unwrap();
+    assert_eq!(result, "stopped");
+    assert_eq!(selections, [clean.slot() + 1, settled.slot() + 1]);
+    assert!(fake.released.get());
+}
+
+#[test]
+fn variax_follow_requires_explicit_draft_consent_before_discovery() {
+    let fake = Fake::default();
+    let result = call(
+        WorkbenchCommand::DeviceFollow,
+        &[
+            "variax",
+            "--yes",
+            "--draft",
+            "draft.vwb",
+            "--backup",
+            "backup",
+        ],
+        &fake,
+        || panic!("discovery before consent"),
+        |_, _| panic!("device output before consent"),
+    );
+    assert!(result.unwrap_err().detail.contains("--confirm"));
+    assert!(fake.opened.borrow().is_empty());
+}

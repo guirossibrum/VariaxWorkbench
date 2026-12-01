@@ -127,8 +127,10 @@ display follows the send. Sound first, screen second is the reference behavior.
    `PCFilterThread.OnPC` → `DoPC` → `L6Editor.OnMIDIPatchChange`.
    Restart the timer on each PC (300 ms synchronized, 1,000 ms
    unsynchronized). `_OnCC` suppresses controllers within 250 ms of the
-   last PC. No PC echo. A destination with unsynchronized data can be
-   uploaded. `OnPostDeviceTask` calls `SendEditBufferOrPC`.
+   last PC. `SetCurrentPatch` runs AskSave for a dirty standalone patch.
+   Save or Discard continues to the destination. Cancel sends the retained
+   working buffer. For an unsynchronized destination the shared
+   `L6PatchManager` sends the edited copy without echoing the PC.
 3. **Rust click.** `select_library_position` → `live_select_explicit` queues
    a synchronized slot for a single PC before publication, with failure
    keeping the prior selection. The dirty-slot route sends one 0x43.
@@ -137,10 +139,12 @@ display follows the send. Sound first, screen second is the reference behavior.
 4. **Rust knob.** `decode_follow_event` → `Snapshot::receive` settles
    synchronized/dirty slots at 300 ms/1 s and filters controllers for
    250 ms. The clean path selects locally; the admitted dirty path sends
-   one 0x43 before publication. A physical PC never echoes a PC.
+   one 0x43 on the held Follow session before publication. Save and Discard
+   continue to the dirty slot. Cancel sends one 0x43 for the retained model.
+   The CLI can replay a draft on the same checked session.
 5. **Match** for the #388 and #398 selection order and Follow filters
-   offline. First native acceptance remains under [#388](https://github.com/guirossibrum/VariaxWorkbench/issues/388) and
-   [#398](https://github.com/guirossibrum/VariaxWorkbench/issues/398).
+   and the #469 draft replay transcripts offline. Native acceptance
+   remains pending. [#469](https://github.com/guirossibrum/VariaxWorkbench/issues/469)
 
 ## PODxt Live actions
 
