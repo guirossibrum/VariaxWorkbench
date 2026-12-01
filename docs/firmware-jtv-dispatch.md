@@ -357,10 +357,26 @@ match the firmware record exactly across all 60 joined programs:
 | 3 | 1002 | `0xBBE` | `Y:0x1501` |
 | 4 | 1003 | `0xBC1` | `Y:0x1502` |
 
-The host model IDs are 32 bits and require their own mapping to the
-compiled firmware coefficients. The pickup and tuning group boundaries
-in the host bundle do not establish the corresponding firmware offsets
-or SysEx fields. A separate sender audit is needed for those joins.
+The host model IDs are 32 bits. Joining the same 60 factory programs
+gives 23 distinct BODY parameter-0 IDs with a one-to-one association
+to the word at `Y:0x1544` (program word 1,069). Across the three pickup
+positions, all 32 distinct PUP parameter-0 IDs have a one-to-one
+association to the corresponding words at `Y:0x14A0–0x14A2`.
+`P:0x36D6` writes these words in the live pickup record branch.
+The script emits both crosswalks from local inputs. The BODY word is
+an observed factory-record association. Its runtime use as a selector
+remains unverified.
+
+PUP parameter 1 supplies the three enable Booleans. Their joint value
+matches the stored selector at `Y:0x14FD` in all 60 programs. Selectors
+1, 2 and 3 correspond to PUP1, PUP2 and PUP3 alone. Selectors 4, 5 and
+6 correspond to pairs 1+2, 1+3 and 2+3. The sample does not establish
+codes for all-off or all-on. `P:0x3EDB` uses this same selector to choose
+pickup branches. The three 29-word blocks beginning at `Y:0x14A6`
+are written by the `7F` pickup branch and read by the six-string
+apply path at `P:0x41D0`. Pickup position, angle, level and the
+electric body filter coefficients still need field-level provenance.
+These are factory-data comparisons. Sender matching remains with #472.
 
 ```sh
 python3 scripts/map_jtv_factory_crosscheck.py /path/to/TylerVariax_2.23.vxf \
