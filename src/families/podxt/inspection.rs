@@ -63,15 +63,19 @@ pub fn tone_control_lines(tone: &EditBuffer) -> impl Iterator<Item = String> + '
         })
 }
 
-pub fn store_confirmation_lines(prepared: &PreparedStore) -> [String; 3] {
-    [
-        format!("Verified backup · {}", prepared.original_name()),
+pub fn store_confirmation_lines(prepared: &PreparedStore) -> Vec<String> {
+    let mut lines = Vec::new();
+    if prepared.has_baseline() {
+        lines.push(format!("Verified backup · {}", prepared.original_name()));
+    }
+    lines.extend([
         format!("Candidate · {}", prepared.candidate_name()),
         format!(
             "Type {} to confirm the destination.",
             prepared.confirmation()
         ),
-    ]
+    ]);
+    lines
 }
 
 pub fn comparison_text(source: &str, comparison: &podxt::RecallComparison) -> String {

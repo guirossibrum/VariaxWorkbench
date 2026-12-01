@@ -42,27 +42,52 @@ impl VerifiedToneBackup {
 }
 
 pub struct PreparedStore {
-    pub(super) backup: VerifiedToneBackup,
-    pub(super) candidate: TonePayload,
+    pub(super) slot: Location,
+    pub(super) original: Option<TonePayload>,
+    pub(super) candidate: Option<TonePayload>,
 }
 
 pub struct ConfirmedStore(pub(super) PreparedStore);
 
 impl PreparedStore {
+    pub fn replacement(slot: Location, candidate: TonePayload) -> Self {
+        Self {
+            slot,
+            original: None,
+            candidate: Some(candidate),
+        }
+    }
+
+    pub fn saved_slot(slot: Location) -> Self {
+        Self {
+            slot,
+            original: None,
+            candidate: None,
+        }
+    }
+
+    pub fn has_baseline(&self) -> bool {
+        self.original.is_some()
+    }
+
     pub fn confirmation(&self) -> String {
-        format!("STORE PODXT {}", self.backup.slot.slot_name())
+        format!("STORE PODXT {}", self.slot.slot_name())
     }
 
     pub fn original_matches(&self, tone: &TonePayload) -> bool {
-        &self.backup.original == tone
+        self.original.as_ref() == Some(tone)
     }
 
     pub fn original_name(&self) -> String {
-        self.backup.tone_name()
+        self.original
+            .as_ref()
+            .map_or_else(|| "Not supplied".into(), TonePayload::name)
     }
 
     pub fn candidate_name(&self) -> String {
-        self.candidate.name()
+        self.candidate
+            .as_ref()
+            .map_or_else(|| "Current saved tone".into(), TonePayload::name)
     }
 
     pub fn confirm(self, typed: &str) -> Result<ConfirmedStore, String> {
@@ -84,30 +109,28 @@ pub fn prepare_tone_store(
         StoreSource::OriginalSlot => backup.original.clone(),
         StoreSource::Replacement(tone) => tone,
     };
-    Ok(PreparedStore { backup, candidate })
+    Ok(PreparedStore {
+        slot,
+        original: Some(backup.original),
+        candidate: Some(candidate),
+    })
 }
 
-/// Prepare all selected destinations from one verified library image.
+/// Prepare selected editor destinations using the already-read library baseline.
 pub fn prepare_editor_block(
-    directory: &FilePath,
     entries: impl IntoIterator<Item = (Location, TonePayload, TonePayload)>,
 ) -> Result<Vec<PreparedStore>, String> {
-    let mut originals = verified_library(directory)?;
+    let mut slots = std::collections::BTreeSet::new();
     entries
         .into_iter()
-        .map(|(slot, baseline, candidate)| {
-            let original = originals
-                .remove(&slot.address())
-                .ok_or("The PODxt store block includes a duplicate slot.")?;
-            if baseline != original {
-                return Err(format!(
-                    "{}: the verified backup and staged baseline differ.",
-                    slot.slot_name()
-                ));
+        .map(|(slot, original, candidate)| {
+            if !slots.insert(slot.address()) {
+                return Err("The PODxt store block includes a duplicate slot.".into());
             }
             Ok(PreparedStore {
-                backup: VerifiedToneBackup { slot, original },
-                candidate,
+                slot,
+                original: Some(original),
+                candidate: Some(candidate),
             })
         })
         .collect()

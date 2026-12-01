@@ -5072,3 +5072,73 @@ fn logging_progress_close_records_only_the_enabled_manual_click() {
     assert_eq!(close["endpoint"], "workbench");
     assert!(!text.contains("\"category\":\"transport\""));
 }
+
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+#[test]
+fn startup_backup_offer_remembers_skip_for_each_family() {
+    use variax_workbench::session_log::{SessionLog, Severity};
+
+    let folder = tempfile::tempdir().unwrap();
+    let (ctx, mut app, source) = fixture();
+    source.usb(true, false);
+    tick(&ctx, &mut app);
+    let parent = entries(&app)[0].2.device.key.attachment.clone();
+    source.guitar(parent);
+    tick(&ctx, &mut app);
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().into()), Severity::Trace);
+    app.session_log_panel.use_log(log.clone());
+    app.defaults.preferences = Some(folder.path().join("editor-preferences.txt"));
+    app.startup_backup_enabled = true;
+    let draw = |app: &mut Workbench, events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 820.0))),
+                events,
+                ..Default::default()
+            },
+            |ctx| app.startup_backup_dialog(ctx),
+        )
+    };
+    for (family, choice) in [
+        ("variax", BackupChoice::Variax),
+        ("podxt", BackupChoice::Podxt),
+    ] {
+        draw(&mut app, vec![]);
+        draw(&mut app, vec![]);
+        assert!(
+            app.startup_backup
+                .as_ref()
+                .is_some_and(|(offered, _)| *offered == choice)
+        );
+        assert!(ctx.memory(|memory| memory.has_focus(app.device_check_button_ids["startup-backup-yes"])));
+        let pos = app.device_check_buttons["startup-backup-skip"].center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        draw(&mut app, vec![egui::Event::PointerMoved(pos)]);
+        draw(&mut app, vec![button(true)]);
+        draw(&mut app, vec![button(false)]);
+        assert_eq!(
+            std::fs::read_to_string(folder.path().join(format!("first-backup-{family}.txt")))
+                .unwrap(),
+            "skip\n"
+        );
+        assert!(!app.picker.is_open() && app.backup_rx.is_none());
+    }
+    assert!(app.startup_backup_choice(folder.path()).is_none());
+    let (reopened_ctx, mut reopened, reopened_source) = fixture();
+    reopened_source.usb(true, false);
+    tick(&reopened_ctx, &mut reopened);
+    let parent = entries(&reopened)[0].2.device.key.attachment.clone();
+    reopened_source.guitar(parent);
+    tick(&reopened_ctx, &mut reopened);
+    assert!(reopened.startup_backup_choice(folder.path()).is_none());
+    drop(guard);
+    let rows = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    assert_eq!(rows.matches("\"phase\":\"startup_offer\"").count(), 2);
+    assert_eq!(rows.matches("\"phase\":\"startup_choice\"").count(), 2);
+}

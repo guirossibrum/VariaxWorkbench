@@ -704,7 +704,6 @@ fn parser_rejects_bad_or_duplicate_selectors_before_workflow() {
         (W::DeviceRecall, &["podxt", "é"]),
         (W::DeviceRecall, &["podxt", "1A", "--confirm", "--confirm"]),
         (W::DeviceStore, &["podxt", "--yes", "--confirm"]),
-        (W::DeviceStore, &["podxt", "1A", "--yes", "--confirm"]),
         (W::DeviceStore, &["podxt", "33A", "backup"]),
         (
             W::DeviceStore,

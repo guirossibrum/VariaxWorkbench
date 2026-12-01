@@ -435,7 +435,6 @@ impl VariaxEditor {
             self.startup_fallback = false;
             self.refresh.keep_open_document();
             self.live_edit.new_document();
-            self.device_sync.imported_backup = None;
             self.device_sync.dismiss_queued_sync();
         }
         self.document = Some(document);

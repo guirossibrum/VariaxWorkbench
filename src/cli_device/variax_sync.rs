@@ -72,7 +72,14 @@ pub(super) fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Requ
             .ok_or_else(usage)
     };
     request.draft = path(args.next())?;
-    request.destination = path(args.next())?;
+    if !action.writes()
+        || args
+            .as_slice()
+            .first()
+            .is_some_and(|arg| !arg.as_encoded_bytes().starts_with(b"-"))
+    {
+        request.destination = path(args.next())?;
+    }
     while let Some(option) = args.next() {
         match option.to_str() {
             Some("--slot") => {
@@ -239,7 +246,7 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
     };
     trace.finished(report.error.is_none());
     if report.units.is_empty() && report.error.is_none() && !request.json {
-        outputln!("No named draft models differ from the verified backup.")?;
+        outputln!("No selected draft models need to be written.")?;
         return Ok(());
     }
     output(report, request.json)

@@ -41,7 +41,6 @@ fn queue(locker: &mut Locker, trace: &Trace, backup: &FilePath) {
     cmd(locker, trace, &["rename", "1B", "Second"]);
     cmd(locker, trace, &["rename", "1A", "First"]);
     assert!(cmd(locker, trace, &["queue", "sync"]).contains("Next: 1A"));
-    cmd(locker, trace, &["backup", backup.to_str().unwrap()]);
 }
 
 const COMMIT: [u8; 7] = [0xf0, 0, 1, 0x0c, 3, 0x72, 0xf7];
@@ -251,7 +250,6 @@ fn live_reads_require_explicit_selection_with_two_units_and_bind_staging() {
         .read_with(&[slot(0)], Some("podxt:8-2.2"), &trace, inventory, &fake)
         .unwrap();
     cmd(&mut locker, &trace, &["queue", "sync"]);
-    cmd(&mut locker, &trace, &["backup", "unused-backup"]);
     let error = command(&mut locker, &trace, &["prepare", "1A"]).unwrap_err();
     assert!(error.contains("slot baseline changed"));
 }
@@ -398,7 +396,6 @@ fn fixed_device_bundle_stages_every_slot_in_topology_order() {
         "299 slots staged.\n"
     );
     assert!(cmd(&mut locker, &trace, &["queue", "sync"]).contains("Next: 1A"));
-    cmd(&mut locker, &trace, &["backup", backup.to_str().unwrap()]);
     assert!(cmd(&mut locker, &trace, &["status"]).contains("FX 2 · staged · \"Bundle FX\""));
     cmd(&mut locker, &trace, &["prepare", "batch"]);
     let wrong = locker

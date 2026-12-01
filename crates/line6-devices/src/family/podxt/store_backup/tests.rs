@@ -43,8 +43,8 @@ fn older_backup_must_be_complete_and_manifest_verified() {
     assert_eq!(prepared.confirmation(), "STORE PODXT 17A");
     assert_eq!(prepared.original_name(), "Offline Tone");
     assert_eq!(prepared.candidate_name(), prepared.original_name());
-    assert_eq!(prepared.backup.slot(), slot);
-    assert_eq!(prepared.backup.original.as_bytes()[32 + 13], 32);
+    assert_eq!(prepared.slot, slot);
+    assert_eq!(prepared.original.as_ref().unwrap().as_bytes()[32 + 13], 32);
 
     let incomplete = make_backup(&root, "missing-entry", BACKUP_DAY, Some(slot));
     assert!(
@@ -73,11 +73,9 @@ fn older_backup_must_be_complete_and_manifest_verified() {
 fn typed_confirmation_names_the_slot() {
     let slot = Location::new(BankKind::Tones, 64).unwrap();
     let prepared = || PreparedStore {
-        backup: VerifiedToneBackup {
-            slot,
-            original: tone(),
-        },
-        candidate: tone(),
+        slot,
+        original: Some(tone()),
+        candidate: Some(tone()),
     };
     assert!(prepared().confirm("STORE PODXT 17B").is_err());
     assert!(prepared().confirm("STORE PODXT 17A").is_ok());

@@ -117,7 +117,7 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), CommandError> {
                 [flag] if flag == "--playing" && slot.kind() == BankKind::Tones => {
                     let backup = load_complete_podxt_backup(directory)?;
                     let playing = captured_playing_tone(directory, &backup)?;
-                    podxt_current_store::prepare(directory, slot, Some(playing))?
+                    podxt_current_store::prepare(Some(directory), slot, Some(playing))?
                 }
                 _ => {
                     return Err(CommandError::usage(

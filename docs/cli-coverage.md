@@ -836,6 +836,7 @@ guided Device Check and the full-byte Variax library backup.
 variax-workbench device check
 variax-workbench device check --report --save-report device-check.txt
 variax-workbench device backup variax --full --output BACKUP_ROOT --json --yes
+variax-workbench device backup variax --skip
 ```
 
 - Device Check prompts for the USB list, one bounded Variax identity request,
@@ -1154,7 +1155,7 @@ models and targets the working buffer. Targeted Send stages the Tone
 destination for Sync. Amp Setup uses the current amp's fixed slot and
 retains its name. With `--stage`, it records the edit locally. The
 separate `--write --yes` decision requests a G7 store and needs the
-configured verified backup. FX Setup stages for Sync and uses the existing
+confirmed destination. FX Setup stages for Sync and uses the existing
 slot name when the name argument is omitted. A single `--cancel` after
 any action leaves the library and current patch as they were.
 
@@ -1381,7 +1382,7 @@ the current-tone store and both backup verification actions.
 variax-workbench device review-current-store podxt --yes --confirm
 variax-workbench device verify-current-store-backup podxt BACKUP_DIR --yes --confirm
 variax-workbench device verify-whole-tone-backup podxt BACKUP_DIR --yes --confirm
-variax-workbench device store-current podxt 17B BACKUP_DIR --yes --confirm
+variax-workbench device store-current podxt 17B --yes --confirm
 variax-workbench device review-current-store --cancel
 ```
 
@@ -1458,8 +1459,8 @@ Variax Write to device, Read unmodified, Revert, and Sync on the supported
 Linux USB route through a PODxt Live.
 
 ```sh
-variax-workbench device write-to-device variax DRAFT.vwb BACKUP_DIR --slot 2 0 --yes --confirm
-variax-workbench device sync variax DRAFT.vwb BACKUP_DIR --slot 2 0 --slot 2 1 --yes --confirm --json
+variax-workbench device write-to-device variax DRAFT.vwb --slot 2 0 --yes --confirm
+variax-workbench device sync variax DRAFT.vwb --slot 2 0 --slot 2 1 --yes --confirm --json
 variax-workbench device read-unmodified variax DRAFT.vwb NEW.vwb --slot 2 0 --yes --confirm
 variax-workbench device revert variax DRAFT.vwb NEW.vwb --slot 2 0 --slot 2 1 --yes --confirm
 ```

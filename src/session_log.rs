@@ -205,6 +205,10 @@ impl DeviceCheckAuxAction {
 #[serde(tag = "phase", rename_all = "snake_case")]
 pub enum DeviceCheckAuxEvent {
     OpenConsent,
+    StartupOffer,
+    StartupChoice {
+        accepted: bool,
+    },
     Consent {
         #[serde(with = "DeviceCheckConsentName")]
         choice: Consent,
@@ -543,6 +547,8 @@ pub enum PodxtAction {
     ReviewCurrentStore,
     CloseCurrentStore,
     VerifyCurrentStoreBackup,
+    PrepareCurrentStore,
+    PrepareOriginalStore,
     StoreCurrentTone,
     StoreSyncSlot,
     CancelStore,
@@ -606,7 +612,6 @@ pub enum PodxtAction {
     QueueSelectedSlot,
     RevertSelectedSlot,
     RevertStagedSlots,
-    ChooseSyncBackup,
     PrepareSyncSlot,
     CancelSync,
     CancelDiagnosticRead,

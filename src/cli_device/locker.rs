@@ -12,11 +12,7 @@ use crate::{
     },
 };
 use line6_devices::family::podxt::{BankKind, EditBuffer, Location as Slot, PreparedStore};
-use std::{
-    collections::BTreeMap,
-    fmt::Write as _,
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeMap, fmt::Write as _, path::Path};
 
 #[cfg(any(
     test,
@@ -71,8 +67,7 @@ pub const HELP: &str = "PODxt Tone Locker in an editor session (podxt device-loc
   discard selected|staged --confirm        Discard local edits using the cached baseline
   backup-device OUTPUT --yes --confirm [--unit ID]
                                            Read all banks into a new backup bundle
-  backup DIRECTORY                         Choose the verified Sync backup
-  prepare SLOT|batch                        Verify backup and prepare the queued block
+  prepare SLOT|batch                        Prepare the queued block from its stored baseline
   store SLOT|batch --yes --confirm [--unit ID] [--current TONE-SLOT]
                                            Confirm and store the whole prepared block
   cancel                                   Cancel Sync and retain staged edits
@@ -94,7 +89,6 @@ pub struct Locker {
     selected: Option<Slot>,
     bank: Option<BankKind>,
     clipboard: Option<PodTone>,
-    backup: Option<PathBuf>,
     prepared: Option<Vec<PreparedStore>>,
     batch: Option<(Operation, PodxtAction)>,
     stopped: bool,
@@ -675,16 +669,6 @@ impl Locker {
                     ))
                 })
             }
-            [cmd, path] if cmd == "backup" => {
-                let trace = self.step()?;
-                let result = logged(&trace, PodxtAction::ChooseSyncBackup, || {
-                    self.backup = Some(PathBuf::from(path));
-                    self.prepared = None;
-                    Ok("Sync backup selected.\n".into())
-                });
-                trace.finished(result.is_ok());
-                result
-            }
             [cmd, label] if cmd == "prepare" => {
                 let trace = self.step()?;
                 let result = logged(&trace, PodxtAction::PrepareSyncSlot, || {
@@ -694,11 +678,7 @@ impl Locker {
                             "Name the queued slot, or use batch for the whole queue.".into()
                         );
                     }
-                    let backup = self
-                        .backup
-                        .as_deref()
-                        .ok_or("Choose the Sync backup first.")?;
-                    let prepared = self.staging.prepare_block(backup, &self.library)?;
+                    let prepared = self.staging.prepare_block(&self.library)?;
                     let mut summary = String::new();
                     for (slot, item) in self.staging.queue.iter().zip(&prepared) {
                         writeln!(

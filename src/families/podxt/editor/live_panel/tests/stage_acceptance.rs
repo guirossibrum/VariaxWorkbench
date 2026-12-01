@@ -2633,7 +2633,6 @@ fn locker_sync_checklist_cancels_without_dispatching_the_selected_block() {
 
     let ctx = egui::Context::default();
     let folder = tempfile::tempdir().unwrap();
-    let backup = complete_backup(folder.path(), "Private Active", "Saved 5B");
     let (mut app, _) = connected_fixture(&ctx);
     app.podxt_mut().live.test_ordered_bank = true;
     let log = EditorLog::attach(&ctx, &mut app);
@@ -2646,10 +2645,6 @@ fn locker_sync_checklist_cancels_without_dispatching_the_selected_block() {
         .snapshot
         .library
         .insert(slots[1].address(), original.clone());
-    app.dialogs = Box::new(FakeDialogs {
-        folder: [Some(backup)].into(),
-        ..Default::default()
-    });
 
     locker.click(&ctx, &mut app, false, "Tone Locker");
     locker.click(&ctx, &mut app, true, "Tones · 2/128 loaded");
@@ -2668,7 +2663,6 @@ fn locker_sync_checklist_cancels_without_dispatching_the_selected_block() {
             &format!("Stage file editor tone → {}", slot.slot_name()),
         );
     }
-    locker.click(&ctx, &mut app, true, "Choose library backup…");
     locker.click(&ctx, &mut app, true, "Sync…");
     assert!(app.podxt().live.locker.syncing());
     locker.click(&ctx, &mut app, true, "Cancel");

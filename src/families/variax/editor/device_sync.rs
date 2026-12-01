@@ -4,7 +4,6 @@ use super::diagnostics::{
 use super::{FamilyTab, VariaxEditor, egui, live_attachment::Attachment};
 use line6_devices::{family::variax::Preset, session::RouteClass};
 use std::{
-    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -61,7 +60,6 @@ pub(super) struct DeviceSync {
     prompt: Option<Prompt>,
     prompt_trace: Option<Operation>,
     queued_sync: Option<Operation>,
-    pub(super) imported_backup: Option<PathBuf>,
     worker: Option<Worker>,
     unsafe_store: bool,
     #[cfg(test)]
@@ -153,7 +151,7 @@ fn library_sync(attachment: &Attachment) -> Option<LibrarySyncRoute> {
 fn sync_held(
     action: Action,
     attachment: &Attachment,
-    paths: (Option<&std::path::Path>, Option<&std::path::Path>),
+    preferences: Option<&std::path::Path>,
     batch: Batch<'_>,
     playback: Option<TaskPlayback>,
     cancel: &Arc<AtomicBool>,
@@ -162,7 +160,7 @@ fn sync_held(
     use variax_workbench::variax_device_sync::{prepare_editor_stores, sync_connected};
 
     let result = (|| {
-        let stores = prepare_editor_stores(action, paths, &batch, || {
+        let stores = prepare_editor_stores(action, preferences, &batch, || {
             if cancel.load(Ordering::Relaxed) {
                 return Err("Variax library operation cancelled.".into());
             }
@@ -208,7 +206,7 @@ fn sync_held(
 pub(super) fn execute(
     action: Action,
     attachment: &Attachment,
-    paths: (Option<&std::path::Path>, Option<&std::path::Path>),
+    preferences: Option<&std::path::Path>,
     batch: Batch<'_>,
     playback: Option<TaskPlayback>,
     cancel: &Arc<AtomicBool>,
@@ -216,21 +214,27 @@ pub(super) fn execute(
 ) -> Report {
     match library_sync(attachment) {
         #[cfg(any(test, target_os = "linux", target_os = "macos"))]
-        Some(LibrarySyncRoute::Held) => {
-            sync_held(action, attachment, paths, batch, playback, cancel, status)
-        }
+        Some(LibrarySyncRoute::Held) => sync_held(
+            action,
+            attachment,
+            preferences,
+            batch,
+            playback,
+            cancel,
+            status,
+        ),
         #[cfg(all(target_os = "linux", not(test)))]
         Some(LibrarySyncRoute::Scoped) => super::procedure_device::sync(
             action,
             attachment,
-            paths,
+            preferences,
             batch,
             playback.as_ref(),
             cancel,
             &status,
         ),
         _ => {
-            let _ = (action, paths, batch, playback, cancel, status);
+            let _ = (action, preferences, batch, playback, cancel, status);
             Report {
                 error: Some("Variax library device actions are unavailable in this build.".into()),
                 ..Default::default()
@@ -503,43 +507,67 @@ impl VariaxEditor {
                 }
                 Prompt::Choose(rows) => {
                     ui.heading("Sync");
-                    let bank_count = rows.iter().filter(|(row, _)| matches!(row, Row::Bank(_))).count();
+                    let bank_count = rows
+                        .iter()
+                        .filter(|(row, _)| matches!(row, Row::Bank(_)))
+                        .count();
                     let model_count = rows.len() - bank_count;
-                    ui.label(format!("Modified models: {model_count} · Modified bank names: {bank_count}"));
-                    egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
-                        for (row, selected) in rows.iter_mut() {
-                            if let Some(label) = self.sync_row_label(*row) {
-                                let response = ui.checkbox(selected, label);
-                                #[cfg(test)]
-                                if *row == Row::Bank(2) {
-                                    self.slot_file_buttons.insert("sync-bank-2", response.rect);
-                                }
-                                if response.changed() {
-                                    let (bank, slot) = row.address();
-                                    trace.variax_editor(
-                                        EditorAction::SyncRow {
-                                            command: Command::SelectSyncRow,
-                                            bank, slot, selected: *selected,
-                                            input: diagnostics::input(&response),
-                                        },
-                                        Disposition::Accepted,
-                                    );
+                    ui.label(format!(
+                        "Modified models: {model_count} · Modified bank names: {bank_count}"
+                    ));
+                    egui::ScrollArea::vertical()
+                        .max_height(180.0)
+                        .show(ui, |ui| {
+                            for (row, selected) in rows.iter_mut() {
+                                if let Some(label) = self.sync_row_label(*row) {
+                                    let response = ui.checkbox(selected, label);
+                                    #[cfg(test)]
+                                    if *row == Row::Bank(2) {
+                                        self.slot_file_buttons.insert("sync-bank-2", response.rect);
+                                    }
+                                    if response.changed() {
+                                        let (bank, slot) = row.address();
+                                        trace.variax_editor(
+                                            EditorAction::SyncRow {
+                                                command: Command::SelectSyncRow,
+                                                bank,
+                                                slot,
+                                                selected: *selected,
+                                                input: diagnostics::input(&response),
+                                            },
+                                            Disposition::Accepted,
+                                        );
+                                    }
                                 }
                             }
-                        }
-                    });
-                    let rows: Vec<_> = rows.iter().filter_map(|(row, selected)| selected.then_some(*row)).collect();
-                    let bank_refusal = rows.iter().any(|row| matches!(row, Row::Bank(_)))
-                        .then(bank_name_store_refusal).flatten();
-                    let write = ui.add_enabled(self.sync_rows_ready(Action::Sync, &rows), egui::Button::new("Write selected to Variax"))
-                        .on_disabled_hover_text(bank_refusal.unwrap_or("Sync requires a verified guitar and a verified backup for the selected presets."));
+                        });
+                    let rows: Vec<_> = rows
+                        .iter()
+                        .filter_map(|(row, selected)| selected.then_some(*row))
+                        .collect();
+                    let bank_refusal = rows
+                        .iter()
+                        .any(|row| matches!(row, Row::Bank(_)))
+                        .then(bank_name_store_refusal)
+                        .flatten();
+                    let write = ui
+                        .add_enabled(
+                            self.sync_rows_ready(Action::Sync, &rows),
+                            egui::Button::new("Write selected to Variax"),
+                        )
+                        .on_disabled_hover_text(
+                            bank_refusal.unwrap_or("Sync requires a verified guitar."),
+                        );
                     #[cfg(test)]
                     self.slot_file_buttons.insert("sync-write", write.rect);
                     if let Some(input) = button_input(&write) {
                         record(Decision::Write, input, Disposition::Accepted);
                         return Some(Some(Prompt::Confirm(Action::Sync, rows)));
                     }
-                    let read = ui.add_enabled(self.sync_rows_ready(Action::ReadUnmodified, &rows), egui::Button::new("Read unmodified selected from Variax"));
+                    let read = ui.add_enabled(
+                        self.sync_rows_ready(Action::ReadUnmodified, &rows),
+                        egui::Button::new("Read unmodified selected from Variax"),
+                    );
                     #[cfg(test)]
                     self.slot_file_buttons.insert("sync-read", read.rect);
                     button_input(&read).map(|input| {
@@ -549,28 +577,46 @@ impl VariaxEditor {
                 }
                 Prompt::Confirm(action, rows) => {
                     let (title, detail, button) = if action.writes() {
-                        ("Overwrite?", "Replace the selected stored guitar items?", "Overwrite")
+                        (
+                            "Overwrite?",
+                            "Replace the selected stored guitar items?",
+                            "Overwrite",
+                        )
                     } else {
-                        ("Overwrite?", "Replace the selected edits with saved guitar items?", "Read unmodified")
+                        (
+                            "Overwrite?",
+                            "Replace the selected edits with saved guitar items?",
+                            "Read unmodified",
+                        )
                     };
                     ui.heading(title);
                     ui.label(detail);
-                    egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
-                        for &row in rows.iter() {
-                            if let Some(label) = self.sync_row_label(row) {
-                                ui.label(label);
+                    egui::ScrollArea::vertical()
+                        .max_height(180.0)
+                        .show(ui, |ui| {
+                            for &row in rows.iter() {
+                                if let Some(label) = self.sync_row_label(row) {
+                                    ui.label(label);
+                                }
                             }
-                        }
-                    });
+                        });
                     ui.label("The guitar plays each position as it is read.");
-                    let confirm = ui.add_enabled(self.sync_rows_ready(*action, rows), egui::Button::new(button));
+                    let confirm = ui.add_enabled(
+                        self.sync_rows_ready(*action, rows),
+                        egui::Button::new(button),
+                    );
                     #[cfg(test)]
                     self.slot_file_buttons.insert("sync-confirm", confirm.rect);
                     if let Some(input) = button_input(&confirm) {
                         record(Decision::Confirm, input, Disposition::Accepted);
                         if let Err(error) = self.start_device_sync(*action, rows, trace.clone()) {
-                            trace.variax_editor(EditorAction::Command { command: action.command(), input: WidgetInput::Other },
-                                Disposition::Failed);
+                            trace.variax_editor(
+                                EditorAction::Command {
+                                    command: action.command(),
+                                    input: WidgetInput::Other,
+                                },
+                                Disposition::Failed,
+                            );
                             self.error = Some(error);
                         }
                         Some(None)
@@ -578,10 +624,13 @@ impl VariaxEditor {
                         None
                     }
                 }
-            }.or_else(|| button_input(&ui.button("Cancel")).map(|input| {
-                record(Decision::Cancel, input, Disposition::Cancelled);
-                None
-            }))
+            }
+            .or_else(|| {
+                button_input(&ui.button("Cancel")).map(|input| {
+                    record(Decision::Cancel, input, Disposition::Cancelled);
+                    None
+                })
+            })
         });
         if let Some(input) = diagnostics::modal_dismissal(&modal) {
             if modal.inner.is_none() {
@@ -669,7 +718,6 @@ impl VariaxEditor {
         };
         #[cfg(not(any(test, target_os = "linux", target_os = "macos")))]
         let playback: Option<TaskPlayback> = None;
-        let imported_backup = self.device_sync.imported_backup.clone();
         let (send, status) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let stopping = Arc::clone(&cancel);
@@ -694,7 +742,7 @@ impl VariaxEditor {
                     execute(
                         action,
                         &attachment,
-                        (preferences.as_deref(), imported_backup.as_deref()),
+                        preferences.as_deref(),
                         batch,
                         playback,
                         &stopping,

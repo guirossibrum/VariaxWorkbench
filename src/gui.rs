@@ -423,6 +423,8 @@ struct Workbench {
     device_check_notice: String,
     /// Backup question waiting for Yes or No. Nothing is sent until Yes.
     backup_choice: Option<BackupChoice>,
+    startup_backup: Option<(BackupChoice, DeviceCheckAux)>,
+    startup_backup_enabled: bool,
     backup_rx: Option<DeviceOperationJob<variax_workbench::variax_library::BackupResult>>,
     backup_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// Tone question waiting for Yes or No. Nothing is sent until Yes.
@@ -690,6 +692,15 @@ impl Workbench {
 
     fn start_backup(&mut self, ctx: &egui::Context, choice: BackupChoice) {
         let invocation = self.device_check_aux(choice, Consent::Yes);
+        self.pick_backup(ctx, choice, invocation);
+    }
+
+    fn pick_backup(
+        &mut self,
+        ctx: &egui::Context,
+        choice: BackupChoice,
+        invocation: DeviceCheckAux,
+    ) {
         if self.backup_firmware_blocked(choice) {
             invocation.record(DeviceCheckAuxEvent::PickerAdmission, Disposition::Blocked);
             return;
@@ -717,6 +728,115 @@ impl Workbench {
             invocation.record(DeviceCheckAuxEvent::PickerAdmission, Disposition::Queued);
         } else {
             invocation.record(DeviceCheckAuxEvent::PickerAdmission, Disposition::Blocked);
+        }
+    }
+
+    fn startup_backup_choice(&self, root: &Path) -> Option<BackupChoice> {
+        [
+            ("variax", BackupChoice::Variax),
+            ("podxt", BackupChoice::Podxt),
+        ]
+        .into_iter()
+        .find_map(|(family, choice)| {
+            (backup_offered(choice)
+                && !self.backup_firmware_blocked(choice)
+                && !variax_workbench::startup_backup_decided(root, family)
+                && self
+                    .tabs
+                    .entries
+                    .iter()
+                    .filter_map(|entry| entry.device.as_ref())
+                    .filter(|tab| {
+                        tab.device.key.family_id == family
+                            && !tab.device.key.attachment.standalone_variax
+                            && tab.verified_attachment().is_some()
+                    })
+                    .count()
+                    == 1)
+                .then_some(choice)
+        })
+    }
+
+    fn startup_backup_dialog(&mut self, ctx: &egui::Context) {
+        if !self.startup_backup_enabled
+            || self.picker.is_open()
+            || self.backup_rx.is_some()
+            || self.has_prompt()
+            || self.device_check_open
+        {
+            return;
+        }
+        let Some(root) = self
+            .defaults
+            .preferences
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_owned)
+        else {
+            return;
+        };
+        let opening = self.startup_backup.is_none();
+        if opening {
+            let Some(choice) = self.startup_backup_choice(&root) else {
+                return;
+            };
+            let invocation = self.device_check_aux_invocation(choice);
+            invocation.record(DeviceCheckAuxEvent::StartupOffer, Disposition::Accepted);
+            self.startup_backup = Some((choice, invocation));
+        }
+        let choice = self.startup_backup.as_ref().expect("offered backup").0;
+        let (family, title, summary) = match choice {
+            BackupChoice::Variax => ("variax", "Variax", BACKUP_VARIAX_DOES),
+            BackupChoice::Podxt => ("podxt", "PODxt Live", BACKUP_PODXT_DOES),
+            BackupChoice::VariaxFull => unreachable!("startup offers the standard library backup"),
+        };
+        let modal = egui::Modal::new(egui::Id::new("startup-library-backup")).show(ctx, |ui| {
+            ui.heading(format!("Back up {title}?"));
+            ui.label(summary);
+            ui.horizontal(|ui| {
+                let yes = self.device_check_button(ui, "startup-backup-yes", "Yes");
+                if opening || ctx.memory(|memory| memory.focused().is_none()) {
+                    yes.request_focus();
+                }
+                let skip = self.device_check_button(ui, "startup-backup-skip", "Skip");
+                if yes.clicked() {
+                    Some(true)
+                } else if skip.clicked() {
+                    Some(false)
+                } else {
+                    None
+                }
+            })
+            .inner
+        });
+        if let Some(accepted) = modal
+            .inner
+            .or_else(|| modal.should_close().then_some(false))
+        {
+            let saved = variax_workbench::remember_startup_backup(&root, family, accepted);
+            let (_, invocation) = self.startup_backup.take().expect("offered backup");
+            invocation.record(
+                DeviceCheckAuxEvent::StartupChoice { accepted },
+                if saved.is_err() {
+                    Disposition::Failed
+                } else if accepted {
+                    Disposition::Accepted
+                } else {
+                    Disposition::Cancelled
+                },
+            );
+            if let Err(error) = saved {
+                self.shell_error = Some(error);
+                self.startup_backup_enabled = false;
+            } else if accepted {
+                invocation.record(
+                    DeviceCheckAuxEvent::Consent {
+                        choice: Consent::Yes,
+                    },
+                    Disposition::Accepted,
+                );
+                self.pick_backup(ctx, choice, invocation);
+            }
         }
     }
 

@@ -17,11 +17,9 @@ fn slot(index: u16) -> Location {
 
 fn plan(slot: Location) -> ConfirmedStore {
     PreparedStore {
-        backup: VerifiedToneBackup {
-            slot,
-            original: tone(),
-        },
-        candidate: tone(),
+        slot,
+        original: Some(tone()),
+        candidate: Some(tone()),
     }
     .confirm(&format!("STORE PODXT {}", slot.slot_name()))
     .unwrap()
@@ -316,8 +314,9 @@ fn setup_slots_use_their_own_addresses_and_the_same_store_transaction() {
         bytes[32 + 13] = 27;
         let candidate = TonePayload::from_bytes(bytes).unwrap();
         let prepared = PreparedStore {
-            backup: VerifiedToneBackup { slot, original },
-            candidate: candidate.clone(),
+            slot,
+            original: Some(original),
+            candidate: Some(candidate.clone()),
         };
         assert_eq!(prepared.confirmation(), format!("STORE PODXT {label}"));
         let confirm = prepared.confirm(&format!("STORE PODXT {label}")).unwrap();

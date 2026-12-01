@@ -121,7 +121,7 @@ pub fn store_editor_tone<L: Link>(
     confirmation: ConfirmedStore,
     control: &StoreControl,
 ) -> Result<EditorStoreResult, String> {
-    let slot = confirmation.0.backup.slot();
+    let slot = confirmation.0.slot;
     Ok(
         match store_editor_block(session, [confirmation.0], control, || false)? {
             EditorBlockResult::Acknowledged(mut entries) => EditorStoreResult::Acknowledged {
@@ -152,21 +152,33 @@ pub fn store_editor_block<L: Link>(
     control: &StoreControl,
     stopping: impl Fn() -> bool,
 ) -> Result<EditorBlockResult, String> {
-    let mut prepared = prepared.into_iter().peekable();
-    if prepared.peek().is_none() {
+    let mut prepared: Vec<_> = prepared.into_iter().collect();
+    if prepared.is_empty() {
         return Ok(EditorBlockResult::Acknowledged(Vec::new()));
     }
     admit_store(session, control, &stopping)?;
+    for item in &mut prepared {
+        if item.candidate.is_none() {
+            let read =
+                read_stored(session, item.slot).and_then(|tone| TonePayload::from_dump(&tone));
+            observe_verification(session, Verification::StorePreflight, &read);
+            item.candidate = Some(read?);
+        }
+    }
+    check_store(control, &stopping)?;
     control.dispatch()?;
     let mut attempted = Vec::new();
     let outcome: Result<(), String> = (|| {
         for item in prepared {
-            let slot = item.backup.slot();
+            let slot = item.slot;
+            let candidate = item
+                .candidate
+                .ok_or("Editor block requires an explicit candidate.")?;
             attempted.push(StoredTone {
                 location: slot,
-                tone: item.candidate.edit_dump(),
+                tone: candidate.edit_dump(),
             });
-            session.send(StoreFrame::Tone(slot, &item.candidate))?;
+            session.send(StoreFrame::Tone(slot, &candidate))?;
             if stopping() {
                 break;
             }
@@ -267,12 +279,22 @@ fn run_store<L: Link>(
     stopping: impl Fn() -> bool,
     waiting: impl FnOnce(Duration),
 ) -> Result<StoreResult, String> {
-    let slot = confirmation.0.backup.slot();
+    let slot = confirmation.0.slot;
     admit_store(session, control, &stopping)?;
-    let preflight = confirmation.0.backup.verify_slot(session);
-    observe_verification(session, Verification::StorePreflight, &preflight);
-    preflight?;
-    let candidate = confirmation.0.candidate;
+    let plan = confirmation.0;
+    let candidate = if let Some(original) = plan.original {
+        let preflight = VerifiedToneBackup { slot, original }.verify_slot(session);
+        observe_verification(session, Verification::StorePreflight, &preflight);
+        preflight?;
+        plan.candidate
+            .expect("a backup-backed store has a candidate")
+    } else if let Some(candidate) = plan.candidate {
+        candidate
+    } else {
+        let preflight = read_stored(session, slot).and_then(|tone| TonePayload::from_dump(&tone));
+        observe_verification(session, Verification::StorePreflight, &preflight);
+        preflight?
+    };
     check_store(control, &stopping)?;
     control.dispatch()?;
 

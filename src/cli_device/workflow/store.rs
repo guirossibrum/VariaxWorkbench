@@ -11,7 +11,7 @@ use std::path::Path;
 pub(super) fn run<B: Backend>(
     request: &Request,
     slot: Slot,
-    backup: &Path,
+    backup: Option<&Path>,
     trace: &Trace,
     inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
     backend: &B,
@@ -32,20 +32,28 @@ pub(super) fn run<B: Backend>(
 pub(super) fn run_admitted<B: Backend>(
     request: &Request,
     slot: Slot,
-    backup: &Path,
+    backup: Option<&Path>,
     trace: &Trace,
     inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
     backend: &B,
 ) -> Result<Report, String> {
-    let prepared = podxt::prepare_tone_store(backup, slot, StoreSource::OriginalSlot);
-    trace.podxt_action(
-        PodxtAction::VerifyOriginalStoreBackup,
-        if prepared.is_ok() {
-            Disposition::Applied
-        } else {
-            Disposition::Failed
-        },
-    );
+    let prepared = match backup {
+        Some(backup) => podxt::prepare_tone_store(backup, slot, StoreSource::OriginalSlot),
+        None => Ok(podxt::PreparedStore::saved_slot(slot)),
+    };
+    if backup.is_some() {
+        trace.podxt_action(
+            PodxtAction::VerifyOriginalStoreBackup,
+            if prepared.is_ok() {
+                Disposition::Applied
+            } else {
+                Disposition::Failed
+            },
+        );
+    }
+    if backup.is_none() {
+        trace.podxt_action(PodxtAction::PrepareOriginalStore, Disposition::Applied);
+    }
     let prepared = prepared?;
     // The explicit slot and --confirm authorize only this prepared destination.
     let phrase = prepared.confirmation();

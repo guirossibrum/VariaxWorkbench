@@ -381,43 +381,14 @@ fn mixed_and_bank_only_cli_writes_refuse_before_inventory() {
                 report.error.unwrap().detail,
                 crate::variax_device_sync::bank_name_store_refusal().unwrap()
             );
-            let error = Prepared::new(&request, Some(tmp.path()), || false)
-                .err()
-                .unwrap();
-            assert!(error.starts_with(crate::variax_device_sync::BACKUP_REQUIRED));
         }
     }
 }
 
 #[test]
-fn consent_and_missing_backup_refuse_before_discovery() {
+fn consent_refuses_before_discovery() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = Fake::default();
-    for command in [W::DeviceVariaxWrite, W::DeviceVariaxSync] {
-        let request = request(
-            command,
-            tmp.path(),
-            &["--slot", "2", "0", "--yes", "--confirm"],
-        );
-        let report = run(
-            &request,
-            &trace(),
-            || panic!("missing backup refused before inventory"),
-            &fake,
-            None,
-        );
-        assert!(
-            report
-                .error
-                .unwrap()
-                .contains("require a verified library backup")
-        );
-
-        let error = Prepared::new(&request, Some(tmp.path()), || false)
-            .err()
-            .unwrap();
-        assert!(error.contains("require a verified library backup"));
-    }
     for flag in ["--yes", "--confirm"] {
         let request = request(
             W::DeviceVariaxReadUnmodified,

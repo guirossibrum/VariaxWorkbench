@@ -42,7 +42,6 @@ pub(super) struct Locker {
     pending_sync: Option<PendingSync>,
     worker: Option<device::Worker>,
     queued: Option<(Transaction, CommandLog)>,
-    backup: Option<PathBuf>,
     new_name: String,
     rename_draft: Option<TraceOperation>,
     status: String,
@@ -264,10 +263,6 @@ impl Locker {
         self.staging.tone(slot, &snapshot.library)
     }
 
-    pub(super) fn backup_directory(&self) -> Option<&std::path::Path> {
-        self.backup.as_deref()
-    }
-
     pub(super) fn accept_stored(&mut self, slot: Location) {
         self.staging.accept_stored(slot);
     }
@@ -371,7 +366,7 @@ impl Locker {
                     action.open = Some(document);
                 }
             }
-            self.sync(ui, services, view, &mut action);
+            self.sync(ui, view, &mut action);
             if !self.status.is_empty() {
                 ui.label(&self.status);
             }
@@ -1117,13 +1112,7 @@ impl Locker {
         });
     }
 
-    fn sync(
-        &mut self,
-        ui: &mut egui::Ui,
-        services: &mut EditorServices<'_>,
-        view: View<'_>,
-        action: &mut Actions,
-    ) {
+    fn sync(&mut self, ui: &mut egui::Ui, view: View<'_>, action: &mut Actions) {
         let View {
             snapshot,
             editor,
@@ -1201,21 +1190,6 @@ impl Locker {
                         log,
                     });
                 }
-            }
-            if let Some(log) = ui
-                .add_enabled(!self.syncing(), egui::Button::new("Choose library backup…"))
-                .podxt_command(PodxtAction::ChooseSyncBackup)
-            {
-                diagnostics::pick_with_log(
-                    services,
-                    ui.ctx(),
-                    log,
-                    PickRequest::Folder,
-                    |editor, path, _, log| {
-                        editor.live.locker.backup = Some(path);
-                        log.result(true);
-                    },
-                );
             }
         });
 
@@ -1306,14 +1280,11 @@ impl Locker {
                     pending.slots.len()
                 )
             });
-            if writing && self.backup.is_none() {
-                ui.label("Choose the verified library backup before confirming.");
-            }
             ui.horizontal(|ui| {
                 let no = ui.button("No").podxt_cancelled(PodxtAction::CancelSync);
                 let confirm = ui
                     .add_enabled(
-                        ready && (!writing || write_approved && self.backup.is_some()),
+                        ready && (!writing || write_approved),
                         egui::Button::new("Yes"),
                     )
                     .podxt_command(if writing {
@@ -1329,13 +1300,11 @@ impl Locker {
         let (cancel, confirmation) = modal.inner;
         if let Some(log) = confirmation {
             if writing {
-                let folder = self.backup.as_deref().expect("verified backup selected");
-                let prepared = self.staging.prepare_selected(
-                    folder,
-                    &snapshot.library,
-                    &pending.slots,
-                    |slot| editor.draft(slot),
-                );
+                let prepared =
+                    self.staging
+                        .prepare_selected(&snapshot.library, &pending.slots, |slot| {
+                            editor.draft(slot)
+                        });
                 let prepare = log.child(PodxtAction::PrepareSyncSlot);
                 prepare.result(prepared.is_ok());
                 match prepared {

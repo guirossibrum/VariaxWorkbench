@@ -2302,11 +2302,9 @@ mod tests {
                 let buffer = test_editor_buffer();
                 let candidate = TonePayload::from_dump(&buffer.tone).unwrap();
                 let prepared = PreparedStore {
-                    backup: VerifiedToneBackup {
-                        slot: buffer.channel,
-                        original: candidate.clone(),
-                    },
-                    candidate,
+                    slot: buffer.channel,
+                    original: Some(candidate.clone()),
+                    candidate: Some(candidate),
                 };
                 let confirmed = prepared.confirm("STORE PODXT 1B").unwrap();
                 store_tone(session, confirmed, &StoreControl::default()).map(|_| ())

@@ -21,6 +21,18 @@ struct LibraryStore {
     directory: PathBuf,
 }
 
+/// The first backup decision is durable and independent for each supported family.
+pub fn startup_backup_decided(root: &Path, family: &str) -> bool {
+    root.join(format!("first-backup-{family}.txt")).is_file()
+}
+
+pub fn remember_startup_backup(root: &Path, family: &str, accepted: bool) -> Result<(), String> {
+    std::fs::create_dir_all(root).map_err(|error| error.to_string())?;
+    let path = root.join(format!("first-backup-{family}.txt"));
+    crate::document::save_new(&path, if accepted { b"yes\n" } else { b"skip\n" })
+        .or_else(|error| if path.is_file() { Ok(()) } else { Err(error) })
+}
+
 impl LibraryPreferences {
     pub fn new(editor_preferences: &Path) -> Self {
         Self {
