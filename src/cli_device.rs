@@ -654,11 +654,17 @@ impl Report {
             }
             if let Some(backup) = &unit.backup {
                 let status = if backup.complete {
-                    "Complete"
+                    "Backup succeeded"
                 } else {
-                    "Partial"
+                    "Backup failed. Partial backup saved"
                 };
-                writeln!(output, "  {status} backup: {}", backup.path.display()).unwrap();
+                writeln!(
+                    output,
+                    "  {status}. Entries captured: {}. Saved in {}.",
+                    backup.captured_entries,
+                    backup.path.display()
+                )
+                .unwrap();
             }
             if let Some(edit) = &unit.edit {
                 writeln!(output, "  {}", edit.summary()).unwrap();
@@ -1035,7 +1041,7 @@ pub fn print_check_help() -> Result<(), CommandError> {
 pub fn print_backup_help() -> Result<(), CommandError> {
     print_help_notes()?;
     outputln!(
-        "Use --skip to remember that you declined the one-time startup offer. Use --full with variax on Linux to read all program bytes in addition to the library metadata. Variax backups change presets and attempt to switch back."
+        "Use --skip to decline the startup offer for that family. While a backup runs, progress goes to standard error. The result and saved folder go to standard output. Use --full with variax on Linux to read all program bytes in addition to the library metadata. Variax backups change presets and attempt to switch back."
     )?;
     Ok(())
 }

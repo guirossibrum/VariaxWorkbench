@@ -12,6 +12,7 @@ struct CaptureBackend {
     reopened: Cell<usize>,
     variax_route: Option<RouteClass>,
     detach_after_release: Option<usize>,
+    progress: RefCell<Vec<String>>,
 }
 
 impl CaptureBackend {
@@ -33,6 +34,10 @@ impl Backend for CaptureBackend {
 
     fn begin(&self) -> Result<(), Failure> {
         Ok(())
+    }
+
+    fn backup_progress(&self, line: &str) {
+        self.progress.borrow_mut().push(line.into());
     }
 
     fn stopping(&self) -> bool {
@@ -360,6 +365,21 @@ fn complete_podxt_backup_has_all_299_entries_and_a_verified_manifest() {
     let capture = report.units[0].backup.as_ref().unwrap();
     assert!(capture.complete);
     assert_eq!(capture.captured_entries, 299);
+    let progress = backend.progress.borrow();
+    assert!(
+        progress
+            .iter()
+            .any(|line| line.starts_with("PODxt Live 1 of 299."))
+    );
+    assert!(
+        progress
+            .last()
+            .unwrap()
+            .starts_with("PODxt Live 299 of 299.")
+    );
+    let output = report.render(false).unwrap();
+    assert!(output.contains("Backup succeeded. Entries captured: 299."));
+    assert!(output.contains(capture.path.to_str().unwrap()));
     assert!(verified_manifest_entries(&capture.path).unwrap().len() > 299);
 }
 
@@ -395,6 +415,19 @@ fn incomplete_and_cancelled_podxt_backups_keep_partial_entries() {
         let capture = report.units[0].backup.as_ref().unwrap();
         assert!(!capture.complete);
         assert_eq!(capture.captured_entries, 1);
+        assert!(
+            backend
+                .progress
+                .borrow()
+                .iter()
+                .any(|line| line.starts_with("PODxt Live 1 of 299."))
+        );
+        assert!(
+            report
+                .render(false)
+                .unwrap()
+                .contains("Backup failed. Partial backup saved. Entries captured: 1.")
+        );
         assert!(capture.path.to_str().unwrap().ends_with("-INCOMPLETE"));
         assert!(verified_manifest_entries(&capture.path).is_ok());
     }
@@ -434,6 +467,7 @@ fn device_check_variax_backup_matches_linux_and_macos_capture_files() {
                 assert!(!finished.replace(true));
                 release.clone()
             },
+            |_| {},
             |_| {},
         );
         assert!(finished.get());
@@ -511,6 +545,16 @@ fn variax_silence_retries_on_the_same_handle_then_reopens_after_release() {
     let capture = report.units[0].backup.as_ref().unwrap();
     assert!(capture.complete);
     assert_eq!(capture.captured_entries, 60);
+    let progress = backend.progress.borrow();
+    assert!(
+        progress
+            .iter()
+            .any(|line| line.starts_with("Variax 1 of 60."))
+    );
+    assert!(progress.last().unwrap().starts_with("Variax 60 of 60."));
+    let output = report.render(false).unwrap();
+    assert!(output.contains("Backup succeeded. Entries captured: 60."));
+    assert!(output.contains(capture.path.to_str().unwrap()));
     assert!(
         report.units[0]
             .detail

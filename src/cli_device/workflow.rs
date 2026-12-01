@@ -116,6 +116,9 @@ pub(super) trait Backend {
 
     #[cfg(feature = "usb")]
     fn before_variax_reopen(&self) {}
+
+    #[cfg(feature = "usb")]
+    fn backup_progress(&self, _line: &str) {}
     fn with_link<T>(
         &self,
         lease: &Self::Lease,

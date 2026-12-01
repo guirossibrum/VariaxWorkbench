@@ -61,10 +61,19 @@ pub fn full_variax_offered() -> bool {
     cfg!(target_os = "linux") && offered_for(Which::Variax)
 }
 
-pub fn run(which: Which, root: &Path, progress: impl FnMut(&str)) -> Result<BackupResult, String> {
+/// Address and optional registry ID of a verified standalone Variax route.
+type StandaloneVariax<'a> = (&'a str, u8, Option<u64>);
+
+pub fn run(
+    which: Which,
+    root: &Path,
+    standalone: Option<StandaloneVariax<'_>>,
+    progress: impl FnMut(&str),
+    saved: impl FnMut(&Path),
+) -> Result<BackupResult, String> {
     hardware_gates::run_if_unlocked(Gate::DeviceCheckBackup, || {
         hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
-            run_if_supported(which, root, progress)
+            run_if_supported(which, root, standalone, progress, saved)
         })
     })
 }
@@ -76,16 +85,17 @@ pub fn run_full_variax(
     attachment: (&str, u8),
     cancelled: &std::sync::atomic::AtomicBool,
     progress: impl FnMut(&str),
+    saved: impl FnMut(&Path),
 ) -> Result<BackupResult, String> {
     hardware_gates::run_if_unlocked(Gate::DeviceCheckBackup, || {
         hardware_gates::run_if_unlocked(Gate::CurrentSettingsRead, || {
             #[cfg(all(not(test), target_os = "linux"))]
             {
-                backup_full_variax(root, attachment, cancelled, progress)
+                backup_full_variax(root, attachment, cancelled, progress, saved)
             }
             #[cfg(any(test, not(target_os = "linux")))]
             {
-                let _ = (root, attachment, cancelled, progress);
+                let _ = (root, attachment, cancelled, progress, saved);
                 Err("this build does not open a device for a backup; nothing was sent".into())
             }
         })
@@ -98,6 +108,7 @@ fn backup_full_variax(
     attachment: (&str, u8),
     cancelled: &std::sync::atomic::AtomicBool,
     progress: impl FnMut(&str),
+    saved: impl FnMut(&Path),
 ) -> Result<BackupResult, String> {
     use line6_devices::device_lock::DeviceLock;
     use std::sync::atomic::Ordering;
@@ -119,7 +130,7 @@ fn backup_full_variax(
         Ok(link) => link,
         Err(error) => {
             folder.line(format!("STOPPED: {error}"));
-            return Err(close_folder(folder, false, Err(error)).unwrap_err());
+            return Err(close_folder_path(folder, false, Err(error), saved).unwrap_err());
         }
     };
     let read = read_full_variax_on(&mut link, &mut folder, stopping, progress);
@@ -155,8 +166,15 @@ fn backup_full_variax(
         Ok(text) if complete => folder.line(text.clone()),
         Ok(text) | Err(text) => folder.line(format!("PARTIAL FULL BACKUP: {text}")),
     }
-    close_variax_folder(folder, complete, result, identity, BackupSource::FullBackup)
-        .map_err(|text| format!("Partial full backup. {text}"))
+    close_variax_folder(
+        folder,
+        complete,
+        result,
+        identity,
+        BackupSource::FullBackup,
+        saved,
+    )
+    .map_err(|text| format!("Partial full backup. {text}"))
 }
 
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
@@ -204,11 +222,13 @@ pub(crate) fn full_variax_summary(
 fn run_if_supported(
     which: Which,
     root: &Path,
+    standalone: Option<StandaloneVariax<'_>>,
     progress: impl FnMut(&str),
+    saved: impl FnMut(&Path),
 ) -> Result<BackupResult, String> {
     #[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
     {
-        let _ = (which, root, progress);
+        let _ = (which, root, standalone, progress, saved);
         Err("this build does not open a device for a backup; nothing was sent".into())
     }
     #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
@@ -219,8 +239,8 @@ fn run_if_supported(
         let rig =
             line6_devices::device_lock::DeviceLock::acquire().map_err(|error| error.to_string())?;
         match which {
-            Which::Variax => backup_variax(&rig, root, progress),
-            Which::Podxt => backup_podxt(&rig, root, progress),
+            Which::Variax => backup_variax(&rig, root, standalone, progress, saved),
+            Which::Podxt => backup_podxt(&rig, root, progress, saved),
         }
     }
 }
@@ -334,20 +354,12 @@ impl CaptureChecks<'_> {
     }
 }
 
-#[cfg(all(not(test), target_os = "linux"))]
-fn close_folder(
-    folder: line6_devices::backup::BackupFolder,
-    complete: bool,
-    summary: Result<String, String>,
-) -> Result<String, String> {
-    close_folder_path(folder, complete, summary).map(|(_, notice)| notice)
-}
-
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn close_folder_path(
     folder: line6_devices::backup::BackupFolder,
     complete: bool,
     summary: Result<String, String>,
+    mut saved: impl FnMut(&Path),
 ) -> Result<(std::path::PathBuf, String), String> {
     let text = match summary {
         Ok(text) | Err(text) => text,
@@ -355,6 +367,7 @@ fn close_folder_path(
     let path = folder
         .finish(complete)
         .map_err(|error| format!("{text} The folder could not be closed: {error}"))?;
+    saved(&path);
     let text = format!("{text} Saved in {}.", path.display());
     if complete {
         Ok((path, text))
@@ -370,8 +383,9 @@ fn close_variax_folder(
     summary: Result<String, String>,
     identity: Option<BackupIdentity>,
     source: BackupSource,
+    saved: impl FnMut(&Path),
 ) -> Result<BackupResult, String> {
-    let (path, notice) = close_folder_path(folder, complete, summary)?;
+    let (path, notice) = close_folder_path(folder, complete, summary, saved)?;
     let identity =
         identity.ok_or_else(|| format!("{notice} The backup USB path could not be identified."))?;
     let backup =
@@ -403,44 +417,54 @@ pub(crate) fn backup_identity(
 fn backup_variax(
     rig: &line6_devices::device_lock::DeviceLock,
     root: &Path,
+    standalone: Option<StandaloneVariax<'_>>,
     progress: impl FnMut(&str),
+    saved: impl FnMut(&Path),
 ) -> Result<BackupResult, String> {
     use line6_devices::transport::usb::{UsbInterfaceLink, VARIAX_VIA_PODXT_LIVE};
 
-    #[cfg(target_os = "linux")]
-    let podxt_present = {
-        use crate::device_probe::{LinuxSysfs, OsMetadataSource, PODXT_LIVE_USB};
-        LinuxSysfs::new()
-            .usb_devices()
-            .map_err(|error| error.to_string())?
-            .iter()
-            .any(|device| (device.vendor_id, device.product_id) == PODXT_LIVE_USB)
+    let observed;
+    let standalone = if standalone.is_some() {
+        standalone
+    } else {
+        #[cfg(target_os = "linux")]
+        let podxt_present = {
+            use crate::device_probe::{LinuxSysfs, OsMetadataSource, PODXT_LIVE_USB};
+            LinuxSysfs::new()
+                .usb_devices()
+                .map_err(|error| error.to_string())?
+                .iter()
+                .any(|device| (device.vendor_id, device.product_id) == PODXT_LIVE_USB)
+        };
+        #[cfg(target_os = "macos")]
+        let podxt_present =
+            !line6_devices::transport::usb::macos_inventory::inventory()?.is_empty();
+        if podxt_present {
+            None
+        } else {
+            observed = line6_devices::transport::usb::variax_interface::attachments()?;
+            match observed.as_slice() {
+                [] => None,
+                [device] => Some((device.path.as_str(), device.address, device.registry_id)),
+                _ => return Err("Several Variax USB Interfaces are available. Select a unit in the CLI or connect one.".into()),
+            }
+        }
     };
-    #[cfg(target_os = "macos")]
-    let podxt_present = !line6_devices::transport::usb::macos_inventory::inventory()?.is_empty();
-    if !podxt_present {
-        use line6_devices::transport::usb::variax_interface::attachments;
-        let candidates = attachments()?;
-        if let [direct] = candidates.as_slice() {
-            return backup_variax_with(
-                root,
-                |folder| {
-                    let link = crate::usb::check_variax_interface(
-                        rig,
-                        (&direct.path, direct.address),
-                        direct.registry_id,
-                        || false,
-                    )?;
-                    folder.line("Variax USB Interface 0 alternate 1 claimed".to_owned());
-                    Ok((link, Some(direct.path.clone())))
-                },
-                UsbInterfaceLink::finish,
-                progress,
-            );
-        }
-        if !candidates.is_empty() {
-            return Err("Several Variax USB Interfaces are available. Select a unit in the CLI or connect one.".into());
-        }
+    if let Some((path, address, registry_id)) = standalone {
+        return backup_variax_with(
+            root,
+            |folder| {
+                let link =
+                    crate::usb::check_variax_interface(rig, (path, address), registry_id, || {
+                        false
+                    })?;
+                folder.line("Variax USB Interface 0 alternate 1 claimed".to_owned());
+                Ok((link, Some(path.to_owned())))
+            },
+            UsbInterfaceLink::finish,
+            progress,
+            saved,
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -478,6 +502,7 @@ fn backup_variax(
         },
         UsbInterfaceLink::finish,
         progress,
+        saved,
     )
 }
 
@@ -487,6 +512,7 @@ pub(crate) fn backup_variax_with<L: Link>(
     mut open: impl FnMut(&mut BackupFolder) -> Result<(L, Option<String>), String>,
     finish: impl Fn(&mut L) -> Result<(), String>,
     mut progress: impl FnMut(&str),
+    saved: impl FnMut(&Path),
 ) -> Result<BackupResult, String> {
     use line6_devices::backup;
 
@@ -527,7 +553,7 @@ pub(crate) fn backup_variax_with<L: Link>(
         Ok(capture) => capture,
         Err(error) => {
             folder.line(format!("STOPPED: {error}"));
-            return Err(close_folder_path(folder, false, Err(error)).unwrap_err());
+            return Err(close_folder_path(folder, false, Err(error), saved).unwrap_err());
         }
     };
     if cleanup.is_ok()
@@ -582,6 +608,7 @@ pub(crate) fn backup_variax_with<L: Link>(
         summary,
         identity,
         BackupSource::DeviceCheck,
+        saved,
     )
 }
 
@@ -688,6 +715,7 @@ fn backup_podxt(
     rig: &line6_devices::device_lock::DeviceLock,
     root: &Path,
     mut progress: impl FnMut(&str),
+    saved: impl FnMut(&Path),
 ) -> Result<BackupResult, String> {
     use crate::podxt_library::CompletedPodxtBackup;
     use line6_devices::backup;
@@ -713,10 +741,10 @@ fn backup_podxt(
         Ok(result) => result,
         Err(error) => {
             folder.line(format!("STOPPED: {error}"));
-            return Err(close_folder_path(folder, false, Err(error)).unwrap_err());
+            return Err(close_folder_path(folder, false, Err(error), saved).unwrap_err());
         }
     };
-    let (path, notice) = close_folder_path(folder, complete, Ok(summary))?;
+    let (path, notice) = close_folder_path(folder, complete, Ok(summary), saved)?;
     let backup = CompletedPodxtBackup::verify(path, std::time::SystemTime::now(), endpoint)
         .map_err(|error| format!("{notice} Backup manifest verification failed: {error}"))?;
     Ok(BackupResult::Podxt { backup, notice })
@@ -843,7 +871,7 @@ mod tests {
     fn a_test_build_does_not_open_either_device() {
         let root = std::path::PathBuf::from("/tmp/variax-workbench-backup-must-not-be-created");
         for which in [Which::Variax, Which::Podxt] {
-            let error = run(which, &root, |_| {}).unwrap_err();
+            let error = run(which, &root, None, |_| {}, |_| {}).unwrap_err();
             assert!(error.contains("nothing was sent"), "{error}");
             assert!(!root.exists());
         }

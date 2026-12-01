@@ -15,6 +15,7 @@ pub(super) use device_check_stage::DeviceCheckStage;
 pub(super) use events::ShellInvocation;
 use events::{Disposition, ShellAction, ShellInput};
 pub(super) use session_log_panel::SessionLogPanel;
+pub(super) use session_log_panel::open_folder_async;
 #[cfg(test)]
 mod detection_tests;
 pub(super) use detect::DetectConfirmation;
@@ -85,7 +86,13 @@ impl Workbench {
             device_check_open: false,
             device_check_notice: String::new(),
             backup_choice: None,
-            startup_backup: None,
+            startup_backup: Vec::new(),
+            startup_backup_run: None,
+            backup_active: None,
+            backup_progress: String::new(),
+            backup_saved: None,
+            backup_results: Vec::new(),
+            backup_reveal: None,
             startup_backup_enabled: false,
             backup_rx: None,
             backup_cancel: None,
@@ -281,6 +288,10 @@ impl Workbench {
                 invocation,
             } => {
                 self.start_backup_in(choice, target, path, invocation);
+            }
+            PickerAction::StartupBackup(choices) => {
+                self.start_startup_backups(choices, path);
+                ctx.request_repaint();
             }
             PickerAction::SaveReport { restart, operation } => {
                 let outcome = if let Some(path) = path {
@@ -1203,6 +1214,7 @@ impl Workbench {
                     self.editor_help_contents(ui, active_family);
                     ui.heading("Keyboard shortcuts");
                     shortcut_help(ui, active_family);
+                    ui.label("Choose which device libraries to back up on first connection. For another backup, open Tools → Device check. Progress and the saved folder appear in the backup window.");
                     ui.separator();
                     for &family in registry::FAMILIES {
                         family.help(ui);

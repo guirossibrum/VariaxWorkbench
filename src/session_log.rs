@@ -206,6 +206,10 @@ impl DeviceCheckAuxAction {
 pub enum DeviceCheckAuxEvent {
     OpenConsent,
     StartupOffer,
+    StartupSelection {
+        selected: bool,
+    },
+    RevealBackupFolder,
     StartupChoice {
         accepted: bool,
     },

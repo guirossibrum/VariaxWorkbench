@@ -68,6 +68,12 @@ pub(super) struct NativeLease {
 impl Backend for Native {
     type Lease = NativeLease;
 
+    fn backup_progress(&self, line: &str) {
+        use std::io::Write as _;
+        // Keep stdout available for either the final text report or the JSON envelope.
+        let _ = writeln!(std::io::stderr().lock(), "{line}");
+    }
+
     fn begin(&self) -> Result<NativeLease, Failure> {
         let cancellation = Cancellation::install()?;
         let rig = DeviceLock::acquire().map_err(|error| Failure::refused(error.to_string()))?;

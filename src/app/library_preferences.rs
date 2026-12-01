@@ -24,12 +24,40 @@ struct LibraryStore {
 /// The first backup decision is durable and independent for each supported family.
 pub fn startup_backup_decided(root: &Path, family: &str) -> bool {
     root.join(format!("first-backup-{family}.txt")).is_file()
+        || ["variax", "podxt", "variax-podxt"]
+            .into_iter()
+            .any(|offer| {
+                offer.split('-').any(|offered| offered == family)
+                    && root
+                        .join(format!("first-backup-offer-{offer}.txt"))
+                        .is_file()
+            })
 }
 
 pub fn remember_startup_backup(root: &Path, family: &str, accepted: bool) -> Result<(), String> {
     std::fs::create_dir_all(root).map_err(|error| error.to_string())?;
     let path = root.join(format!("first-backup-{family}.txt"));
     crate::document::save_new(&path, if accepted { b"yes\n" } else { b"skip\n" })
+        .or_else(|error| if path.is_file() { Ok(()) } else { Err(error) })
+}
+
+/// Save all decisions from one dialog in one atomic record.
+pub fn remember_startup_backup_offer(root: &Path, choices: &[(&str, bool)]) -> Result<(), String> {
+    let mut offered = Vec::new();
+    let mut decisions = String::new();
+    for family in ["variax", "podxt"] {
+        let Some((_, selected)) = choices.iter().copied().find(|(shown, _)| *shown == family)
+        else {
+            continue;
+        };
+        use std::fmt::Write as _;
+        offered.push(family);
+        let decision = if selected { "yes" } else { "skip" };
+        writeln!(decisions, "{family}={decision}").expect("write to String");
+    }
+    std::fs::create_dir_all(root).map_err(|error| error.to_string())?;
+    let path = root.join(format!("first-backup-offer-{}.txt", offered.join("-")));
+    crate::document::save_new(&path, decisions.as_bytes())
         .or_else(|error| if path.is_file() { Ok(()) } else { Err(error) })
 }
 

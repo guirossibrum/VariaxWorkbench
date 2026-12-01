@@ -96,9 +96,14 @@ requested device option, ask the owner before dropping it.
 **Backups (owner decision 2026-11-30, #470).** "Suggest one backup to the
 user when the application starts for the first time; after that no more
 backups are necessary. If the user does not want to back up, he can skip it,
-or back up in the future." The app offers one library backup on the first
-verified connection to each device family, with Yes focused, and remembers
-Yes or Skip. Stores (Variax Write to device, Sync, bank names, String Volume,
+or back up in the future." Owner decision 2026-12-01 (#512): "one offer
+(button to select which ones to backup and then button to backup) - progress
+should show (not only success or failure)". The app shows one first-launch
+dialog that lists each verified device family with a checkbox, runs the
+selected backups with live progress, and then shows each result (success or
+failure, counts and folder). It remembers the Back up or Skip choice; a family
+verified later that was never offered gets the same dialog. Stores (Variax
+Write to device, Sync, bank names, String Volume,
 and PODxt stores) then need no backup; backups stay available on demand.
 Stored writes still follow the coefficient-parity decision recorded in
 #6/#22. Owner-run test cards describe their own starting state, backups and

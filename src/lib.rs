@@ -131,7 +131,9 @@ pub mod identity_stage;
 pub mod library_backup;
 #[path = "app/library_preferences.rs"]
 mod library_preferences;
-pub use library_preferences::{remember_startup_backup, startup_backup_decided};
+pub use library_preferences::{
+    remember_startup_backup, remember_startup_backup_offer, startup_backup_decided,
+};
 pub mod linux_transport;
 #[cfg(test)]
 pub mod linux_variax_prefix;

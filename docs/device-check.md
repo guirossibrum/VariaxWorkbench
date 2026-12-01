@@ -77,6 +77,22 @@ Here `jdk` is the local JDK directory and `original` is the directory of
 extracted original classes. The [test card](variax-backup-test-card.md)
 covers the physical rig.
 
+## First-launch library backup
+
+After the first connection check, Workbench offers to back up the verified
+Variax and PODxt Live libraries. Choose the devices, select **Back up**, then
+choose one destination folder. **Skip** and unchecked devices are remembered.
+A family verified later gets its own offer if it has never been offered.
+
+The dialog and **Tools → Device check** show the current device, item and count.
+The result shows success or the failure reason, the counts, and **Reveal
+folder** when a backup or partial backup was saved. The full-program Variax
+backup can be cancelled while it runs. Device Check keeps its on-demand
+backup actions. The original Workbench 1.75 and Line 6 Edit 3.06
+`L6EditorApp.BackupDeviceTask` choose the destination before the sweep and
+show progress up to the topology's patch count. The separate result summary
+and combined first-launch offer follow the owner decision in #512.
+
 ## Stages
 
 | Step | Name | Gate | What the live form would do |

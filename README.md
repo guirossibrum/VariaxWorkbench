@@ -118,9 +118,9 @@ Earlier captures from floating windows using test presets with device discovery 
   Application Support are available from the launch screen.
   The Workbench CLI can run Practice, start or continue a Real run, and read or copy reports.
   [Rig Check CLI](docs/cli-coverage.md#rig-check).
-- **Backups.** Device Check can back up Variax library settings on Linux and
-  macOS. Full Variax 600 backups (all 60 presets, byte for byte) and PODxt Live
-  library backups have been tested on hardware.
+- **Backups.** Select connected devices in the first-launch offer or start a
+  backup from Device Check. Both show progress and the saved folder. Full
+  Variax 600 backups and PODxt Live library backups have been tested on hardware.
 - **Live reads and edits.** Device check has read current settings on both
   devices. PODxt Live edit-buffer changes have been tested in owner-run tools.
   A complete Variax preset program can be read through the PODxt Live.
@@ -138,7 +138,7 @@ Earlier captures from floating windows using test presets with device discovery 
   with an owner-run tool: a rename, a restore, a factory preset, and a preset
   edited in this app (with alternate tuning), each read back byte for byte.
   The editor offers preset Write to device, Sync and bank-name writes. The app
-  offers one library backup on the first connection; stores don't require one.
+  offers an optional library backup. Stores do not require one.
   Those editor store paths are untested on hardware.
 - **Recording.** Try the recorder with synthetic audio or a WAV file and save
   a take from the desktop or CLI. This workflow is offline only.
