@@ -21,11 +21,11 @@ reproducibility.
 | --- | ---: | ---: | --- |
 | 0 | `0x00000` | `0x13FF0` | DSP56300-compatible 24-bit load records, additive checksum and padding |
 | 2 | `0x13FF0` | `0x1E000` | DSP56300-compatible code at the front, checksummed sub-blocks and table candidates |
-| 1 | `0x31FF0` | `0x40000` | Exact byte range verified, records and load mapping pending |
+| 1 | `0x31FF0` | `0x40000` | 60 sector-aligned and five packed programs, each with a verified checksum |
 
 The three regions cover the chunk exactly. Every `dinf` declares version
 2.23. The archive contains one declared product and has no per-model image
-directory in the container. The internal bank-directory selector described below demonstrates
+directory in the container. The bank-directory selector demonstrates
 variant-specific data in that image. The host product grouping and
 the separately identified subtypes are documented under
 [Product applicability and variant data](#product-applicability-and-variant-data).
@@ -162,13 +162,13 @@ the loop at `P:0x0339` branches on three high bits read at
 `Y:0xFFFFD0`. The branch at `P:0x057F` reads from `X:0x37F90`
 and performs multiply-accumulate and filtering operations. These
 are internal port-driven paths. The external MIDI/SysEx parser
-documented here is in the type-0 program. The complete peer protocol
-and coefficient meanings remain unverified.
+documented here is in the type-0 program. The peer transfer ranges and FIR loops are mapped under
+[Peer DSP acoustic coefficient layout](#peer-dsp-acoustic-coefficient-layout).
 
 Blocks 1–5 start with their selector as a big-endian 24-bit word,
 then contain 6,176 more words and FF padding. The six acoustic
-programs in sectors 0–59 (including a duplicated slot) set the acoustic marker at
-`Y:0x137C` and use selectors 1–5 at `Y:0x137D`. The apply path at
+programs in sectors 0–59 (including a duplicated slot) set the acoustic
+marker at `Y:0x137C` and use selectors 1–5 at `Y:0x137D`. The apply path at
 `P:0x533D` checks that marker and calls `P:0x51EA`, which scans five
 selector words at `0x027000 + i * 0x5000` and transfers 386 groups of
 16 words from the selected payload. This matches the archive stride
@@ -423,8 +423,11 @@ instruction at `P:0x2910`. The physical effect of that instruction
 depends on debug configuration.
 
 `P:0x2793` shifts its sector argument by 12 and submits the erase to
-the SPI helper. Byte programming through `P:0x270B` and erase both
-reach `P:0x259E`. The status loop services `P:0x52EC` and exits on a
+the SPI helper. The packed writer at `P:0x2677` checks that its
+start address is even and pairs the serialized bytes across 24-bit
+word boundaries. It supplies an FF byte after a final unpaired byte
+when needed. Byte programming through `P:0x270B`, paired programming
+through `P:0x26F9`, and erase reach `P:0x259E`. The status loop services `P:0x52EC` and exits on a
 status bit; it contains no independent deadline. The shared completion
 path `P:0x3A3F` waits for the TX indices to agree, then waits for
 `X:0x14DF` to become nonzero, clears it, and waits for it again. It
