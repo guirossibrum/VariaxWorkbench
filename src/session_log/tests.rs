@@ -585,6 +585,56 @@ fn scoped_observer_keeps_requested_packets_and_release_without_idle_poll_noise()
 }
 
 #[test]
+fn one_hour_fake_poll_loop_is_summarized_without_losing_its_send() {
+    use line6_devices::{
+        family::podxt::PodxtRequest,
+        gate::{GatePolicy, Operation as GateOperation},
+        session::{Quiet, Session},
+    };
+
+    struct ReadOnly;
+    impl GatePolicy for ReadOnly {
+        fn allows(&self, operation: GateOperation) -> bool {
+            operation == GateOperation::PodxtRead
+        }
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open(Some(directory.path().into()), Severity::Trace);
+    let operation = Operation::with_log(&log, Endpoint::Podxt);
+    operation.observe_device(|| {
+        let request = PodxtRequest::EditBuffer;
+        let mut quiet = Quiet;
+        let mut session = Session::new(
+            ScriptedLink::new(request.path(), [(request, None)]),
+            &ReadOnly,
+            &mut quiet,
+        );
+        session.send(request).unwrap();
+        for _ in 0..36_000 {
+            assert!(session.poll(Duration::from_millis(100)).unwrap().is_none());
+        }
+    });
+    drop(guard);
+    let path = log.status().path.unwrap();
+    let contents = fs::read_to_string(path).unwrap();
+    assert!(!contents.contains("size_limit"));
+    assert!(contents.len() < 4 * 1024 * 1024, "{} bytes", contents.len());
+    let rows: Vec<Value> = contents
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|row: &Value| row["category"] == "transport")
+        .collect();
+    assert!(rows.iter().any(|row| {
+        row["observation"]["stage"] == "Send" && row["observation"]["outcome"] == "Sent"
+    }));
+    assert!(
+        rows.iter()
+            .any(|row| row["repeated"].as_u64().unwrap_or(0) > 10_000)
+    );
+}
+
+#[test]
 fn variax_editor_records_typed_input_and_disposition_without_text() {
     let directory = tempfile::tempdir().unwrap();
     let (log, guard) =

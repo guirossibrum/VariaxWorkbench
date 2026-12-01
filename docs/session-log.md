@@ -27,9 +27,9 @@ Owner, development and test builds use a 16 MiB limit per part. Public builds
 use 4 MiB per part and keep the ERROR default. The last 64 KiB of each part
 are reserved for WARN and above. When a record would exceed its budget, the
 writer records an ERROR `size_limit` event using space reserved for that
-marker. The triggering record goes into the next part, and recording
-continues. Queue overflow still produces a separate ERROR record with
-per-severity counts.
+marker. It reports the count and bytes dropped (zero when the triggering
+record continues in the next part) and names that next part number. Queue
+overflow still produces a separate ERROR record with per-severity counts.
 
 Retention counts complete sessions. Workbench keeps eight recent sessions and
 protects all parts of an active session with the first part's lock. More than
@@ -52,7 +52,7 @@ Discarding ALSA's queued output can clear the software buffer. Raw MIDI close st
 
 Session sends, poll results and reply waits include the route class, request kind and exchange sequence when available. One terminal poll record describes each received packet, with a reply kind when a frame completed. A packet containing several completed frames records the bounded multiple-frame kind. Shared opens and checked finishes report their own outcomes. A passive listener omits idle polling which has no active request. No record contains packet data, device paths, device identities or preset names. Existing gate and transport code decides when to send, pause, retry and release.
 
-Scoped transport observations add the typed route and logical request and reply kinds to the existing stage, outcome and duration. A request sequence identifies an exchange without exposing its bytes. A poll containing several assembled frames reports one packet outcome with reply kind `Multiple`. Request-free idle polls without packets are suppressed. Variax protocol phases carry a separate bounded `variax` object with family operation, reply, reason, retry, ordinal, preset slot and sweep counts where available.
+Scoped transport observations add the typed route and logical request and reply kinds to the existing stage, outcome and duration. A request sequence identifies an exchange without exposing its bytes. A poll containing several assembled frames reports one packet outcome with reply kind `Multiple`. Request-free idle polls without packets are suppressed. Repeated identical poll and interrupt-rearm outcomes are summarized with a `repeated` count and summed `total_duration_ms`; summaries flush before other transport events and at the end of the observed operation. Sends, replies, timeouts and failures remain individual records. Variax protocol phases carry a separate bounded `variax` object with family operation, reply, reason, retry, ordinal, preset slot and sweep counts where available.
 
 ### Build 591 paired shell regression
 

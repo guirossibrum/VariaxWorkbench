@@ -843,7 +843,11 @@ enum Event {
         dropped: u64,
         dropped_by_severity: sink::DroppedBySeverity,
     },
-    SizeLimit,
+    SizeLimit {
+        dropped_records: u64,
+        dropped_bytes: u64,
+        next_part: u64,
+    },
     Ui {
         control: Control,
         action: UiAction,
@@ -919,6 +923,13 @@ enum Event {
     Transport {
         #[serde(serialize_with = "serialize_observation")]
         observation: line6_devices::session::Observation,
+    },
+    #[serde(rename = "transport")]
+    TransportSummary {
+        #[serde(serialize_with = "serialize_observation")]
+        observation: line6_devices::session::Observation,
+        repeated: u64,
+        total_duration_ms: u64,
     },
     CheckedRelease {
         success: bool,
@@ -1286,10 +1297,32 @@ impl Operation {
     }
 
     pub fn transport(&self, observation: line6_devices::session::Observation) {
+        self.transport_event(observation, Event::Transport { observation });
+    }
+
+    pub(crate) fn transport_summary(
+        &self,
+        observation: line6_devices::session::Observation,
+        repeated: u64,
+        total_duration_ms: u64,
+    ) {
+        self.transport_event(
+            observation,
+            Event::TransportSummary {
+                observation,
+                repeated,
+                total_duration_ms,
+            },
+        );
+    }
+
+    fn transport_event(&self, observation: line6_devices::session::Observation, event: Event) {
         use line6_devices::family::podxt::diagnostic::Observation as PodxtFact;
         use line6_devices::family::variax::diagnostic::Operation as VariaxOperation;
         use line6_devices::session::{Outcome, ReplyKind, RequestKind, Stage};
-        if transport::routine_podxt_addressed_poll(&observation) {
+        if transport::routine_podxt_addressed_poll(&observation)
+            && matches!(event, Event::Transport { .. })
+        {
             return;
         }
         let severity = match observation.outcome {
@@ -1371,7 +1404,7 @@ impl Operation {
             }
             _ => Severity::Trace,
         };
-        self.record(severity, Event::Transport { observation });
+        self.record(severity, event);
     }
 
     /// Call with the result of the existing checked release.
