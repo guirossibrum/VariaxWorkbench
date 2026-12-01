@@ -22,6 +22,9 @@ GEARBOX_MAC_SHA256 = (
 PODX3LV_SHA256 = (
     "7a08e3476565e5ce8e7d8dd194f6ceb5a592a1d1503b03b1747c25efe1dbb251"
 )
+PODX3LV64_SHA256 = (
+    "4e0b36ab8e8d0132705477e2ef38de4bf68e265c674cc5d15cc479d43ccfdfb4"
+)
 LINE6AUDIO_SHA256 = (
     "b7d58353a1411514ef2a84e71c6ab7a1277c315c4e21419d8f3b6baa95113a0b"
 )
@@ -38,6 +41,10 @@ MAC_EXE = (
 WIN_SYS = (
     "analysis/extracted/drivers/Line 6/Windows/pod-drivers-windows/"
     "Tools/Driver Archive/POD X3/L6PODX3LV.sys"
+)
+WIN64_SYS = (
+    "analysis/extracted/drivers/Line 6/Windows/pod-drivers-windows/"
+    "Tools/Driver Archive/POD X3/L6PODX3LV64.sys"
 )
 MAC_KEXT = (
     "analysis/extracted/applications/gearbox-3.72/macOS/gearbox-3.72-mac/"
@@ -130,11 +137,13 @@ def main() -> int:
     windows = (root / WIN_EXE).read_bytes()
     macos = (root / MAC_EXE).read_bytes()
     driver = (root / WIN_SYS).read_bytes()
+    driver64 = (root / WIN64_SYS).read_bytes()
     kext = (root / MAC_KEXT).read_bytes()
     for label, blob, pinned in (
         ("GearBox.exe", windows, GEARBOX_WIN_SHA256),
         ("GearBox mach-o", macos, GEARBOX_MAC_SHA256),
         ("L6PODX3LV.sys", driver, PODX3LV_SHA256),
+        ("L6PODX3LV64.sys", driver64, PODX3LV64_SHA256),
         ("Line6Audio", kext, LINE6AUDIO_SHA256),
     ):
         digest = sha256(blob)
@@ -149,6 +158,12 @@ def main() -> int:
         "disconnect pushes command 6": (0x4BC241, bytes.fromhex("6a06")),
         "command 1 push": (0x4BB393, bytes.fromhex("6a01")),
         "command 2 push": (0x4BB365, bytes.fromhex("6a02")),
+        "property constructor stores the counter at +12": (
+            0x4A9F9E,
+            bytes.fromhex("88460c"),
+        ),
+        "property counter image byte is 1": (0x640734, bytes.fromhex("01000000")),
+        "CRT init constructs the session": (0x5A2BA0, bytes.fromhex("b9287e6a00")),
     }
     for label, (va, want) in windows_sites.items():
         off = va_to_offset(windows, va)
@@ -165,6 +180,22 @@ def main() -> int:
         off = va_to_offset(driver, va)
         expect(label, driver[off : off + len(want)], want, failures)
 
+    driver64_sites = {
+        "64-bit short record stores 1 at byte 2": (0x8FB98, bytes.fromhex("c6420201")),
+        "64-bit payload starts at offset 4": (0x8FB9C, bytes.fromhex("488d4a04")),
+        "64-bit class 0x90000 calls slot 0x100": (
+            0x2B90F,
+            bytes.fromhex("ff9000010000"),
+        ),
+        "64-bit chunk length 0x40": (0x88DFB, bytes.fromhex("bf40000000")),
+        "64-bit URB function 9": (0x9507C, bytes.fromhex("b809000000")),
+        "64-bit URB size 0x80": (0x95086, bytes.fromhex("b880000000")),
+        "64-bit descriptor type byte is 5": (0x9408B, bytes.fromhex("80790105")),
+    }
+    for label, (va, want) in driver64_sites.items():
+        off = va_to_offset(driver64, va)
+        expect(label, driver64[off : off + len(want)], want, failures)
+
     slice_bytes = i386_slice(kext)
     # Ghidra VA 0x36213 plus the MH_OBJECT file delta 0x320.
     expect(
@@ -173,6 +204,30 @@ def main() -> int:
         bytes.fromhex("c6460201"),
         failures,
     )
+    gearbox_i386 = i386_slice(macos)
+    expect(
+        "mac property constructor stores the counter at +12",
+        gearbox_i386[0x18F8A8:0x18F8AB],
+        bytes.fromhex("88430c"),
+        failures,
+    )
+    expect(
+        "mac property counter image byte is 1",
+        gearbox_i386[0x2E3C00:0x2E3C04],
+        bytes.fromhex("01000000"),
+        failures,
+    )
+    mac_class_immediates = {
+        "mac send class 0x90000": (0x18FCCE, "c744240400000900"),
+        "mac send class 0x4000e": (0x1837DD, "c74424040e000400"),
+        "mac class-read 0x40001": (0x3CE6A, "c744240401000400"),
+        "mac class-read 0x30004": (0x3CEE0, "c744240404000300"),
+        "mac class-read 0x4000f": (0x184745, "c74424040f000400"),
+        "mac class-read 0x10007": (0x18676E, "c744240407000100"),
+    }
+    for label, (off, hexbytes) in mac_class_immediates.items():
+        want = bytes.fromhex(hexbytes)
+        expect(label, gearbox_i386[off : off + len(want)], want, failures)
     for label, blob, dword in (
         ("windows 0x400a0004", windows, 0x400A0004),
         ("windows 0x20000300", windows, 0x20000300),

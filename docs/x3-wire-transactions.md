@@ -36,12 +36,14 @@ X3 wire bytes. GearBox does not build `F0 00 01 0C` on the X3 branch.
 | GearBox.exe 3.72, PE32, image base `0x400000` | `e643d4c497dd7030b55649b644550a4394ff78440bc06cef4513e3731f297d7d` | Windows host |
 | GearBox Mach-O, 6,912,008 bytes | `40c6aee3d6e17cc7c40febabada2a411182d1cb3542f69f7d626bb33dd04178e` | macOS host |
 | `L6PODX3LV.sys`, 32-bit | `7a08e3476565e5ce8e7d8dd194f6ceb5a592a1d1503b03b1747c25efe1dbb251` | Windows bulk frame |
-| `L6PODX3LV64.sys` | `4e0b36ab8e8d0132705477e2ef38de4bf68e265c674cc5d15cc479d43ccfdfb4` | Not followed to a URB |
+| `L6PODX3LV64.sys`, PE32+, image base `0x10000` | `4e0b36ab8e8d0132705477e2ef38de4bf68e265c674cc5d15cc479d43ccfdfb4` | 64-bit Windows bulk frame |
 | Line6Audio fat Mach-O | `b7d58353a1411514ef2a84e71c6ab7a1277c315c4e21419d8f3b6baa95113a0b` | macOS bulk frame, i386 slice |
 
 `scripts/map_x3_host_wire.py` re-reads the pinned immediates from these
 files. The three product sys files of one word size are the same length.
-The Live image is the one whose instructions were checked.
+The Live 32-bit image and the 64-bit image are the ones whose
+instructions were checked. The desktop and Pro 32-bit images were not
+given a second instruction walk.
 
 ## Property buffer
 
@@ -72,13 +74,49 @@ The device pointer is stored at property+0. The store `movl %ebp, 0xc(%esi)`
 at `0x4bc425` writes the outer session, not property+12. Open does not
 write property+12.
 
-**Unverified** what value property+12 has at send time. No store of that
-byte was found in the open path. The one fully constant command dword in
-both applications is `0x20000300`, whose low byte is 0 and whose channel
-byte is 3. That is the same formula with those two values filled in. It
-is not a proof that every send has low byte 0. What would settle a
-concrete packet is the constructor that first fills the property object,
-or a captured buffer.
+**Static, PE.** The low byte is assigned once, by the property
+constructor `FUN_004a9f60`, from a process-wide counter. At `0x4a9f99`
+the bytes are `a0 34 07 64 00` (`movb 0x640734, %al`). At `0x4a9f9e`
+they are `88 46 0c` (`movb %al, 0xc(%esi)`). At `0x4a9fa2` `incb %al`,
+and at `0x4a9fab` `movb %al, 0x640734`. Those are the only two
+references to `0x640734` in GearBox.exe. The file byte at that address
+is `01`. The constructor also zeroes property+0, the byte at +4, and the
+dwords at +8, +0x10, and +0x14. It does not write them again.
+
+The only calls of `FUN_004a9f60` are the session constructor
+`FUN_004bc7b0` (`leal 0x10(%esi)` at `0x4bc7df`, call at `0x4bc7fd`) and
+the librarian constructor `FUN_0051ad60` (`leal 0x204(%esi)`, call at
+`0x51ad90`). The session constructor's only caller is the CRT
+initializer at `0x5a2ba0` (`movl $0x6a7e28, %ecx`, bytes
+`b9 28 7e 6a 00`). The librarian is a later heap object (`FUN_0051c560`
+allocates `0x12c0` bytes and calls `FUN_0051cb70`, which calls
+`FUN_0051ad60`). It is not in the CRT init table.
+
+**Static, Mach-O.** macOS `FUN_0019086c` does the same assignment on a
+byte pointer: `movzbl 0x2e4c00, %eax` at `0x1908a1`, `movb %al, 0xc(%ebx)`
+at `0x1908a8` (`88 43 0c`), `addb $1, %al`, `movb %al, 0x2e4c00` at
+`0x1908ad`. The dword at VA `0x2e4c00` is `01 00 00 00` in the i386
+slice, at slice offset `0x2e3c00`. The session constructor
+`FUN_0018580e` calls this on `param_1+4` (byte offset `0x10`). Its only
+caller is the `__StaticInit` stub at `0x1fddf2`. No earlier static
+initializer constructs a property object.
+
+**Inferred** from that construction order. The editor session is the
+first property object, so the low byte it sends is `0x01`. Open has
+already stored channel `0x03`. Every editor command dword built from
+the property object is `(opcode << 24) | 0x301`. Little-endian command
+bytes are `01 03 00` and then the opcode. A read (opcode 0) is
+`01 03 00 00`. The absolute address of that session byte, VA `0x6a7e44`,
+occurs nowhere in GearBox.exe. A later property object receives the next
+counter value. This pass did not prove that only one librarian is
+constructed, so a librarian packet's low byte is 1 plus how many
+property objects were constructed before it. It is `0x02` when the
+session is the only earlier one.
+
+The constant 20-byte buffer is not built from the property object. Its
+command dword stays the immediate `0x20000300`, low byte 0. Two other
+`movb %al, 0xc(%esi)` sites, at `0x402b72` and `0x40365a`, do not
+reference `0x640734`. They are not this constructor.
 
 The send is one call. Windows `FUN_004a8f00(0x90000, 1, &buffer, &length)`
 forwards those four values through vtable slot `0x10`. A null interface
@@ -111,9 +149,10 @@ the builder returns the send status and does not wait. Failure
 used when that wait is not signaled. `0x80007000` is a null device.
 `0x80000002` is a rejected argument.
 
-The channel byte and the low byte are the two object fields above. They
-are written in the table as `CH` and `LO`. With the open value, `CH` is
-`0x03`. `LO` stays unnamed.
+The channel byte and the low byte are the two object fields above. With
+the open value and the session's constructor value, an editor command
+is `(opcode << 24) | 0x301`. The constant 20-byte buffer is the
+exception, command dword `0x20000300`.
 
 | Operation | Opcode | Header | Bytes | Wait | Windows | macOS |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -170,16 +209,20 @@ The reply path that completes it is opcode `0x22`, below.
 
 | Id | Direction | Where | Name |
 | --- | --- | --- | --- |
-| 0 | write 0 | end of connect | **Static** immediate. Unnamed. |
-| 1 | write, value is the argument inverted | Windows `0x4bb380`, macOS `FUN_00184abc` | **Static** immediate. Stores the original byte at session+`0x10d1` on success. Unnamed. |
-| 2 | write through the flag-1 wrapper; a matching query | Windows `0x4bb360` and `0x4bb3d0`, macOS `FUN_00184a96` | **Static** immediate. Unnamed. |
-| 3 | read at connect; write from the UI wrapper and from the store path | `FUN_004bbbf0`, `FUN_004bbbc0`, store below | **Static** immediate. Unnamed. |
-| 6 | write 0 on disconnect; write 1 when the X3 product path is entered and 0 when it is left | `FUN_004bbb80` | **Inferred** session enable, from those two call directions. No string names it. |
-| 7 | query | `FUN_004bbc20` | **Static** immediate. Unnamed. |
-| 8 | query | `FUN_0051ac40` | **Static** immediate. Unnamed. |
+| 0 | write 0 | end of connect | **Static** immediate. No string in the caller names it. |
+| 1 | write, value is the argument inverted | Windows `0x4bb380`, macOS `FUN_00184abc` | **Static** immediate. Stores the original byte at session+`0x10d1` on success. No string names it. |
+| 2 | write through the flag-1 wrapper; a matching query | Windows `0x4bb360` and `0x4bb3d0`, macOS `FUN_00184a96` | **Static** immediate. No string names it. |
+| 3 | read at connect; write from the UI wrapper and from the store path; one more query | `FUN_004bbbf0`, `FUN_004bbbc0`, store below, and `0x4bc75d` | **Static** immediate. The site at `0x4bc750` is `push $3` into the query wrapper `FUN_004aa9f0`. It runs when a dword compares equal to `0x3f20001e` (`cmpl` at `0x4bc741`) and stores the result at session+`0x10e0`. No string names it. |
+| 6 | write 0 on disconnect; write 1 when the X3 product path is entered and 0 when it is left | `FUN_004bbb80`, called from `0x496417` and `0x4964c9` | **Inferred** session enable, from those two call directions. No string names it. |
+| 7 | query | `FUN_004bbc20`, called from `0x505d87` | **Static** immediate. The caller sits next to the constant 20-byte buffer. No string names the id. |
+| 8 | query | `FUN_0051ac40`, called from `0x51db26` | **Static** immediate. No string names it. |
 
-What would name ids 0, 1, 2, 3, 7, and 8 is a string or a manual row tied
-to that push, not the push itself.
+The direct calls of the query wrapper `FUN_004aa9f0` are `0x4bbbce`
+(command 3), `0x4bbc30` (command 7), `0x4bc486` (command 3 at connect),
+`0x4bc75d` (command 3 again), and `0x51ac5a` (command 8). None of those
+callers is a new id. What would name ids 0, 1, 2, 3, 6, 7, and 8 is a
+string or a manual row tied to that push. The push itself does not
+carry a name.
 
 ### Tone read
 
@@ -284,12 +327,63 @@ above 1 returns `0x80000002` and sends nothing.
   table for those and no others). Four dwords. Header `0x400a0005`,
   length 24.
 
-**Static** shapes. The Windows call sites of `0x12` through `0x16` are
-not named by the decompiler, so this pass did not place each pushed
-argument beside the macOS call at `FUN_00184674`. The builders put the
-index first and apply the same `0x3f200000` test. **Inferred** that the
-remaining dwords are the same fields. What would settle the order is the
-push list at the Windows call.
+**Static, PE, beside the macOS caller.** The Windows sites have no
+decompile file. The listing is the evidence. `ret $0xc` is three stack
+arguments and `ret $0x10` is four. The last push is the first argument.
+`ecx` is the property object at session+`0x10`.
+
+Opcode `0x12`, caller `0x4baf70`, `ret $0xc`. After the prologue `%ebp`
+is argument 0, `%ebx` is argument 1, and `%edi` is argument 2. The call
+at `0x4bafab` pushes `%edi`, `%ebx`, `%ebp`. The builder
+`FUN_004aaa70` therefore receives index, argument 1, argument 2. macOS
+`FUN_00184372` tail-calls `FUN_00190faa` with the object, the index, and
+the caller's third and fourth arguments. Same three fields.
+
+Opcode `0x13`, caller `0x4bafd0`, `ret $0xc`. Argument 0 is the index,
+argument 1 is the id (`%ebx`), and argument 2 is the boolean byte. The
+call at `0x4bb020` pushes the boolean as 0 or 1, then the id, then the
+index. If the id is `0x30000` (`cmpl` at `0x4bb02b`), the call at
+`0x4bb040` pushes the same boolean, the immediate `0x30001`, and the
+same index. macOS `FUN_001843ec` does the same second call.
+
+Opcode `0x14`, `0x15`, and `0x16` share the caller at `0x4bc020`,
+`ret $0x10`. Argument 0 is the index (`%edi`), argument 1 is `%ebx`,
+argument 2 is the next dword, and argument 3 is a pointer.
+`FUN_004ea840(argument 1)` chooses the path. Nonzero takes opcode
+`0x16`: `FUN_004bbe70` consumes argument 2 (`ret $4`) and the call at
+`0x4bc07f` pushes that return value, then the index, over the two
+pushes of `argument 3[1]` and `argument 3[0]`. The builder
+`FUN_004aad70` receives index, encoded value, `argument 3[0]`,
+`argument 3[1]`. Zero takes `FUN_004aac00` at `0x4bc08f`, which is also
+pushed the original argument 1 and the index, so its five arguments are
+index, argument 1, argument 2, `argument 3[0]`, `argument 3[1]`.
+
+The builders then store those arguments in this order. **Static, PE.**
+
+| Opcode | Dwords after the command | Where |
+| --- | --- | --- |
+| `0x14` | index, argument 1, `argument 3[1]` | `0x4aac99`, `0x4aac6e`, `0x4aac9d`. Argument 2 is the `0x3f200000` test at `0x4aac28` and is not stored. `argument 3[0]` is not stored. |
+| `0x15` | index, argument 1, `argument 3[0]`, argument 2, `argument 3[1]` | `0x4aad3d`, `0x4aad04`, `0x4aad41`, `0x4aad14`, `0x4aad45` |
+| `0x16` | index, `argument 3[0]`, encoded argument 2, `argument 3[1]` | `0x4aae15`, `0x4aadea`, `0x4aae19`, `0x4aae1d` |
+
+macOS `FUN_00184674` calls `FUN_00183dc8` on `param_3`. A zero return
+calls `FUN_00190e8a(object, index, param_3, param_4, *param_5, param_5[1])`.
+A nonzero return encodes `param_4` with `FUN_001844a6` and calls
+`FUN_00190e2a(object, index, encoded, *param_5, param_5[1])`.
+`FUN_00190e8a` stores, for opcode `0x14`, index, `param_3`, `param_5[1]`,
+and for opcode `0x15`, index, `param_3`, `*param_5`, `param_4`,
+`param_5[1]`. `FUN_00190e2a` stores index, `*param_5`, the encoded value,
+`param_5[1]`. **Static, decompile.** Those orders match the PE stores
+when Windows argument 1 is macOS `param_3`, Windows argument 2 is macOS
+`param_4`, and Windows argument 3 is macOS `param_5`. The Windows id
+test is `FUN_004ea840(argument 1)`, and the encoded dword is argument 2.
+The macOS id test is `param_3`, and the encoded dword is `param_4`.
+
+**Static, Mach-O.** `FUN_00184674` is the only caller of those two
+builders. Its call of `FUN_00190e8a` is at `0x184726`. Its call of
+`FUN_00190e2a` is at `0x1846f1`. Opcode `0x12` reaches `FUN_00190faa`
+by the jump at `0x1843e6`. Opcode `0x13` is the two calls at `0x18445a`
+and `0x184484`.
 
 ### Firmware query
 
@@ -324,8 +418,30 @@ the two tones already in the `0x1000` record.
 **Tuner.** GearBox.exe contains the label `Tuner` at file `0x207544` and
 the resource token `l6tuner`. Neither is an argument of a `0x90000`
 builder. The constant `7` in the 20-byte buffer is the field shown above.
-**Unverified** as wire. What would settle it is a call from that UI into
-`FUN_004a8f00` or `FUN_00190bf2`.
+**Unverified** as wire.
+
+**Other property calls.** Every direct call of the Windows send helper
+`FUN_004a8f00` is one of the builders in the table, the constant 20-byte
+buffer at `0x505a65`, or `FUN_004bb110` at `0x4bb179`. That last call
+passes class `0x4000e` and one float. It is not class `0x90000`. The
+eight direct calls of the class-read helper `FUN_004a8f60` are class
+`0x10007` at `0x4bae96`, `0x4bf4f4`, `0x51af2b`, and `0x51e76b`; class
+`0x4000f` at `0x4bb09b`; class `0x40001` at `0x53823d` and `0x53826d`;
+and class `0x30004` at `0x53828f`. **Static** immediates in the 16 bytes
+before each call. Those other classes are not X3 editor opcodes. What
+would still be missing is a builder that writes a `0x400a` buffer
+without calling `FUN_004a8f00`. No such call turned up in this pass. A
+factory folder, a setup, a tuner, or VDI is not among these calls.
+
+**Static, Mach-O.** The macOS send helper `FUN_0018f46e` has three
+direct calls: the constant 20-byte buffer at `0x3acf6`, class `0x4000e`
+at `0x1847eb` (`movl $0x4000e` at `0x1847dd`), and the shared builder at
+`0x190cde` (`movl $0x90000` at `0x190cce`). The eight direct calls of
+the class-read helper `FUN_0018f4d8` use the same classes: `0x40001` at
+`0x3de78` and `0x3deb1`, `0x30004` at `0x3deee`, `0x4000f` at
+`0x185753`, and `0x10007` at `0x17b914`, `0x185598`, `0x187779`, and
+`0x18b86a`. The call at `0x187779` stores the four bytes at
+session+`0x200`. None of those immediates is class `0x90000`.
 
 **Variax / VDI.** No VDI opcode is built. The model ids `0x020b000c`
 through `0x020b000e` are product ids, not this buffer. The optional
@@ -417,29 +533,105 @@ Windows driver kit. **Inferred** name for that immediate.
 
 The 32-bit class compare `cmpl $0x90000` is at `0x24ca9`. The path from
 there to this descriptor is the one in the dispatch page: two feature
-objects, slots `0x80` and `0xd0`, both ending at `0x6f94e`. **Unverified**
-which of those two objects is POD X3 Live. The same page has the macOS
-path from `OnSendMessage` through `BuildL6MTFFromSPSI` to
-`bulkpipecomm::DoWrite`, chunks of `0x40`, and `FindNextPipe` for type 2
-direction 1 then type 2 direction 0. Type 2 and those directions are the
-IOUSB bulk IN and bulk OUT constants. **Inferred** names. This pass
-re-checked the macOS byte-2 store and did not re-walk every macOS call.
+objects, slots `0x80` and `0xd0`, both ending at `0x6f94e`. Which of
+those two 32-bit objects is Live stays the open question on that page.
+The same
+page has the macOS path from `OnSendMessage` through
+`BuildL6MTFFromSPSI` to `bulkpipecomm::DoWrite`, chunks of `0x40`, and
+`FindNextPipe` for type 2 direction 1 then type 2 direction 0. Type 2
+and those directions are the IOUSB bulk IN and bulk OUT constants.
+**Inferred** names. This pass re-checked the macOS byte-2 store and did
+not re-walk every macOS call.
 
-`L6PODX3LV64.sys` contains the dword `0x90000` eleven times. The 32-bit
-virtual addresses are not the same instructions in that file.
-**Unverified** from its class compare down to a URB. What would settle it
-is that walk. The desktop and Pro 32-bit images were not given a second
-instruction walk. They are separate files of the same length as the Live
-32-bit image.
+### 64-bit Windows
+
+**Static, PE32+, `L6PODX3LV64.sys`.** `llvm-objdump` addresses below are
+virtual addresses. The Ghidra tree for this image uses a different base,
+so the walk is the listing, not those function-file addresses.
+
+The class dispatcher starts at `0x2b540`. The class is in `%ecx`. A
+class above `0x40004` jumps to the subtraction chain at `0x2b86c`. The
+`je` after `subl $0x1fffe` at `0x2b8a7` is taken when that subtraction
+yields zero. Working the fall-through subtractions backwards
+(`0x40006`, then `3`, `2`, `3`, `0x1fff6`, `0xfffe`, then `0x1fffe`)
+gives original class `0x90000`. That branch is `0x2b8fe`. It loads the
+object at `this+0x600`, the caller's buffer, and the caller's length,
+and calls vtable slot `0x100` (`callq *0x100(%rax)` at `0x2b90f`). The
+next two results of the same chain are class `0xa0000` at slot `0x110`
+and class `0xb0000` at slot `0x120`.
+
+Slot `0x100` is `0x90040` on two feature vtables.
+
+| Vtable | Installed at | Slot `0x1a0` | Pipe pointer | Id words compared |
+| --- | --- | --- | --- | --- |
+| `0xa5a80` | `0x82662` | `0x82c08` | `this+0x21e8` | `0x414A`, `0x414B`, `0x414C`, and also `0x414D`, `0x4159`, `0x4156` |
+| `0xa5ca0` | `0x8312e` | `0x83a08` | `this+0x2510` | `0x4149`, `0x4155` |
+
+The first three id words are the X3 PIDs in the host map above. The
+compares read a word at `r8+0x6f0648`. **Inferred** that the `0xa5a80`
+object is the one used for those three products, because those are the
+same three numbers. The store of that object into dispatcher `+0x600`
+was not followed. The `0x4149` and `0x4155` object is a second
+`0x90000` path. Which products those two words are is **unverified**.
+
+Both slot-`0x1a0` functions jump to `0x88d50`. `0x90040` computes the
+frame size as `length + 4 * (length / 0xfc) + 4`, using magic
+`0x4104105` and `shrl $7`, allocates that many bytes with
+`ExAllocatePool` (import at `0xa03c8`), and calls the framer at
+`0x8fb6c`. `ExAllocatePool` is not a zeroing allocator. The framer
+stores `1` at byte 2 (`movb $1, 2(%rdx)` at `0x8fb98`, bytes
+`c6 42 02 01`) and copies the property bytes to offset 4 (`leaq 4(%rdx)`
+at `0x8fb9c`). A long buffer sets byte 0 to `0xfc`, then steps `0x100`
+and stores `4` at byte 2 (`movb $4, 2(%rbx)` at `0x8fc1d`). The short
+tail uses the same byte-0 formula as the 32-bit builder: `((index + 1) << 2) + length` when the remainder is below `0xfc`, otherwise `0xfc`
+(`0x8fc02` through `0x8fc0f`). Bytes 1 and 3 have no store. After the
+framer, `0x90040` calls slot `0x1a0` with the buffer and the allocated
+size, then `ExFreePool`.
+
+A second framer, at `0x8fa68`, copies to offset `0xc`. Its wrapper
+`0x8fc60` then stores `2` at record byte `0x6`, a caller byte at `0x7`
+and at `0x8`, `1` at `0xa`, and `0` at `0xb`. That wrapper is not slot
+`0x100`. It is a different record. It is not the 32-bit layout.
+
+`0x88d50` cuts the frame into `0x40`-byte pieces (`shrl $6` at
+`0x88df2`, `movl $0x40, %edi` at `0x88dfb`, `andl $0x3f` at `0x88e02`).
+A zero remainder is skipped. Each piece is handed to `0x95024`, which
+writes the transfer descriptor: the word at offset 2 is `9` (`movl $9`
+at `0x9507c`, `movw` at `0x95081`) and the word at offset 0 is `0x80`
+(`movl $0x80` at `0x95086`, `movw` at `0x9508b`). On the `0x88d50` call,
+`r9` is 0, so the flag dword at offset `0x20` is left 0. The pipe
+handle at offset `0x18` is loaded from the comm object
+(`movq 0x8(%rbp), %rax` then `movq 0x8(%rax), %rcx` at `0x9508f`). It
+is a pointer, not an endpoint number. Function code `9` is
+`URB_FUNCTION_BULK_OR_INTERRUPT_TRANSFER` in the Windows driver kit.
+**Inferred** name. The 32-bit image stores size `0x48` for the same
+function code. The 64-bit image stores size `0x80`. That is the
+difference this listing shows.
 
 ### Endpoint
 
 A search of the six `L6PODX3*.sys` images for a 7-byte USB endpoint
-descriptor with bulk attributes found none. The endpoint number is chosen
-at `FindNextPipe` / from the pipe handle, not from an immediate.
-**Unverified.** What would settle it is the device configuration
-descriptor, or the instruction that stores the endpoint address into the
-pipe object.
+descriptor with bulk attributes found none. The 64-bit image parses the
+configuration the device returns. `USBD_ParseConfigurationDescriptorEx`
+is the import at `0xa0620`, called at `0x94058`. The following walk
+keeps a descriptor whose byte 1 equals `5` (`cmpb $5, 1(%rcx)` at
+`0x9408b`, bytes `80 79 01 05`). Byte 2 of that descriptor is copied to
+the pipe object at `+0x1a` (`movb 2(%rbx), %al` at `0x94120`,
+`movb %al, 0x1a(%rdi)` at `0x94127`). Byte 3 is copied to `+0x1b`. In
+the public USB endpoint descriptor, byte 2 is `bEndpointAddress` and
+byte 3 is `bmAttributes`. **Inferred** names for those two offsets.
+The address byte is whatever the device descriptor contains. A compare
+at `0x94248` requires byte 9 of an internal record to equal 1 before
+that copy. What the 1 selects is **unverified**.
+
+The URB pipe handle remains the pointer at comm+8, not this address
+byte. The macOS `FindNextPipe` type and direction are not copied onto
+this driver: this listing does not contain those two immediates as a
+pair. **Unverified** which endpoint number the X3 enumerates. What
+would settle it is the configuration descriptor from the device. Bytes
+1 and 3 of the MTF record still have no store, and `ExAllocatePool`
+does not zero the frame. What would settle those two bytes is a
+capture, or a zero-fill this listing does not have.
 
 ## Failure boundaries
 
@@ -466,27 +658,39 @@ python3 scripts/map_x3_host_wire.py
 
 The script checks the SHA-256 values in the table above and the pinned
 instruction bytes: the 5000 ms push, channel `3`, commands `1`, `2`, and
-`6`, the Windows `movb $1` at record byte 2, the `0x40` chunk, the URB
-words `9` and `0x48`, and the macOS `movb $1` at slice offset `0x36533`.
-It also requires the dwords `0x400a0004` and `0x20000300` in both GearBox
-images. It does not execute those images.
+`6`, the property constructor's `movb %al, 0xc(%esi)` and the counter
+byte `01`, the Windows `movb $1` at record byte 2, the `0x40` chunk, the
+URB words `9` and `0x48`, the macOS `movb $1` at slice offset `0x36533`,
+the macOS constructor counter byte `01`, the macOS class immediates
+`0x90000`, `0x4000e`, `0x40001`, `0x4000f`, `0x30004`, and `0x10007`,
+and the 64-bit `movb $1`, offset-4 copy, class slot `0x100`, chunk
+`0x40`, URB words `9` and
+`0x80`, and descriptor type `5`. It also requires the dwords
+`0x400a0004` and `0x20000300` in both GearBox images. It does not
+execute those images.
 
 `research/x3-host-messages.json` is the same operation list: addresses,
 opcodes, lengths, waits, and failure codes. It has no tone payload.
 
 ## What remains unverified
 
-- Property+12 at send time, and therefore the low byte of every command
-  dword except the constant `0x20000300` buffer.
-- Bytes 1 and 3 of an MTF record.
-- The bulk endpoint address, and which Windows feature object is Live.
-- The 64-bit Windows path from class `0x90000` to a URB.
+- Bytes 1 and 3 of an MTF record. No builder stores them, and the
+  64-bit allocator is `ExAllocatePool`. A capture would settle them.
+- The bulk endpoint address. The 64-bit driver copies descriptor byte 2
+  into the pipe object. The number is the device's descriptor, which is
+  not in these images. Which feature object the dispatcher stores at
+  `+0x600` for a Live unit was inferred from the PID compares, not
+  followed as a store.
 - Which reply opcode completes a tone send. The host wakes a waiter from
   reply `0x01`, `0x03`, and `0x22` only.
-- Names for session command ids 0, 1, 2, 3, 7, and 8.
-- The Windows push list for opcodes `0x12` through `0x16`, next to the
-  macOS call.
-- A USB message for a factory folder, a setup, a tuner, or VDI. None of
-  those operations is one of the builders above.
+- Names for session command ids 0, 1, 2, 3, 6, 7, and 8. The callers
+  name the id by the immediate only.
+- A USB message for a factory folder, a setup, a tuner, or VDI. Every
+  direct call of `FUN_004a8f00` is one of the builders above, the
+  constant buffer, or class `0x4000e`. The macOS send helper has the
+  same three kinds of call. The other class reads, on both hosts, are
+  `0x10007`, `0x4000f`, `0x40001`, and `0x30004`.
+- Whether a session method later overwrites the constructor byte at
+  session+`0x1c`. That absolute address occurs nowhere in GearBox.exe.
 - The firmware handler that consumes this buffer. That is the deferred
   half of #509 and stays with #502.
