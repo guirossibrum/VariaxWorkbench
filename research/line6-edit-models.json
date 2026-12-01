@@ -226,7 +226,7 @@
       "wait_read_block_end": true,
       "java_fw_floor": "0x03000000",
       "pack_query": true,
-      "usb_evidence": "static: docs/driver-windows-podxt.md, l6podxt.inf"
+      "usb_evidence": "static: docs/research/driver-windows-podxt.md, l6podxt.inf"
     },
     {
       "model": "PODxt Pro",
@@ -248,7 +248,7 @@
       "wait_read_block_end": true,
       "java_fw_floor": "0x03000000",
       "pack_query": true,
-      "usb_evidence": "static: docs/driver-windows-podxt.md, l6podxt.inf"
+      "usb_evidence": "static: docs/research/driver-windows-podxt.md, l6podxt.inf"
     },
     {
       "model": "PODxt Live",
@@ -271,7 +271,7 @@
       "java_fw_floor": "0x03000000",
       "workbench_fw": "3.01 identity bytes, do not lower",
       "pack_query": true,
-      "usb_evidence": "static: docs/driver-windows-podxt.md"
+      "usb_evidence": "static: docs/research/driver-windows-podxt.md"
     },
     {
       "model": "Bass PODxt",
@@ -292,7 +292,7 @@
       "wait_read_block_end": true,
       "java_fw_floor": "0x01040000",
       "pack_query": false,
-      "usb_evidence": "static: docs/line6-editor-map.md and docs/workbench-hd-inventory.md"
+      "usb_evidence": "static: docs/reference/line6-editor-map.md and docs/reference/workbench-hd-inventory.md"
     },
     {
       "model": "Bass PODxt Pro",
@@ -314,7 +314,7 @@
       "wait_read_block_end": true,
       "java_fw_floor": "0x01040000",
       "pack_query": false,
-      "usb_evidence": "static: docs/line6-editor-map.md and docs/workbench-hd-inventory.md"
+      "usb_evidence": "static: docs/reference/line6-editor-map.md and docs/reference/workbench-hd-inventory.md"
     },
     {
       "model": "Bass PODxt Live",
@@ -336,7 +336,7 @@
       "wait_read_block_end": true,
       "java_fw_floor": "0x01040000",
       "pack_query": false,
-      "usb_evidence": "static: docs/line6-editor-map.md and docs/workbench-hd-inventory.md. Linked-guitar behavior unverified."
+      "usb_evidence": "static: docs/reference/line6-editor-map.md and docs/reference/workbench-hd-inventory.md. Linked-guitar behavior unverified."
     },
     {
       "model": "Flextone III",
@@ -394,7 +394,7 @@
       },
       "pc_offset": null,
       "java_fw_floor_field": "0x02500000 unused by CheckConnectionStatus",
-      "usb_evidence": "unverified USB. VDI is a manual claim in docs/line6-cross-product-evidence.md. MIDI port pair is inferred."
+      "usb_evidence": "unverified USB. VDI is a manual claim in docs/research/line6-cross-product-evidence.md. MIDI port pair is inferred."
     },
     {
       "model": "Vetta II Head",
@@ -2767,7 +2767,7 @@
       ],
       "reuse": [
         "edit_buffer.rs conversions, parameterized",
-        "docs/podxt-live-control-matrix.md as the guitar baseline, not the bass table"
+        "docs/reference/podxt-live-control-matrix.md as the guitar baseline, not the bass table"
       ],
       "fixtures": [
         "CC 20, 32, 42, 60, 68, 77 at body offsets 52, 64, 74, 92, 100, 109 hold the six frequencies.",

@@ -4,7 +4,7 @@
 
 **Static** means observed in local Java CFR output, driver declarations, or the Rust source. **Inferred** identifies reuse or a connection indicated by those sources. **Unverified** identifies a physical behavior, route, version, or detailed mapping that still needs evidence. The audit did not run either editor against a device. Java references below name classes and methods from the local Line 6 Edit 3.06 Windows CFR tree. The 33 classes listed in the packet matched their local macOS CFR counterparts byte for byte. IDs in the model table are Java product IDs. A USB ID, an identity reply, a tone-file target and a message member byte each need their own validation.
 
-Byte layouts for [#482](https://github.com/guirossibrum/VariaxWorkbench/issues/482)–[#501](https://github.com/guirossibrum/VariaxWorkbench/issues/501) are in [research/line6-edit-models.json](../research/line6-edit-models.json). `scripts/check_line6_edit_models.py` checks that packet against the local CFR hashes.
+Byte layouts for [#482](https://github.com/guirossibrum/VariaxWorkbench/issues/482)–[#501](https://github.com/guirossibrum/VariaxWorkbench/issues/501) are in [research/line6-edit-models.json](../../research/line6-edit-models.json). `scripts/check_line6_edit_models.py` checks that packet against the local CFR hashes.
 
 ## Model inventory
 

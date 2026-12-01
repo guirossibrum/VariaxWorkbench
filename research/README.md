@@ -11,6 +11,8 @@ does not load them during normal operation.
 - `workbench-hd-parity.json`: the 27 Workbench HD 2.15 action rows behind
   [the parity audit](../docs/research/workbench-hd-parity-audit.md). Recommendations
   are not approvals.
+- `line6-edit-models.json`: the Line 6 Edit 3.06 packets for issues 482–501,
+  summarized in [the coverage note](../docs/research/line6-edit-model-coverage.md).
 
 Keep installers, native libraries, original resources/artwork, firmware, captures,
 full private decompiler exports and tool distributions outside Git. The setup
