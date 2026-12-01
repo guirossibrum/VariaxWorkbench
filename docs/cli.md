@@ -71,6 +71,12 @@ variax-workbench podxt backup-list podxt-backup
 variax-workbench variax inspect-backup guitar-backup
 ```
 
+Device backup writes the current item and count to standard error as it runs.
+The final report on standard output includes the outcome, captured counts and
+saved folder, including the folder for a partial backup. With `--json`,
+standard output remains a single JSON report.
+
+
 The PODxt backup reads stored tones and setup banks. The Variax settings
 backup switches presets to read the library and attempts to return to the
 original selection. On supported builds `--full` requests the separate

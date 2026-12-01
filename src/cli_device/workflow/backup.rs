@@ -60,16 +60,21 @@ pub(super) fn run<B: Backend>(
     }
     .map_err(Failure::refused)?;
     let mut captured = None;
+    let progress = |line: &str| backend.backup_progress(line);
+    progress(match which {
+        Which::Variax => "Starting the Variax backup. The guitar will change preset.",
+        Which::Podxt => "Starting the PODxt Live backup. The current tone stays put.",
+    });
     let mut read = |folder: &mut files::BackupFolder| {
         backend.with_link(lease, location, profile, trace, |link| {
             let result = match which {
                 Which::Variax if full => {
-                    library_backup::read_full_variax_on(link, folder, stopping, |_| {})
+                    library_backup::read_full_variax_on(link, folder, stopping, progress)
                         .map(|library| Capture::FullVariax(Box::new(library)))
                 }
-                Which::Variax => library_backup::read_variax_on(link, folder, &checks, |_| {})
+                Which::Variax => library_backup::read_variax_on(link, folder, &checks, progress)
                     .map(|library| Capture::Variax(Box::new(library))),
-                Which::Podxt => library_backup::read_podxt_library(link, folder, &checks, |_| {})
+                Which::Podxt => library_backup::read_podxt_library(link, folder, &checks, progress)
                     .map(|(library, packs)| Capture::Podxt(library, packs)),
             };
             match result {
@@ -105,6 +110,7 @@ pub(super) fn run<B: Backend>(
         && library_backup::identity_miss(&error.detail)
     {
         library_backup::retry_variax_connection(&mut folder, &error.detail);
+        progress("The guitar did not answer. Trying the backup once more.");
         backend.before_variax_reopen();
         outcome = if stopping() {
             Err(Failure::cancelled())

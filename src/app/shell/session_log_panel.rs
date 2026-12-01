@@ -258,10 +258,12 @@ fn show_path(ui: &mut egui::Ui, label: &str, path: Option<&Path>) {
     ui.add(egui::Label::new(value.as_ref()).wrap().selectable(true));
 }
 
-fn open_folder_async(folder: PathBuf) -> io::Result<mpsc::Receiver<io::Result<()>>> {
+pub(in crate::editor) fn open_folder_async(
+    folder: PathBuf,
+) -> io::Result<mpsc::Receiver<io::Result<()>>> {
     let (sender, result) = mpsc::channel();
     std::thread::Builder::new()
-        .name("workbench-open-log-folder".into())
+        .name("workbench-open-folder".into())
         .spawn(move || {
             let _ = sender.send(session_log::open_folder(&folder));
         })?;

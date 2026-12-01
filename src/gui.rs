@@ -1,7 +1,7 @@
 //! Offline Rust editor using recovered Workbench artwork and file semantics.
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, TextureHandle, Vec2};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -20,7 +20,9 @@ use variax_workbench::rig::{ProductProfile, Rejection, RoleKind, Session};
 use variax_workbench::session_log::{
     DeviceCheckAuxAction, DeviceCheckAuxEvent, DeviceCheckIntent, Disposition, Operation,
 };
-use variax_workbench::{document::EditorDocument, preset::PresetFile};
+use variax_workbench::{
+    document::EditorDocument, preset::PresetFile, variax_library::BackupResult,
+};
 
 #[path = "families/variax/editor/mod.rs"]
 mod variax_panel;
@@ -190,6 +192,7 @@ enum PickerAction {
         target: Option<detection::DeviceKey>,
         invocation: DeviceCheckAux,
     },
+    StartupBackup(Vec<SelectedStartupBackup>),
     SaveReport {
         restart: bool,
         operation: Operation,
@@ -210,11 +213,53 @@ enum PickerAction {
     },
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BackupChoice {
     Variax,
     VariaxFull,
     Podxt,
+}
+
+impl BackupChoice {
+    fn family(self) -> &'static str {
+        match self {
+            Self::Variax | Self::VariaxFull => "variax",
+            Self::Podxt => "podxt",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Variax => "Variax",
+            Self::VariaxFull => "Variax full program",
+            Self::Podxt => "PODxt Live",
+        }
+    }
+}
+
+struct StartupBackupOffer {
+    choice: BackupChoice,
+    checked: bool,
+    target: detection::DeviceKey,
+    invocation: DeviceCheckAux,
+}
+
+struct SelectedStartupBackup {
+    choice: BackupChoice,
+    target: detection::DeviceKey,
+    invocation: DeviceCheckAux,
+}
+
+struct StartupBackupRun {
+    root: PathBuf,
+    remaining: VecDeque<SelectedStartupBackup>,
+}
+
+struct BackupFeedback {
+    headline: String,
+    detail: String,
+    folder: Option<PathBuf>,
+    invocation: DeviceCheckAux,
 }
 
 impl From<BackupChoice> for DeviceCheckAuxAction {
@@ -275,11 +320,12 @@ fn start_device_operation<T: Send + 'static>(
 }
 
 impl<T> DeviceOperationJob<T> {
-    fn poll(&self, notice: &mut String) -> Option<Result<T, String>> {
+    fn poll(&self, notice: &mut String, folder: &mut Option<PathBuf>) -> Option<Result<T, String>> {
         use std::sync::mpsc::TryRecvError;
         let result = loop {
             match self.receiver.try_recv() {
                 Ok(DeviceOperationEvent::Progress(line)) => *notice = line,
+                Ok(DeviceOperationEvent::Saved(path)) => *folder = Some(path),
                 Ok(DeviceOperationEvent::Finished(result)) => break result,
                 Err(TryRecvError::Empty) => return None,
                 Err(TryRecvError::Disconnected) => {
@@ -302,6 +348,7 @@ impl<T> DeviceOperationJob<T> {
 #[cfg_attr(any(test, not(feature = "usb")), allow(dead_code))]
 enum DeviceOperationEvent<T> {
     Progress(String),
+    Saved(PathBuf),
     Finished(Result<T, String>),
 }
 
@@ -397,7 +444,10 @@ impl From<ToneChoice> for DeviceCheckAuxAction {
 
 #[cfg(test)]
 type DeviceCheckBackupFixture = Box<
-    dyn FnOnce(BackupChoice) -> Result<variax_workbench::variax_library::BackupResult, String>
+    dyn FnOnce(
+            BackupChoice,
+            &std::sync::mpsc::Sender<DeviceOperationEvent<BackupResult>>,
+        ) -> Result<BackupResult, String>
         + Send,
 >;
 #[cfg(test)]
@@ -423,7 +473,16 @@ struct Workbench {
     device_check_notice: String,
     /// Backup question waiting for Yes or No. Nothing is sent until Yes.
     backup_choice: Option<BackupChoice>,
-    startup_backup: Option<(BackupChoice, DeviceCheckAux)>,
+    startup_backup: Vec<StartupBackupOffer>,
+    startup_backup_run: Option<StartupBackupRun>,
+    backup_active: Option<BackupChoice>,
+    backup_progress: String,
+    backup_saved: Option<PathBuf>,
+    backup_results: Vec<BackupFeedback>,
+    backup_reveal: Option<(
+        std::sync::mpsc::Receiver<std::io::Result<()>>,
+        DeviceCheckAux,
+    )>,
     startup_backup_enabled: bool,
     backup_rx: Option<DeviceOperationJob<variax_workbench::variax_library::BackupResult>>,
     backup_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
@@ -633,21 +692,146 @@ impl Workbench {
     }
 
     fn poll_backup(&mut self, ctx: &egui::Context) {
-        let Some(job) = &self.backup_rx else {
-            return;
-        };
-        if let Some(result) = job.poll(&mut self.device_check_notice) {
+        if let Some((reveal, invocation)) = &self.backup_reveal {
+            match reveal.try_recv() {
+                Ok(result) => {
+                    invocation.record(
+                        DeviceCheckAuxEvent::RevealBackupFolder,
+                        if result.is_ok() {
+                            Disposition::Applied
+                        } else {
+                            Disposition::Failed
+                        },
+                    );
+                    self.backup_reveal = None;
+                    if let Err(error) = result {
+                        self.shell_error =
+                            Some(format!("Could not reveal the backup folder. {error}"));
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(100));
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    invocation.record(DeviceCheckAuxEvent::RevealBackupFolder, Disposition::Failed);
+                    self.backup_reveal = None;
+                }
+            }
+        }
+        if let Some(job) = &self.backup_rx {
+            let Some(result) = job.poll(&mut self.backup_progress, &mut self.backup_saved) else {
+                ctx.request_repaint_after(Duration::from_millis(100));
+                return;
+            };
+            let invocation = job.invocation.clone();
+            let choice = self.backup_active.take().expect("backup job has a device");
             self.backup_rx = None;
             self.backup_cancel = None;
-            use variax_workbench::variax_library::BackupResult;
-            self.device_check_notice = match result {
-                Ok(BackupResult::Variax { notice, .. } | BackupResult::Podxt { notice, .. })
-                | Err(notice) => notice,
+            let (outcome, detail) = match result {
+                Ok(BackupResult::Variax { backup, notice }) => {
+                    self.backup_saved = Some(backup.folder().to_owned());
+                    ("succeeded", notice)
+                }
+                Ok(BackupResult::Podxt { backup, notice }) => {
+                    self.backup_saved = Some(backup.folder().to_owned());
+                    ("succeeded", notice)
+                }
+                Err(detail) => ("failed", detail),
             };
-            self.shell_status = "Backup finished. See Device check for the result.".into();
-        } else {
-            ctx.request_repaint_after(Duration::from_millis(200));
+            self.record_backup_feedback(choice, invocation, outcome, detail);
         }
+        let quitting = self.close_request.is_some() || self.permit_close;
+        while self.backup_rx.is_none()
+            && let Some(run) = &mut self.startup_backup_run
+        {
+            if quitting {
+                run.remaining.clear();
+            }
+            let Some(selected) = run.remaining.pop_front() else {
+                break;
+            };
+            let root = run.root.clone();
+            self.start_backup_in(
+                selected.choice,
+                Some(selected.target),
+                Some(root),
+                selected.invocation,
+            );
+        }
+    }
+
+    fn record_backup_feedback(
+        &mut self,
+        choice: BackupChoice,
+        invocation: DeviceCheckAux,
+        outcome: &str,
+        detail: String,
+    ) {
+        let headline = format!("{} backup {outcome}.", choice.name());
+        self.shell_status = headline.clone();
+        self.backup_results.push(BackupFeedback {
+            headline,
+            detail,
+            folder: self.backup_saved.take(),
+            invocation,
+        });
+    }
+
+    fn show_backup_feedback(&mut self, ui: &mut egui::Ui) -> String {
+        let mut visible = String::new();
+        if let Some(choice) = self.backup_active {
+            ui.strong(format!("Backing up {}", choice.name()));
+            ui.label(&self.backup_progress);
+            visible.push_str(&self.backup_progress);
+            if let Some(cancel) = &self.backup_cancel {
+                if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    ui.label("Stopping after the current request and returning the driver.");
+                } else if self
+                    .device_check_button(ui, "backup-stop", "Cancel backup")
+                    .clicked()
+                {
+                    self.cancel_full_backup();
+                }
+            }
+        }
+        let mut reveal = None;
+        for (index, result) in self.backup_results.iter().enumerate() {
+            ui.strong(&result.headline);
+            ui.label(&result.detail);
+            visible.push_str(&format!("\n{}\n{}", result.headline, result.detail));
+            if let Some(folder) = &result.folder {
+                let display = folder.display().to_string();
+                if !result.detail.contains(&display) {
+                    ui.label(&display);
+                }
+                visible.push_str(&format!("\n{}", folder.display()));
+                if ui
+                    .push_id(index, |ui| {
+                        ui.add_enabled(
+                            self.backup_reveal.is_none(),
+                            egui::Button::new("Reveal folder"),
+                        )
+                    })
+                    .inner
+                    .clicked()
+                {
+                    reveal = Some((folder.clone(), result.invocation.clone()));
+                }
+            }
+        }
+        if let Some((folder, invocation)) = reveal {
+            match shell::open_folder_async(folder) {
+                Ok(receiver) => {
+                    invocation.record(DeviceCheckAuxEvent::RevealBackupFolder, Disposition::Queued);
+                    self.backup_reveal = Some((receiver, invocation));
+                }
+                Err(error) => {
+                    invocation.record(DeviceCheckAuxEvent::RevealBackupFolder, Disposition::Failed);
+                    self.shell_error = Some(format!("Could not reveal the backup folder. {error}"));
+                }
+            }
+        }
+        visible
     }
 
     fn firmware_notices(&self) -> impl Iterator<Item = FirmwareNotice> + '_ {
@@ -690,6 +874,7 @@ impl Workbench {
 
     fn start_backup(&mut self, ctx: &egui::Context, choice: BackupChoice) {
         let invocation = self.device_check_aux(choice, Consent::Yes);
+        self.backup_results.clear();
         self.pick_backup(ctx, choice, invocation);
     }
 
@@ -729,38 +914,59 @@ impl Workbench {
         }
     }
 
-    fn startup_backup_choice(&self, root: &Path) -> Option<BackupChoice> {
-        [
-            ("variax", BackupChoice::Variax),
-            ("podxt", BackupChoice::Podxt),
-        ]
-        .into_iter()
-        .find_map(|(family, choice)| {
-            (backup_offered(choice)
-                && !self.backup_firmware_blocked(choice)
-                && !variax_workbench::startup_backup_decided(root, family)
-                && self
-                    .tabs
-                    .entries
-                    .iter()
-                    .filter_map(|entry| entry.device.as_ref())
-                    .filter(|tab| {
-                        tab.device.key.family_id == family
-                            && !tab.device.key.attachment.standalone_variax
-                            && tab.verified_attachment().is_some()
-                    })
-                    .count()
-                    == 1)
-                .then_some(choice)
-        })
+    fn startup_backup_choices(&self, root: &Path) -> Vec<BackupChoice> {
+        [BackupChoice::Variax, BackupChoice::Podxt]
+            .into_iter()
+            .filter(|&choice| {
+                backup_offered(choice)
+                    && !self.backup_firmware_blocked(choice)
+                    && !variax_workbench::startup_backup_decided(root, choice.family())
+                    && self.verified_backup_device(choice).is_some()
+            })
+            .collect()
+    }
+
+    fn verified_backup_device(&self, choice: BackupChoice) -> Option<&detection::DeviceKey> {
+        let mut verified = self
+            .tabs
+            .entries
+            .iter()
+            .filter_map(|entry| entry.device.as_ref())
+            .filter(|tab| {
+                tab.device.key.family_id == choice.family() && tab.verified_attachment().is_some()
+            });
+        match (verified.next(), verified.next()) {
+            (Some(tab), None) => Some(&tab.device.key),
+            _ => None,
+        }
     }
 
     fn startup_backup_dialog(&mut self, ctx: &egui::Context) {
+        if self.has_prompt() || self.permit_close || self.picker.is_open() {
+            return;
+        }
+        if let Some(run) = &self.startup_backup_run {
+            let done = run.remaining.is_empty() && self.backup_rx.is_none();
+            let modal = egui::Modal::new(egui::Id::new("startup-library-backup")).show(ctx, |ui| {
+                ui.set_max_width(460.0_f32.min(ctx.content_rect().width() - 32.0));
+                ui.heading("Library backup");
+                egui::ScrollArea::vertical()
+                    .max_height((ctx.content_rect().height() - 120.0).max(100.0))
+                    .show(ui, |ui| self.show_backup_feedback(ui));
+                done && self
+                    .device_check_button(ui, "backup-done", "Done")
+                    .clicked()
+            });
+            if done && (modal.inner || modal.should_close()) {
+                self.startup_backup_run = None;
+            }
+            return;
+        }
         if !self.startup_backup_enabled
-            || self.picker.is_open()
+            || self.startup_connection
             || self.backup_rx.is_some()
-            || self.has_prompt()
             || self.device_check_open
+            || self.tone_rx.is_some()
         {
             return;
         }
@@ -773,31 +979,71 @@ impl Workbench {
         else {
             return;
         };
-        let opening = self.startup_backup.is_none();
-        if opening {
-            let Some(choice) = self.startup_backup_choice(&root) else {
-                return;
-            };
-            let invocation = self.device_check_aux_invocation(choice);
-            invocation.record(DeviceCheckAuxEvent::StartupOffer, Disposition::Accepted);
-            self.startup_backup = Some((choice, invocation));
+        let available = self.startup_backup_choices(&root);
+        let opening = self.startup_backup.is_empty();
+        let targets: Vec<_> = available
+            .into_iter()
+            .filter_map(|choice| {
+                self.verified_backup_device(choice)
+                    .cloned()
+                    .map(|target| (choice, target))
+            })
+            .collect();
+        self.startup_backup.retain(|offer| {
+            targets
+                .iter()
+                .any(|(choice, target)| *choice == offer.choice && *target == offer.target)
+        });
+        for (choice, target) in targets {
+            if !self
+                .startup_backup
+                .iter()
+                .any(|offer| offer.choice == choice)
+            {
+                let invocation = self.device_check_aux_invocation(choice);
+                invocation.record(DeviceCheckAuxEvent::StartupOffer, Disposition::Accepted);
+                self.startup_backup.push(StartupBackupOffer {
+                    choice,
+                    checked: true,
+                    target,
+                    invocation,
+                });
+            }
         }
-        let choice = self.startup_backup.as_ref().expect("offered backup").0;
-        let (family, title, summary) = match choice {
-            BackupChoice::Variax => ("variax", "Variax", BACKUP_VARIAX_DOES),
-            BackupChoice::Podxt => ("podxt", "PODxt Live", BACKUP_PODXT_DOES),
-            BackupChoice::VariaxFull => unreachable!("startup offers the standard library backup"),
-        };
+        if self.startup_backup.is_empty() {
+            return;
+        }
         let modal = egui::Modal::new(egui::Id::new("startup-library-backup")).show(ctx, |ui| {
-            ui.heading(format!("Back up {title}?"));
-            ui.label(summary);
+            ui.heading("Back up device libraries?");
+            for offer in &mut self.startup_backup {
+                let response = ui.checkbox(&mut offer.checked, offer.choice.name());
+                #[cfg(test)]
+                self.device_check_buttons
+                    .insert(offer.choice.family(), response.rect);
+                if response.changed() {
+                    offer.invocation.record(
+                        DeviceCheckAuxEvent::StartupSelection {
+                            selected: offer.checked,
+                        },
+                        Disposition::Applied,
+                    );
+                }
+                if offer.choice == BackupChoice::Variax {
+                    ui.label("The guitar changes presets while it is backed up.");
+                }
+            }
+            let selected = self.startup_backup.iter().any(|offer| offer.checked);
             ui.horizontal(|ui| {
-                let yes = self.device_check_button(ui, "startup-backup-yes", "Yes");
-                if opening || ctx.memory(|memory| memory.focused().is_none()) {
-                    yes.request_focus();
+                let backup = ui
+                    .add_enabled_ui(selected, |ui| {
+                        self.device_check_button(ui, "startup-backup-yes", "Back up")
+                    })
+                    .inner;
+                if selected && (opening || ctx.memory(|memory| memory.focused().is_none())) {
+                    backup.request_focus();
                 }
                 let skip = self.device_check_button(ui, "startup-backup-skip", "Skip");
-                if yes.clicked() {
+                if backup.clicked() {
                     Some(true)
                 } else if skip.clicked() {
                     Some(false)
@@ -807,34 +1053,98 @@ impl Workbench {
             })
             .inner
         });
-        if let Some(accepted) = modal
+        if let Some(accept) = modal
             .inner
             .or_else(|| modal.should_close().then_some(false))
         {
-            let saved = variax_workbench::remember_startup_backup(&root, family, accepted);
-            let (_, invocation) = self.startup_backup.take().expect("offered backup");
-            invocation.record(
-                DeviceCheckAuxEvent::StartupChoice { accepted },
-                if saved.is_err() {
-                    Disposition::Failed
-                } else if accepted {
-                    Disposition::Accepted
-                } else {
-                    Disposition::Cancelled
-                },
-            );
+            let offer = std::mem::take(&mut self.startup_backup);
+            let choices: Vec<_> = offer
+                .iter()
+                .map(|row| (row.choice.family(), accept && row.checked))
+                .collect();
+            let saved = variax_workbench::remember_startup_backup_offer(&root, &choices);
+            let mut selected = Vec::new();
+            for row in offer {
+                let accepted = accept && row.checked;
+                row.invocation.record(
+                    DeviceCheckAuxEvent::StartupChoice { accepted },
+                    if saved.is_err() {
+                        Disposition::Failed
+                    } else if accepted {
+                        Disposition::Accepted
+                    } else {
+                        Disposition::Cancelled
+                    },
+                );
+                if accepted {
+                    row.invocation.record(
+                        DeviceCheckAuxEvent::Consent {
+                            choice: Consent::Yes,
+                        },
+                        Disposition::Accepted,
+                    );
+                    selected.push(SelectedStartupBackup {
+                        choice: row.choice,
+                        target: row.target,
+                        invocation: row.invocation,
+                    });
+                }
+            }
             if let Err(error) = saved {
                 self.shell_error = Some(error);
                 self.startup_backup_enabled = false;
-            } else if accepted {
-                invocation.record(
-                    DeviceCheckAuxEvent::Consent {
-                        choice: Consent::Yes,
-                    },
-                    Disposition::Accepted,
+            } else if !selected.is_empty() {
+                let invocations: Vec<_> = selected
+                    .iter()
+                    .map(|selected| selected.invocation.clone())
+                    .collect();
+                let admitted = self.request_picker(
+                    ctx,
+                    PickRequest::Folder,
+                    PickerAction::StartupBackup(selected),
                 );
-                self.pick_backup(ctx, choice, invocation);
+                for invocation in invocations {
+                    invocation.record(
+                        DeviceCheckAuxEvent::PickerAdmission,
+                        if admitted {
+                            Disposition::Queued
+                        } else {
+                            Disposition::Blocked
+                        },
+                    );
+                }
             }
+        }
+    }
+
+    fn start_startup_backups(
+        &mut self,
+        choices: Vec<SelectedStartupBackup>,
+        root: Option<PathBuf>,
+    ) {
+        self.backup_results.clear();
+        if let Some(root) = root {
+            self.startup_backup_run = Some(StartupBackupRun {
+                root,
+                remaining: choices.into(),
+            });
+        } else {
+            for SelectedStartupBackup {
+                choice, invocation, ..
+            } in choices
+            {
+                invocation.record(DeviceCheckAuxEvent::PickerResult, Disposition::Cancelled);
+                self.record_backup_feedback(
+                    choice,
+                    invocation,
+                    "cancelled",
+                    "No folder chosen. Nothing was read.".into(),
+                );
+            }
+            self.startup_backup_run = Some(StartupBackupRun {
+                root: PathBuf::new(),
+                remaining: VecDeque::new(),
+            });
         }
     }
 
@@ -853,8 +1163,21 @@ impl Workbench {
                 Disposition::Cancelled
             },
         );
-        if self.backup_firmware_blocked(choice) {
+        if self.backup_firmware_blocked(choice)
+            || (self.startup_backup_run.is_some()
+                && (self.verified_backup_device(choice) != target.as_ref()
+                    || target.as_ref().is_some_and(|target| {
+                        target.attachment.standalone_variax
+                            && target.attachment.usb_location().is_none()
+                    })))
+        {
             invocation.record(DeviceCheckAuxEvent::WorkerAdmission, Disposition::Blocked);
+            self.record_backup_feedback(
+                choice,
+                invocation,
+                "failed",
+                "The device is no longer verified. Nothing was read.".into(),
+            );
             return;
         }
         let Some(root) = root else {
@@ -869,29 +1192,50 @@ impl Workbench {
             invocation.record(DeviceCheckAuxEvent::WorkerAdmission, Disposition::Blocked);
             return;
         }
+        self.backup_progress = "Starting backup…".into();
+        self.backup_saved = None;
         #[cfg(test)]
         if let Some(run) = self.device_check_backup_fixture.take() {
-            self.backup_rx = Some(start_device_operation(invocation, move |_| run(choice)));
+            self.backup_active = Some(choice);
+            self.backup_rx = Some(start_device_operation(invocation, move |tx| {
+                run(choice, tx)
+            }));
             return;
         }
         #[cfg(all(not(test), feature = "usb"))]
         {
             use variax_workbench::library_backup::{self, Which};
-            use variax_workbench::variax_library::{BackupResult, LibraryPreferences};
+            use variax_workbench::variax_library::LibraryPreferences;
 
             let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             if choice == BackupChoice::VariaxFull {
                 self.backup_cancel = Some(cancelled.clone());
             }
-            self.device_check_notice = "Backup started. Leave this window open.".into();
+            self.device_check_notice.clear();
+            self.backup_active = Some(choice);
             let preferences = self.defaults.preferences.clone();
             self.backup_rx = Some(start_device_operation(invocation, move |tx| {
                 let progress = |line: &str| {
                     let _ = tx.send(DeviceOperationEvent::Progress(line.to_owned()));
                 };
+                let saved = |path: &Path| {
+                    let _ = tx.send(DeviceOperationEvent::Saved(path.to_owned()));
+                };
+                let standalone = target
+                    .as_ref()
+                    .filter(|key| key.attachment.standalone_variax)
+                    .and_then(|key| {
+                        key.attachment.usb_location().map(|(path, address)| {
+                            (path, address, key.attachment.usb_registry_id())
+                        })
+                    });
                 let mut result = match choice {
-                    BackupChoice::Variax => library_backup::run(Which::Variax, &root, progress),
-                    BackupChoice::Podxt => library_backup::run(Which::Podxt, &root, progress),
+                    BackupChoice::Variax => {
+                        library_backup::run(Which::Variax, &root, standalone, progress, saved)
+                    }
+                    BackupChoice::Podxt => {
+                        library_backup::run(Which::Podxt, &root, None, progress, saved)
+                    }
                     BackupChoice::VariaxFull => {
                         let observed = target
                             .as_ref()
@@ -900,7 +1244,7 @@ impl Workbench {
                             .ok_or_else(|| "No verified Variax attachment.".to_owned())
                             .and_then(|location| {
                                 library_backup::run_full_variax(
-                                    &root, location, &cancelled, progress,
+                                    &root, location, &cancelled, progress, saved,
                                 )
                             })
                     }
@@ -949,7 +1293,7 @@ impl Workbench {
         let Some(job) = &self.tone_rx else {
             return;
         };
-        if let Some(result) = job.poll(&mut self.device_check_notice) {
+        if let Some(result) = job.poll(&mut self.device_check_notice, &mut None) {
             self.tone_rx = None;
             self.device_check_notice = match result {
                 Ok(text) => text,
@@ -1263,22 +1607,10 @@ impl Workbench {
                 ui.heading("Backup");
                 ui.label(BACKUP_INTRO);
                 visible.push_str(BACKUP_INTRO);
-                if app.backup_rx.is_some() {
-                    ui.label("Backup is running. Leave this window open.");
-                    visible.push_str("\nBackup is running.");
-                    if let Some(cancel) = &app.backup_cancel {
-                        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-                            ui.label(
-                                "Stopping after the current request and returning the driver.",
-                            );
-                        } else if app
-                            .device_check_button(ui, "backup-stop", "Stop full backup")
-                            .clicked()
-                        {
-                            app.cancel_full_backup();
-                        }
-                    }
-                } else if let Some(choice) = app.backup_choice {
+                visible.push_str(&app.show_backup_feedback(ui));
+                if app.backup_rx.is_none()
+                    && let Some(choice) = app.backup_choice
+                {
                     let (does, yes) = match choice {
                         BackupChoice::Variax => (BACKUP_VARIAX_DOES, BACKUP_VARIAX_YES),
                         BackupChoice::VariaxFull => {
@@ -1300,7 +1632,7 @@ impl Workbench {
                         }
                     });
                     visible.push_str(yes);
-                } else {
+                } else if app.backup_rx.is_none() {
                     ui.horizontal(|ui| {
                         if backup_offered(BackupChoice::Variax) && !variax_backup_blocked {
                             visible.push_str(BACKUP_VARIAX);

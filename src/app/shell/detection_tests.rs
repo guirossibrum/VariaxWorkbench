@@ -1578,7 +1578,7 @@ fn device_check_auxiliary_actions_correlate_consent_picker_wire_and_release() {
         BackupChoice::Podxt,
     ] {
         let baseline = replay(choice.into(), "");
-        app.device_check_backup_fixture = Some(Box::new(move |choice| {
+        app.device_check_backup_fixture = Some(Box::new(move |choice, _| {
             assert_eq!(replay(choice.into(), ""), baseline);
             Err("private backup result 330".into())
         }));
@@ -5090,8 +5090,41 @@ fn logging_progress_close_records_only_the_enabled_manual_click() {
 }
 
 #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+fn startup_backup_frame(
+    ctx: &egui::Context,
+    app: &mut Workbench,
+    events: Vec<egui::Event>,
+) -> egui::FullOutput {
+    ctx.run(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 820.0))),
+            events,
+            ..Default::default()
+        },
+        |ctx| {
+            app.poll_backup(ctx);
+            app.startup_backup_dialog(ctx);
+            app.poll_picker(ctx);
+        },
+    )
+}
+
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+fn click_startup_backup(ctx: &egui::Context, app: &mut Workbench, id: &str) {
+    let pos = app.device_check_buttons[id].center();
+    let event = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    startup_backup_frame(ctx, app, vec![egui::Event::PointerMoved(pos), event(true)]);
+    startup_backup_frame(ctx, app, vec![event(false)]);
+}
+
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
 #[test]
-fn startup_backup_offer_remembers_skip_for_each_family() {
+fn startup_backup_offers_both_verified_families_and_remembers_one_skip() {
     use variax_workbench::session_log::{SessionLog, Severity};
 
     let folder = tempfile::tempdir().unwrap();
@@ -5106,55 +5139,163 @@ fn startup_backup_offer_remembers_skip_for_each_family() {
     app.session_log_panel.use_log(log.clone());
     app.defaults.preferences = Some(folder.path().join("editor-preferences.txt"));
     app.startup_backup_enabled = true;
-    let draw = |app: &mut Workbench, events| {
-        ctx.run(
-            egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 820.0))),
-                events,
-                ..Default::default()
-            },
-            |ctx| app.startup_backup_dialog(ctx),
-        )
-    };
-    for (family, choice) in [
-        ("variax", BackupChoice::Variax),
-        ("podxt", BackupChoice::Podxt),
-    ] {
-        draw(&mut app, vec![]);
-        draw(&mut app, vec![]);
-        assert!(
-            app.startup_backup
-                .as_ref()
-                .is_some_and(|(offered, _)| *offered == choice)
-        );
-        assert!(ctx.memory(|memory| memory.has_focus(app.device_check_button_ids["startup-backup-yes"])));
-        let pos = app.device_check_buttons["startup-backup-skip"].center();
-        let button = |pressed| egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: Default::default(),
-        };
-        draw(&mut app, vec![egui::Event::PointerMoved(pos)]);
-        draw(&mut app, vec![button(true)]);
-        draw(&mut app, vec![button(false)]);
-        assert_eq!(
-            std::fs::read_to_string(folder.path().join(format!("first-backup-{family}.txt")))
-                .unwrap(),
-            "skip\n"
-        );
-        assert!(!app.picker.is_open() && app.backup_rx.is_none());
-    }
-    assert!(app.startup_backup_choice(folder.path()).is_none());
-    let (reopened_ctx, mut reopened, reopened_source) = fixture();
-    reopened_source.usb(true, false);
-    tick(&reopened_ctx, &mut reopened);
-    let parent = entries(&reopened)[0].2.device.key.attachment.clone();
-    reopened_source.guitar(parent);
-    tick(&reopened_ctx, &mut reopened);
-    assert!(reopened.startup_backup_choice(folder.path()).is_none());
+    app.startup_connection = true;
+    startup_backup_frame(&ctx, &mut app, vec![]);
+    assert!(app.startup_backup.is_empty());
+    app.startup_connection = false;
+    startup_backup_frame(&ctx, &mut app, vec![]);
+    let output = startup_backup_frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&output.shapes, "Variax"));
+    assert!(has_label(&output.shapes, "PODxt Live"));
+    assert_eq!(app.startup_backup.len(), 2);
+    assert!(
+        ctx.memory(|memory| memory.has_focus(app.device_check_button_ids["startup-backup-yes"]))
+    );
+    click_startup_backup(&ctx, &mut app, "startup-backup-skip");
+    assert_eq!(
+        fs::read_to_string(folder.path().join("first-backup-offer-variax-podxt.txt")).unwrap(),
+        "variax=skip\npodxt=skip\n"
+    );
+    assert!(app.startup_backup_choices(folder.path()).is_empty());
+    assert!(!app.picker.is_open() && app.backup_rx.is_none());
     drop(guard);
-    let rows = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let rows = fs::read_to_string(log.status().path.unwrap()).unwrap();
     assert_eq!(rows.matches("\"phase\":\"startup_offer\"").count(), 2);
     assert_eq!(rows.matches("\"phase\":\"startup_choice\"").count(), 2);
+}
+
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+#[test]
+fn startup_backup_selects_one_family_shows_progress_and_result_and_offers_a_late_guitar() {
+    let folder = tempfile::tempdir().unwrap();
+    let (ctx, mut app, source) = fixture();
+    source.usb(true, false);
+    tick(&ctx, &mut app);
+    let relay = app.detection.as_ref().unwrap().attachment_key("8-2.1");
+    source.finish(relay, SimulatedGuitar::Silent);
+    tick(&ctx, &mut app);
+    app.defaults.preferences = Some(folder.path().join("editor-preferences.txt"));
+    app.startup_backup_enabled = true;
+    startup_backup_frame(&ctx, &mut app, vec![]);
+    let output = startup_backup_frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&output.shapes, "PODxt Live"));
+    assert!(!has_label(&output.shapes, "Variax"));
+    click_startup_backup(&ctx, &mut app, "podxt");
+    assert!(!app.startup_backup[0].checked);
+    click_startup_backup(&ctx, &mut app, "startup-backup-yes");
+    assert!(!app.picker.is_open());
+    assert!(!variax_workbench::startup_backup_decided(
+        folder.path(),
+        "podxt"
+    ));
+    click_startup_backup(&ctx, &mut app, "podxt");
+
+    let path = folder.path().join("podxt-library");
+    let receipt = serde_json::from_value(serde_json::json!({
+        "folder": path.as_os_str(), "completed_at": std::time::UNIX_EPOCH,
+        "firmware": "3.01", "product_id": 0, "midi_device": std::ffi::OsStr::new("fixture"),
+        "manifest_verified_files": 299
+    }))
+    .unwrap();
+    let (release, wait) = std::sync::mpsc::channel();
+    app.device_check_backup_fixture = Some(Box::new(move |choice, tx| {
+        assert_eq!(choice, BackupChoice::Podxt);
+        tx.send(DeviceOperationEvent::Progress(
+            "PODxt Live 285 of 299. FX setup 50.".into(),
+        ))
+        .unwrap();
+        wait.recv().unwrap();
+        Ok(BackupResult::Podxt {
+            backup: receipt,
+            notice: "Stored entries read: 299 of 299.".into(),
+        })
+    }));
+    app.dialogs = Box::new(FakeDialogs {
+        folder: [Some(folder.path().into())].into(),
+        ..Default::default()
+    });
+    click_startup_backup(&ctx, &mut app, "startup-backup-yes");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let output = startup_backup_frame(&ctx, &mut app, vec![]);
+        if has_label(&output.shapes, "PODxt Live 285 of 299. FX setup 50.") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "missing backup progress");
+        std::thread::yield_now();
+    }
+    release.send(()).unwrap();
+    while app.backup_rx.is_some() {
+        assert!(Instant::now() < deadline, "missing backup result");
+        startup_backup_frame(&ctx, &mut app, vec![]);
+        std::thread::yield_now();
+    }
+    let output = startup_backup_frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&output.shapes, "PODxt Live backup succeeded."));
+    assert!(has_label(
+        &output.shapes,
+        "Stored entries read: 299 of 299."
+    ));
+    assert!(has_label(&output.shapes, &path.display().to_string()));
+    assert!(has_label(&output.shapes, "Reveal folder"));
+    click_startup_backup(&ctx, &mut app, "backup-done");
+
+    let parent = entries(&app)[0].2.device.key.attachment.clone();
+    assert!(app.startup_backup_run.is_none());
+    source.notice(&parent, SimulatedNotice::Connected);
+    source.guitar(parent);
+    tick(&ctx, &mut app);
+    startup_backup_frame(&ctx, &mut app, vec![]);
+    let output = startup_backup_frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&output.shapes, "Variax"));
+    assert!(!has_label(&output.shapes, "PODxt Live"));
+    assert_eq!(app.startup_backup.len(), 1);
+}
+
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+#[test]
+fn device_check_shows_backup_progress_and_failure_with_the_partial_folder() {
+    let folder = tempfile::tempdir().unwrap();
+    let (ctx, mut app, _) = fixture();
+    let path = folder.path().join("variax-INCOMPLETE");
+    let partial = path.clone();
+    app.device_check_open = true;
+    app.dialogs = Box::new(FakeDialogs {
+        folder: [Some(folder.path().into())].into(),
+        ..Default::default()
+    });
+    let (release, wait) = std::sync::mpsc::channel();
+    app.device_check_backup_fixture = Some(Box::new(move |choice, tx| {
+        assert_eq!(choice, BackupChoice::Variax);
+        tx.send(DeviceOperationEvent::Progress(
+            "Variax 48 of 60. Reso 3.".into(),
+        ))
+        .unwrap();
+        wait.recv().unwrap();
+        tx.send(DeviceOperationEvent::Saved(partial)).unwrap();
+        Err("Presets read: 48 of 60. The guitar stopped replying.".into())
+    }));
+    app.start_backup(&ctx, BackupChoice::Variax);
+    app.poll_picker(&ctx);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        frame(&ctx, &mut app, vec![]);
+        if app.device_check_visible.contains("Variax 48 of 60.") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "missing Device Check progress");
+        std::thread::yield_now();
+    }
+    release.send(()).unwrap();
+    while app.backup_rx.is_some() {
+        assert!(Instant::now() < deadline, "missing backup failure");
+        frame(&ctx, &mut app, vec![]);
+        std::thread::yield_now();
+    }
+    assert!(app.device_check_visible.contains("Variax backup failed."));
+    assert!(
+        app.device_check_visible
+            .contains("The guitar stopped replying.")
+    );
+    assert!(app.device_check_visible.contains(path.to_str().unwrap()));
 }

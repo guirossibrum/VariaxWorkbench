@@ -54,8 +54,7 @@ Editors and CLI:
 
 Connections and startup:
 
-- One library backup is offered at the first connection of each device
-  family; Yes or Skip is remembered and stores don't require a backup (#470).
+- [#512](https://github.com/guirossibrum/VariaxWorkbench/issues/512) groups verified Variax and PODxt Live libraries in one first-launch backup dialog. The app remembers the choices, offers a newly verified family later, and shows progress, results and saved folders in the dialog and Device Check. Stores do not require a library backup (#470).
 - PODxt library before the linked Variax library (#457). Build 778 is one
   macOS session of that order, not acceptance.
 - macOS startup identity reused for paired idle checks (#458). The missing
