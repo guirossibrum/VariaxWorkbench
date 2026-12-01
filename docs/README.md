@@ -26,7 +26,11 @@ it only when the issue names an old row.
 formats, protocol, and the CLI guide. [Research](research/) is firmware,
 math, and device traces. The Workbench HD 2.15 device, action, and artwork
 inventory is [workbench-hd-inventory.md](workbench-hd-inventory.md)
-([#472](https://github.com/guirossibrum/VariaxWorkbench/issues/472)). [Test cards](test-cards/) are procedures.
+([#472](https://github.com/guirossibrum/VariaxWorkbench/issues/472)).
+The original Line 6 editor for each supported device is
+[line6-editor-map.md](line6-editor-map.md)
+([#480](https://github.com/guirossibrum/VariaxWorkbench/issues/480)).
+[Test cards](test-cards/) are procedures.
 [Rig Check](rig-check/) is the catalogue and the wizard.
 [Archive](archive/) is finished notes. Until the documentation move
 finishes, many of these pages are still directly in this folder.
