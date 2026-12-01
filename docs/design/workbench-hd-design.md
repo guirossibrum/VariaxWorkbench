@@ -1,29 +1,70 @@
 # Workbench HD tab design
 
 Design for [#476](https://github.com/guirossibrum/VariaxWorkbench/issues/476).
-No family code is added here. The reference is Workbench HD 2.15 and Tyler
-Variax firmware 2.23. This page uses the
-[inventory](../reference/workbench-hd-inventory.md),
+No family code is added here. This revision keeps the accepted protocol
+facts and places each Workbench HD 2.15 region where the original window
+puts it, filled with the Variax Workbench components we already have.
+
+The reference is Workbench HD 2.15 and Tyler Variax firmware 2.23. It uses
+the [inventory](../reference/workbench-hd-inventory.md),
 [program math](../research/jtv-program-math.md) (#504),
 [wire transactions](../reference/jtv-wire-transactions.md) (#505),
 [handler emulation](../research/jtv-handler-emulation.md) (#506), and the
-[capability matrix](../reference/jtv-capabilities.md) (#507).
+[capability matrix](../reference/jtv-capabilities.md) (#507). Row-by-row
+parity is the [audit](../research/workbench-hd-parity-audit.md).
+
+## Window
+
+The main window resource is 1024×680. The rectangles below are that
+resource and the four dialog files. The Pilot's Guide screenshots agree:
+the list is on the left, five positions sit in the top bar, and the guitar,
+the tab panel, the body carousel, and the bottom bar fill the rest.
+Interface artwork was measured locally and is not in these drawings.
+
+![Original regions](../visual/workbench-hd-original-layout.svg)
+
+![Proposed tab](../visual/workbench-hd-proposed.svg)
+
+| Region | Original place | Existing component | New code, and why |
+| --- | --- | --- | --- |
+| Shell | Not in the HD window | `src/app/shell/mod.rs`, `src/app/shell/tabs.rs` | Register `workbench-hd`. The HD500X tab stays out (#477). |
+| Connection | Top bar, left 240×50 | `src/app/shell/detect.rs` Retry guitar connection | Say so only after product `0x70005`. |
+| Five positions and link | Top bar, over the editor | `guitar.rs` `bank_strip` slot buttons | Current bank only. No second bank chooser. |
+| Undo, Redo | Edit menu, not on the face | `guitar.rs` buttons, `src/shared/history.rs` | Same buttons, at the right of that bar. |
+| Transfer | Top of the left list | Button style in `device_sync.rs` | Download selected, Upload selected, Upload all. Not Sync. |
+| Model list | Left column, 12×5, scroll | `librarian.rs` rows | WB2 names and the dirty marker. |
+| Body menu | Top of the guitar panel | `src/shared/ui/controls.rs` `Selector` | HD body names. Not a fourth tab. |
+| Guitar | Body panel, 322×355 | `body_canvas.rs`, `body_scene.rs` | HD bodies and pickup limits. Art is #474. |
+| Pickups, Strings, Pots | Right of the guitar | `Tab::Pickups`, `Tab::Controls` in `editor/mod.rs` | Strings shows `tuning_panel.rs`. Pots uses Controls. |
+| Pickup controls | That panel, Pickups selected | `knobs.rs`, `pickup_positions.rs` | Model, position, angle, level, wiring, polarity. |
+| Tuning grid | That same panel, Strings selected | `tuning_panel.rs` | Six offsets. Pitch, cents, and mix are new columns. |
+| Pots | That same panel, Pots selected | Controls in `guitar.rs` | Resistance, taper, capacitance, knob position. |
+| Carousel | Full width under the guitar | Thumbnail load in `bank_strip` | One scrolling row of bodies. |
+| Bottom bar | Under the carousel | Trim slider pattern in `guitar.rs` | Preset volume and magnetics blend. Trim is neither. |
+| Status | HD uses the top label | `status_line` in `shell/mod.rs` | One line under the tab. |
+| String levels | Dialog 640×200 | `string_volume.rs` | HD payload, not the 1.75 encoding. |
+| Alternate tunings | Dialog 540×344, two lists | `tuning_presets.rs` shell | Guitar list and user list. The 1.75 file is a different store. |
+| Progress | Dialog 280×120 | Modal in `device_sync.rs` | “n of 60” and Cancel. |
+| Device info | Dialog 400×150 | Connection identity text | #507 label. Picture waits on #474. |
+
+`Tab::Body` is not drawn again. Its body choice is the menu and the
+carousel. Strings and Pots replace the pickup panel in the same rectangle.
+The drawing shows Pickups, which is the guide's first screenshot.
 
 ## Decisions
 
 The owner comment on #476 (2026-12-01) changes two rules in the issue body.
 
 Device paths ship open, labelled untested on hardware, after offline
-acceptance. The owner tests the PODxt Live and the Variax 600. This replaces
-the closed compile-time switch. A store or a write still waits until its
-parity row is Match or an approved deviation. This page adds no switch. The
-generated list remains [switch-state.md](../switch-state.md).
+acceptance. The owner tests the PODxt Live and the Variax 600. A store or
+a write still waits until its parity row is Match or an approved deviation.
+This page adds no switch. The generated list remains
+[switch-state.md](../switch-state.md).
 
 The POD HD500X editor tab moves to
-[#477](https://github.com/guirossibrum/VariaxWorkbench/issues/477), POD HD
-Edit from POD HD500X Edit 2.27. This design adds Workbench HD. It leaves
-`src/families/hd500x/`, `src/cli/hd500x.rs`, and `src/cli/session/hd500x.rs`
-in the tree.
+[#477](https://github.com/guirossibrum/VariaxWorkbench/issues/477). This
+design leaves `src/families/hd500x/`, `src/cli/hd500x.rs`, and
+`src/cli/session/hd500x.rs` on disk.
 
 #504, #505, and #507 are merged. The merged #506 page runs `0x21` reads and
 `0x61` stores. A partial `0x43` stops before `0x71`. An all-zero `0x43`
@@ -77,10 +118,10 @@ unverified.
 
 `LinuxVariaxUsbInterface` and `MacVariaxUsbInterface` already open PID
 `0x534D` in `crates/line6-devices/src/transport/usb/variax_interface.rs`.
-The open can be shared.
-The guitar bytes stay on the HD session. POD HD and Helix need classes
-`PodHdVdi` and `HelixVdi`. The PID chooses the box. The name flag chooses
-the bytes. POD HD500X in this table is a guitar host. Its editor is #477.
+The open can be shared. The guitar bytes stay on the HD session. POD HD
+and Helix need classes `PodHdVdi` and `HelixVdi`. The PID chooses the box.
+The name flag chooses the bytes. POD HD500X in this table is a guitar host.
+Its editor is #477.
 
 Only the USB Interface has endpoints `0x01` and `0x82` in the wire page.
 POD HD and Helix hand the slice to CoreMIDI or WinMM and add no VDI header.
@@ -100,50 +141,20 @@ as JTV-59P are not further bytes.
 
 That byte selects knob names, bank names, the firmware tuning directory,
 and the coefficient base. It does not select another preset length. #504
-builds one 1,092-word program for every model from a body asset, three
-pickups, encoded parameters, and a name. `WB2Base.ast` holds 24 bodies and
-34 pickups. Which of those 58 names a given byte may load is unverified.
-#506 executed one firmware image. The editor shows the label, selects the
-tables, and edits that one document.
+builds one 1,092-word program for every model. `WB2Base.ast` holds 24
+bodies and 34 pickups. Which of those 58 names a given byte may load is
+unverified. #506 executed one firmware image. The editor shows the label,
+selects the tables, and edits that one document.
 
-## Action map
+## Where the code lives
 
-Home, the shell (`src/app/shell/`), the session log (`src/session_log/`),
-and the CLI registry (`src/cli_actions.rs`, `commands.rs`, `inventory.rs`)
-wrap every row. Tone Locker (`src/families/podxt/editor/locker.rs`) has no
-inventory action and stays on the PODxt tab. Variax Sync
-(`src/families/variax/editor/device_sync.rs`) is the 1.75 command. HD has
-no Sync title, so H10–H13 do not call it.
-
-| ID | Shared code | New family code, and why |
-| --- | --- | --- |
-| H01 Detect | `src/shared/ui/connections/` | USB MIDI, then OS MIDI, then `0x2A` and `0x18`. |
-| H02 Host flags | the route query above | The three host rows. |
-| H03 Ping | | `PingGuitar`, no SysEx. The caller is unverified. |
-| H04 Sleep | | `SleepMode`. Its body is unverified, so no bytes are invented. |
-| H05 Select a preset | `src/shared/session_patch.rs` for a synchronized program change | Status and `(bank * 5 + slot) & 0x7F` come from the route. |
-| H06 Tone follow | a session-log event | Incoming `0x4F` writes BODY index 5. The 300/600 Follow module uses CC 79. |
-| H07 On-screen edits | `src/shared/history.rs`; `src/shared/ui/` where the gesture matches | The 1,092-word document. Per-control live opcodes are unverified. |
-| H08 Send edit buffer | | One `0x43`. The partial apply in #506 is unfinished. |
-| H09 Request edit buffer | | `0x44` below the floor, otherwise four `0x21` chunks. |
-| H10 Download selected | the list selection | HD `SyncPresets`, a transfer helper. |
-| H11 Download all | | Twelve banks of five, then that helper. |
-| H12 Upload selected | | `CommitPresets`: `0x43`, then `0x61`. |
-| H13 Upload all | | A backup file, then twelve by five. |
-| H14 Progress | a shell dialog | Progress events. Cancel's effect is unverified. |
-| H15 String levels | | `0x57`, `0x54`, and `0x56`. The 1.75 string-volume procedure is a different encoding. |
-| H16 Alternate tunings | | `0x3D` and `0x1B`, plus the model-byte knob table. |
-| H17 Pitch FX | | No shared module. Opcode bytes are unverified. |
-| H18 Tuning display | `src/shared/ui/tuning_panel.rs` once the unit is known | `LIST/TUNE` and `ALTT`. The unit is unverified, so the binding waits. |
-| H19 Open and save | `src/shared/document.rs`, `file.rs`, `iff.rs`, `picker.rs` | `WB2P`, `WB2K`, and `WB2B`. |
-| H20 Copy, paste, undo | `src/shared/history.rs` | The clipboard holds a `WB2P`. Paste does not send. Select All is the list. |
-| H21 Help and About | `src/app/editor_help.rs` and shell About | The bundled PDF. The online URL is unverified. |
-| H22 Preferences | `src/app/shell/window.rs` | No dialog. Other preference keys stay beside the family. |
-| H23 Device Info | | The #507 label and image id. Picture files belong to #474. |
-| H24 Error dialogs | the session log | `EMDB`, `EMDP`, and `ESLG`. The producers are unverified. |
-| H25 Extract all models | | No English menu title was recovered. Deferred. |
-| H26 Startup files | the IFF reader | Factory bundle, last-guitar bundle, and `AltTunings.dat`. |
-| H27 Backup name | the editor's atomic replace | The dated `.bun` name. |
+Home, the shell, the session log (`src/session_log/`), and the CLI registry
+(`src/cli_actions.rs`, `commands.rs`, `inventory.rs`) wrap every row. Tone
+Locker stays on the PODxt tab. Variax Sync is the 1.75 command. HD has no
+Sync title, so the transfer buttons do not call
+`src/families/variax/editor/device_sync.rs`. Each row's shared module and
+its new family code are the `shared` and `new_code` fields in
+[research/workbench-hd-parity.json](../../research/workbench-hd-parity.json).
 
 ## Draft implementation issues
 
@@ -154,7 +165,6 @@ and their session-log lines, say untested on hardware.
 
 1. **WB2 preset reader.** Parse `PINF`, `PARM`, and `INAM` for one
    `FORM/WB2P`. A synthetic bundle yields 60 presets. A bad size fails.
-   The factory file stays out of git.
 2. **Bank and bundle.** Parse `WB2K` and `WB2B` as 12 banks of 5. Round-trip
    a synthetic bundle.
 3. **Tuning stream.** Parse and write `LIST/TUNE`: six `STRG` records, slot
@@ -163,8 +173,8 @@ and their session-log lines, say untested on hardware.
    preset and one whose body already has `0x80010`. The model byte does not
    change the writer.
 5. **Tab registration.** Register `workbench-hd`, drop the HD500X tab and
-   its discovery row, and leave the HD500X modules on disk. Home still
-   opens. `claims` rejects `H5EP`.
+   its discovery row, and leave the HD500X modules on disk. The regions in
+   the table above are the layout test. `claims` rejects `H5EP`.
 6. **Offline editor.** Edit the document from issue 4. Undo, Redo, and
    Revert use `History`. No send function is linked.
 7. **Model byte.** A fixture byte selects the Device Info label, knob
@@ -181,16 +191,18 @@ and their session-log lines, say untested on hardware.
     slices on the other two.
 12. **Identity and program change.** The fake returns `0x70005`, then
     `0x2A` and `0x18`. A slot sends `(bank * 5 + slot) & 0x7F` with `0xC0`
-    or `0xCF`. A missing `0x70005` sends neither identity message.
+    or `0xCF`. A missing `0x70005` sends neither identity message. The slot
+    is painted after the send (#386).
 13. **Reads.** Below `0x0200006A`, one `0x44` with program `0x7F`. At or
     above it, four `0x21` chunks. Only the POD HD route adds that floor.
-14. **Edit buffer and store.** One `0x43` for the edit buffer. A store
-    sends `0x61` only after a non-negative `0x43`, then waits on `0x71`.
-    It does not claim the partial `0x43` apply #506 stopped early.
-15. **String levels and alt tuning.** Dialogs follow the inventory. The
-    transcript uses the `0x57`, `0x54`, `0x56`, `0x1B`, and `0x3D` lengths
-    already in the wire page. Buttons the inventory left unverified stay
-    off that transcript.
+14. **Edit buffer and store.** One `0x43` for the edit buffer, with no
+    following `0x61`. A store sends `0x61` only after a non-negative `0x43`,
+    then waits on `0x71`. It does not claim the partial `0x43` apply #506
+    stopped early.
+15. **String levels and alt tuning.** The dialogs follow the wireframes.
+    The transcript uses the `0x57`, `0x54`, `0x56`, `0x1B`, and `0x3D`
+    lengths already in the wire page. Buttons the inventory left unverified
+    stay off that transcript.
 16. **CLI and session log.** Each action from issues 1–15 has a row in
     `src/cli_actions/inventory.rs`, a command, help, and an offline check.
     Upload and store require a confirmation flag. New names land in

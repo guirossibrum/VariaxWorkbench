@@ -1,0 +1,444 @@
+{
+  "schema": 1,
+  "issue": 476,
+  "product": "Workbench HD 2.15",
+  "verdicts": {"Match": 0, "Approved deviation": 0, "Open": 27},
+  "note": "A pick is a recommendation. It is not an approved deviation until the owner says so. Evidence labels are static, inferred, or unverified, matching the inventory.",
+  "questions": [
+    "Approve the wireframe and the region table on the design page.",
+    "Approve applying the cited decisions on H01, H05, H08, H09, H10, H11, H12, H13, H19, H20, H21, and H27.",
+    "Dirty list rows: the shared Unsaved and Modified · not stored on device wording from #410, or the original red name and asterisk?",
+    "Does the #512 first-launch dialog also list Workbench HD when that guitar is identified, beside the backup file Upload All already writes? #512 offers each verified family once, with progress and a result.",
+    "Progress Cancel: stop our worker and leave the guitar state unverified, until HD's cancel path is traced?",
+    "Short windows: keep these regions fixed and scroll, or reflow the way #415 does for the 1.75 tab?",
+    "Leave ping, sleep, Pitch FX device bytes, the invalid-model producers, and Extract all models out of the first build?",
+    "Write LastGuitarPresets.bun and AltTunings.dat when the app exits?",
+    "Leave DontAsk unused until its caller is known?"
+  ],
+  "rows": [
+    {
+      "id": "H01",
+      "title": "Detect and identify",
+      "hd": "Event 0x2B calls DetectGuitars when the app is not connected. OnDetectGuitars scans USB MIDI, then OS MIDI, then SetCurrentGuitar. Identity is 0x2A and 0x18. A guitar is accepted only when the MIDI product is 0x70005 and the version floor passes. Failure event 0x2A maps the status codes to EVUI, EICG, EHDU, and EICV. Device Info has a Rescan button. That Rescan posts event 0x2B is unverified.",
+      "evidence": "Static for the scan order, the product test, and the two identity messages. Unverified for which widget posts 0x2B.",
+      "workbench_175": "Workbench 1.75 identifies the 300/600 family on the Variax USB Interface. It does not require product 0x70005 or the HD version floor.",
+      "recorded_decision": "#389 allows a different native transport, identity check, and checked release. The editor action still follows the original message order. #418 holds the USB interface for the 300/600 route. Neither decision changes the HD product test.",
+      "proposal": "apply",
+      "options": [],
+      "pick": "Apply #389 to the scan and the connection. Still send 0x2A and 0x18, and only after product 0x70005. Do not identify a 300/600 guitar as an HD guitar.",
+      "verdict": "Open",
+      "shared": "src/shared/ui/connections/ and src/app/shell/detect.rs",
+      "new_code": "The 0x70005 test and the two identity messages on the HD session."
+    },
+    {
+      "id": "H02",
+      "title": "Host flags",
+      "hd": "SetCurrentGuitar sets a POD HD flag when the port-pair name contains POD HD, and a Helix flag when it contains Helix. Both flags can be set together. POD HD selects long-SysEx slices and the 0x0200006A guitar floor. Helix selects program status 0xCF and incoming voice 0xBF and 0xCF. The USB Interface keeps both flags clear when the name contains neither substring, so long SysEx is one send and program change stays 0xC0.",
+      "evidence": "Static for the flag tests. Inferred that the USB Interface name contains neither substring. Unverified that a real port name contains both.",
+      "workbench_175": "No host-chunking or Helix status-byte path in the 1.75 parity history. variax_follow is the 300/600 Follow capability.",
+      "recorded_decision": "None for these flags. #389 covers the native adapter, not the HD status bytes.",
+      "proposal": "recommend",
+      "options": [
+        "Add WorkbenchHdCaps on the existing route query, with the three host rows in the design.",
+        "Fold the flags into RouteCaps variax_follow or library_sync."
+      ],
+      "pick": "Add WorkbenchHdCaps. Do not reuse variax_follow or library_sync. Callers ask the route and do not branch on the OS.",
+      "verdict": "Open",
+      "shared": "crates/line6-devices/src/session/route_caps.rs",
+      "new_code": "WorkbenchHdCaps, PodHdVdi, and HelixVdi. The PID chooses the box. The name flag chooses the bytes."
+    },
+    {
+      "id": "H03",
+      "title": "Ping",
+      "hd": "Event 0x2C calls PingGuitar(true). It redetects after 250 ms and sends no SysEx. The caller of event 0x2C was not opened.",
+      "evidence": "Static for the call that was read. Unverified caller.",
+      "workbench_175": "Not a 1.75 editor action in the parity history.",
+      "recorded_decision": "None.",
+      "proposal": "recommend",
+      "options": [
+        "Leave ping out of the first build.",
+        "Implement a 250 ms redetect with no SysEx before the caller is known."
+      ],
+      "pick": "Leave it out until a trace names the caller.",
+      "verdict": "Open",
+      "shared": "",
+      "new_code": "None until the caller is known."
+    },
+    {
+      "id": "H04",
+      "title": "Sleep",
+      "hd": "Event 0x2E calls SleepMode with the event parameter. The body was not opened, so no bytes are known.",
+      "evidence": "Static for the call. Unverified body.",
+      "workbench_175": "Not a 1.75 row.",
+      "recorded_decision": "None.",
+      "proposal": "recommend",
+      "options": [
+        "Leave sleep out of the first build.",
+        "Add a disabled Sleep control with no bytes."
+      ],
+      "pick": "Leave it out until the body is opened. Do not invent bytes.",
+      "verdict": "Open",
+      "shared": "",
+      "new_code": "None until the body is known."
+    },
+    {
+      "id": "H05",
+      "title": "Select a preset",
+      "hd": "ChangePreset sends program (bank * 5 + slot) & 0x7F, status 0xC0, or 0xCF when the Helix flag is set, then sleeps 500 ms. Incoming program changes split the program by 5 in MIDIEventCallback. The list is 12 banks of 5.",
+      "evidence": "Static for the program formula, the status split, and the 500 ms sleep.",
+      "workbench_175": "An ordinary program change plus a short wait. 1.75 tone follow is CC 79, which is H06, not this selection. Helix status 0xCF has no 1.75 counterpart.",
+      "recorded_decision": "#386 paints the selected preset after the send. #389 lets the native transport differ and keeps the message order.",
+      "proposal": "apply",
+      "options": [],
+      "pick": "Apply #386 and #389. Send the HD status byte from WorkbenchHdCaps, wait 500 ms, then paint the slot.",
+      "verdict": "Open",
+      "shared": "src/shared/session_patch.rs for a synchronized program change",
+      "new_code": "The HD program formula and the 0xC0 or 0xCF status."
+    },
+    {
+      "id": "H06",
+      "title": "Tone follow",
+      "hd": "An incoming controller 0x4F updates BODY parameter 5 as value / 127, unless a transfer or a just-handled program change is ignoring the knob. No outgoing tone message was found as a fixed CC 0x4F store. SendParam sleeps 500 ms and computes its opcode.",
+      "evidence": "Static for the incoming update and the ignore cases. Unverified outgoing tone message.",
+      "workbench_175": "V02 tone follow uses CC 79. Helix accepts only status 0xBF for this voice.",
+      "recorded_decision": "None names controller 0x4F. #416 shares working-buffer dispatch for the bundled editors and does not add this controller.",
+      "proposal": "recommend",
+      "options": [
+        "Accept incoming 0x4F and write BODY index 5. Send no guessed outgoing message.",
+        "Also send CC 79, reusing variax_follow."
+      ],
+      "pick": "Incoming only, on the HD session. Do not reuse variax_follow and do not invent the outgoing tone.",
+      "verdict": "Open",
+      "shared": "A session-log event",
+      "new_code": "The 0x4F incoming path. It is not the 300/600 Follow module."
+    },
+    {
+      "id": "H07",
+      "title": "On-screen edits",
+      "hd": "wb2.xml labels the body, the pickup, wiring, polarity, position, angle, level, the per-string volumes, the tone and volume pots, preset volume, and magnetics blend. Live sends go through SendParam and the generators ToSysEx, ParamToSysEx, GeneratePickupModelSysEx, GenerateBodyElecParamsSysEx, and GenerateGenericParamSysEx. Those opcodes were not each opened. No 0x3B difference opcode was found in the builders that were read.",
+      "evidence": "Static for the control labels. Unverified per-control message.",
+      "workbench_175": "V03 is the same kind of on-screen edit. 1.75 sends 0x3B or a full 0x43, and CC 79 for the tone position.",
+      "recorded_decision": "#448 is local Undo and Redo. #426 removes the library-backup prerequisite from a live working-buffer send. #405 says the send, once known, is the original's own messages.",
+      "proposal": "recommend",
+      "options": [
+        "Edit the 1,092-word document locally through History, and send nothing until each generator is traced.",
+        "Send a full 0x43 on every control change."
+      ],
+      "pick": "Local edits. When a generator is traced, send that HD message with no library backup, under #426 and #405. Do not invent 0x3B.",
+      "verdict": "Open",
+      "shared": "src/shared/history.rs and src/shared/ui/ where the gesture matches",
+      "new_code": "The 1,092-word document and the HD control binding."
+    },
+    {
+      "id": "H08",
+      "title": "Send edit buffer",
+      "hd": "SendEditBuffer sends one opcode 0x43 message and calls ToSysEx. The function that was read has no 100 ms gap and no following 0x61. #506 ran 0x21 reads and 0x61 stores. A partial 0x43 stops before 0x71. An all-zero 0x43 returns 0x71 and does not program flash. A partial apply is unfinished.",
+      "evidence": "Static for this function. The partial apply remains unfinished in #506.",
+      "workbench_175": "SendDevicePatch is one 0x43, 100 ms, one 0x61, and one wait for 0x71. That sequence is the store. HD splits the bare edit-buffer send from the store.",
+      "recorded_decision": "#405 says not to add a read-back the original does not do. #426 says a live send does not require a library backup. The 1.75 100 ms plus 0x61 sequence belongs to the store, H12, not to this row.",
+      "proposal": "apply",
+      "options": [],
+      "pick": "Apply #405 and #426. Send one 0x43. Do not add the 100 ms, the 0x61, a read-back, or a library backup. Do not claim the unfinished partial apply.",
+      "verdict": "Open",
+      "shared": "",
+      "new_code": "One 0x43 on the HD session."
+    },
+    {
+      "id": "H09",
+      "title": "Request edit buffer",
+      "hd": "RequestEditBuffer sends one 0x44 with program 0x7F when the guitar version is below 0x0200006A. Otherwise it queues four opcode 0x21 chunks, window total 0x444, per-chunk 0x111 except the remainder. The reply buffer is 0x1998. The version compare matches the POD HD floor. Equating it with the words 2.01 is inferred.",
+      "evidence": "Static for the version compare and the chunk counts. Word size inside a chunk is unverified.",
+      "workbench_175": "1.75 requests two 32-word 0x3C blocks. The chunked 0x21 read has no 1.75 row.",
+      "recorded_decision": "#405: use the original's read, not an extended check. Only the POD HD route adds the version floor.",
+      "proposal": "apply",
+      "options": [],
+      "pick": "Apply #405. One 0x44 below the floor, four 0x21 chunks at or above it. Do not send the 1.75 0x3C read.",
+      "verdict": "Open",
+      "shared": "",
+      "new_code": "The version split and the four-chunk read."
+    },
+    {
+      "id": "H10",
+      "title": "Download selected presets",
+      "hd": "Command 300. The menu title Download From Variax is an inferred binding. DoReceivePresets(selected=true) collects the selection and calls WB2GuitarData::SyncPresets. Failure shows EPLD. Each preset read uses the H09 version split. SyncPresets itself was not opened. Commands 300 and 301 are enabled when connected, not transferring, and the list has a selection.",
+      "evidence": "Static for the command enable rule. Inferred for the menu title and for the per-preset read until SyncPresets is transcribed.",
+      "workbench_175": "V05 Read and V07 bank refresh use a program change, two 0x3C blocks, and a 0x6D name. HD has no bank-name request in the functions opened for this inventory.",
+      "recorded_decision": "#405: perform the original's read, not the 1.75 procedure and not an extra read-back. Variax Sync is not this command. The English nib has no Sync title.",
+      "proposal": "apply",
+      "options": [],
+      "pick": "Apply #405. Download the selection with the H09 read. Do not call device_sync.rs. Until SyncPresets is transcribed, the transcript is that per-slot read and nothing beyond it.",
+      "verdict": "Open",
+      "shared": "The list selection in librarian.rs",
+      "new_code": "The HD transfer helper."
+    },
+    {
+      "id": "H11",
+      "title": "Download all",
+      "hd": "Command 302. DoReceivePresets(false) appends 12 banks of 5 slots, then SyncPresets. A successful detect event 0x2A also calls DoReceivePresets(false, true) when no progress dialog is up. The second boolean's effect inside SyncPresets was not opened. The Pilot's Guide shows a changed model name in red with an asterisk. That marker is display, not a separate action.",
+      "evidence": "Static for the 60-slot loop. Unverified for the second boolean.",
+      "workbench_175": "The 1.75 library is also 12 banks. The messages differ, and the functions opened here do not request bank names.",
+      "recorded_decision": "#405, as for H10. #410's shared dirty wording is a display choice and is question 3, not this download.",
+      "proposal": "apply",
+      "options": [],
+      "pick": "Apply #405. Read 60 slots, including the startup download when detect succeeds and no progress dialog is up. Do not add a 0x6D bank-name request.",
+      "verdict": "Open",
+      "shared": "",
+      "new_code": "The 12 by 5 receive loop."
+    },
+    {
+      "id": "H12",
+      "title": "Upload selected presets",
+      "hd": "Command 301. DoSendPresets(true) uses the selection and CommitPresets. Failure shows EPSV. CommitPresets posts event 0x1B with a count. OnProcessXfers state 1 sends 0x61, waits 5000 ms, then asks for a checksum. 0x71 is a callback compare, not a wait inside SendPreset. Calling 0x61 a store is inferred. The checksum opcode was not opened.",
+      "evidence": "Static for state 1 and for the callback compare. Inferred that the per-preset send is 0x43 plus that 0x61 step. Unverified checksum opcode.",
+      "workbench_175": "V05 stores with 0x43, 100 ms, 0x61, and one wait for an eight-byte 0x71, inside a DSP 0x4C bracket. The editor performs no store read-back.",
+      "recorded_decision": "#405: do not add the 1.75 100 ms, the DSP bracket, or a read-back HD does not do. The row ships labelled untested. A store still waits until this row is Match or an approved deviation. Selected upload does not call BackupGuitarPresets.",
+      "proposal": "apply",
+      "options": [],
+      "pick": "Apply #405. After a non-negative 0x43, send 0x61 and wait 5000 ms for the checksum step the inventory recorded. Do not insert 100 ms and do not read the slot back.",
+      "verdict": "Open",
+      "shared": "",
+      "new_code": "CommitPresets on the HD session."
+    },
+    {
+      "id": "H13",
+      "title": "Upload all",
+      "hd": "Command 303. DoSendPresets(false) calls BackupGuitarPresets(false) first, appends 12 by 5, then CommitPresets. The backup is a file. The store is the H12 state machine. Commands 302 and 303 are enabled when connected and not transferring.",
+      "evidence": "Static for the call order that was read. The store composition is the same inference as H12.",
+      "workbench_175": "V07 Save Backup Bundle writes a .vwb container. Upload all is a different procedure that happens to write a library copy first.",
+      "recorded_decision": "#405 for the HD order: file, then the 12 by 5 store. #241 for the new file: atomic create, and a new copy does not replace an existing file. #512, refining #470, shows one first-launch dialog for each verified family, with progress and a result, and then stores need no backup. That offer is question 4. It does not remove the file HD writes inside this command.",
+      "proposal": "apply",
+      "options": [],
+      "pick": "Apply #405 and #241. Write the H27 file with an atomic create, then store 12 by 5. Do not skip that file because of #470 or #512.",
+      "verdict": "Open",
+      "shared": "The editor's atomic replace for the new file",
+      "new_code": "The backup-then-store order."
+    },
+    {
+      "id": "H14",
+      "title": "Progress",
+      "hd": "Events 0x1B and 0x1E open ProgressDlg.xml. The dialog is 280 by 120 and shows Downloading..., a count such as 2 of 60, and Cancel. Error fourcc EPSV is the save side and EPLD is the load side. Event 0x22 is EEBW. Cancel's effect on the state machine was not opened.",
+      "evidence": "Static for the dialog contents. Unverified for Cancel.",
+      "workbench_175": "1.75 Sync is a librarian task with its own progress, not this dialog. #434 checks a stop flag inside 1.75 span and store waits and restores DSP on a failed refresh. Those DSP steps are 1.75.",
+      "recorded_decision": "#434 is the similar cancel decision. Its DSP-on and bank-boundary steps do not transfer to this dialog.",
+      "proposal": "recommend",
+      "options": [
+        "Show the dialog and stop the host worker. Report the guitar state as unverified.",
+        "Hide Cancel until the state machine is traced.",
+        "Copy the #434 DSP and bank-boundary steps onto this dialog."
+      ],
+      "pick": "Show the dialog and stop the host worker. Do not copy the 1.75 DSP steps and do not claim the guitar's resulting state.",
+      "verdict": "Open",
+      "shared": "The modal in src/families/variax/editor/device_sync.rs, as a dialog shell only",
+      "new_code": "The HD progress count and the fourccs."
+    },
+    {
+      "id": "H15",
+      "title": "Global string levels",
+      "hd": "Command 205 opens StringLevelDlg.xml, 640 by 200, with Lo E through Hi E, OK, and Cancel. Init calls GetGlobalStringLevels, opcode 0x57, and waits 5000 ms. A slider calls SetGlobalStringLevels, opcode 0x54, 44 bytes. Cancel sends SetGlobalStringLevels again from the saved floats. OK calls WriteGlobalStringLevels, opcode 0x56, 8 bytes. OK failure is ESLS. Event 0x0E failure is ESLG. The widget ids are str1 through str6.",
+      "evidence": "Static for the opcodes, the waits, and the widget ids. The 44-byte layout versus 1.75 is unverified.",
+      "workbench_175": "V08 is 0x57, 0x54, and 0x56 with a different envelope. The zero-word sentinel and the 5000 ms wait are HD facts.",
+      "recorded_decision": "#405 says use HD's exchange, not the 1.75 encoding. #470 makes the 1.75 string-volume store not require a backup. An HD store still waits on this row and ships labelled untested.",
+      "proposal": "recommend",
+      "options": [
+        "Reuse the string_volume.rs dialog shell and send the HD 0x57, 0x54, and 0x56 payloads once the 44-byte layout is known.",
+        "Send the 1.75 string-volume payload."
+      ],
+      "pick": "Reuse the dialog. Do not send the 1.75 payload. Keep the store off the transcript until the 44-byte layout is traced.",
+      "verdict": "Open",
+      "shared": "src/families/variax/editor/string_volume.rs as the dialog shell",
+      "new_code": "The HD payload and the 5000 ms waits."
+    },
+    {
+      "id": "H16",
+      "title": "Alternate tunings",
+      "hd": "AltTuningDlg.xml is 540 by 344. It has a guitar list and a user list, copy arrows, rename on both sides, delete on the user side, and Close. SendAltTuning is opcode 0x3D and allocates 81 bytes. The index byte is (index + 1) & 0x7F. RequestAltTuning is opcode 0x1B. Save failure is EASV. Load failure is EALD. Which button calls which builder was not opened. The model byte selects the Shuriken or JTV-89 knob-name table.",
+      "evidence": "Static for the dialog and the two opcodes. Unverified per button. Knob-name spelling was not decoded.",
+      "workbench_175": "V03 and V09 edit tuning parameters and managed tuning presets. They do not send 0x3D or 0x1B.",
+      "recorded_decision": "#459 keeps 1.75 tuning edits local while Alternate tuning is off, because a disabled send caused dropouts. That decision does not describe opcode 0x3D.",
+      "proposal": "recommend",
+      "options": [
+        "Use the two-list dialog. Send 0x3D and 0x1B only for the buttons the inventory ties to those builders. Leave the other buttons off the transcript.",
+        "Reuse the 1.75 tuning-preset file and apply #459's enable gate."
+      ],
+      "pick": "The two-list dialog and the HD opcodes for the named builders. Do not apply #459 and do not reuse the 1.75 tuning file as the device store.",
+      "verdict": "Open",
+      "shared": "src/families/variax/editor/tuning_presets.rs as the dialog shell",
+      "new_code": "The two lists, the copy arrows, and opcodes 0x3D and 0x1B."
+    },
+    {
+      "id": "H17",
+      "title": "Pitch FX",
+      "hd": "The Strings panel has Pitch, Cents, and Mix columns, a preset menu, Save, and Manage. PitchFXDlg.xml has Rename, Delete, and Close. SendPitchFXPitch and SendPitchFXMix compute an opcode. The opcode bytes were not opened.",
+      "evidence": "Static for the columns in wb2.xml. Unverified opcode bytes.",
+      "workbench_175": "No Pitch FX row in the parity history. The 1.75 tuning card has offsets and a mix for twelve-string models, which is a different control.",
+      "recorded_decision": "None.",
+      "proposal": "recommend",
+      "options": [
+        "Show the columns on the Strings panel and send nothing until the opcodes are known.",
+        "Leave the columns out of the first build."
+      ],
+      "pick": "Show the columns. They are on the main window. Device bytes stay out of the first build.",
+      "verdict": "Open",
+      "shared": "",
+      "new_code": "The three columns in the Strings panel. No shared module owns Pitch FX."
+    },
+    {
+      "id": "H18",
+      "title": "Tuning display",
+      "hd": "The Tuning panel shows six string notes with an offset, a preset menu, Save, and Manage. The displayed range in the cross-product evidence is -12..+12. Slot i maps to ALTT index i + 1. The definitions are the compiled AltTuningParamDefs table, not a chunk in WB2Base.ast. The musical unit is unverified.",
+      "evidence": "Static for the panel and for the ALTT index map. Unverified musical unit.",
+      "workbench_175": "Per-string tuning offsets on the tuning card. The file record and the unit differ. 1.75 sends a metadata difference while Alternate tuning is on.",
+      "recorded_decision": "#459 is the 1.75 enable gate. It assumes 1.75 semitone messages, which this row has not established.",
+      "proposal": "recommend",
+      "options": [
+        "Show -12..+12 on tuning_panel.rs and send no 1.75 tuning message.",
+        "Treat the offsets as 1.75 semitones and apply #459."
+      ],
+      "pick": "Show the range on the existing tuning card. Bind the unit when a trace names it. Do not apply #459.",
+      "verdict": "Open",
+      "shared": "src/shared/ui/tuning_panel.rs",
+      "new_code": "The LIST/TUNE binding, after the unit is known."
+    },
+    {
+      "id": "H19",
+      "title": "Open and save",
+      "hd": "Commands cover open, save as, open and save bank, open and save bundle, clear recent, open the preset folder, and ten recent files. The nib titles include Open Bank, Save Bank As, Open Bundle, Save Bundle As, Open Recent, Clear Menu, and Open Preset Folder. File IO sends no device message. The containers are WB2P, WB2K, and WB2B.",
+      "evidence": "Static for the handler names that match the commands. Inferred for two partial plist fragments bound to Open and Save. Inferred that file IO sends nothing, from the handler names.",
+      "workbench_175": "S01 and S02 open and save local files. The 1.75 container is a .vwb bundle, not WB2.",
+      "recorded_decision": "#241 writes a temporary sibling and publishes it only after the write completes. Save may replace the file the user opened. Save As and new copies do not overwrite. #401 keeps the draft visible and dirty when a write fails and does not continue the pending action.",
+      "proposal": "apply",
+      "options": [],
+      "pick": "Apply #241 and #401. Parse and write WB2P, WB2K, and WB2B. A file command sends nothing.",
+      "verdict": "Open",
+      "shared": "src/shared/document.rs, file.rs, iff.rs, and picker.rs",
+      "new_code": "The three WB2 containers."
+    },
+    {
+      "id": "H20",
+      "title": "Copy, paste, undo, redo",
+      "hd": "Commands are copy preset, paste preset, revert, undo, and redo. The nib also has Select All. Preset-panel command 0xCE calls WB2PresetList2::SelectAll. Copy and paste device behavior was not opened, so whether paste sends 0x43 is unverified. Select All is a list operation in the handler that was read.",
+      "evidence": "Static for Select All. Unverified for paste's device send.",
+      "workbench_175": "S04 copies and pastes locally. Static inspection found no Undo command in Workbench 1.75. #448 added Undo and Redo later.",
+      "recorded_decision": "#448 offers multi-step Undo, Redo, and Revert. A live restore sends through the existing working-buffer path before publishing the result locally. For HD that path is H08, and it stays unlinked until the edit-buffer issue lands.",
+      "proposal": "apply",
+      "options": [],
+      "pick": "Apply #448 for Undo, Redo, and Revert. Paste does not send, because that send is unverified. Select All selects the list.",
+      "verdict": "Open",
+      "shared": "src/shared/history.rs and the Undo and Redo buttons in guitar.rs",
+      "new_code": "The clipboard holds a WB2P. Paste stays local."
+    },
+    {
+      "id": "H21",
+      "title": "Help and About",
+      "hd": "Command 400 opens the bundled PDF. Command 401 is Online Help. Command 1 is About, with a version line and the 2013 Line 6 credit. A missing PDF reader has its own failure string. Online Help's URL was not opened.",
+      "evidence": "Static for the local PDF and the About labels. Unverified URL.",
+      "workbench_175": "S09 opens the original help and About. #403 replaced the pictures with our own help text because the layout differs.",
+      "recorded_decision": "#403 writes our own help in the original topic order and keeps vendor pictures out. #404 omits CustomTone, the software-update link, and the Line 6 Monkey launcher. #410 opens Help only on request.",
+      "proposal": "apply",
+      "options": [],
+      "pick": "Apply #403, #404, and #410. Help is our text, opened on request. Do not ship the vendor PDF and do not call the unrecovered Online Help URL.",
+      "verdict": "Open",
+      "shared": "src/app/editor_help.rs and the shell About box",
+      "new_code": "HD topics in the existing help source. No new browser call."
+    },
+    {
+      "id": "H22",
+      "title": "Preferences",
+      "hd": "WB2AppController::OnPrefs returns immediately. WB2Prefs::Load reads DontAsk, AltTuning, WindowPos, MRU, and LastDir. No Preferences title was recovered from the English menu nib. A hidden caller would still do nothing, because the function is empty.",
+      "evidence": "Static for the empty function and the key strings.",
+      "workbench_175": "S09 has a preferences action. HD's named function does not.",
+      "recorded_decision": "#410 drops the startup-Help checkbox. It does not define DontAsk, AltTuning, MRU, or LastDir. Window position already lives in src/app/shell/window.rs.",
+      "proposal": "recommend",
+      "options": [
+        "No dialog. Keep window position in the shell. Store the other keys only when a caller is traced.",
+        "Build a preferences dialog for those keys."
+      ],
+      "pick": "No dialog. Leave DontAsk unused until its caller is known. That is question 9.",
+      "verdict": "Open",
+      "shared": "src/app/shell/window.rs",
+      "new_code": "None for a dialog. Family key storage waits on the caller."
+    },
+    {
+      "id": "H23",
+      "title": "Device info",
+      "hd": "DeviceInfoDlg.xml is 400 by 150. It shows a picture, Device, Version, and Interface, plus Rescan and Close. SetWidgets prints the MIDI device name and, for product 0x70005, the model-byte suffix from #507. L6Version::GetVersion fills the version widget. Image id 52 is 96 by 288. What it depicts was not used as art.",
+      "evidence": "Static for the dialog fields and the model-byte labels. Unverified picture contents. The picture is not copied into the repo.",
+      "workbench_175": "1.75 device identity is the 300/600 path. It has no this dialog.",
+      "recorded_decision": "None. #474 is the later art issue. #507 supplies the labels.",
+      "proposal": "recommend",
+      "options": [
+        "Show the dialog with the #507 label. Rescan uses H01. The picture is a placeholder until #474.",
+        "Skip the dialog and keep only the status line."
+      ],
+      "pick": "Show the dialog. The XML and the guide both have it. Do not ship image 52.",
+      "verdict": "Open",
+      "shared": "The connection identity text already shown by the shell",
+      "new_code": "The dialog fields and the #507 suffix."
+    },
+    {
+      "id": "H24",
+      "title": "Invalid model and string-level errors",
+      "hd": "Event 0x0D shows EMDB or EMDP, body versus pickup, selected by the event parameter. Event 0x0E shows ESLG when the parameter is negative. The producers were not opened.",
+      "evidence": "Static for the fourccs on those events. Unverified which edit raises them.",
+      "workbench_175": "1.75 reports clip and DSP overload on other messages, V02. These fourccs are HD.",
+      "recorded_decision": "None.",
+      "proposal": "recommend",
+      "options": [
+        "Session-log EMDB, EMDP, and ESLG only after a producer is traced.",
+        "Show the three dialogs on any failed edit."
+      ],
+      "pick": "Wait for the producer. Do not show the dialogs on a guess.",
+      "verdict": "Open",
+      "shared": "src/session_log/",
+      "new_code": "None until a producer is named."
+    },
+    {
+      "id": "H25",
+      "title": "Extract all models",
+      "hd": "App command 3 calls OnExtractAllModels. No matching title was found in the English nib strings that were recovered.",
+      "evidence": "Static for the command. Unverified as a shipped menu item.",
+      "workbench_175": "Not a 1.75 row.",
+      "recorded_decision": "None.",
+      "proposal": "recommend",
+      "options": [
+        "Leave the command out until an English title is found.",
+        "Add a hidden command 3."
+      ],
+      "pick": "Leave it out. The design already defers it.",
+      "verdict": "Open",
+      "shared": "",
+      "new_code": "None."
+    },
+    {
+      "id": "H26",
+      "title": "Startup files",
+      "hd": "InitInstance references FactoryPresets.bun, LastGuitarPresets.bun, and AltTunings.dat. ExitInstance references the last two. The factory bundle is a 74,492-byte FORM/WB2B, 12 banks of 5, and both platforms match. It stays out of git. Read versus write around each string was not opened.",
+      "evidence": "Static for the file names and the factory container. Unverified direction on the last-guitar bundle and AltTunings.dat.",
+      "workbench_175": "1.75 uses its own fixed bundle, not these three files. #470's first-connection offer is a separate prompt.",
+      "recorded_decision": "None for these three files. #470 does not say to write them.",
+      "proposal": "recommend",
+      "options": [
+        "Read the factory bundle at startup. Write the last-guitar bundle and AltTunings.dat on exit, because ExitInstance names them.",
+        "Read all three and write nothing until the direction is transcribed."
+      ],
+      "pick": "Read the factory bundle locally. Ask the owner before writing the other two on exit. That is question 8.",
+      "verdict": "Open",
+      "shared": "The IFF reader",
+      "new_code": "The three file names. The factory bytes stay out of git."
+    },
+    {
+      "id": "H27",
+      "title": "Backup file name",
+      "hd": "BackupGuitarPresets formats a dated .bun name. When its flag is set, the label is the model name. Otherwise the label is User. The name itself sends no SysEx. Upload all calls BackupGuitarPresets(false). The Pilot's Guide calls that copy a User backup and the first-launch copy a Variax backup. Binding the boolean to the model-or-User flag is inferred.",
+      "evidence": "Static for the format string and the flag. Inferred for which call sets the flag. The name is a file name, not a message.",
+      "workbench_175": "V07 Save Backup Bundle writes a .vwb container. The similar idea is a dated library copy. The container and the name differ.",
+      "recorded_decision": "#241: a new copy uses non-overwriting publication. A dated name is a new file, not a Save over the file the user opened. #470's optional prompt does not rename this file.",
+      "proposal": "apply",
+      "options": [],
+      "pick": "Apply #241. Use HD's dated name for the H13 file. Create it beside the destination and publish it only after the write. Do not replace an existing file.",
+      "verdict": "Open",
+      "shared": "The atomic create used by Save As",
+      "new_code": "The dated name and the User or model label."
+    }
+  ]
+}

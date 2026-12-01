@@ -8,6 +8,9 @@ does not load them during normal operation.
   REA/Ghidra analysis, bound to the original coefficient-library SHA-256. No
   instructions or decompiler output are included.
 - `requirements-linux-x86_64.txt`: hash-locked research-only Unicorn wheel.
+- `workbench-hd-parity.json`: the 27 Workbench HD 2.15 action rows behind
+  [the parity audit](../docs/research/workbench-hd-parity-audit.md). Recommendations
+  are not approvals.
 
 Keep installers, native libraries, original resources/artwork, firmware, captures,
 full private decompiler exports and tool distributions outside Git. The setup
