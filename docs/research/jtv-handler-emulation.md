@@ -49,6 +49,10 @@ Nothing in the public tree names a machine path.
 The first fixture matches that unmodified tree. The second fixture needs
 [research/jtv-56364-ms.patch](../../research/jtv-56364-ms.patch) applied to
 that same emulator commit. The patch is the DSP56364 SC=0 memory switch.
+Upstream is <https://github.com/xemu-project/dsp56300> at
+`aab3649fc452daf03da8b5e36fdc0c308d874101`. Those files are MIT-licensed,
+Copyright (c) 2026 Matt Borgerson. The patch header repeats that
+copyright and the MIT permission notice from the upstream `LICENSE`.
 The shared emulator tree this machine already has is left unchanged. The
 harness sets the switch flag on its memory map and sets OMR bit 7 after
 reset. That is the post-boot view. The manual's three-instruction delay
