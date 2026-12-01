@@ -46,6 +46,9 @@ The three images share one 40-entry opcode table. The read, both-tone,
 one-tone, and slot arms are in flash. The receive pointer and the send
 body remain SRAM trampolines. The 1.21 archive has no FX2 8051 image
 and none of the six live SRAM handler addresses. Unicorn was not run.
+Iteration 7 follows each named arm through the send trampoline. Reply
+opcodes `0x01`, `0x03`, and `0x22` are stored in flash before that
+trampoline. The trampoline body is still SRAM. Unicorn was not run.
 
 ```sh
 python3 scripts/map_x3_container.py --bean /path/to/tngbean.x3f \
@@ -1264,9 +1267,13 @@ the store. What the flag does, and what those two calls do, is
 
 The unequal path splits the word into its low half and its high half
 and calls bean `0x8004A4C0` (1.21 `0x80049FE0`, live `0x8004A728`).
-The callee begins `push {r4-r6, lr}` and was not reduced to a bank
-write. A nonzero return makes r2 `0xFFFFFFFF` before calls to bean
-`0x8004833C` and `0x8004C400`. **Static** for the call sites.
+The callee begins `push {r4-r6, lr}`. It is reduced in the request
+table below. It is not the bank-2 halfword writer. At bean
+`0x80048D58` the return test is `cmp r0, #0` consumed by `beq`
+(`0xD001`). A zero return takes `mvns` and r2 becomes `0xFFFFFFFF`.
+A nonzero return leaves r2 at 0. Both paths then call bean
+`0x8004833C` and `0x8004C400`. **Static.** The same six halfwords are
+at the same offset in the live and 1.21 dispatchers.
 
 **One tone, index `0x04`.** Bean `0x80048D72`. The same word is
 compared with 0 and with 1. `beq` consumes the first compare and `bne`
@@ -1320,14 +1327,136 @@ has three `MOV DPTR` encodings into `0xE400`–`0xE7FF`, at file
 disassembled or executed. The word-sum matched by recomputation, so
 Unicorn was not run.
 
+## Request, handler, and reply
+
+Bean addresses. The same halfwords are in live 2.00 and bean 1.21 at
+the addresses `scripts/map_x3_121.py` pins. The #509 request layouts
+are the host catalog in
+[x3-wire-transactions.md](../reference/x3-wire-transactions.md). The
+firmware sees the buffer after the `0x400a` header: byte 3 of the
+first word is the table index, and r4 is that word plus 4.
+**Inferred** that this index is the host opcode, as iteration 6
+recorded. The send trampoline is `ldr r3, [pc]; bx r3` to SRAM
+`0x4000A181` (1.21 `0x4000A185`, live `0x4000A3FD`). Its body is not
+in the image. A second trampoline eight bytes later goes to SRAM
+`0x4000A0BD` (1.21 `0x4000A0C1`, live `0x4000A339`). Flash calls it
+with r1 = `0x0A` and r2 = a count before the sends. **Static** for
+those registers. The length unit inside SRAM was not executed.
+
+| Request (#509) | Handler | Reads | Changes | Reply queued in flash |
+| --- | --- | --- | --- | --- |
+| `0x00`, 12 bytes: command, slot | `0x80048CDC` | slot dword at r4 | byte 3 = `0x01`, byte 1 = `0x40` on a copy of the command word. Slot `0xFFFFFFFF` selects the tone base. Any other slot calls SRAM `0x4000A39D` and continues only when that call returns 1 | setup r2 = `0x401`, then r1 = 1 for the header and r1 = r5 << 4. Flash set r5 to `0x40`. Preserving r5 makes the second r1 `0x400` |
+| `0x02`, `0x100c` bytes: command, slot, `0x1000` payload | `0x80048D24` | slot dword, then payload at pointer+8 | slot `0xFFFFFFFF`: copy `0x1000` bytes to the tone base, call `0x8004C448` (SRAM `0x4000B255`) and `0x80046C68`, store flag byte 1. Any other slot: call `0x8004A4C0` | `0x8004833C`: byte 3 = `0x03`, byte 1 = `0x40`, setup r2 = 2, then two sends with r1 = 1. The equal-slot copy sends status 0 and does not call `0x8004A4C0`. The other path sends 0 after a nonzero return and `0xFFFFFFFF` after a zero return |
+| `0x04`, `0x80c` bytes: command, index, `0x800` payload | `0x80048D72` | index dword | index 0 or 1: copy `0x800` bytes to tone base + index * `0x800`, then `0x8004C448`, `0x80046C68`, and the flag byte. Any other index skips the copy. This arm does not call `0x8004A4C0` | the same `0x03` reply. Status word 0 after a copy, `0xFFFFFFFF` when the index is rejected |
+| `0x12`, 20 bytes: command plus three dwords | `0x80048DE8` | three dwords at r4 | runs only when byte `0x40000D19` is 0. Stores the first dword's low byte at `0x40000043` and searches 12 records of 8 bytes | no send trampoline in the walked body. The host does not wait |
+| `0x13`, 20 bytes: command plus three dwords | `0x80048E3C` | three dwords at r4 | same gate byte, then `0x800467C8` | no send trampoline in the walked body |
+| `0x14`, 20 bytes: command plus three dwords | `0x80048E8E` | three dwords at r4 | calls `0x800469E0` with r0 = 0. That call's reply builder is under `cmp r4, #1` consumed by `bne`, so this call skips it | no reply on the path this arm takes |
+| `0x15`, 28 bytes: command plus five dwords | `0x80048EDC` calls `0x80048368` | dwords from the message pointer | stores a low byte at `0x40000043` and searches the same 12-record shape | no send trampoline in the walked body |
+| `0x16`, 24 bytes: command plus four dwords | `0x80048EE4` calls `0x80048714` | message pointer in r0 | the walked body reaches the byte sender at `0x8004FED0` | that sender is not an `0x01` / `0x03` / `0x22` header |
+| `0x20`, 20 bytes: command, flag, id, value | `0x80048EEC` calls `0x80048AC4` | id at r4+4, value at r4+8. Id 3 is one byte-table case | id 3 stores the value's low byte at `0x40000043` and calls `0x80043EA0` | no send trampoline in this function. The host does not wait on `0x20` |
+| `0x21`, 12 bytes: command, query id | `0x80048EF4` calls `0x80048BB0` | one byte or halfword selected by the id, ids 0 through 8 | none of the nine cases store the request | byte 3 = `0x22`, byte 1 = `0x40`, setup r2 = 4, then four sends with r1 = 1: header, 0, the id, the loaded value |
+| `0x27`, 12 bytes: command, slot | `0x80048EFE` | slot dword at r4 | byte 2 at `0x400077D9`, slot word at `0x40006AF4`, zero at `0x40006B00`, then `0x80043EA0` | no send. The host does not wait |
+| index `0x10`, unnamed | `0x80048DB4` | first dword, then 16 bytes at r4+4 | copies those 16 bytes to tone base + dword * `0x800`, four iterations. `subs` is consumed by `bne` | no send trampoline in the arm |
+| index `0x11`, unnamed | `0x80048DE0` calls `0x80048558` | message pointer | a callee reaches builder `0x800490F8` | that builder stores byte 3 = `0x11` and byte 1 = `0x40`, then four sends with r1 = 1. The host does not wake on `0x11` |
+
+**Static** for every store and compare named in the table, and for the
+flash calls whose targets are an address above. The `0x11` builder is
+reached by a linear `BL` walk from `0x80048558`. That walk follows
+every `BL`, including ones a compare can skip, so whether every path
+queues opcode `0x11` is **unverified**. The builder's own byte stores
+are **static**. The #509 names are the host catalog. The host keeps a reply only when byte
+1 is `0x40`, and it wakes only for opcodes `0x01`, `0x03`, and `0x22`.
+**Inferred** that the flash stores are those three replies. For `0x03`
+the host turns a nonzero status dword into `0x80000000`. The firmware
+sends 0 or `0xFFFFFFFF`. It does not store `0x80000000`. For `0x22`
+the host keeps dword 0 and dword 2 of a three-dword reply. The four
+flash sends are the header, a zero, the query id, and the value, so
+dword 2 is the value. **Inferred** that r1 = 1 is one dword, because
+the setup count is 2 for `0x03`, 4 for `0x22`, and `0x401` for the read
+whose second send shifts `0x40` by 4. **Unverified** until the SRAM
+body is recovered. Whether that body preserves r5 is still unverified,
+so the read's second length is the flash shift.
+
+Query ids, selected by the byte table at `0x80048BC8`. The base for
+the `0x40006AC4` rows is the dispatcher's r6 literal. **Static.**
+
+| Id | Load |
+| --- | --- |
+| 0 | byte at `0x40000D19` |
+| 1 | byte at `0x40006ACD` |
+| 2 | halfword at `0x40006AE8` |
+| 3 | byte at `0x40000043` |
+| 4 | byte at `0x40006AE5` |
+| 5 | byte at `0x40006AC7` |
+| 6 | byte at `0x40000D29` |
+| 7 | byte at `0x40006AC4` |
+| 8 | halfword at `0x400077BC` |
+
+Id 3 reads the byte command id 3 writes. The #509 store sends command
+3 with value 0 or 1 after the two one-tone sends, and the host also
+queries id 3. **Inferred** that this byte is that value. No string in
+the firmware names it.
+
+Command ids 0 through 7 are the byte table at `0x80048B20`. Id 3 is
+the store step. Ids 1 and 2 do not store the value in this function.
+A second function at `0x80048F40` does store command id 1's low byte
+at `0x40006ACD` and command id 2's low halfword at `0x40006AE8`, which
+are query ids 1 and 2. Its only flash caller is `0x8004A1F2`, and that
+call is taken only when the preceding call returns `0x0A` (`cmp`
+consumed by `bne`). **Static.** That caller is not the opcode-table
+arm. **Unverified** what produces the return value `0x0A`.
+
+### The editor store, in flash order
+
+The #509 store is opcode `0x27`, opcode `0x04` index 0, opcode `0x04`
+index 1, then opcode `0x20` command id 3.
+
+1. `0x27` stores the slot word and the byte 2, then calls `0x80043EA0`.
+   It does not copy a tone and it does not call the send trampoline.
+2. Each `0x04` copies `0x800` bytes into one half of the tone SRAM and
+   queues reply `0x03` with status 0. The post-copy call `0x80046C68`
+   can also reach a byte sender at `0x8004FED0`. That sender passes
+   r0 = `0x42`, r1 = `0x81`, and r2 = 2 to the setup trampoline, then
+   sends two units. It is gated by earlier compares inside `0x80046C68`.
+   It does not store opcode `0x01`, `0x03`, or `0x22`.
+3. Command id 3 stores one byte at `0x40000043` and calls `0x80043EA0`.
+   It does not call the send trampoline.
+
+`0x80043EA0` has 44 flash callers. Its body was not reduced to a copy
+loop. The eighteen `movs #0x82; lsls #24` bank-2 builders are outside
+the callee tree of these arms. **Static** for that walk, depth 5.
+
+### `0x8004A4C0` is the stored-slot side of opcode `0x02`
+
+The opcode `0x02` arm calls it only when the slot word is not
+`0xFFFFFFFF`. The edit-buffer path copies `0x1000` bytes in flash and
+does not call it. The function's other flash caller is `0x8004CB5A`,
+inside `0x8004C900`, which passes the tone base and a halfword from
+`0x400077BC`. `0x8004C900` is not the opcode `0x20` arm.
+
+The function saves the payload pointer and the low half of its third
+argument. It returns 0 unless three SRAM trampolines
+(`0x4000A29D`, `0x4000A26D`, `0x4000A2F9`) and a later call return
+nonzero. `0x8004A204` then loads a pointer from the SRAM-built struct
+and compares it with `0x80000000`. `blo` consumes that `cmp`. A pointer
+below `0x80000000` returns 0. Otherwise the call continues into SRAM
+`0x40008FE1`. **Static.** There is no flash copy loop and no `BL` to
+the live bank-2 writer on this path. Whether SRAM writes the payload
+or reads from that pointer is **unverified**. The host's opcode `0x02`
+message carries the `0x1000` bytes and waits for a status reply, and
+this arm's reply is opcode `0x03`. **Inferred** that the unequal path
+accepts that payload. The editor store above does not call this
+function.
+
 ## Still open
 
-- USB completion of a reply, an identity handler, and a full store
-  sequence. The flash opcode table is in the bean 1.21 section above.
-  The receive pointer and the send body are still SRAM trampolines.
-  Opcode `0x27` stores the slot word and the byte value `2`. It does
-  not copy a tone. Opcode `0x22` is the shared epilogue. Indexes
-  `0x10` and `0x11` have arms and no name in the #509 catalog. Class
+- The SRAM body of the send trampoline, an identity handler, and a
+  bank copy. The reply opcodes and the editor-store order are in the
+  request table above. The receive pointer is still the message
+  trampoline. Opcode `0x27` stores the slot word and the byte value
+  `2` and does not copy a tone. Opcode `0x22` is both the shared
+  epilogue and the query reply built in the query arm. Indexes `0x10`
+  and `0x11` have arms and no name in the #509 catalog. Class
   `0x10007` has no arm in this table. Setups, tuner, Variax/VDI, and
   the live-only SysEx phrases are still open. The bytes that arrive
   first on USB are still the iteration 3 MTF record.
@@ -1335,7 +1464,7 @@ Unicorn was not run.
   every block. The adder did not appear on the init, IRQ, or copy path,
   so Unicorn was not run on it. The Unicorn run on record is the four
   PLL-feed halfwords from iteration 4. Iteration 5 executed nothing.
-  Iteration 6 executed nothing.
+  Iteration 6 executed nothing. Iteration 7 executed nothing.
 - The SRAM bytes at those handler addresses and at the bank writer's
   table `0x4000052C`. The `0x3C` vector copy, the 15-byte copy to
   `0x40007746`, and the 4-byte copy to `0x40007758` do not supply them.

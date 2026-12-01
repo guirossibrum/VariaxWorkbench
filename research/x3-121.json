@@ -372,6 +372,39 @@
         "send": "0x8004f9ec",
         "send_sram": "0x4000a185"
       }
+    },
+    "status_word_on_zero_return": "0xffffffff",
+    "status_word_on_nonzero_return": "0x0",
+    "reply_03": {
+      "byte_1": "0x40",
+      "byte_3": "0x03",
+      "entry": {
+        "bean_2_00": "0x8004833c",
+        "live_2_00": "0x800485b4",
+        "bean_1_21": "0x80047e5c"
+      }
+    },
+    "reply_22_byte_3": "0x22",
+    "command_3_byte_address": "0x40000043",
+    "slot_function": {
+      "bean_2_00": "0x8004a4c0",
+      "live_2_00": "0x8004a728",
+      "bean_1_21": "0x80049fe0"
+    },
+    "range_compare_immediate": "0x80000000",
+    "setup_trampoline": {
+      "bean_2_00": {
+        "flash": "0x8004ff48",
+        "sram": "0x4000a0bd"
+      },
+      "live_2_00": {
+        "flash": "0x800526a0",
+        "sram": "0x4000a339"
+      },
+      "bean_1_21": {
+        "flash": "0x8004f9f4",
+        "sram": "0x4000a0c1"
+      }
     }
   },
   "fx2_and_sram": {

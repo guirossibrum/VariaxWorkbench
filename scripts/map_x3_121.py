@@ -78,6 +78,40 @@ BOTH_TEST = (0x6827, 0x1D24, 0x2100, 0x43C9, 0x428F, 0xD10E)
 ONE_LOAD = (0x6827, 0x1D24)
 SEND_FIRST = (0x2101, 0xA802)
 SEND_NEXT = (0x0129, 0x9801)
+# cmp r0, #0; beq; movs r2, #0; b; movs r2, #0; mvns r2, r2.
+# A zero return selects 0xFFFFFFFF. A nonzero return leaves 0.
+STATUS_WORD = (0x2800, 0xD001, 0x2200, 0xE001, 0x2200, 0x43D2)
+STATUS_DELTA = 0xCE
+# ldr r0, [pc]; strb r1, [r0]; b. Command id 3 stores the value byte.
+CMD3 = (0x4843, 0x7001, 0xE01D)
+CMD3_DELTA = -0x152
+CMD3_POOL = 0x40000043
+# movs r2, #0x22; strb [r1, #3]; movs r2, #0x40; strb [r1, #1]; movs r1, #4.
+QUERY_REPLY = (0x2222, 0x70CA, 0x2240, 0x704A, 0x2104)
+QUERY_DELTA = -0x84
+# Eight command-id bytes, stored little-endian in these halfwords.
+CMD_TABLE = (0x5406, 0x1654, 0x221C, 0x3C32)
+CMD_TABLE_DELTA = -0x16A
+REPLY03 = (
+    0xB505, 0x4669, 0x7848, 0x2203, 0x70CA, 0x2240, 0x704A, 0x2102,
+    0xF7FF, 0xFFEE, 0x2101, 0x4668,
+)
+REPLY03_NEXT = (0x2101, 0xA801)
+REPLY03_AT = {"bean_2_00": 0x8004833C, "live_2_00": 0x800485B4, "bean_1_21": 0x80047E5C}
+SLOT_FN = (
+    0xB570, 0xB082, 0x0004, 0x0015, 0x2600, 0xA801, 0xF000, 0xF842,
+    0x2800, 0xD015, 0x4668, 0x7901, 0xF000, 0xF830, 0x2800, 0xD00F,
+    0x9800, 0x6880, 0x2800, 0xD00B, 0x042A, 0x0C12, 0x0021, 0x9800,
+)
+SLOT_FN_AT = {"bean_2_00": 0x8004A4C0, "live_2_00": 0x8004A728, "bean_1_21": 0x80049FE0}
+# movs r1, #0x80; lsls r1, r1, #24; cmp r0, r1; blo.
+RANGE_CMP = (0x2180, 0x0609, 0x4288, 0xD31E)
+RANGE_AT = {"bean_2_00": 0x8004A20E, "live_2_00": 0x8004A476, "bean_1_21": 0x80049D2E}
+SETUP_AT = {"bean_2_00": 0x8004FF48, "live_2_00": 0x800526A0, "bean_1_21": 0x8004F9F4}
+SETUP_POOL = {"bean_2_00": 0x4000A0BD, "live_2_00": 0x4000A339, "bean_1_21": 0x4000A0C1}
+# mov r1, sp; three byte stores; movs r0, #0x11; strb [r1, #3]; movs r1, #4.
+UNNAMED_11 = (0x4669, 0x7008, 0x2240, 0x704A, 0x7088, 0x2011, 0x70C8, 0x2104)
+UNNAMED_11_DELTA = 0x47C
 FLAG_STORE = (0x3623, 0x2001, 0x7030)
 BX_POOL = (0x4B00, 0x4718)
 GATE_HEAD = (0x4801, 0x6800, 0x4770, 0x46C0)
@@ -289,7 +323,28 @@ def catalog(blob121, archive121, bean_blob, live_blob):
         require_halfwords(images[label], add_pc + 0xE8, ONE_LOAD, label + " one-tone load")
         require_halfwords(images[label], add_pc + 0xBC, FLAG_STORE, label + " both-tone flag")
         require_halfwords(images[label], add_pc + 0x10E, FLAG_STORE, label + " one-tone flag")
+        require_halfwords(images[label], add_pc + STATUS_DELTA, STATUS_WORD, label + " status word")
+        require_halfwords(images[label], add_pc + CMD3_DELTA, CMD3, label + " command 3")
+        cmd3_ldr = add_pc + CMD3_DELTA
+        cmd3_pool = ((cmd3_ldr + 4) & ~3) + (CMD3[0] & 0xFF) * 4
+        if be_word(images[label], cmd3_pool) != CMD3_POOL:
+            raise ValueError(f"{label} command 3 pool moved")
+        require_halfwords(images[label], add_pc + QUERY_DELTA, QUERY_REPLY, label + " query reply")
+        require_halfwords(images[label], add_pc + CMD_TABLE_DELTA, CMD_TABLE, label + " command table")
+        require_halfwords(images[label], add_pc + UNNAMED_11_DELTA, UNNAMED_11, label + " index 0x11 reply")
+        reply03 = REPLY03_AT[label]
+        require_halfwords(images[label], reply03, REPLY03, label + " reply 0x03")
+        require_halfwords(images[label], reply03 + 28, REPLY03_NEXT, label + " reply 0x03 tail")
+        require_halfwords(images[label], SLOT_FN_AT[label], SLOT_FN, label + " slot function")
+        require_halfwords(images[label], RANGE_AT[label], RANGE_CMP, label + " range compare")
+        require_halfwords(images[label], SETUP_AT[label], BX_POOL, label + " setup bx")
+        if be_word(images[label], SETUP_AT[label] + 4) != SETUP_POOL[label]:
+            raise ValueError(f"{label} setup pool moved")
         sites = TRAMPOLINES[label]
+        if bl_target(images[label], reply03 + 24) != sites["send"]:
+            raise ValueError(f"{label} reply 0x03 first send moved")
+        if bl_target(images[label], reply03 + 32) != sites["send"]:
+            raise ValueError(f"{label} reply 0x03 second send moved")
         calls = {
             "message": bl_target(images[label], add_pc - 0x2C),
             "gate": bl_target(images[label], add_pc - 0x36),
@@ -391,6 +446,24 @@ def catalog(blob121, archive121, bean_blob, live_blob):
             "trampolines": {
                 label: {key: f"0x{value:08x}" for key, value in sites.items()}
                 for label, sites in TRAMPOLINES.items()
+            },
+            "status_word_on_zero_return": "0xffffffff",
+            "status_word_on_nonzero_return": "0x0",
+            "reply_03": {
+                "byte_1": "0x40",
+                "byte_3": "0x03",
+                "entry": {label: f"0x{value:08x}" for label, value in REPLY03_AT.items()},
+            },
+            "reply_22_byte_3": "0x22",
+            "command_3_byte_address": "0x40000043",
+            "slot_function": {label: f"0x{value:08x}" for label, value in SLOT_FN_AT.items()},
+            "range_compare_immediate": "0x80000000",
+            "setup_trampoline": {
+                label: {
+                    "flash": f"0x{SETUP_AT[label]:08x}",
+                    "sram": f"0x{SETUP_POOL[label]:08x}",
+                }
+                for label in SETUP_AT
             },
         },
         "fx2_and_sram": {
