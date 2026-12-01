@@ -24,7 +24,9 @@ it only when the issue names an old row.
 
 [Guides](guides/) are build and connect notes. [Reference](reference/) is
 formats, protocol, and the CLI guide. [Research](research/) is firmware,
-math, and device traces. [Test cards](test-cards/) are procedures.
+math, and device traces. The Workbench HD 2.15 device, action, and artwork
+inventory is [workbench-hd-inventory.md](workbench-hd-inventory.md)
+([#472](https://github.com/guirossibrum/VariaxWorkbench/issues/472)). [Test cards](test-cards/) are procedures.
 [Rig Check](rig-check/) is the catalogue and the wizard.
 [Archive](archive/) is finished notes. Until the documentation move
 finishes, many of these pages are still directly in this folder.
