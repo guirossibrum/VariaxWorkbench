@@ -147,7 +147,15 @@ the count and checksum from the corresponding SPI addresses
 code from `0x022000` to X-memory staging with `0x0300` as the
 destination header, then uses the port handshake at `P:0x3067`.
 This supports a second DSP56300-compatible execution context. The
-physical processor count and model remain inferred.
+physical processor count and model remain inferred. In that image,
+the loop at `P:0x0339` branches on three high bits read at
+`Y:0xFFFFD1`. The `P:0x034E` branch decodes a 16-word block from
+`X:0x37F80` with alternating XOR masks and acknowledges via
+`Y:0xFFFFD0`. The branch at `P:0x057F` reads from `X:0x37F90`
+and performs multiply-accumulate and filtering operations. These
+are internal port-driven paths. The external MIDI/SysEx parser
+documented here is in the type-0 program. The complete peer protocol
+and coefficient meanings remain unverified.
 
 Blocks 1–5 start with their selector as a big-endian 24-bit word,
 then contain 6,176 more words and FF padding. The six archived acoustic
@@ -214,7 +222,8 @@ python3 scripts/map_jtv_disassembly.py /path/to/TylerVariax_2.23.vxf \
 ## Handler first pass
 
 The table describes static branches and direct effects. A dash means
-the listed branch has no identified reply. Effects reached through a
+the listed branch has no identified reply. Opcode values in the table
+are hexadecimal. Effects reached through a
 helper whose role remains unknown are called out in the row. This is an
 entry-point inventory, with transitive side effects and solicited versus
 deferred replies still open where identified below. Addresses are P-space
