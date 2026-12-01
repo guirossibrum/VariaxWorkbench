@@ -506,7 +506,7 @@ refine the same key with a separate subtype:
 
 | Guitar | Static product grouping |
 | --- | --- |
-| James Tyler Variax | Tyler Variax family key. The device panel uses the generic Tyler image for subtypes outside the Standard/Shuriken overrides. The original individual JTV submodel labels have not been independently recovered. |
+| James Tyler Variax | Same family key. Workbench HD labels subtype 1 JTV-69, subtype 2 JTV-89, and subtype 4 JTV-89F. Its remaining-subtype fallback displays JTV-59, so that label alone does not distinguish 0 and 3. |
 | Variax Standard | Same family key, subtype 5. The update dialog at `0x15012` has a Standard-specific older-image rejection with a stated minimum of 2.2. |
 | Shuriken Variax SR270 | Same family key, subtype 6. |
 | Shuriken Variax SR250 | Same family key, subtype 7. |
@@ -514,16 +514,25 @@ refine the same key with a separate subtype:
 The firmware separately selects the Shuriken-style bank and tuning
 directories for internal configuration values 6 and 7. Its
 `P:0x1579–0x1599` path selects distinct 30-word coefficient sets for
-values 5, 6 and 7. These branches confirm variant data inside the shared
-firmware archive. The packed `89` programs are also inside that archive,
-outside the standard 60-slot stride. Their runtime selection or
-installer mapping has not been traced. The correspondence between
-host subtype and firmware configuration is consistent with the visible
-variant labels. Message-level confirmation and the complete firmware
-update applicability policy remain open. No installation was performed.
+values 5, 6 and 7. It shares one set across values 2 and 4. Workbench HD
+also groups 2 and 4 for its JTV-89 tuning names, and 6 and 7 for its
+Shuriken tuning names. These branches confirm variant data inside the
+shared archive. The packed `89` programs sit outside the standard
+60-slot stride. Their use on the JTV-89 and JTV-89F is consistent with
+their names and those subtype branches. Their runtime selection or
+installer mapping remains unverified. The complete updater policy
+remains open.
 
 The Monkey evidence comes from the macOS Mach-O with SHA-256
 `47417308c9697456eeed59720ec97281ec226139c707347e4cad3ce787491a37`
 and its bundled `Contents/Resources/default.cfg`. The host offsets
 above refer to its x86 image. The executable and its decompilation
 remain local.
+
+The Workbench HD 2.15 device-label comparison uses the macOS Mach-O
+at `0x10003B7AE` and the Windows executable at `0x420090`. Both
+apply the same subtype table under product key `0x00070005`.
+The macOS image with SHA-256
+`531bbcf1a187afe4243c9e48af491acb64841f3986383bb099c69fd9a0be1fe8`
+also selects the variant tuning names at `0x10000D728`. This is
+display and catalog evidence. The sender-to-handler pass is separate.
