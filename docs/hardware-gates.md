@@ -92,7 +92,7 @@ or audio devices. Their tests use captured data and fake transports.
   by this documentation or its offline tests.
 - **System changes:** The planned app behavior does not change routing,
   monitoring, or device settings. The host's actual stream negotiation and
-  physical behavior remain unverified; see [PODxt Live USB audio](pod-usb-audio.md)
+  physical behavior remain unverified; see [PODxt Live USB audio](reference/pod-usb-audio.md)
   and [issue #118](https://github.com/guirossibrum/VariaxWorkbench/issues/118).
 - **Prerequisites and tracking:** G1 plus issues #117, #118, and #128, plus the [Linux audio test card](hardware-gates/g4.md).
 
@@ -102,7 +102,7 @@ or audio devices. Their tests use captured data and fake transports.
   [issue #23](https://github.com/guirossibrum/VariaxWorkbench/issues/23).
   Owner-run checks verified the preset and tone library backups. The earlier
   broader DSP read timed out, so a verified full device backup remains pending.
-  See the [capture report](report.md).
+  See the [capture report](research/report.md).
 - **Application traffic:** Device check on This computer reads the Variax
   library and the PODxt Live library. The Variax backup identifies the guitar
   with the existing retry behavior, enables PODxt Live Variax messages,
@@ -112,7 +112,7 @@ or audio devices. Their tests use captured data and fake transports.
   preset. It stops at the first failed read, attempts a read-verified switch
   back, closes the session and attempts the PODxt Live release. DSP stays
   on. The `0x6D` query is a G5 read, while `0x6C` bank rename requires G7.
-  See the [backup layout and offline checks](device-check.md#variax-library-backup).
+  See the [backup layout and offline checks](guides/device-check.md#variax-library-backup).
   The PODxt Live backup reads stored tones and setups by memory location
   while the current tone remains selected. Both backups leave device
   storage untouched. The editor fetch and step 4 stay off.
@@ -131,13 +131,13 @@ or audio devices. Their tests use captured data and fake transports.
 - **Static evidence for #119:** The 3.10 `0x3C` handler reads the current preset
   buffer. Its address calculation includes DSP words 0–850 and has no explicit
   bounds guard. Physical readback beyond the existing metadata pairs remains
-  unverified. [Dispatcher trace](firmware-variax-dispatch.md#answer-for-119).
+  unverified. [Dispatcher trace](research/firmware-variax-dispatch.md#answer-for-119).
 
 ### G6 — Edit-buffer write
 
 - **Operation:** Change the settings in the playing buffer without storing
-  a preset. The [PODxt edit-buffer](podxt-live-edit-test-card.md) and
-  [Variax audition](variax-diff-listen-test-card.md) test cards describe
+  a preset. The [PODxt edit-buffer](test-cards/podxt-live-edit-test-card.md) and
+  [Variax audition](test-cards/variax-diff-listen-test-card.md) test cards describe
   the operations and restoration checks.
 - **Prerequisites and tracking:** The coefficient-parity decisions in
   #6/#22 and the procedure for the action. Follow any evidence requirements
@@ -152,7 +152,7 @@ or audio devices. Their tests use captured data and fake transports.
   [#470](https://github.com/guirossibrum/VariaxWorkbench/issues/470),
   the app remembers Yes or Skip for its first library backup offer. Later
   editor stores can proceed without a backup. The
-  [Variax](reso5-store-test-card.md) and [PODxt Live](podxt-store-test-card.md)
+  [Variax](test-cards/reso5-store-test-card.md) and [PODxt Live](test-cards/podxt-store-test-card.md)
   test cards detail the procedure and evidence.
 
 ### G8 — Firmware maintenance

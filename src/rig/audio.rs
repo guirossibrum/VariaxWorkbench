@@ -372,7 +372,7 @@ pub struct Declaration {
 }
 
 pub const PODXT_LIVE_DECLARATION: Declaration = Declaration {
-    source: "Linux v7.2.15 sound/usb/line6/pod.c; GearBox2 Recording Rev03; docs/pod-usb-audio.md",
+    source: "Linux v7.2.15 sound/usb/line6/pod.c; GearBox2 Recording Rev03; docs/reference/pod-usb-audio.md",
     source_sha256: "7b07e2e44d983b03abbf78351b09f7c9cdb3a6968d455c8fb14feaf1b73fa7b6",
     routing_guide_sha256: "0299bbb1d8c1c485adf33179deef2b2f424080ac8adcd83d687c1076efd029fa",
     usb_vendor: super::INITIAL_HOST.vendor_id,

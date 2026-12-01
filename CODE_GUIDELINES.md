@@ -265,14 +265,14 @@ issue, carrying the proof listed for that path.
    capabilities.
 6. CLI coverage, session log events and [status](docs/status.md) entries.
 
-See also [product families and application shell](docs/architecture-families.md)
+See also [product families and application shell](docs/guides/architecture-families.md)
 and the [product vision](docs/product-vision.md).
 
 ## Sound comes first
 
 A Variax preset is a set of DSP coefficients computed on the computer. The
 Rust renderer matches the original Workbench 1.75 engine byte for byte on all
-60 factory programs ([factory program parity](docs/factory-program-parity.md)), and
+60 factory programs ([factory program parity](docs/research/factory-program-parity.md)), and
 that match is the bar for every change to bodies, pickups, tuning or the
 math. Run the factory parity and host render tests
 ([`tests/host_render.rs`](tests/host_render.rs)) for any renderer or model

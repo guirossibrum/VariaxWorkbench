@@ -355,7 +355,7 @@ def execute_math(root):
         "unicorn_x87_caveat": (
             "Unicorn i386 helpers implement FYL2X with host double conversions. "
             "Guest control flow does not authenticate a physical historical x87 unit. "
-            "See docs/apple-tiger-math.md."
+            "See docs/research/apple-tiger-math.md."
         ),
         "calls": [],
     }

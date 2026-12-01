@@ -2,7 +2,7 @@
 
 Python standard library only. Original application/driver entry points are never
 executed. Explicit reference commands run bounded private CPU emulation or file
-readers; no device tool is in the allowlist. See docs/reproducing-references.md.
+readers; no device tool is in the allowlist. See docs/research/reproducing-references.md.
 """
 import argparse
 import gzip
@@ -281,7 +281,7 @@ def doctor(tools, installers):
             failures.append(str(error))
     print(json.dumps({'checks':checks,'failures':failures,'device_access':False},indent=2))
     if failures:
-        raise ValueError('research prerequisites incomplete; see docs/reproducing-references.md')
+        raise ValueError('research prerequisites incomplete; see docs/research/reproducing-references.md')
 
 
 def references(steps):

@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 //! Memory-only protocol/state models. There is no physical transport or unlock.
 //!
-//! These models follow the bounded source map in `docs/update-recovery.md`.
+//! These models follow the bounded source map in `docs/research/update-recovery.md`.
 //! An acknowledgment is a modeled protocol event, never a flash-durability or
 //! hardware-safety claim. Unknown ROM/peripheral/recovery behavior fails closed.
 

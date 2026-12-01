@@ -11215,7 +11215,7 @@
     "db_tail": "5b00c3",
     "ldexp": "0x57fe90",
     "apple_sha256": "36f2a3fbaa04d2ddc7a7ad600c083c637ff28fcae5aa86252509742b16325358",
-    "unicorn_x87_caveat": "Unicorn i386 helpers implement FYL2X with host double conversions. Guest control flow does not authenticate a physical historical x87 unit. See docs/apple-tiger-math.md.",
+    "unicorn_x87_caveat": "Unicorn i386 helpers implement FYL2X with host double conversions. Guest control flow does not authenticate a physical historical x87 unit. See docs/research/apple-tiger-math.md.",
     "calls": [
       {
         "name": "twenty_log10",

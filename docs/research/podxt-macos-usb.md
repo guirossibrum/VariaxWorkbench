@@ -3,7 +3,7 @@
 Local owner delivery's macOS USB image includes Workbench and Rig Check with
 the shared PODxt Live USB transport. Both use the same family sessions and
 gates. The ordinary offline package omits live USB. See the [macOS package
-guide](../macos-package.md) and [generated switch state](../switch-state.md).
+guide](../guides/macos-package.md) and [generated switch state](../switch-state.md).
 Direct USB was merged in [d2a2229](https://github.com/guirossibrum/VariaxWorkbench/commit/d2a22293fa11be764aa4b0bab52abbc46a9d8ec4)
 for [#274](https://github.com/guirossibrum/VariaxWorkbench/issues/274).
 Automatic recovery follows [#445](https://github.com/guirossibrum/VariaxWorkbench/issues/445).
@@ -142,7 +142,7 @@ Exported summaries need no other peripheral or process details.
 ## Verification before release
 
 Offline recovery tests use fake registry and device adapters. The
-[macOS USB parity card](../podxt-macos-usb-test-card.md) covers native
+[macOS USB parity card](../test-cards/podxt-macos-usb-test-card.md) covers native
 acceptance. Verify Mach-O slices and deployment separately from hardware
 results on Apple silicon and supported Intel/Catalina.
 

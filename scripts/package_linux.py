@@ -95,7 +95,7 @@ def build(output, math_profile, desktop_backend='x11'):
             if suffix == 'desktop':
                 data = data.replace(b'--display x11', ('--display '+desktop_backend).encode())
             put(f'share/{folder}/{name}', data)
-        for name in ['README.md', 'Cargo.lock', 'docs/math-profiles.md', 'docs/linux-package.md']:
+        for name in ['README.md', 'Cargo.lock', 'docs/reference/math-profiles.md', 'docs/guides/linux-package.md']:
             put(f'share/doc/{APP}/'+Path(name).name, (ROOT/name).read_bytes())
         for source in sorted((ROOT/'third_party').rglob('*')):
             if source.is_file():

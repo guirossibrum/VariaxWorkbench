@@ -3,9 +3,9 @@
 ## If you use the app
 
 Read the repository [README](../README.md). To connect a guitar or a PODxt,
-read [Device check](device-check.md). See the [session log reference](session-log.md)
+read [Device check](guides/device-check.md). See the [session log reference](session-log.md)
 for diagnostics. Command details are in the
-[CLI guide](cli.md). Recording is [here](recording.md).
+[CLI guide](reference/cli.md). Recording is [here](guides/recording.md).
 
 ## If you change the code
 
@@ -26,16 +26,15 @@ it only when the issue names an old row.
 [Guides](guides/) are build and connect notes. [Reference](reference/) is
 formats, protocol, and the CLI guide. [Research](research/) is firmware,
 math, and device traces. The Workbench HD 2.15 device, action, and artwork
-inventory is [workbench-hd-inventory.md](workbench-hd-inventory.md)
+inventory is [workbench-hd-inventory.md](reference/workbench-hd-inventory.md)
 ([#472](https://github.com/guirossibrum/VariaxWorkbench/issues/472)).
-The tab design is [workbench-hd-design.md](workbench-hd-design.md) and the
-parity audit is [workbench-hd-parity-audit.md](workbench-hd-parity-audit.md)
+The tab design is [workbench-hd-design.md](design/workbench-hd-design.md) and the
+parity audit is [workbench-hd-parity-audit.md](research/workbench-hd-parity-audit.md)
 ([#476](https://github.com/guirossibrum/VariaxWorkbench/issues/476)).
 The original Line 6 editor for each supported device is
-[line6-editor-map.md](line6-editor-map.md)
+[line6-editor-map.md](reference/line6-editor-map.md)
 ([#480](https://github.com/guirossibrum/VariaxWorkbench/issues/480)).
 [Test cards](test-cards/) are procedures.
 [Rig Check](rig-check/) contains the catalogue and [wizard design](rig-check/design.md).
 [Archive](archive/) contains finished notes, including the
-[retired coordinator roles](archive/roles/). Until the documentation move
-finishes, many pages are still directly in this folder.
+[retired coordinator roles](archive/roles/).

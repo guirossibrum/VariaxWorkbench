@@ -137,23 +137,23 @@ hardware issue or card that proved the procedure.
 | 0.2 | USB devices and drivers on this computer | – | G1 | None | #239, g1.md |
 | 0.3 | Engine check (no device) | – | – | None | #238 sweep, host fixtures |
 | 1.1 | See the PODxt Live on USB | 0.2 | G1 | None | #213 |
-| 1.2 | Open and give back the guitar interface | 1.1, 2.1 | G1, G2 | Read | #239, [rebind card](../variax-driver-rebind-test-card.md) |
-| 2.1 | PODxt Live identity and firmware | 1.1 | G2 | Read | #213, [identity card](../automatic-identity-owner-test-card.md) |
-| 2.2 | PODxt Live current tone | 2.1 | G3 | Read | #220, [reads card](../podxt-live-reads-test-card.md) |
+| 1.2 | Open and give back the guitar interface | 1.1, 2.1 | G1, G2 | Read | #239, [rebind card](../test-cards/variax-driver-rebind-test-card.md) |
+| 2.1 | PODxt Live identity and firmware | 1.1 | G2 | Read | #213, [identity card](../test-cards/automatic-identity-owner-test-card.md) |
+| 2.2 | PODxt Live current tone | 2.1 | G3 | Read | #220, [reads card](../test-cards/podxt-live-reads-test-card.md) |
 | 2.3 | PODxt Live one stored channel | 2.2 | G5 | Read | #220 |
 | 2.5 | PODxt Live full library backup | 2.2 | G5 | Read | #220, #222 |
 | 2.7 | Compatibility check for other firmware versions (PODxt Live) | 2.1 | None, uses captured identity | Read | #277 |
 | 3.1 | Variax identity, model and firmware | 1.2, 2.1 | G2 | Read | #213 |
 | 3.2 | Variax current settings | 3.1 | G3 | Read | #176, #225 |
-| 3.3 | Variax full current program (35 reads) | 3.1 | G3 | Read | #234, [full-read card](../reso5-full-read-test-card.md) |
-| 3.4 | Variax all 60 presets (backup), and back | 3.3 | G5 | Read (switches preset and back) | #236, [backup card](../variax-backup-test-card.md) |
-| 3.5 | Editor: Read unmodified from device | 3.4 | G5 | Read (switches preset and back) | #238, [selection card](../variax-any-selection-test-card.md) |
+| 3.3 | Variax full current program (35 reads) | 3.1 | G3 | Read | #234, [full-read card](../test-cards/reso5-full-read-test-card.md) |
+| 3.4 | Variax all 60 presets (backup), and back | 3.3 | G5 | Read (switches preset and back) | #236, [backup card](../test-cards/variax-backup-test-card.md) |
+| 3.5 | Editor: Read unmodified from device | 3.4 | G5 | Read (switches preset and back) | #238, [selection card](../test-cards/variax-any-selection-test-card.md) |
 | 3.7 | Compatibility check for other firmware versions (Variax) | 2.1 | G1, G2, G3 | Read | #271 |
-| 4.1 | PODxt Live: change one control, read back, undo | 2.2 | G6 | Live | #221, [edit card](../podxt-live-edit-test-card.md) |
-| 4.2 | Variax: send the current preset's own bytes to the working buffer | 3.3 | G6 | Live (no audible change) | #176, [Reso-5 card](../reso5-test-card.md) |
-| 4.3 | Variax: listen to a test model, then return | 4.2, 3.4 | G6 | Live | #238 listen-list, [listen card](../variax-listen-list-test-card.md) |
-| 5.1 | Variax: save a preset's own bytes back to its slot | 3.4, 4.2 | G7 | Save | #177, #238 4c, [store card](../reso5-store-test-card.md) |
-| 5.2 | PODxt Live: save a channel's own bytes back to it | 2.5, 4.1 | G7 | Save | #222 stage B (hardware test pending), [store card](../podxt-store-test-card.md) |
+| 4.1 | PODxt Live: change one control, read back, undo | 2.2 | G6 | Live | #221, [edit card](../test-cards/podxt-live-edit-test-card.md) |
+| 4.2 | Variax: send the current preset's own bytes to the working buffer | 3.3 | G6 | Live (no audible change) | #176, [Reso-5 card](../test-cards/reso5-test-card.md) |
+| 4.3 | Variax: listen to a test model, then return | 4.2, 3.4 | G6 | Live | #238 listen-list, [listen card](../test-cards/variax-listen-list-test-card.md) |
+| 5.1 | Variax: save a preset's own bytes back to its slot | 3.4, 4.2 | G7 | Save | #177, #238 4c, [store card](../test-cards/reso5-store-test-card.md) |
+| 5.2 | PODxt Live: save a channel's own bytes back to it | 2.5, 4.1 | G7 | Save | #222 stage B (hardware test pending), [store card](../test-cards/podxt-store-test-card.md) |
 | 5.3 | Variax: save a temporary output trim and restore it | 5.1 | G7 | Save | #238 4b/4c |
 | 6.1 | VDI cable unplug and replug noticed | 3.1 | G2 | Read | #235 |
 | 6.2 | Rig back to its starting state, driver given back | – | G1–G3, G6 | Read (switches back if needed) | #239, #238 |

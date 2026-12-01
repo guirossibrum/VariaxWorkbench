@@ -1,4 +1,4 @@
-//! Direct PODxt Live MIDI on interface 0. See docs/podxt-usb-direct.md.
+//! Direct PODxt Live MIDI on interface 0. See docs/reference/podxt-usb-direct.md.
 
 use super::InterfaceSpec;
 use crate::session::Path;

@@ -41,8 +41,8 @@ def validate(root: Path = ROOT) -> list[str]:
             (root / "scripts/verify_coefficient_jni.py").read_text(encoding="utf-8"),
             (root / "scripts/audit_engine_math.py").read_text(encoding="utf-8")
         ]
-        reproduction = (root / "docs/reproducing-references.md").read_text(encoding="utf-8")
-        native_analysis = (root / "docs/native-analysis.md").read_text(encoding="utf-8")
+        reproduction = (root / "docs/research/reproducing-references.md").read_text(encoding="utf-8")
+        native_analysis = (root / "docs/research/native-analysis.md").read_text(encoding="utf-8")
     except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
         return [f"cannot parse a dependency source: {error}"]
 

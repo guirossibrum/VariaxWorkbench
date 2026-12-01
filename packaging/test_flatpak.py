@@ -52,7 +52,7 @@ class RecipeTests(unittest.TestCase):
                 for product in ("4650", "534d")
             ],
         )
-        self.assertIn("0e41", (SOURCE / "docs/linux-transport.md").read_text())
+        self.assertIn("0e41", (SOURCE / "docs/reference/linux-transport.md").read_text())
 
     def test_launcher_requires_both_regular_host_locks(self):
         # Exercise only the check. The packaged binary is absent in the fixture.

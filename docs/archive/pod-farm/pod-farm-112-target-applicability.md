@@ -9,7 +9,7 @@ POD Farm investigation, not its supported control or an admitted value domain.
 [#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29) remains open;
 this document records a historical POD Farm 1.12 negative result. A later,
 separate Windows Line6Edit source supports a limited exception; see the
-[Line6Edit control matrix](../../podxt-live-control-matrix.md). It does not change the
+[Line6Edit control matrix](../../reference/podxt-live-control-matrix.md). It does not change the
 POD Farm findings below.
 
 ## Source and method

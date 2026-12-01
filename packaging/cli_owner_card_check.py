@@ -7,7 +7,7 @@ import shlex
 import subprocess
 
 
-CARD = Path(__file__).resolve().parents[1] / "docs" / "cli-owner-test-card.md"
+CARD = Path(__file__).resolve().parents[1] / "docs" / "test-cards/cli-owner-test-card.md"
 FLAG = re.compile(r"--[a-z][a-z0-9-]*")
 WORD = re.compile(r"[a-z][a-z0-9-]*")
 # Fixed help entry points. Card contents never become subprocess arguments.

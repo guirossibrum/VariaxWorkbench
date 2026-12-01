@@ -1,6 +1,6 @@
 //! Six global string levels on a Variax 300/600 with firmware 3.10 (#181, #206).
 //! These words are independent of presets. For the protocol and lane 3
-//! integration contract, see docs/variax-string-levels.md.
+//! integration contract, see docs/reference/variax-string-levels.md.
 
 use super::diagnostic::{Operation as Trace, Reason, Reply};
 use super::{

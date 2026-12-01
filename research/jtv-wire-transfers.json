@@ -262,7 +262,7 @@
       "if the event fires, call GetPresetChecksum even when the status is the 66 error",
       "a failed checksum read does not by itself fail a transfer whose status is already 0"
     ],
-    "ack_does_not_prove_flash": "Firmware 2.23 replies 71 on 61 even when the slot or trailer check skips the program. Cited from docs/firmware-jtv-dispatch.md."
+    "ack_does_not_prove_flash": "Firmware 2.23 replies 71 on 61 even when the slot or trailer check skips the program. Cited from docs/research/firmware-jtv-dispatch.md."
   },
   "store_bank2_slot3": {
     "dir": "out",

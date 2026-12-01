@@ -112,7 +112,7 @@ traveling. Track acceptance and runtime decisions on the issue.
 Keep GitHub open until its applicable acceptance criteria are verified.
 Keep one active Gatekeeper. When replacing the Gatekeeper, carry over pending
 work and open owner conversations, including any Owner Inbox threads. See the
-[archived watcher runbook](herdr-handoff.md) only to reconcile past deliveries.
+[archived watcher runbook](guides/herdr-handoff.md) only to reconcile past deliveries.
 
 ### Watching for deliveries
 

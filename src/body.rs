@@ -1,6 +1,6 @@
 //! Offline decoding of the original Workbench body-definition resources.
 //!
-//! Verified against the original i386 reader; see docs/body-definitions.md.
+//! Verified against the original i386 reader; see docs/research/body-definitions.md.
 //! Decoded values are a view of the input. The original bytes remain unchanged.
 
 mod interpolation;
@@ -300,7 +300,7 @@ pub struct BodyDefinition {
     pub has_middle: bool,
     /// Bridge, middle, then neck, including defaults for absent pickups.
     pub pickup_defaults: [PickupDefaults; 3],
-    /// Native interpolation mode 0..4; see docs/body-definitions.md.
+    /// Native interpolation mode 0..4; see docs/research/body-definitions.md.
     pub interpolation_mode: u32,
     /// Original order: bb, mb, nb, mm, nm, nn.
     pub variants: [BodyVariant; 6],

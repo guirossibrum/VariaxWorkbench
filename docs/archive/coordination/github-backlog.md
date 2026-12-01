@@ -117,11 +117,11 @@ the current implementation remains sequential with #3 In Progress.
   Depends on #22, #21 (superseded: G1–G3 now depend on #112 and #110 through #125–#127).
 
 - [ ] [#34: Add a short guided hardware and playing check](https://github.com/guirossibrum/VariaxWorkbench/issues/34)
-  Depends on #24, #28. The [offline rehearsal app](../../manual-check.md) exists; control recognition and audio measurement remain pending. Target roughly five minutes, with selectors/knobs, a small note sample, bends and optional existing alternate tuning.
+  Depends on #24, #28. The [offline rehearsal app](../../test-cards/manual-check.md) exists; control recognition and audio measurement remain pending. Target roughly five minutes, with selectors/knobs, a small note sample, bends and optional existing alternate tuning.
 
 Issue bodies contain acceptance criteria, code/document references and the
 hardware boundary. `docs/backlog.json` preserves the topic keys, dependencies
 and GitHub issue mapping. GitHub issue state is the source of truth for progress.
 
-The [receiver simulation](../../receiver-simulation.md) documents the implemented
+The [receiver simulation](../../research/receiver-simulation.md) documents the implemented
 bounded control path and the remaining firmware and DSP limits for #18.

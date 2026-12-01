@@ -12,7 +12,7 @@ does not load them during normal operation.
 Keep installers, native libraries, original resources/artwork, firmware, captures,
 full private decompiler exports and tool distributions outside Git. The setup
 recipe reconstructs a separate ignored workspace from explicitly supplied inputs.
-See [the reproduction guide](../docs/reproducing-references.md) and the fixture
+See [the reproduction guide](../docs/research/reproducing-references.md) and the fixture
 provenance in [tests/fixtures](../tests/fixtures/README.md).
 
 The opt-in `scripts/native_updater_oracle.py` additionally checks

@@ -67,7 +67,7 @@ pub(super) struct DeferredDiscard {
 pub(super) struct EditorServices<'a> {
     pub dialogs: &'a mut dyn FileDialogs,
     pub picker: &'a mut Picker<PickerAction>,
-    #[allow(dead_code)] // Editor-lane migration, see docs/non-blocking-pickers.md.
+    #[allow(dead_code)] // Editor-lane migration, see docs/reference/non-blocking-pickers.md.
     pub tab: TabId,
     pub close: CloseResult,
     pub close_discards: Option<&'a mut Vec<DeferredDiscard>>,

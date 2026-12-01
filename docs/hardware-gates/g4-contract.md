@@ -10,7 +10,7 @@ requires the separate test procedure in
 
 The reference is Linux stable `v7.2.15`, commit `497791a`, under
 `sound/usb/line6`. The local `pod.c`, `pcm.c`, `driver.c` and headers match
-the digests in [PODxt Live USB audio](../pod-usb-audio.md). The linked
+the digests in [PODxt Live USB audio](../reference/pod-usb-audio.md). The linked
 [probe source record](g1.md) covers plug-in and startup. The GearBox guide
 identifies stereo Record Send 1–2 as the product's recording pair. It gives
 the processed and clean instrument-send choices.
@@ -135,7 +135,7 @@ attachment and driver to the acquired handle. An ALSA card number or
 display name alone is insufficient because both can survive or recur
 across attachments. The Variax signal, active Record Send and physical
 left/right order require separate hardware signal evidence. In-app
-acceptance stays with [#128]. [DAW and app capture](../audio-capture-session.md#daw-route-and-in-app-recording)
+acceptance stays with [#128]. [DAW and app capture](../reference/audio-capture-session.md#daw-route-and-in-app-recording)
 has the separate server and project-rate constraints.
 
 [#128]: https://github.com/guirossibrum/VariaxWorkbench/issues/128

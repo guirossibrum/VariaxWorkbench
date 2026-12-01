@@ -6,4 +6,4 @@
 
 # Rust toolchain/crates and host tools cannot be installed by pip. Their
 # authoritative pins, profiles, provisioning steps, and known gaps are in
-# requirements-tools.json and docs/reproducing-references.md.
+# requirements-tools.json and docs/research/reproducing-references.md.

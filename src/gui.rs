@@ -205,7 +205,7 @@ enum PickerAction {
         quit: bool,
         operation: Operation,
     },
-    #[allow(dead_code)] // Editor-lane migration, see docs/non-blocking-pickers.md.
+    #[allow(dead_code)] // Editor-lane migration, see docs/reference/non-blocking-pickers.md.
     Tab {
         id: TabId,
         complete: TabPickerResult,

@@ -25,9 +25,9 @@ class DependencyManifestTests(unittest.TestCase):
         shutil.copy2(check.ROOT / "scripts/dependency_tools.py", self.root / "scripts/dependency_tools.py")
         for name in ["build_rust_math_reference.py", "verify_native_startup.py", "verify_coefficient_jni.py", "audit_engine_math.py"]:
             shutil.copy2(check.ROOT / "scripts" / name, self.root / "scripts" / name)
-        (self.root / "docs").mkdir()
+        (self.root / "docs/research").mkdir(parents=True)
         for name in ["reproducing-references.md", "native-analysis.md"]:
-            shutil.copy2(check.ROOT / "docs" / name, self.root / "docs" / name)
+            shutil.copy2(check.ROOT / "docs/research" / name, self.root / "docs/research" / name)
         (self.root / "research").mkdir()
         shutil.copy2(check.ROOT / "research/requirements-linux-x86_64.txt", self.root / "research/requirements-linux-x86_64.txt")
         (self.root / ".github/workflows").mkdir(parents=True)

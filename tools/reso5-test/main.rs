@@ -8,13 +8,16 @@ mod procedure;
 #[cfg(all(not(any(test, feature = "test-support")), target_os = "linux"))]
 mod live;
 
-const DIFF_LISTEN_CARD: &str = include_str!("../../docs/variax-diff-listen-test-card.md");
-const LISTEN_LIST_CARD: &str = include_str!("../../docs/variax-listen-list-test-card.md");
-const SELECTION_CARD: &str = include_str!("../../docs/variax-any-selection-test-card.md");
-const FULL_READ_CARD: &str = include_str!("../../docs/reso5-full-read-test-card.md");
-const SLOT_READ_CARD: &str = include_str!("../../docs/reso5-slot-read-test-card.md");
-const STORE_CARD: &str = include_str!("../../docs/reso5-store-test-card.md");
-const CARD: &str = include_str!("../../docs/reso5-test-card.md");
+const DIFF_LISTEN_CARD: &str =
+    include_str!("../../docs/test-cards/variax-diff-listen-test-card.md");
+const LISTEN_LIST_CARD: &str =
+    include_str!("../../docs/test-cards/variax-listen-list-test-card.md");
+const SELECTION_CARD: &str =
+    include_str!("../../docs/test-cards/variax-any-selection-test-card.md");
+const FULL_READ_CARD: &str = include_str!("../../docs/test-cards/reso5-full-read-test-card.md");
+const SLOT_READ_CARD: &str = include_str!("../../docs/test-cards/reso5-slot-read-test-card.md");
+const STORE_CARD: &str = include_str!("../../docs/test-cards/reso5-store-test-card.md");
+const CARD: &str = include_str!("../../docs/test-cards/reso5-test-card.md");
 
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();

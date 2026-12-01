@@ -10,5 +10,5 @@ name = "jtv-handler-emu"
 path = "src/main.rs"
 
 [dependencies]
-# Ignored local tree. Setup is in docs/jtv-handler-emulation.md.
+# Ignored local tree. Setup is in docs/research/jtv-handler-emulation.md.
 dsp56300-emu = { path = "../../.tools/dsp56300-research/crates/emu", default-features = false }

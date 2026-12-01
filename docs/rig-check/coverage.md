@@ -84,7 +84,7 @@ Real runs save raw evidence by default in the report's companion folder.
   words 0–1,090. A bad checksum is STOP. A changed, valid checksum is
   INFO only when the rest of the difference is live position. Exact
   `0x3B` edit read-backs still compare the known retained checksum.
-  [Firmware layout and evidence](../firmware-variax-dispatch.md#full-buffer-0x3c-read)
+  [Firmware layout and evidence](../research/firmware-variax-dispatch.md#full-buffer-0x3c-read)
 - **Variax practice and recovery:** A valid position change in a guided
   recall permits later writes. The simulated mixed position, saved-mode
   and trim mismatch keeps its bit details in the report and blocks later

@@ -1,5 +1,5 @@
 //! Domains of explicit legacy Workbench UI edits, not a file-import filter.
-//! Imported/unknown fields remain byte-preserving; see docs/parameter-domains.md.
+//! Imported/unknown fields remain byte-preserving; see docs/reference/parameter-domains.md.
 
 pub const SYSTEM: u32 = 0x02010000;
 pub const PICKUP1: u32 = 0x02010001;

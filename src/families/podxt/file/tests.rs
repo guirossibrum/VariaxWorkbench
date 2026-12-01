@@ -9835,7 +9835,7 @@ fn stomp_model_choice_matches_independent_whole_file_fixture_and_reopens() {
             .map(|byte| u8::from_str_radix(byte, 16).unwrap())
             .collect()
     }
-    let contract = include_str!("../../../../docs/pod-model-selection-contract.md")
+    let contract = include_str!("../../../../docs/reference/pod-model-selection-contract.md")
         .split_once("## Stomp model selector: admitted offline ID-only operation")
         .unwrap()
         .1;
@@ -9979,7 +9979,7 @@ fn mod_model_edit_matches_independent_documented_full_buffer_vector() {
             .map(|byte| u8::from_str_radix(byte, 16).unwrap())
             .collect()
     }
-    let contract = include_str!("../../../../docs/pod-model-selection-contract.md")
+    let contract = include_str!("../../../../docs/reference/pod-model-selection-contract.md")
         .split_once("## Mod model selector")
         .unwrap()
         .1;
@@ -10272,7 +10272,7 @@ fn delay_model_edit_matches_independent_documented_188_byte_vector() {
             .map(|byte| u8::from_str_radix(byte, 16).unwrap())
             .collect()
     }
-    let contract = include_str!("../../../../docs/pod-model-selection-contract.md");
+    let contract = include_str!("../../../../docs/reference/pod-model-selection-contract.md");
     let before = vector(contract, "before (188 bytes):", "after (188 bytes):");
     let expected = vector(contract, "after (188 bytes):", "```");
     assert_eq!(before.len(), 188);
@@ -10538,7 +10538,7 @@ fn reverb_selector_matches_independent_literal_complete_buffer_fixture() {
             .map(|byte| u8::from_str_radix(byte, 16).unwrap())
             .collect()
     }
-    let contract = include_str!("../../../../docs/pod-model-selection-contract.md")
+    let contract = include_str!("../../../../docs/reference/pod-model-selection-contract.md")
         .split_once("## Reverb model selector: conservative offline ID-only operation")
         .unwrap()
         .1;

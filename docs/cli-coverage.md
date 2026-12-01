@@ -1,6 +1,6 @@
 # CLI coverage
 
-The [CLI user guide](cli.md) covers installation, workflows, exit codes
+The [CLI user guide](reference/cli.md) covers installation, workflows, exit codes
 and the schema for commands offering `--json`. Include schema documentation
 and offline golden fixtures when adding a JSON command.
 
@@ -771,7 +771,7 @@ fresh. The first physical CLI check is pending.
 
 ### Device reads
 
-Use the [CLI test card](cli-owner-test-card.md) for the first
+Use the [CLI test card](test-cards/cli-owner-test-card.md) for the first
 physical CLI run on the Linux and macOS owner builds.
 
 [#349](https://github.com/guirossibrum/VariaxWorkbench/issues/349) covers
@@ -949,7 +949,7 @@ edit are enabled. Give slider fractions in low-E to high-E order or pass
 `--current` to use the initial slider positions. Enter, EOF or Ctrl+C
 restores the starting levels when previewing. `store` sends one confirmed
 request. The `test` modes retain their RAM evidence and read-back procedure.
-[Test card](../src/families/variax/editor/string-volume-test-card.md)
+[Test card](test-cards/string-volume-test-card.md)
 
 | Capability | Variax 600 | PODxt Live |
 | --- | --- | --- |
@@ -1133,7 +1133,7 @@ hardware verification. Merge runs through the original notification and direct-g
 in Follow and the `direct` session commands. It copies the working
 models locally and marks the associated librarian slot unsynchronized. The
 backup-bound #222 test and automatic draft replay have separate
-procedures and build switches. [Message trace](podxt-edit-buffer-parity.md).
+procedures and build switches. [Message trace](reference/podxt-edit-buffer-parity.md).
 
 #### PODxt targeted patch transfers and setup saves (#395)
 
@@ -1217,7 +1217,7 @@ end-edit-session --confirm
   displays its fields and `podxt edit` edits them. In a device session,
   `linked-variax model ORDINAL --yes --confirm` and
   `linked-variax tone VALUE --yes --confirm` use the electric playing-buffer
-  controls and their separate enabled [#392 switch](podxt-linked-variax-test-card.md).
+  controls and their separate enabled [#392 switch](test-cards/podxt-linked-variax-test-card.md).
   Model uses the original ordinal (0–110) and Tone uses a raw 0–127 value.
 - `enter-live` reads the playing tone first. `enter-edit` changes the local
   mode. `recover` takes a verified read of the playing buffer on the same
@@ -1319,7 +1319,7 @@ on the same guitar link it uses to send one Program Change. Both links use
 the selected USB attachment and one rig lease. The command reports `sent`
 after a successful transfer and checked release. Before USB access it
 requires consent, explicit confirmation and the same compile-time approval
-as the desktop. [Test card](variax-preset-select-test-card.md).
+as the desktop. [Test card](test-cards/variax-preset-select-test-card.md).
 
 [#358](https://github.com/guirossibrum/VariaxWorkbench/issues/358) adds
 stored-guitar recall and checked PODxt-linked model recall.
@@ -1367,7 +1367,7 @@ PODxt Live units match, and `--json` for a structured result.
 The shared #222 switch is enabled. The Tone Locker and CLI use the
 same switch, gates and backup validation. The Tone Locker path verifies PODxt
 Live identity and compares the addressed slot with its backup entry before
-dispatch. The [#222 test card](podxt-store-test-card.md) describes the verification sequence. Rig Check's save-step prerequisites
+dispatch. The [#222 test card](test-cards/podxt-store-test-card.md) describes the verification sequence. Rig Check's save-step prerequisites
 apply within Rig Check. Ctrl+C can cancel before dispatch. After dispatch, the
 procedure waits for the receipt and verifies the addressed read-back before
 checked release. A missing receipt stops the transaction at seven seconds and
