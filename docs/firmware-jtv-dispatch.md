@@ -493,3 +493,34 @@ programs.
 python3 scripts/map_jtv_peer.py /path/to/TylerVariax_2.23.vxf \
   --decoder /path/to/dsp56300-disasm --check research/jtv-223-peer-layout.json
 ```
+
+## Product applicability and variant data
+
+The archive uses one product key, `0x00070005`. The local macOS Line 6
+Monkey 1.78 hardware catalog names this key Tyler Variax. The device
+label routine at `0x4CC66` and the device panel at `0x1A13C` both
+refine the same key with a separate subtype:
+
+| Guitar | Static product grouping |
+| --- | --- |
+| James Tyler Variax | Tyler Variax family key. The device panel uses the generic Tyler image for subtypes outside the Standard/Shuriken overrides. The original individual JTV submodel labels have not been independently recovered. |
+| Variax Standard | Same family key, subtype 5. The update dialog at `0x15012` has a Standard-specific older-image rejection with a stated minimum of 2.2. |
+| Shuriken Variax SR270 | Same family key, subtype 6. |
+| Shuriken Variax SR250 | Same family key, subtype 7. |
+
+The firmware separately selects the Shuriken-style bank and tuning
+directories for internal configuration values 6 and 7. Its
+`P:0x1579–0x1599` path selects distinct 30-word coefficient sets for
+values 5, 6 and 7. These branches confirm variant data inside the shared
+firmware archive. The packed `89` programs are also inside that archive,
+outside the standard 60-slot stride. Their runtime selection or
+installer mapping has not been traced. The correspondence between
+host subtype and firmware configuration is consistent with the visible
+variant labels. Message-level confirmation and the complete firmware
+update applicability policy remain open. No installation was performed.
+
+The Monkey evidence comes from the macOS Mach-O with SHA-256
+`47417308c9697456eeed59720ec97281ec226139c707347e4cad3ce787491a37`
+and its bundled `Contents/Resources/default.cfg`. The host offsets
+above refer to its x86 image. The executable and its decompilation
+remain local.
