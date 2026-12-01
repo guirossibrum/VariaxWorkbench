@@ -71,7 +71,9 @@ Agents never run device tools against real hardware or open USB, MIDI or
 audio devices. Use captured data, fake transports and CPU emulation. Tests
 must not enumerate real devices or read real `/proc` or `/sys`.
 
-Live operations use [hardware gates G1–G8](docs/hardware-gates.md). Each
+Live operations use hardware gates G1–G7 in `src/hardware_gates.rs`; there is
+no G8 constant, and firmware install and reset stay outside the product scope
+([gate notes](docs/hardware-gates.md)). Each
 device path names its gate and goes through `run_if_unlocked`. Per-path
 switches control build availability. A gate can be closed again by setting
 its constant to `true`. There is no environment,
@@ -188,6 +190,27 @@ behavior. Do not mark simulation success as physical safety, audio equivalence,
 recovery capability or permission to unlock hardware. Keep issue links and
 status consistent with actual completion. README.md keeps short capability lists.
 Update it only when user-visible capability changes.
+
+## Documentation sprawl (owner decision 2026-11-30, #468)
+
+1. Keep one living page per subject. Add a section to that page before
+   creating another file.
+2. When a conclusion is already in the status page or the living guide, move
+   the investigation or finished handoff to `docs/archive/` or leave it on the
+   GitHub issue.
+3. A new file at `docs/` root needs an owner decision and a row in
+   `docs/README.md`.
+4. Do not copy a compile-time switch into prose. Name the user-visible path
+   and link to the generated [switch page](docs/switch-state.md); the switch
+   test fails the build when a page disagrees.
+5. Put a new test card in `docs/test-cards/`. Leave a card under `src/` only
+   while a Rust file includes that path.
+6. Keep a script's steps in the script or in the one document that script
+   reads. Do not add a second runbook.
+7. Keep a hash-pinned input byte-stable until the pin, the generator and the
+   committed output change in one commit.
+8. Keep a living page under about 200 lines. Move checklist history to
+   `docs/status-history.md` instead of growing the current page.
 
 ## Work tracking
 
