@@ -669,6 +669,25 @@ impl PresetFile {
         Ok(())
     }
 
+    /// Compare history snapshots while preserving unknown bytes and imported values.
+    #[cfg(all(feature = "gui", feature = "usb"))]
+    #[doc(hidden)]
+    pub fn same_except_disabled_tuning_values(&self, other: &Self) -> bool {
+        use crate::edit::TUNING;
+        let (Some(before), Some(after)) = (self.model(TUNING), other.model(TUNING)) else {
+            return false;
+        };
+        if before.enabled || after.enabled || self.bytes.len() != other.bytes.len() {
+            return false;
+        }
+        let mut comparable = self.bytes.clone();
+        for parameter in &before.parameters {
+            let value = parameter.value_offset..parameter.value_offset + 4;
+            comparable[value.clone()].copy_from_slice(&other.bytes[value]);
+        }
+        comparable == other.bytes
+    }
+
     /// Update one existing parameter, retaining its declared value type.
     /// Validate only the explicit edit. Existing unknown/out-of-domain fields
     /// remain lossless on import, rename and copy; failures do not mutate bytes.

@@ -1,10 +1,8 @@
 //! Serialize editor sends across attachment-scoped USB sessions.
-#[cfg(test)]
-use super::TUNING;
 use super::diagnostics::{
-    self, Command, Disposition, EditorAction, LiveStage, Operation, WidgetInput,
+    self, Command, Decision, Dialog, Disposition, EditorAction, LiveStage, Operation, WidgetInput,
 };
-use super::{FamilyTab, PresetFile, VariaxEditor, egui, live_attachment::Attachment};
+use super::{FamilyTab, PresetFile, TUNING, VariaxEditor, egui, live_attachment::Attachment};
 use crate::editor::{
     detection::DeviceKey,
     tabs::{Connection as TabConnection, DeviceTab},
@@ -129,7 +127,9 @@ enum Action {
     Send,
     Get,
     GetPlayback,
-    LibrarianAudition,
+    LibrarianAudition {
+        restore: bool,
+    },
 }
 
 impl Action {
@@ -144,7 +144,7 @@ impl Action {
             Self::Select => Command::LoadSlot,
             Self::Program(_) => Command::SelectDevicePreset,
             Self::Send => Command::SendEditBuffer,
-            Self::LibrarianAudition => Command::AuditionLibraryModel,
+            Self::LibrarianAudition { .. } => Command::AuditionLibraryModel,
             Self::Get | Self::GetPlayback => Command::GetEditBuffer,
         }
     }
@@ -243,8 +243,6 @@ pub(super) struct LiveEdit {
     fetched: Option<(PresetFile, Operation)>,
     #[cfg(test)]
     fake_follow_replay_unlocked: bool,
-    #[cfg(test)]
-    fake_librarian_unlocked: bool,
 }
 
 impl LiveEdit {
@@ -287,7 +285,7 @@ impl LiveEdit {
                 Action::Send
                     | Action::Get
                     | Action::GetPlayback
-                    | Action::LibrarianAudition
+                    | Action::LibrarianAudition { .. }
                     | Action::History { .. }
             )
         })
@@ -296,7 +294,7 @@ impl LiveEdit {
     pub(super) fn selecting(&self) -> bool {
         !self.selections.is_empty()
             || self.worker.as_ref().is_some_and(|work| {
-                work.selection.is_some() || matches!(work.action, Action::LibrarianAudition)
+                work.selection.is_some() || matches!(work.action, Action::LibrarianAudition { .. })
             })
     }
 
@@ -371,17 +369,13 @@ impl LiveEdit {
     }
 
     fn permits(&self, action: Action) -> bool {
-        #[cfg(test)]
-        if matches!(action, Action::LibrarianAudition) && self.fake_librarian_unlocked {
-            return true;
-        }
         match action {
             Action::Automatic | Action::History { .. } | Action::Tone(_) | Action::Select => {
                 live_edit_admission().is_ok()
             }
             Action::Program(_) => !VARIAX_PRESET_SELECT_LOCKED,
             Action::Send => !MANUAL_EDIT_BUFFER_SEND_LOCKED,
-            Action::LibrarianAudition => !LIBRARIAN_AUDITION_LOCKED,
+            Action::LibrarianAudition { .. } => !LIBRARIAN_AUDITION_LOCKED,
             Action::Get => true,
             Action::GetPlayback => {
                 !variax_workbench::variax_live_buffer::GET_EDIT_BUFFER_PLAYBACK_LOCKED
@@ -615,7 +609,11 @@ impl VariaxEditor {
         let Some((position, after)) = document.restore_target(restore, true) else {
             return false;
         };
-        if !after.is_legacy_electric() || before.preset.as_bytes() == after.as_bytes() {
+        if !after.is_legacy_electric()
+            || before.preset.as_bytes() == after.as_bytes()
+            || (position == before.position
+                && before.preset.same_except_disabled_tuning_values(after))
+        {
             return false;
         }
         let action = Action::History {
@@ -643,7 +641,37 @@ impl VariaxEditor {
     }
 
     pub(super) fn live_control_changed(&mut self, edit: EditorAction, trace: &Operation) {
+        let tuning_values = matches!(
+            edit,
+            EditorAction::TuningShift { .. }
+                | EditorAction::TuningShifts { .. }
+                | EditorAction::ResetDetune { .. }
+                | EditorAction::ParameterNumber { slot: TUNING, .. }
+                | EditorAction::Decision {
+                    dialog: Dialog::TuningPresets,
+                    decision: Decision::Load,
+                    ..
+                }
+        );
+        // #459: the Enable control gates automatic tuning-value sends.
+        if tuning_values
+            && self
+                .document
+                .as_ref()
+                .and_then(|document| document.selected_preset())
+                .and_then(|preset| preset.model(TUNING))
+                .is_some_and(|tuning| !tuning.enabled)
+        {
+            dispatch(
+                trace,
+                Action::Automatic,
+                LiveStage::Admission,
+                Disposition::NoOp,
+            );
+            return;
+        }
         let action = match edit {
+            _ if tuning_values => Action::Automatic,
             EditorAction::ParameterNumber {
                 slot: super::WIRING,
                 parameter: 0x200004,
@@ -656,10 +684,6 @@ impl VariaxEditor {
             | EditorAction::ParameterInteger { .. }
             | EditorAction::ParameterNumber { .. }
             | EditorAction::PickupPosition { .. }
-            | EditorAction::TuningShift { .. }
-            | EditorAction::TuningSelection { .. }
-            | EditorAction::TuningShifts { .. }
-            | EditorAction::ResetDetune { .. }
             | EditorAction::AutoSelectControls { .. } => Action::Automatic,
             _ => return,
         };
@@ -1041,9 +1065,10 @@ impl VariaxEditor {
         &mut self,
         preset: Option<PresetFile>,
         trace: &Operation,
+        restore: bool,
     ) -> Option<Disposition> {
         let preset = preset.filter(PresetFile::is_legacy_electric)?;
-        let action = Action::LibrarianAudition;
+        let action = Action::LibrarianAudition { restore };
         if !self.live_edit.ready(action) {
             if self.live_edit.attachment.is_some() {
                 record(trace, action, Disposition::Blocked);
@@ -1073,7 +1098,12 @@ impl VariaxEditor {
             &self.follow,
         ) {
             Ok(()) => {
-                self.status = "Loading model into the guitar working buffer…".into();
+                self.status = if restore {
+                    "Restoring the retained guitar working buffer…"
+                } else {
+                    "Loading model into the guitar working buffer…"
+                }
+                .into();
                 Some(Disposition::Queued)
             }
             Err(error) => {
@@ -1293,7 +1323,7 @@ impl VariaxEditor {
             }
             .into();
             self.error = result.err();
-            if matches!(work.action, Action::LibrarianAudition) {
+            if matches!(work.action, Action::LibrarianAudition { restore: false }) {
                 self.cancel_browser_load();
             }
             return;
@@ -1335,15 +1365,19 @@ impl VariaxEditor {
             return;
         }
         match (work.action, result) {
-            (Action::LibrarianAudition, Ok(Reply::Sent(image))) => {
-                self.finish_browser_audition(true);
+            (Action::LibrarianAudition { restore }, Ok(Reply::Sent(image))) => {
+                if restore {
+                    self.status = "Restored the retained guitar working buffer.".into();
+                } else {
+                    self.finish_browser_audition(true);
+                }
                 let model = self.live_model();
                 self.live_edit.sent = model.clone().map(|model| (model, image));
                 self.live_edit.seen = model;
                 self.live_edit.recalled = None;
                 record(&work.trace, work.action, Disposition::Applied);
             }
-            (Action::LibrarianAudition, result) => {
+            (Action::LibrarianAudition { .. }, result) => {
                 self.finish_browser_audition(false);
                 record(&work.trace, work.action, Disposition::Failed);
                 self.selection_failed(
@@ -1631,7 +1665,6 @@ mod tests {
     fn librarian_audition_dispatches_one_full_program_before_selecting_a_file() {
         let (_, mut app) = app();
         let editor = app.variax_mut();
-        let fake = connect(editor, None);
         let folder = tempfile::tempdir().unwrap();
         let mut preset = editor.document.as_ref().unwrap().preset().clone();
         for name in ["Offline file", "Audition target"] {
@@ -1646,13 +1679,12 @@ mod tests {
             ),
             Disposition::Applied
         );
-        assert!(fake.calls.lock().unwrap().is_empty());
         assert_eq!(
             editor.document.as_ref().unwrap().preset().name(),
             "Offline file"
         );
 
-        editor.live_edit.fake_librarian_unlocked = true;
+        let fake = connect(editor, None);
         assert_eq!(
             editor.open_library_file(
                 &folder.path().join("Audition target.vwm"),
@@ -1677,6 +1709,63 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_librarian_load_sends_the_retained_draft_without_selecting_target() {
+        let (_, mut app) = app();
+        let editor = app.variax_mut();
+        use super::super::procedure_device::tests::CheckedWireDevice;
+
+        connect(editor, None);
+        editor.live_edit.device = Some(Arc::new(CheckedWireDevice {
+            expected_model: Some("Retained draft"),
+        }));
+        editor.change(|model| model.rename("Retained draft"));
+
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("incoming.vwm");
+        let mut incoming = editor.document.as_ref().unwrap().preset().clone();
+        incoming.rename("Incoming model").unwrap();
+        std::fs::write(&path, incoming.as_bytes()).unwrap();
+        let capture = super::super::diagnostics::TestCapture::open();
+        let trace = Operation::with_log(
+            &capture.log,
+            variax_workbench::session_log::Endpoint::Variax,
+        );
+        assert_eq!(
+            editor.open_library_file(&path, true, trace),
+            Disposition::Queued
+        );
+        assert!(!editor.live_edit.busy());
+
+        app.test_action(|editor: &mut VariaxEditor, services| editor.cancel_pending(services));
+        let editor = app.variax_mut();
+        complete(editor);
+
+        assert!(editor.error.is_none());
+        assert_eq!(
+            editor.document.as_ref().unwrap().preset().name(),
+            "Retained draft"
+        );
+        assert!(editor.dirty());
+        let (log, records) = capture.finish();
+        assert!(!log.contains("Retained draft"));
+        assert!(!log.contains("Incoming model"));
+        assert_eq!(
+            records
+                .iter()
+                .filter(
+                    |record| record["observation"]["variax"]["operation"] == "FullUpload"
+                        && record["observation"]["outcome"] == "Sent"
+                )
+                .count(),
+            1
+        );
+        assert!(records.iter().any(|record| {
+            record["action"]["command"] == "audition_library_model"
+                && record["disposition"] == "applied"
+        }));
+    }
+
+    #[test]
     fn normal_slider_dispatches_each_difference_with_the_edit_operation() {
         use super::super::{
             PICKUP1, diagnostics::TestCapture, procedure_device::tests::CheckedWireDevice,
@@ -1693,7 +1782,7 @@ mod tests {
         );
         let tab = super::super::refresh::tests::verified_tab();
         editor.observe_device(Some(&tab));
-        editor.live_edit.device = Some(Arc::new(CheckedWireDevice));
+        editor.live_edit.device = Some(Arc::new(CheckedWireDevice::default()));
 
         let frame = |editor: &mut VariaxEditor, events| {
             diagnostics::with_log(&capture.log, || {
@@ -2062,7 +2151,7 @@ mod tests {
         let editor = app.variax_mut();
         editor.open_example();
         connect(editor, None);
-        editor.live_edit.device = Some(Arc::new(CheckedWireDevice));
+        editor.live_edit.device = Some(Arc::new(CheckedWireDevice::default()));
         editor.start_edit_buffer_with(Action::Send, editor.live_model(), diagnostics::begin());
         complete(editor);
         assert!(editor.error.is_none());
@@ -2086,10 +2175,173 @@ mod tests {
     }
 
     #[test]
+    fn disabled_tuning_edits_are_saved_and_enable_uploads_the_complete_program() {
+        use super::super::{BODY, procedure_device::tests::TuningWire};
+        use variax_workbench::variax_tuning::{MIX, PITCH, Tuning, TwelveString};
+
+        if !matches!(
+            variax_workbench::math::PROFILE,
+            "pinned-glibc-corpus-v1" | "host-std-v1"
+        ) {
+            return;
+        }
+        for body in [0x03100003, 0x0310000d] {
+            let (_, mut app) = app();
+            let editor = app.variax_mut();
+            editor.open_example();
+            let mut preset = editor.document.as_ref().unwrap().preset().clone();
+            preset.select_model(BODY, body).unwrap();
+            preset.set_enabled(TUNING, false).unwrap();
+            editor.document = Some(super::super::EditorDocument::from_preset(
+                preset,
+                "example.vwm".into(),
+            ));
+            connect(editor, None);
+            editor.live_edit.remember_recall(editor.live_model());
+            let wire = Arc::new(TuningWire::default());
+            editor.live_edit.device = Some(wire.clone());
+
+            let outcome = editor
+                .apply_change(|preset| preset.set_parameter(TUNING, PITCH, 0, (-5_i32) as u32));
+            editor.record_edit(
+                EditorAction::TuningShift {
+                    string: 0,
+                    old: Some(0),
+                    new: -5,
+                    release: false,
+                },
+                outcome,
+            );
+            complete(editor);
+            wire.assert_no_writes();
+            assert!(editor.document.as_ref().unwrap().is_dirty());
+            editor.undo();
+            complete(editor);
+            wire.assert_no_writes();
+            assert!(!editor.document.as_ref().unwrap().is_dirty());
+            editor.redo();
+            complete(editor);
+            wire.assert_no_writes();
+
+            let tuning = Tuning {
+                shifts: [-2, -1, 0, 1, 2, 3],
+                twelve_string: (body == 0x0310000d).then_some(TwelveString {
+                    detune_bits: [12.0_f32.to_bits(); 6],
+                    mix_bits: [0.25_f32.to_bits(); 6],
+                }),
+            };
+            let outcome = editor.apply_change(|preset| tuning.apply(preset));
+            editor.record_edit(
+                EditorAction::Decision {
+                    dialog: Dialog::TuningPresets,
+                    decision: Decision::Load,
+                    input: WidgetInput::Other,
+                },
+                outcome,
+            );
+            if tuning.twelve_string.is_some() {
+                let outcome = editor
+                    .apply_change(|preset| preset.set_parameter(TUNING, MIX, 1, 0.5_f32.to_bits()));
+                editor.record_edit(
+                    EditorAction::ParameterNumber {
+                        slot: TUNING,
+                        parameter: MIX,
+                        old: Some(0.25),
+                        new: 0.5,
+                        input: WidgetInput::Other,
+                        gesture: diagnostics::NumericGesture::Dial,
+                    },
+                    outcome,
+                );
+            }
+            complete(editor);
+            wire.assert_no_writes();
+            let path = tempfile::tempdir().unwrap();
+            let document = editor.document.as_mut().unwrap();
+            document.save_as(&path.path().join("tuning")).unwrap();
+            let saved = super::super::EditorDocument::open(&document.source).unwrap();
+            assert_eq!(saved.preset().as_bytes(), document.preset().as_bytes());
+            assert!(!saved.preset().model(TUNING).unwrap().enabled);
+            let saved_tuning = Tuning::capture(saved.preset()).unwrap();
+            assert_eq!(saved_tuning.shifts, tuning.shifts);
+            if let Some(twelve) = saved_tuning.twelve_string {
+                assert_eq!(twelve.mix_bits[0], 0.5_f32.to_bits());
+                assert_eq!(twelve.detune_bits, [12.0_f32.to_bits(); 6]);
+            }
+
+            for enabled in [true, false] {
+                let outcome = editor.apply_change(|preset| preset.set_enabled(TUNING, enabled));
+                editor.record_edit(
+                    EditorAction::ModelEnabled {
+                        slot: TUNING,
+                        old: !enabled,
+                        new: enabled,
+                        input: WidgetInput::Other,
+                    },
+                    outcome,
+                );
+                complete(editor);
+                assert!(editor.error.is_none());
+                let preset = editor.document.as_ref().unwrap().preset();
+                assert_eq!(Tuning::capture(preset).unwrap(), saved_tuning);
+                wire.assert_transition(preset);
+            }
+        }
+    }
+
+    #[test]
+    fn sitar_controls_remain_unavailable_with_a_stored_tuning() {
+        use super::super::{BODY, procedure_device::tests::TuningWire};
+        use variax_workbench::{
+            host::ModelLibrary,
+            variax_live_buffer::render,
+            variax_tuning::{PITCH, set_shifts},
+        };
+
+        let (_, mut app) = app();
+        let editor = app.variax_mut();
+        editor.open_example();
+        let document = editor.document.as_mut().unwrap();
+        document
+            .apply(|preset| {
+                set_shifts(preset, [-2; 6], true)?;
+                preset.select_model(BODY, 0x03100018)
+            })
+            .unwrap();
+        connect(editor, None);
+        let wire = Arc::new(TuningWire::default());
+        editor.live_edit.device = Some(wire.clone());
+
+        let preset = editor.document.as_ref().unwrap().preset();
+        let models = ModelLibrary::built_in().unwrap();
+        let image = render(preset, models, false).unwrap();
+        let mut disabled = preset.clone();
+        assert!(!editor.tuning_parameter(PITCH, 0));
+        assert_eq!(
+            editor.apply_change(|preset| preset.set_enabled(TUNING, false)),
+            Disposition::Failed
+        );
+        complete(editor);
+        wire.assert_no_writes();
+
+        // Workbench's forced sitar keeps the sitar and drone coefficients
+        // with the pitch section off, even for an imported enabled flag.
+        disabled.select_model(BODY, 0x03100003).unwrap();
+        set_shifts(&mut disabled, [0; 6], false).unwrap();
+        disabled.set_enabled(TUNING, false).unwrap();
+        disabled.select_model(BODY, 0x03100018).unwrap();
+        let unshifted = render(&disabled, models, false).unwrap();
+        let metadata = line6_devices::family::variax::procedures::METADATA;
+        assert_eq!(image[..metadata.start], unshifted[..metadata.start]);
+        assert_ne!(image[metadata.clone()], unshifted[metadata]);
+    }
+
+    #[test]
     fn queued_drag_keeps_latest_sample_and_preserves_tone_and_tuning_order() {
         let (_, mut app) = app();
         let editor = app.variax_mut();
         editor.open_example();
+        editor.change(|preset| preset.set_enabled(TUNING, true));
         let device = connect(editor, None);
         let first = editor.document.as_ref().unwrap().preset().name().to_owned();
         editor.live_control_changed(
@@ -2270,6 +2522,7 @@ mod tests {
         let editor = app.variax_mut();
         let (tx, rx) = mpsc::channel();
         editor.open_example();
+        editor.change(|preset| preset.set_enabled(TUNING, true));
         let device = connect(editor, Some(tx));
         editor.live_control_changed(
             EditorAction::TuningShift {

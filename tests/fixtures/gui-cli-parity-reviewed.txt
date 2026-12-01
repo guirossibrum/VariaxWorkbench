@@ -55,7 +55,7 @@ src/families/podxt/editor/live_panel.rs LivePanel::advanced_edit_tools Checkbox:
 src/families/podxt/editor/live_panel.rs LivePanel::device_check_panel collapsing
 src/families/podxt/editor/live_panel.rs LivePanel::refresh_button Button::new button*2 click_input should_close
 src/families/podxt/editor/live_panel.rs LivePanel::show_advanced Button::new*2 click_input*2 collapsing
-src/families/podxt/editor/live_panel.rs LivePanel::show_current_store Button::new clicked
+src/families/podxt/editor/live_panel.rs LivePanel::show_current_store Button::new
 src/families/podxt/editor/live_panel.rs LivePanel::show_locker Button::new
 src/families/podxt/editor/live_panel.rs LivePanel::stage_status button clicked
 src/families/podxt/editor/live_panel.rs LivePanel::toolbar Button::new*3 Button::selectable button click_input*2
@@ -73,10 +73,10 @@ src/families/podxt/editor/live_panel/locker.rs Locker::confirm_bundle button*2 c
 src/families/podxt/editor/live_panel/locker.rs Locker::confirm_bundle_sync button*2 click_input should_close
 src/families/podxt/editor/live_panel/locker.rs Locker::device_tree Sense::click_and_drag*2 button click_input context_menu dnd_set_drag_payload*2 drag_started*2 selectable_label
 src/families/podxt/editor/live_panel/locker.rs Locker::selection Button::new*3 button*6 changed text_edit_singleline
-src/families/podxt/editor/live_panel/locker.rs Locker::sync Button::new*7 button*2 changed checkbox should_close*2
+src/families/podxt/editor/live_panel/locker.rs Locker::sync Button::new*6 button*2 changed checkbox should_close*2
 src/families/podxt/editor/live_panel/locker.rs Locker::toolbar Button::new*4
 src/families/podxt/editor/live_panel/locker.rs Locker::transfers button*4
-src/families/podxt/editor/live_panel/store.rs StorePanel::show Button::new*2 ComboBox::from_label*2 button changed click_input*4 clicked collapsing selectable_value*2 text_edit_singleline
+src/families/podxt/editor/live_panel/store.rs StorePanel::show Button::new*2 ComboBox::from_label*2 button*2 changed click_input*4 clicked collapsing selectable_value*2 text_edit_singleline
 src/families/podxt/editor/locker.rs FileBrowser::show Button::new Sense::click_and_drag button*10 click_input*2 clicked dnd_release_payload dnd_set_drag_payload selectable_label
 src/families/podxt/editor/locker.rs LockerWindow::finish_drag any_released
 src/families/podxt/editor/locker.rs LockerWindow::saved_library button click_input selectable_label

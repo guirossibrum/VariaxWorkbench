@@ -1,6 +1,6 @@
 //! The locked PODxt Live identity opener can activate an unconfigured Mac attachment.
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
 #[allow(unsafe_code)] // Narrow IOKit and boot-session FFI.
 pub(super) mod native;
 #[cfg(test)]

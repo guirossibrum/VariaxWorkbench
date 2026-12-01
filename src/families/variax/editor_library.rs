@@ -19,8 +19,8 @@ use std::path::{Path, PathBuf};
 
 // Switch path: Variax Workbench Refresh playback
 // L6PatchManager.RefreshBundle selects a name match only on the bank-boundary
-// stop path. The shared startup path also selects after a successful sweep.
-const REFRESH_PLAYBACK_LOCKED: bool = true;
+// stop path. On completion L6EditorApp.RecallPatchAfterRefresh uploads the buffer.
+const REFRESH_PLAYBACK_LOCKED: bool = false;
 // Switch path: Variax Save Backup Bundle
 // #460: BackupDeviceTask.DoTask saves the bundle before post-task playback.
 const BACKUP_BUNDLE_LOCKED: bool = false;
@@ -34,9 +34,9 @@ pub enum Action {
 impl Action {
     pub fn refusal(self) -> Option<&'static str> {
         match self {
-            Self::Refresh if REFRESH_PLAYBACK_LOCKED => Some(
-                "Refresh playback is disabled because startup selects a preset after a successful sweep.",
-            ),
+            Self::Refresh if REFRESH_PLAYBACK_LOCKED => {
+                Some("Refresh playback is disabled in this build.")
+            }
             Self::SaveBackupBundle if BACKUP_BUNDLE_LOCKED => {
                 Some("Save Backup Bundle is disabled in this build.")
             }
@@ -196,13 +196,10 @@ pub fn prepare_connection_buffer(
 
 #[cfg(test)]
 #[test]
-fn backup_bundle_is_admitted_and_refresh_playback_stays_closed() {
-    assert_eq!(Action::SaveBackupBundle.check_gates(), Ok(()));
-    assert!(Action::SaveBackupBundle.allows(Operation::VariaxEditBufferWrite));
-    assert!(!Action::SaveBackupBundle.allows(Operation::VariaxStoreRestore));
-    assert_eq!(
-        Action::Refresh.check_gates().unwrap_err(),
-        "Refresh playback is disabled because startup selects a preset after a successful sweep."
-    );
-    assert!(!Action::Refresh.allows(Operation::VariaxEditBufferWrite));
+fn editor_library_playback_admits_buffer_writes_without_slot_storage() {
+    for action in [Action::SaveBackupBundle, Action::Refresh] {
+        assert_eq!(action.check_gates(), Ok(()));
+        assert!(action.allows(Operation::VariaxEditBufferWrite));
+        assert!(!action.allows(Operation::VariaxStoreRestore));
+    }
 }

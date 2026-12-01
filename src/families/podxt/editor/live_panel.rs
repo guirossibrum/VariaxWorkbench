@@ -1884,14 +1884,8 @@ impl LivePanel {
         }
     }
 
-    #[allow(dead_code, reason = "#395 adds the immediate setup-store caller")]
-    pub(super) fn locker_backup_directory(&self) -> Option<&std::path::Path> {
-        self.locker.backup_directory()
-    }
-
     /// Apply an acknowledged setup store after checked release. The caller
     /// supplies the original attachment and the acknowledged outgoing bytes.
-    #[allow(dead_code, reason = "#395 adds the immediate setup-store caller")]
     pub(super) fn accept_locker_store(
         &mut self,
         attachment: &detection::DeviceKey,
@@ -2639,35 +2633,16 @@ impl LivePanel {
         let ready = self.device_ready();
         ui.group(|ui| {
             ui.strong(format!("Store to POD · {}", slot.slot_name()));
-            if ui
+            if let Some(log) = ui
                 .add_enabled(
-                    idle && self.snapshot.tone.is_some(),
-                    egui::Button::new("Verify library backup…"),
+                    idle && ready && self.snapshot.tone.is_some(),
+                    egui::Button::new("Prepare store…"),
                 )
-                .clicked()
+                .podxt_command(PodxtAction::PrepareCurrentStore)
             {
-                diagnostics::pick_logged(
-                    services,
-                    ui.ctx(),
-                    PodxtAction::VerifyCurrentStoreBackup,
-                    PickRequest::Folder,
-                    move |editor, path, _, log| {
-                        let live = &mut editor.live;
-                        if live.panel == Some(StagePanel::Store)
-                            && !live.locker.syncing()
-                            && !live.busy()
-                            && !live.editor.has_pending()
-                            && live.snapshot.channel == Some(slot)
-                        {
-                            log.result(live.store.prepare_current(
-                                &path,
-                                slot,
-                                live.snapshot.tone.as_ref(),
-                            ));
-                        } else {
-                            log.record(Disposition::Blocked);
-                        }
-                    },
+                log.result(
+                    self.store
+                        .prepare_current(slot, self.snapshot.tone.as_ref()),
                 );
             }
             self.store.show(

@@ -9,10 +9,7 @@ use crate::{
 use line6_devices::family::podxt::{
     self, BankKind, EditBuffer, EditorBuffer, LiveTarget, Location, PreparedStore, TonePayload,
 };
-use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
-    path::Path,
-};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 pub fn stage_control(targets: &mut Vec<LiveTarget>, target: LiveTarget) {
     match targets
@@ -611,17 +608,15 @@ impl LockerDrafts {
 
     pub fn prepare_block(
         &self,
-        path: &Path,
         library: &BTreeMap<u16, EditBuffer>,
     ) -> Result<Vec<PreparedStore>, String> {
-        self.prepare_selected(path, library, &self.queue, |_| None)
+        self.prepare_selected(library, &self.queue, |_| None)
     }
 
     /// Prepare the existing Sync block with either a Locker candidate or the
     /// edited session copy for each selected slot.
     pub fn prepare_selected<'a>(
         &self,
-        path: &Path,
         library: &BTreeMap<u16, EditBuffer>,
         slots: impl IntoIterator<Item = &'a Location>,
         session_draft: impl Fn(Location) -> Option<&'a TonePayload>,
@@ -650,7 +645,7 @@ impl LockerDrafts {
         if entries.is_empty() {
             return Err("Queue staged slots first.".into());
         }
-        podxt::prepare_editor_block(path, entries)
+        podxt::prepare_editor_block(entries)
     }
 }
 

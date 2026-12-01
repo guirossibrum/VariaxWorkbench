@@ -242,11 +242,6 @@ fn backup_precedes_edits_and_restoration_uses_original_raw_words() {
         );
         verify_manifest(root).unwrap();
         assert_eq!(edit.set_ram(CHANGE)?, CHANGE);
-        assert!(
-            edit.request_store()
-                .unwrap_err()
-                .contains("verified backup")
-        );
         edit.restore_ram()
     })
     .unwrap();
@@ -545,7 +540,7 @@ fn editor_ok_sends_one_store_even_without_a_gesture_and_never_reads_back() {
     script.push((STORE_BYTES.to_vec(), vec![]));
     run_editor(script, |dialog, starting| {
         assert_eq!(starting, [0.0; 6]);
-        dialog.send_store()
+        dialog.request_store()
     })
     .unwrap();
 }
@@ -578,16 +573,10 @@ fn editor_timeout_releases_without_any_dialog_write() {
 }
 
 #[test]
-fn editor_switches_refuse_store_and_piezo_when_closed() {
+fn editor_piezo_remains_disabled() {
     let mut script = start();
     script.push(read_levels(Levels([0; 6])));
     run_editor(script, |dialog, _| {
-        assert!(
-            dialog
-                .request_store()
-                .unwrap_err()
-                .contains("verified backup")
-        );
         assert!(
             dialog
                 .set_piezo(true)
@@ -623,8 +612,8 @@ fn editor_failed_store_releases_without_retry_or_ram_restore() {
     link.fail_at = vec![4];
     let mut log = Quiet;
     let mut session = Session::new(link, &AllowAll, &mut log);
-    let error =
-        editor::with_editor_dialog_on(&mut session, |dialog, _| dialog.send_store()).unwrap_err();
+    let error = editor::with_editor_dialog_on(&mut session, |dialog, _| dialog.request_store())
+        .unwrap_err();
     assert!(error.contains("delivery is uncertain"));
     session.link.assert_finished();
 }

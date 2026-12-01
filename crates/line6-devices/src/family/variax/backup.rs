@@ -242,6 +242,7 @@ impl FullLibrary {
 
     pub fn complete(&self) -> bool {
         self.programs_read() == 60
+            && self.settings.bank_names.len() == variax::BANKS.len()
             && self.settings.stopped.is_none()
             && self.settings.release_error.is_none()
     }
@@ -252,7 +253,8 @@ impl FullLibrary {
 }
 
 /// Visit all stored presets in one locked library sweep, reading and checking the full
-/// program after each metadata pair. Retain completed captures when a read fails.
+/// program after each metadata pair and comparing two reads of each bank name.
+/// Retain completed captures when a read fails.
 pub fn read_full_library<L: Link>(
     _rig: &DeviceLock,
     session: &mut Session<L>,

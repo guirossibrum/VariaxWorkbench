@@ -1,11 +1,11 @@
 use std::ffi::OsString;
 
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, all(target_os = "linux", not(feature = "test-support"))))]
 mod confirmation;
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, all(target_os = "linux", not(feature = "test-support"))))]
 mod procedure;
 
-#[cfg(all(not(test), target_os = "linux"))]
+#[cfg(all(not(any(test, feature = "test-support")), target_os = "linux"))]
 mod live;
 
 const DIFF_LISTEN_CARD: &str = include_str!("../../docs/variax-diff-listen-test-card.md");
@@ -53,11 +53,11 @@ fn run(args: &[OsString]) -> Result<(), String> {
         print!("{CARD}");
         return Ok(());
     }
-    #[cfg(all(not(test), target_os = "linux"))]
+    #[cfg(all(not(any(test, feature = "test-support")), target_os = "linux"))]
     {
         live::run(args)
     }
-    #[cfg(any(test, not(target_os = "linux")))]
+    #[cfg(any(test, feature = "test-support", not(target_os = "linux")))]
     {
         Err("This build prints the test card only. No device was opened.".into())
     }

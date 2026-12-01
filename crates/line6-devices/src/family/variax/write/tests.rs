@@ -433,15 +433,21 @@ fn invalid_names_and_closed_or_incorrect_gates_send_nothing() {
 }
 
 #[test]
-fn bank_name_store_switch_blocks_both_entry_points_without_traffic() {
-    let mut log = Quiet;
-    let mut session = Session::new(Recording::default(), &AllowAll, &mut log);
-    for result in [
-        store_editor_bank_name(&mut session, 1, "New bank"),
-        rename_bank(&mut session, 1, "New bank").map(drop),
-    ] {
-        assert_eq!(result.unwrap_err(), bank_name_store_refusal().unwrap());
+fn bank_name_store_requires_g7_before_selection() {
+    struct ReadOnly;
+    impl GatePolicy for ReadOnly {
+        fn allows(&self, operation: Operation) -> bool {
+            matches!(
+                operation,
+                Operation::VariaxBankNameRead | Operation::VariaxPresetSwitch
+            )
+        }
     }
+
+    let mut log = Quiet;
+    let mut session = Session::new(Recording::default(), &ReadOnly, &mut log);
+    assert!(store_editor_bank_name(&mut session, 1, "New bank").is_err());
+    assert!(rename_bank(&mut session, 1, "New bank").is_err());
     assert!(session.link.transcript.is_empty());
 }
 
@@ -449,8 +455,7 @@ fn bank_name_store_switch_blocks_both_entry_points_without_traffic() {
 fn original_bank_name_send_has_zero_padding_and_no_ack_or_readback() {
     let mut log = Quiet;
     let mut session = Session::new(Recording::default(), &AllowAll, &mut log);
-    let bank = Preset::new(1, 0).unwrap();
-    send_bank_name(&mut session, bank, &name_field("New bank", 0).unwrap()).unwrap();
+    store_editor_bank_name(&mut session, 1, "New bank").unwrap();
     let wire = &session.link;
     assert_eq!(
         wire.transcript,
@@ -1080,7 +1085,7 @@ mod editor_library {
     }
 
     #[test]
-    fn connection_refresh_reselects_then_plays_the_working_buffer_twice_when_admitted() {
+    fn connection_refresh_plays_the_working_buffer_twice_without_reselecting() {
         use crate::identity::{REQUEST, tests::VARIAX_600};
 
         let mut identity = VARIAX_600;
@@ -1101,7 +1106,6 @@ mod editor_library {
                 read_bank(&mut script, highest, true);
             }
             dsp(&mut script, false);
-            append(&mut script, &[0xc0, 55]);
             play_buffer(&mut script, &working);
             let post_task = script.len();
             play_buffer(&mut script, &working);
@@ -1134,8 +1138,7 @@ mod editor_library {
             assert!(!cleanup_failed);
             assert_eq!(completed.library.presets.len(), 60);
             assert_eq!(completed.library.bank_names.len(), 12);
-            assert_eq!(completed.position.program_number(), 55);
-            assert!(completed.used_fallback);
+            assert!(completed.name_match.is_none());
             assert_eq!(
                 matches!(
                     completed.playback_failure,
@@ -1168,9 +1171,6 @@ mod editor_library {
                 }
             }
             dsp(&mut script, false);
-            if !cancel && !read_fails {
-                append(&mut script, &[0xc0, 55]);
-            }
             finish(&mut script);
 
             let mut quiet = Quiet;
@@ -1194,7 +1194,7 @@ mod editor_library {
             } else {
                 let completed = result.unwrap().unwrap();
                 assert_eq!(completed.library.presets.len(), 60);
-                assert!(completed.stored_preset_recalled);
+                assert_eq!(completed.name_match, Preset::all().last());
             }
             session.link.assert_finished();
         }

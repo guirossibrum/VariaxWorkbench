@@ -9,12 +9,11 @@ use crate::{
 use line6_devices::{
     family::podxt::{
         self, BankKind, ConfirmedStore, EditBuffer, EditorStoreResult, Location, StoreControl,
-        StoreSource, TonePayload,
+        TonePayload,
     },
     gate::{GatePolicy, Operation},
     session::{Link, Session},
 };
-use std::path::Path;
 
 // Switch path: PODxt Live targeted working-buffer send
 // #450 opens the separate #395 working-buffer and confirmed Amp Setup paths.
@@ -172,15 +171,11 @@ pub fn flash_admission() -> Result<(), String> {
     hardware_gates::run_podxt_store(|| Ok(()))
 }
 
-pub fn prepare_flash(
-    backup: &Path,
-    slot: Location,
-    candidate: TonePayload,
-) -> Result<ConfirmedStore, String> {
+pub fn prepare_flash(slot: Location, candidate: TonePayload) -> Result<ConfirmedStore, String> {
     if slot.kind() != BankKind::AmpSetups {
         return Err("Immediate setup store requires an Amp Setup slot.".into());
     }
-    let prepared = podxt::prepare_tone_store(backup, slot, StoreSource::Replacement(candidate))?;
+    let prepared = podxt::PreparedStore::replacement(slot, candidate);
     // Only callers that have passed both original confirmation prompts reach
     // here. The CLI represents the same choices with explicit flags.
     let phrase = prepared.confirmation();

@@ -14,8 +14,7 @@ use std::{
 
 pub const EDIT_UNAVAILABLE: &str =
     "Requires an idle, verified guitar and enabled string-level reads and temporary edits.";
-pub const STORE_UNAVAILABLE: &str =
-    "Storing global levels requires a verified backup and recovery procedure for saved levels.";
+pub const STORE_UNAVAILABLE: &str = "Storing global levels is disabled in this build.";
 
 const EDIT_GATES: [Gate; 5] = [
     Gate::OsDiscovery,

@@ -194,8 +194,9 @@ fn on_link(
             Ok(detail)
         }
         PodxtReview::CurrentBackup(directory) => {
-            let prepared = podxt_current_store::prepare(directory, channel, Some(&playing.tone))
-                .map_err(Failure::refused)?;
+            let prepared =
+                podxt_current_store::prepare(Some(directory), channel, Some(&playing.tone))
+                    .map_err(Failure::refused)?;
             Ok(format!(
                 "Current-store backup verified for {}. Backup tone {:?}; playing tone {:?}.",
                 channel.slot_name(),
@@ -219,15 +220,21 @@ fn on_link(
                     slot.slot_name(),
                 )));
             }
-            let prepared = podxt_current_store::prepare(directory, channel, Some(&playing.tone));
-            trace.podxt_action(
-                PodxtAction::VerifyCurrentStoreBackup,
-                if prepared.is_ok() {
-                    Disposition::Applied
-                } else {
-                    Disposition::Failed
-                },
-            );
+            let prepared =
+                podxt_current_store::prepare(directory.as_deref(), channel, Some(&playing.tone));
+            if directory.is_some() {
+                trace.podxt_action(
+                    PodxtAction::VerifyCurrentStoreBackup,
+                    if prepared.is_ok() {
+                        Disposition::Applied
+                    } else {
+                        Disposition::Failed
+                    },
+                );
+            }
+            if directory.is_none() {
+                trace.podxt_action(PodxtAction::PrepareCurrentStore, Disposition::Applied);
+            }
             let prepared = prepared.map_err(Failure::refused)?;
             let fresh = read_playing(&mut session, stopping)?;
             if fresh.channel != channel
@@ -235,7 +242,7 @@ fn on_link(
                     != TonePayload::from_dump(&playing.tone).map_err(incomplete)?
             {
                 return Err(Failure::refused(
-                    "The playing channel or tone changed during backup verification. Review it again.",
+                    "The playing channel or tone changed. Review it again.",
                 ));
             }
             let phrase = prepared.confirmation();

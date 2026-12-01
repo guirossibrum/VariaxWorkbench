@@ -127,8 +127,10 @@ Earlier captures from floating windows using test presets with device discovery 
   testing pending. Use `device list` and the Variax unit ID to select it in the
   CLI.
   The desktop can audition working-buffer edits on supported connections and
-  select saved Variax presets. Send Edit Buffer, Get Edit Buffer playback and
-  Save Backup Bundle are available on supported routes. Hardware verification is pending. [Verification status](docs/status.md)
+  select saved Variax presets. Send Edit Buffer, Get Edit Buffer playback,
+  Refresh playback, librarian audition and Save Backup Bundle are available on
+  supported routes. Tuning edits send live only while Alternate tuning is on.
+  Hardware verification is pending. [Verification status](docs/status.md)
 - **Saving to the guitar.** Variax preset stores have been tested on hardware
   with an owner-run tool: a rename, a restore, a factory preset, and a preset
   edited in this app (with alternate tuning), each read back byte for byte.

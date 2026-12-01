@@ -102,7 +102,9 @@ fn sweep_script(script: &mut Script, edited: Option<&Image>, fault: Fault) {
             } else {
                 format!("Bank {}", preset.bank())
             };
-            bank(script, packets(&bank_reply(name.as_bytes())));
+            let reply = packets(&bank_reply(name.as_bytes()));
+            bank(script, reply.clone());
+            bank(script, reply);
         }
     }
     script.push((vec![0xc0, START.program_number()], vec![]));

@@ -433,8 +433,8 @@ fn offline_capability_help_shows_shared_profiles_without_selecting_a_device() {
     assert!(tuner_help.contains("until you stop it or the PODxt leaves tuner mode"));
 
     let store_help = success(cli(["device", "store", "--help"]));
-    assert!(store_help.contains("device store podxt SLOT BACKUP_DIR --yes --confirm"));
-    assert!(store_help.contains("that slot's own backup entry"));
+    assert!(store_help.contains("device store podxt SLOT [BACKUP_DIR] --yes --confirm"));
+    assert!(store_help.contains("its own entry in an explicitly supplied backup"));
 
     for verb in [
         "review-locker-channel",
@@ -522,7 +522,6 @@ fn coverage_lists_gui_controls_and_capabilities() {
         "`PodxtAction::StoreSyncSlot` | Implemented · `session`",
         "`PodxtAction::QueueSync` | Implemented · `session`",
         "`PodxtAction::QueueSelectedSlot` | Implemented · `session`",
-        "`PodxtAction::ChooseSyncBackup` | Implemented · `session`",
         "`PodxtAction::PrepareSyncSlot` | Implemented · `session`",
         "`PodxtAction::CancelSync` | Implemented · `session`",
         "`PodxtSelection::StoreBank` | Implemented · `session`",

@@ -10,7 +10,7 @@ use crate::{
 const USAGE: &str = "variax live-edit ([--unit ID] --yes --confirm | --cancel)";
 const MANUAL_USAGE: &str = "variax send-edit-buffer ([--unit ID] --yes --confirm | --cancel)";
 const AUDITION_USAGE: &str =
-    "variax library audition BANK SLOT ([--unit ID] --yes --confirm | --cancel)";
+    "variax library audition (BANK SLOT | --cancel) [--unit ID] --yes --confirm";
 const CONSENT: &str = "Live editing is declined by default. Supply --yes for device access and --confirm to send the selected draft to the working buffer.";
 
 #[derive(Default)]
@@ -49,13 +49,20 @@ impl Mode {
 
 enum Request<'a> {
     Cancel,
-    Send { unit: Option<&'a str> },
+    Send {
+        unit: Option<&'a str>,
+        restore: bool,
+    },
 }
 
 fn request(options: &[String], mode: Mode) -> Result<Request<'_>, String> {
     if matches!(options, [flag] if flag == "--cancel") {
         return Ok(Request::Cancel);
     }
+    let (restore, options) = match options {
+        [flag, rest @ ..] if flag == "--cancel" && matches!(mode, Mode::Audition) => (true, rest),
+        _ => (false, options),
+    };
     let usage = match mode {
         Mode::Automatic => USAGE,
         Mode::Manual => MANUAL_USAGE,
@@ -83,8 +90,9 @@ fn request(options: &[String], mode: Mode) -> Result<Request<'_>, String> {
     if !(yes && confirm) {
         return Err(CONSENT.into());
     }
+    super::require_native_devices().map_err(|error| error.detail)?;
     mode.admission()?;
-    Ok(Request::Send { unit })
+    Ok(Request::Send { unit, restore })
 }
 
 impl VariaxLiveEdit {
@@ -154,7 +162,17 @@ impl VariaxLiveEdit {
                 record(Disposition::Blocked);
                 Err(error)
             }
-            Ok(Request::Send { unit }) => {
+            Ok(Request::Send { unit, restore }) => {
+                if restore {
+                    operation.variax_editor(
+                        EditorAction::Decision {
+                            dialog: crate::session_log::Dialog::UnsavedChanges,
+                            decision: crate::session_log::Decision::Cancel,
+                            input: WidgetInput::Other,
+                        },
+                        Disposition::Cancelled,
+                    );
+                }
                 record(Disposition::Accepted);
                 #[cfg(all(not(test), feature = "usb", target_os = "linux"))]
                 {
@@ -178,7 +196,7 @@ impl VariaxLiveEdit {
 
 #[cfg(test)]
 #[test]
-fn live_edit_requires_consent_and_confirmation_and_shares_the_gui_switch() {
+fn live_edit_requires_consent_and_confirmation_before_the_test_boundary() {
     use crate::preset::PresetFile;
     let mut session = VariaxLiveEdit::default();
     let document = EditorDocument::from_preset(
@@ -197,12 +215,9 @@ fn live_edit_requires_consent_and_confirmation_and_shares_the_gui_switch() {
         );
     }
     let flags = ["--yes".into(), "--confirm".into()];
-    let expected = live_edit_admission()
-        .err()
-        .unwrap_or("Variax live editing requires a supported Linux USB build.");
     assert_eq!(
         session.send(&document, &flags, &trace).unwrap_err(),
-        expected
+        super::TEST_DEVICE_REFUSAL
     );
     assert!(
         session
@@ -230,12 +245,32 @@ fn manual_send_requires_both_flags_and_reaches_the_platform_boundary() {
         session
             .send_edit_buffer(&document, &["--yes".into(), "--confirm".into()], &trace)
             .unwrap_err(),
-        "Variax live editing requires a supported Linux USB build."
+        super::TEST_DEVICE_REFUSAL
     );
     assert!(
         session
             .send_edit_buffer(&document, &["--cancel".into()], &trace)
             .unwrap()
             .contains("cancelled")
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn audition_cancel_restores_only_with_explicit_consent_and_confirmation() {
+    assert!(matches!(
+        request(&["--cancel".into()], Mode::Audition),
+        Ok(Request::Cancel)
+    ));
+    assert!(request(&["--cancel".into(), "--yes".into()], Mode::Audition).is_err());
+    // Full consent passes parsing and stops at the test-build device boundary (#471).
+    assert_eq!(
+        request(
+            &["--cancel".into(), "--yes".into(), "--confirm".into()],
+            Mode::Audition
+        )
+        .err()
+        .as_deref(),
+        Some(super::TEST_DEVICE_REFUSAL)
     );
 }

@@ -5,7 +5,11 @@ mod epoch;
 mod pairing;
 pub use pairing::{Ancestor, Binding, Direction, InterfacePath, Inventory, Pair, Port, Unit};
 
-#[cfg(all(target_os = "windows", feature = "winmm-candidate"))]
+#[cfg(all(
+    target_os = "windows",
+    feature = "winmm-candidate",
+    not(any(test, feature = "test-support"))
+))]
 pub mod native;
 
 use crate::family::podxt::{IDENTITY_FAMILY, PODXT_LIVE_MEMBER};

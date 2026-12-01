@@ -18,38 +18,37 @@ const ACK: &[u8] = &[0xf0, 0, 1, 0x0c, 7, 4, 0x71, 0xf7];
 const NAME: &str = "Original";
 
 #[test]
-fn editor_store_preflight_requires_backup_for_models_and_bank_names() {
-    use variax_workbench::{
-        bundle::BundleFile,
-        variax_device_sync::{Action, BACKUP_REQUIRED, prepare_stores},
-    };
+fn editor_store_prepares_models_and_bank_only_writes_without_a_backup() {
+    use variax_workbench::variax_device_sync::{Action, prepare_stores};
 
     let root = tempfile::tempdir().unwrap();
     let preferences = root.path().join("editor-preferences.txt");
     let target = Target {
         position: Preset::new(0, 0).unwrap(),
-        model: BundleFile::new_default_bundle().unwrap().banks()[0].presets()[0].clone(),
+        model: PresetFile::default_legacy_model().unwrap(),
     };
     let models = std::slice::from_ref(&target);
     for action in [Action::WriteSelected, Action::Sync] {
-        // A bank-only write supplies no model targets.
-        for targets in [models, &[]] {
-            let result = prepare_stores(action, Some(&preferences), None, targets, || {
-                panic!("backup must be resolved before preparing writes");
-            });
-            assert_eq!(result.unwrap_err(), BACKUP_REQUIRED);
+        assert!(
+            prepare_stores(action, None, &[], || Ok(()))
+                .unwrap()
+                .unwrap()
+                .is_empty()
+        );
+        if variax_workbench::variax_live_buffer::editor_math_profile_allowed() {
+            assert_eq!(
+                prepare_stores(action, Some(&preferences), models, || Ok(()))
+                    .unwrap()
+                    .unwrap()
+                    .len(),
+                1
+            );
         }
     }
     assert!(
-        prepare_stores(
-            Action::ReadUnmodified,
-            Some(&preferences),
-            None,
-            models,
-            || {
-                panic!("read-only tasks do not prepare writes");
-            }
-        )
+        prepare_stores(Action::ReadUnmodified, None, models, || {
+            panic!("read-only tasks do not prepare writes");
+        })
         .unwrap()
         .is_none()
     );
@@ -286,40 +285,40 @@ fn tuning_transition_sends_difference_then_full_upload_without_ack() {
     assert_eq!(wire.time, Duration::from_millis(1100));
 }
 
+#[derive(Default)]
+struct Outgoing(Vec<Vec<u8>>);
+
+impl Link for Outgoing {
+    fn path(&self) -> Path {
+        Path::VariaxViaPodxt
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.0.push(bytes.to_vec());
+        Ok(())
+    }
+
+    fn read(&mut self, _: Duration) -> Result<Option<Vec<u8>>, String> {
+        panic!("ordinary editor sends have no reply wait")
+    }
+
+    fn elapsed(&self) -> Duration {
+        Duration::ZERO
+    }
+
+    fn pause(&mut self, _: Duration) {}
+}
+
 #[test]
-fn disabled_shift_from_a_recalled_preset_sends_one_word_then_enable_auditions_the_new_pitch() {
+fn raw_recalled_difference_encodes_tuning_metadata_and_enable_uploads_the_new_pitch() {
     use crate::editor::variax_panel::TUNING;
     use line6_devices::midi::{Assembler, Event};
     use variax_workbench::{
         bundle::BundleFile,
         host::ModelLibrary,
         variax_live_buffer::{prepare_recalled_send, prepare_send, render},
-        variax_tuning::PITCH,
+        variax_tuning::{PITCH, set_shifts},
     };
-
-    #[derive(Default)]
-    struct Outgoing(Vec<Vec<u8>>);
-
-    impl Link for Outgoing {
-        fn path(&self) -> Path {
-            Path::VariaxViaPodxt
-        }
-
-        fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
-            self.0.push(bytes.to_vec());
-            Ok(())
-        }
-
-        fn read(&mut self, _: Duration) -> Result<Option<Vec<u8>>, String> {
-            panic!("ordinary editor sends have no reply wait")
-        }
-
-        fn elapsed(&self) -> Duration {
-            Duration::ZERO
-        }
-
-        fn pause(&mut self, _: Duration) {}
-    }
 
     if !matches!(
         variax_workbench::math::PROFILE,
@@ -332,11 +331,9 @@ fn disabled_shift_from_a_recalled_preset_sends_one_word_then_enable_auditions_th
     let bundle = BundleFile::new_default_bundle().unwrap();
     let mut before = bundle.banks()[0].presets()[0].clone();
     before.set_enabled(TUNING, false).unwrap();
-    before.set_parameter(TUNING, PITCH, 0, 0).unwrap();
+    set_shifts(&mut before, [0; 6], false).unwrap();
     let mut shifted = before.clone();
-    shifted
-        .set_parameter(TUNING, PITCH, 0, (-5_i32) as u32)
-        .unwrap();
+    set_shifts(&mut shifted, [-1; 6], false).unwrap();
     let (prepared, recalled) =
         prepare_recalled_send(Some(&preferences), &shifted, &before).unwrap();
 
@@ -346,22 +343,21 @@ fn disabled_shift_from_a_recalled_preset_sends_one_word_then_enable_auditions_th
         .send_connected(&mut session, Some(&recalled), None, || false)
         .unwrap();
 
-    // The first shift is at byte 2622 of the patch, entirely in metadata.
-    let word = 2622 / 3;
-    let encoded = nibbles(&sent[word * 3..][..3]);
+    // #459 baseline. All six shifts occupy two metadata words.
+    let shifts = 874 * 3..876 * 3;
+    let encoded = nibbles(&sent[shifts.clone()]);
     let expected = guitar(
         &[
-            &[0x3b, 1, 0, 0, 0, 0, 0, 10, 6, 3, 0, 0, 0],
+            &[0x3b, 2, 0, 0, 0, 0, 0, 10, 6, 3, 0, 0, 0],
             encoded.as_slice(),
         ]
         .concat(),
     );
+    assert_eq!(expected.len() - 5, 27);
     assert_eq!(session.sent, [expected]);
-    assert_eq!(sent[word * 3] as i8, -5);
-    assert_eq!(
-        &sent[..procedures::METADATA.start],
-        &recalled.image[..procedures::METADATA.start]
-    );
+    assert_eq!(sent[shifts.clone()], [0xff; 6]);
+    assert_eq!(sent[..shifts.start], recalled.image[..shifts.start]);
+    assert_eq!(sent[shifts.end..], recalled.image[shifts.end..]);
 
     let mut enabled = shifted.clone();
     enabled.set_enabled(TUNING, true).unwrap();
@@ -406,6 +402,82 @@ fn disabled_shift_from_a_recalled_preset_sends_one_word_then_enable_auditions_th
     enabled.set_parameter(TUNING, PITCH, 0, 0).unwrap();
     let unshifted = render(&enabled, models, false).unwrap();
     assert_ne!(&sent[pitch..][..3], &unshifted[pitch..][..3]);
+}
+
+// Use the real renderer and encoder behind the editor's fake attachment.
+#[derive(Default)]
+pub(in crate::editor::variax_panel) struct TuningWire {
+    writes: std::sync::Mutex<Vec<Vec<u8>>>,
+}
+
+impl super::super::live_edit::EditBufferDevice for TuningWire {
+    fn send(
+        &self,
+        _: &Attachment,
+        model: &PresetFile,
+        baseline: Option<&EditBaseline>,
+        _: &Arc<AtomicBool>,
+    ) -> Result<Image, String> {
+        let directory = tempfile::tempdir().unwrap();
+        let preferences = directory.path().join("preferences");
+        let recalled;
+        let (prepared, previous) = match baseline {
+            Some(EditBaseline::Recalled(model_before)) => {
+                let (send, before) =
+                    prepare_recalled_send(Some(&preferences), model, model_before)?;
+                recalled = before;
+                (send, Some(&recalled))
+            }
+            Some(EditBaseline::Sent(previous)) => (
+                prepare_send(Some(&preferences), model, Some(previous))?,
+                Some(previous),
+            ),
+            None => (prepare_send(Some(&preferences), model, None)?, None),
+        };
+        let mut log = Quiet;
+        let mut session = Session::new(Outgoing::default(), &EditOnly, &mut log);
+        let sent = prepared.send_connected(&mut session, previous, None, || false)?;
+        self.writes.lock().unwrap().extend(session.sent);
+        Ok(sent)
+    }
+
+    fn tone(&self, _: &Attachment, _: f32, _: &Arc<AtomicBool>) -> Result<(), String> {
+        panic!("unexpected tone send")
+    }
+
+    fn program(
+        &self,
+        _: &Attachment,
+        _: Preset,
+        _: &Arc<AtomicBool>,
+    ) -> Result<ProgramSend, String> {
+        panic!("unexpected selection")
+    }
+
+    fn get(&self, _: &Attachment, _: &Arc<AtomicBool>) -> Result<PresetFile, String> {
+        panic!("unexpected read")
+    }
+}
+
+impl TuningWire {
+    pub(in crate::editor::variax_panel) fn assert_no_writes(&self) {
+        assert!(self.writes.lock().unwrap().is_empty());
+    }
+
+    pub(in crate::editor::variax_panel) fn assert_transition(&self, preset: &PresetFile) {
+        use variax_workbench::{host::ModelLibrary, variax_live_buffer::render};
+
+        let writes = std::mem::take(&mut *self.writes.lock().unwrap());
+        let [muting, upload] = writes.as_slice() else {
+            panic!("expected a muted difference and one full upload");
+        };
+        assert_eq!(muting[6], 0x3b);
+        let image = render(preset, ModelLibrary::built_in().unwrap(), false).unwrap();
+        assert_eq!(
+            *upload,
+            guitar(&[&[0x43, 4, 4, 4, 0, 0, 0], nibbles(&image).as_slice()].concat())
+        );
+    }
 }
 
 #[test]
@@ -713,7 +785,7 @@ fn mac_library_route_reads_saved_metadata_and_refuses_stores_without_backup() {
             let report = execute(
                 action,
                 &attachment,
-                (None, None),
+                None,
                 Batch {
                     models: &models,
                     banks: if action == Action::ReadUnmodified {
@@ -802,19 +874,86 @@ fn mac_held_library_writes_match_scoped_ack_only_bytes() {
     }
 }
 
+#[test]
+fn sync_write_reselects_after_stop_but_skips_post_task_playback() {
+    use std::cell::Cell;
+    use variax_workbench::variax_device_sync::{Batch, TaskPlayback, sync_with_playback};
+
+    for route in [
+        RouteClass::LinuxVariaxViaPodxtUsb,
+        RouteClass::MacVariaxViaPodxtUsb,
+    ] {
+        for (stop, fail, recalls) in [(true, false, 1), (false, false, 2), (false, true, 0)] {
+            let mut wire = Wire {
+                route: Some(route),
+                ..Wire::default()
+            };
+            let targets = [target(0), target(1)];
+            let images = [image(1), image(2)];
+            let playing = &targets[0];
+            let playback =
+                TaskPlayback::prepare(None, &playing.model, Some(playing.position), true).unwrap();
+            wire.enter_block();
+            wire.store(14, &images[0], if fail { &[] } else { ACK });
+            if !stop && !fail {
+                wire.store(13, &images[1], ACK);
+            }
+            wire.wrapped(&[0x4c, 0]);
+            for _ in 0..recalls {
+                wire.send(&[0xc0, playing.position.program_number()]);
+            }
+            wire.wrapped(&[0x2a, 0]);
+            wire.send(BRIDGE_OFF);
+            let mut quiet = Quiet;
+            let mut session = Session::new(&mut wire, &LibraryOnly, &mut quiet);
+            let stopped = Cell::new(false);
+            let report = sync_with_playback(
+                &mut session,
+                Batch {
+                    models: &targets,
+                    banks: &[],
+                    stores: Some(&images),
+                },
+                Some(&playback),
+                || stopped.get(),
+                |_| stopped.set(stop),
+            );
+            assert_eq!(
+                report.verified.len(),
+                if fail {
+                    0
+                } else if stop {
+                    1
+                } else {
+                    2
+                }
+            );
+            assert_eq!(report.store_unknown, fail);
+            assert_eq!(report.error.is_some(), stop || fail);
+            assert!(wire.expected.is_empty() && wire.inbox.is_empty());
+        }
+    }
+}
+
 /// Maps the normal editor's model to synthetic images so requests can be
 /// compared byte for byte without requiring a rendering oracle or hardware.
-pub(in crate::editor::variax_panel) struct CheckedWireDevice;
+#[derive(Default)]
+pub(in crate::editor::variax_panel) struct CheckedWireDevice {
+    pub expected_model: Option<&'static str>,
+}
 
 impl super::super::live_edit::EditBufferDevice for CheckedWireDevice {
     fn send(
         &self,
         _: &super::super::live_attachment::Attachment,
-        _: &PresetFile,
+        model: &PresetFile,
         baseline: Option<&super::super::live_edit::EditBaseline>,
         cancel: &std::sync::Arc<AtomicBool>,
     ) -> Result<Image, String> {
         use super::super::live_edit::EditBaseline;
+        if let Some(expected) = self.expected_model {
+            assert_eq!(model.name(), expected);
+        }
         let previous = baseline.map(|baseline| match baseline {
             EditBaseline::Sent(previous) => previous,
             EditBaseline::Recalled(_) => panic!("fixture never recalls a slot"),

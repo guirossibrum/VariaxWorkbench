@@ -216,3 +216,47 @@ fn checked_sweep_keeps_failure_return_and_release_distinct_on_the_same_wire() {
         })
     );
 }
+
+#[test]
+fn full_backup_rejects_a_changed_raw_bank_name_and_returns_to_original() {
+    use crate::session::RouteClass;
+
+    let mut script = full_start(4);
+    for program in (0..=4).rev() {
+        select(&mut script, program, program);
+        add_program(&mut script, program, false);
+    }
+    // These fields decode to the same display name but differ on the wire.
+    bank(&mut script, packets(&bank_reply(b"Private name")));
+    bank(&mut script, packets(&bank_reply(b"Private name ")));
+    select(&mut script, 4, 4);
+    end(&mut script);
+
+    for route in [
+        RouteClass::LinuxVariaxViaPodxtUsb,
+        RouteClass::MacVariaxViaPodxtUsb,
+    ] {
+        let mut log = Capture::default();
+        let mut link = Fake::from_bytes(DevicePath::VariaxViaPodxt, script.clone());
+        link.route = route;
+        let mut session = Session::new(link, &Policy(None), &mut log);
+        let backup = read_full_on(&mut session, || false, |_| {}).unwrap();
+        session.link.assert_finished();
+        assert!(!backup.complete());
+        assert_eq!(backup.programs_read(), 5);
+        assert!(backup.settings.bank_names.is_empty());
+        let stopped = backup.settings.stopped.as_deref().unwrap();
+        assert!(stopped.contains("bank-name verification") && !stopped.contains("Private"));
+        assert!(matches!(
+            backup.settings.restore,
+            Restore::Switched { verified: true, .. }
+        ));
+        assert!(log.0.iter().any(|(event, outcome)| {
+            event.operation == Trace::BankRead
+                && event.preset == Some(4)
+                && event.reply == Some(Reply::BankName)
+                && event.reason == Some(Reason::ReadbackMismatch)
+                && *outcome == Outcome::Failed
+        }));
+    }
+}

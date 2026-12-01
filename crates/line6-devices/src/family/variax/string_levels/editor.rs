@@ -30,14 +30,12 @@ impl<L: Link> EditorDialog<'_, '_, L> {
         self.preview(self.original.workbench_levels())
     }
 
+    /// Workbench 1.75 String Volume OK calls L6VariaxDevice.WriteStringVolumes once.
     pub fn request_store(&mut self) -> Result<(), String> {
         if !APPROVED_STRING_LEVEL_STORE {
-            return Err("Variax string-level storage requires a verified backup and recovery procedure for saved levels.".into());
+            return Err("Variax string-level storage is disabled in this build.".into());
         }
-        self.send_store()
-    }
 
-    pub(super) fn send_store(&mut self) -> Result<(), String> {
         Trace::StringLevelsStore
             .event()
             .send(self.session, LevelRequest::Store, Reason::SendFailed)

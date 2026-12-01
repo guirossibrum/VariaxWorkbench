@@ -384,6 +384,15 @@ reference](docs/session-log.md).
 - **Test it.** Every new action or device path has a test that checks its log
   records, including the WARN filter for failures.
 
+## Library backups
+
+Offer each supported device family a library backup on first verified connection
+with Yes focused and a Skip choice. Remember the choice and log the offer and
+decision. Device Check and the CLI can back up later. Store actions use their
+existing consent, destination confirmation, gates, and checked release. A
+library backup is optional under [#470](https://github.com/guirossibrum/VariaxWorkbench/issues/470).
+Diagnostic test cards and explicit recovery actions still specify their inputs.
+
 ## Checks before every pull request
 
 | Check | Who |

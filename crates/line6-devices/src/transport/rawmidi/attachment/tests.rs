@@ -539,7 +539,7 @@ fn scoped_input_opens_read_only_and_finishes_under_the_held_rig() {
         &selected,
         || false,
         expected,
-        open_read_only,
+        open_read_only_file,
         |mut port| {
             assert_eq!(
                 port.write(&[0xff]).unwrap_err().raw_os_error(),
@@ -575,7 +575,7 @@ fn scoped_input_rejects_a_symlink_and_preserves_a_checked_close_failure() {
     fs::write(&node_path, []).unwrap();
     symlink(node_path, &alias).unwrap();
     assert_eq!(
-        open_read_only(&alias).unwrap_err().raw_os_error(),
+        open_read_only_file(&alias).unwrap_err().raw_os_error(),
         Some(libc::ELOOP)
     );
 

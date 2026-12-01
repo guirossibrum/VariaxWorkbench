@@ -1,6 +1,9 @@
-//! Device commands with explicit consent. The native adapter is excluded from unit tests.
+//! Device commands with explicit consent. Test builds refuse before native discovery.
 use crate::outputln;
-use line6_devices::family::{podxt, variax};
+use line6_devices::{
+    family::{podxt, variax},
+    transport::TEST_DEVICE_REFUSAL,
+};
 use serde::Serialize;
 use std::{ffi::OsString, fmt::Write as _, path::PathBuf};
 
@@ -49,7 +52,7 @@ enum Action {
     SelectPodxt(podxt::Location),
     Backup,
     PodxtEdit(podxt_edit::Request),
-    Store(podxt::Location, PathBuf),
+    Store(podxt::Location, Option<PathBuf>),
     PodxtReview(PodxtReview),
     CancelPodxt(PodxtAction),
     RecallVariax(variax::Preset),
@@ -66,7 +69,7 @@ enum PodxtReview {
     CurrentStore,
     CurrentBackup(PathBuf),
     WholeToneBackup(PathBuf),
-    Store(podxt::Location, PathBuf),
+    Store(podxt::Location, Option<PathBuf>),
 }
 
 impl PodxtReview {
@@ -182,7 +185,12 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
         }
         W::DeviceStore => match args {
             [family, slot, backup, rest @ ..] if family == "podxt" && is_path(backup) => (
-                Action::Store(tone_slot(slot)?, backup.into()),
+                Action::Store(tone_slot(slot)?, Some(backup.into())),
+                Some(DeviceFamily::PodXt),
+                rest,
+            ),
+            [family, slot, rest @ ..] if family == "podxt" => (
+                Action::Store(tone_slot(slot)?, None),
                 Some(DeviceFamily::PodXt),
                 rest,
             ),
@@ -210,8 +218,12 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
                 (W::DeviceVerifyWholeToneBackup, [backup, rest @ ..]) if is_path(backup) => {
                     (PodxtReview::WholeToneBackup(backup.into()), rest)
                 }
-                (W::DeviceStoreCurrent, [channel, backup, rest @ ..]) if is_path(backup) => {
-                    (PodxtReview::Store(tone_slot(channel)?, backup.into()), rest)
+                (W::DeviceStoreCurrent, [channel, backup, rest @ ..]) if is_path(backup) => (
+                    PodxtReview::Store(tone_slot(channel)?, Some(backup.into())),
+                    rest,
+                ),
+                (W::DeviceStoreCurrent, [channel, rest @ ..]) => {
+                    (PodxtReview::Store(tone_slot(channel)?, None), rest)
                 }
                 _ => return Err(usage()),
             };
@@ -790,7 +802,7 @@ fn list(bridges: &[Bridge]) -> Report {
     Report { units, error: None }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", any(test, not(feature = "test-support"))))]
 fn linux_inventory(
     source: &dyn crate::device_probe::OsMetadataSource,
     address: impl Fn(&str) -> Option<u8>,
@@ -828,17 +840,21 @@ fn linux_inventory(
 }
 
 fn system_inventory() -> Result<Vec<Bridge>, String> {
-    #[cfg(test)]
-    return Err("Test builds require an injected device inventory.".into());
-    #[cfg(all(not(test), target_os = "linux"))]
+    #[cfg(any(test, feature = "test-support"))]
+    return Err(TEST_DEVICE_REFUSAL.into());
+    #[cfg(all(not(any(test, feature = "test-support")), target_os = "linux"))]
     {
         let source = crate::device_probe::LinuxSysfs::new();
         linux_inventory(&source, |path| source.usb_device_address(path))
     }
-    #[cfg(all(not(test), feature = "usb", target_os = "macos"))]
+    #[cfg(all(
+        not(any(test, feature = "test-support")),
+        feature = "usb",
+        target_os = "macos"
+    ))]
     return native::mac_inventory();
     #[cfg(all(
-        not(test),
+        not(any(test, feature = "test-support")),
         not(target_os = "linux"),
         not(all(feature = "usb", target_os = "macos"))
     ))]
@@ -953,7 +969,7 @@ fn cancel_podxt(action: PodxtAction, trace: &crate::session_log::Operation) -> &
 
 pub fn print_store_help() -> Result<(), CommandError> {
     outputln!(
-        "{STORE_CONSENT}\nUse a tone slot from 1A to 32D and a complete, verified PODxt Live library backup. The candidate comes from that slot's own backup entry.\nPress Ctrl+C to cancel before dispatch. After dispatch, wait for the result and checked release."
+        "{STORE_CONSENT}\nUse a tone slot from 1A to 32D. The candidate comes from the saved slot, or from its own entry in an explicitly supplied backup.\nPress Ctrl+C to cancel before dispatch. After dispatch, wait for the result and checked release."
     )?;
     Ok(())
 }
@@ -968,7 +984,7 @@ pub fn print_check_help() -> Result<(), CommandError> {
 pub fn print_backup_help() -> Result<(), CommandError> {
     print_help_notes()?;
     outputln!(
-        "Use --full with variax on Linux to read all program bytes in addition to the library metadata. Variax backups change presets and attempt to switch back."
+        "Use --skip to remember that you declined the one-time startup offer. Use --full with variax on Linux to read all program bytes in addition to the library metadata. Variax backups change presets and attempt to switch back."
     )?;
     Ok(())
 }
@@ -1019,6 +1035,13 @@ pub fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), CommandEr
     result
 }
 
+fn require_native_devices() -> Result<(), CommandError> {
+    if cfg!(any(test, feature = "test-support")) {
+        return Err(CommandError::refused(TEST_DEVICE_REFUSAL));
+    }
+    Ok(())
+}
+
 fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), CommandError> {
     use WorkbenchCommand as W;
     if matches!(
@@ -1043,9 +1066,36 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
     if command == WorkbenchCommand::DeviceDownload {
         return download::standalone(args);
     }
+    if command == W::DeviceBackup
+        && let [family, skip] = args
+        && skip == "--skip"
+    {
+        let action = match family.to_str() {
+            Some("variax") => crate::session_log::DeviceCheckAuxAction::VariaxBackup,
+            Some("podxt") => crate::session_log::DeviceCheckAuxAction::PodxtBackup,
+            _ => return Err(CommandError::usage("Choose variax or podxt.")),
+        };
+        let root = crate::session_log::default_data_root()
+            .ok_or_else(|| CommandError::refused("No local application data directory."))?;
+        let _guard = crate::session_log::start(Some(root.clone()));
+        let trace = crate::session_log::Operation::begin(action.endpoint());
+        let saved = crate::remember_startup_backup(&root, family.to_str().unwrap(), false);
+        trace.device_check_aux(
+            action,
+            crate::session_log::DeviceCheckAuxEvent::StartupChoice { accepted: false },
+            if saved.is_ok() {
+                crate::session_log::Disposition::Cancelled
+            } else {
+                crate::session_log::Disposition::Failed
+            },
+        );
+        saved.map_err(CommandError::refused)?;
+        outputln!("Startup backup offer skipped.")?;
+        return Ok(());
+    }
     let request = if command == WorkbenchCommand::DeviceCheck {
         #[cfg(test)]
-        return Err("Test builds require an injected Device Check session.".into());
+        return require_native_devices();
         #[cfg(not(test))]
         {
             let _guard = crate::session_log::start(crate::session_log::default_data_root());
@@ -1056,6 +1106,11 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
     } else {
         parse(command, args).map_err(CommandError::usage)?
     };
+    if matches!(request.action, Action::List)
+        || (request.yes && (request.confirm || !command.spec().arguments.contains("--confirm")))
+    {
+        require_native_devices()?;
+    }
     let _guard = crate::session_log::start(crate::session_log::default_data_root());
     let trace = crate::session_log::Operation::begin(crate::session_log::Endpoint::Workbench);
     if let Action::CancelPodxt(action) = request.action {
@@ -1189,6 +1244,31 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
             }
         }
     };
+    if request.action.is_backup()
+        && report.error.is_none()
+        && let Some(root) = crate::session_log::default_data_root()
+        && let Some(family) = request.family
+    {
+        use crate::session_log::{DeviceCheckAuxAction, DeviceCheckAuxEvent, Disposition};
+        let family_name = family_id(family);
+        if !crate::startup_backup_decided(&root, family_name) {
+            let action = if family == DeviceFamily::VariaxWorkbench {
+                DeviceCheckAuxAction::VariaxBackup
+            } else {
+                DeviceCheckAuxAction::PodxtBackup
+            };
+            let remembered = crate::remember_startup_backup(&root, family_name, true);
+            trace.child(action.endpoint()).device_check_aux(
+                action,
+                DeviceCheckAuxEvent::StartupChoice { accepted: true },
+                if remembered.is_ok() {
+                    Disposition::Accepted
+                } else {
+                    Disposition::Failed
+                },
+            );
+        }
+    }
     output(report, request.json)
 }
 

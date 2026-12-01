@@ -257,14 +257,9 @@ impl StorePanel {
         self.typed.clear();
     }
 
-    pub(super) fn prepare_current(
-        &mut self,
-        directory: &std::path::Path,
-        slot: Location,
-        tone: Option<&EditBuffer>,
-    ) -> bool {
+    pub(super) fn prepare_current(&mut self, slot: Location, tone: Option<&EditBuffer>) -> bool {
         self.clear_preparation();
-        let result = variax_workbench::podxt_current_store::prepare(directory, slot, tone);
+        let result = variax_workbench::podxt_current_store::prepare(None, slot, tone);
         self.status = match result {
             Ok(prepared) => {
                 // The existing replacement gate is required for current edits too.
@@ -494,6 +489,18 @@ impl StorePanel {
                         if self.index != selected.index() || kind != old_bank {
                             self.clear_preparation();
                             self.status = None;
+                        }
+                        if let Some(log) = ui
+                            .button("Prepare saved slot…")
+                            .podxt_command(PodxtAction::PrepareOriginalStore)
+                        {
+                            self.clear_preparation();
+                            self.status = None;
+                            self.prepared = Some((
+                                StoreStage::original(selected.kind()),
+                                PreparedStore::saved_slot(selected),
+                            ));
+                            log.result(true);
                         }
                         if let Some(input) =
                             diagnostics::click_input(&ui.button("Verify library backup"))

@@ -140,15 +140,18 @@ or audio devices. Their tests use captured data and fake transports.
   [Variax audition](variax-diff-listen-test-card.md) test cards describe
   the operations and restoration checks.
 - **Prerequisites and tracking:** The coefficient-parity decisions in
-  #6/#22 and the applicable restore procedure. #426 exempts Variax live
-  and working-buffer sends from the library-backup prerequisite.
+  #6/#22 and the procedure for the action. Follow any evidence requirements
+  on the applicable diagnostic test card.
 
 ### G7 — Store or restore
 
 - **Operation:** Store or restore persistent preset data. Restoration is
   itself a device write.
-- **Prerequisites and tracking:** A verified G5 backup, the coefficient-parity
-  decisions in #6/#22 and the applicable restore procedure. The
+- **Prerequisites and tracking:** The coefficient-parity decisions in #6/#22,
+  the applicable gates, consent and destination confirmations. Under
+  [#470](https://github.com/guirossibrum/VariaxWorkbench/issues/470),
+  the app remembers Yes or Skip for its first library backup offer. Later
+  editor stores can proceed without a backup. The
   [Variax](reso5-store-test-card.md) and [PODxt Live](podxt-store-test-card.md)
   test cards detail the procedure and evidence.
 

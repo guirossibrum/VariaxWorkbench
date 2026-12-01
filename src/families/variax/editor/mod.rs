@@ -435,7 +435,6 @@ impl VariaxEditor {
             self.startup_fallback = false;
             self.refresh.keep_open_document();
             self.live_edit.new_document();
-            self.device_sync.imported_backup = None;
             self.device_sync.dismiss_queued_sync();
         }
         self.document = Some(document);
@@ -2082,12 +2081,10 @@ impl VariaxEditor {
     }
 
     fn cancel_pending(&mut self, services: &mut EditorServices<'_>) {
-        if matches!(
+        let declined_browser = matches!(
             self.pending,
             Some(GuitarPending::Open(OpenDestination::Browser))
-        ) {
-            self.cancel_browser_load();
-        }
+        );
         #[cfg(feature = "usb")]
         if matches!(
             self.pending,
@@ -2111,6 +2108,9 @@ impl VariaxEditor {
         self.new_file = None;
         self.library_import = None;
         self.opened_candidate = None;
+        if declined_browser {
+            self.decline_browser_load();
+        }
     }
 
     fn continue_pending(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>) {

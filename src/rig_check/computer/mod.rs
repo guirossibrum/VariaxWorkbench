@@ -27,6 +27,7 @@ pub struct RootFs {
     pub root: PathBuf,
 }
 
+#[cfg(not(any(test, feature = "test-support")))]
 impl FileSource for RootFs {
     fn read(&self, path: &str) -> Option<String> {
         std::fs::read_to_string(self.root.join(path)).ok()
@@ -65,6 +66,25 @@ impl FileSource for RootFs {
             let _ = metadata;
             None
         }
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl FileSource for RootFs {
+    fn read(&self, _: &str) -> Option<String> {
+        None
+    }
+
+    fn link_name(&self, _: &str) -> Option<String> {
+        None
+    }
+
+    fn list(&self, _: &str) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn mode(&self, _: &str) -> Option<(u32, u32, u32)> {
+        None
     }
 }
 
@@ -272,7 +292,10 @@ pub fn build_lines() -> Vec<Line> {
 /// libusb's version, if this build links it. Reading the version does not
 /// open any device.
 pub fn libusb_version() -> String {
-    #[cfg(feature = "usb")]
+    #[cfg(all(feature = "usb", any(test, feature = "test-support")))]
+    return line6_devices::transport::TEST_DEVICE_REFUSAL.into();
+
+    #[cfg(all(feature = "usb", not(any(test, feature = "test-support"))))]
     {
         let v = rusb::version();
         format!("{}.{}.{}.{}", v.major(), v.minor(), v.micro(), v.nano())

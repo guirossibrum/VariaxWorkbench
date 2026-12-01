@@ -393,7 +393,7 @@ impl<'rig> RealPort<'rig> {
     /// The real rig and this computer's real files. Test builds get an
     /// empty tree instead, so they can never read `/proc` or `/sys`.
     pub fn new(scope: &'rig RigScope) -> Self {
-        let system: Box<dyn FileSource> = if cfg!(test) {
+        let system: Box<dyn FileSource> = if cfg!(any(test, feature = "test-support")) {
             Box::new(MemFs::default())
         } else {
             Box::new(RootFs { root: "/".into() })
@@ -475,7 +475,7 @@ impl<'rig> RealPort<'rig> {
 }
 
 fn refuse_in_tests() -> Result<(), String> {
-    if cfg!(test) {
+    if cfg!(any(test, feature = "test-support")) {
         return Err("Test builds never open a real device.".into());
     }
     Ok(())

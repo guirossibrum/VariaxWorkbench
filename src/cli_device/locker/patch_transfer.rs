@@ -30,7 +30,7 @@ pub(super) const HELP: &str = "  get-current-patch CHANNEL --yes --confirm [--un
 
 Targeted Get uses a cached Tone slot and sends the working buffer. Targeted
 Send and FX Setup stage for Sync. Amp Setup chooses the current amp's slot.
-Use backup DIRECTORY before an immediate Amp Setup write. For apply-setup,
+For apply-setup,
 --packs specifies the installed pack mask already known for the PODxt Live.
 ";
 
@@ -354,12 +354,8 @@ impl Locker {
                 if write {
                     transfer::flash_admission()?;
                     self.check_transfer_attachment()?;
-                    let backup = self
-                        .backup
-                        .as_deref()
-                        .ok_or("Choose a verified PODxt library backup first.")?;
                     let payload = podxt_edit_buffer::encode(&candidate)?;
-                    let confirmed = transfer::prepare_flash(backup, slot, payload)?;
+                    let confirmed = transfer::prepare_flash(slot, payload)?;
                     let acknowledged = self.transfer_flash(confirmed, unit, trace)?;
                     self.library.insert(slot.address(), acknowledged);
                     self.staging.accept_stored(slot);

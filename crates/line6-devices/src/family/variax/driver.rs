@@ -21,6 +21,7 @@ pub(crate) mod linux {
         Other(String),
     }
 
+    #[cfg(any(test, not(feature = "test-support")))]
     pub fn check(root: &Path, port: &str, address: u8) -> Result<Binding, String> {
         check_interface(root, port, address, 1)
     }

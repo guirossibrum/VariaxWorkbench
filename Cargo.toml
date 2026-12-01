@@ -54,6 +54,8 @@ portable-math = ["dep:libm"]
 pinned-math = ["portable-math", "dep:fpmath"]
 gui = ["dep:eframe", "dep:winit", "dep:image", "dep:rfd", "podxt-table"]
 podxt-table = []
+# Cargo enables this through the self dev-dependency for every test target.
+test-support = ["line6-devices/test-support"]
 # Live USB adapter (rusb/libusb). Separate from `gui`: the `gui` feature never links libusb.
 # On Linux, this feature offers the identity check and the step 3 read of both
 # families. Step 4 stays off. The editor fetch stays behind the G3 constant.
@@ -98,6 +100,8 @@ md-5 = "0.10"
 sha2 = "0.10"
 
 [dev-dependencies]
+# Integration tests and doctests otherwise link the normal library and CLI.
+variax-workbench = { path = ".", default-features = false, features = ["test-support"] }
 # Parse GUI source in the offline CLI parity guard.
 syn = { version = "=2.0.119", features = ["full", "visit"] }
 # Locate switch declarations and their source comments in the offline docs guard.

@@ -22,6 +22,51 @@ mod podxt;
 pub mod variax_interface;
 pub use podxt::PODXT_DIRECT_USB_APPROVED;
 
+/// The single libusb enumeration entry point for the native adapters.
+#[cfg(not(any(test, feature = "test-support")))]
+pub fn enumerate_devices(
+    describe: impl FnOnce(rusb::Error) -> String,
+) -> Result<rusb::DeviceList<rusb::GlobalContext>, String> {
+    rusb::devices().map_err(describe)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn enumerate_devices(
+    _: impl FnOnce(rusb::Error) -> String,
+) -> Result<rusb::DeviceList<rusb::GlobalContext>, String> {
+    Err(super::TEST_DEVICE_REFUSAL.into())
+}
+
+/// Opens a device obtained from the gated USB inventory.
+#[cfg(not(any(test, feature = "test-support")))]
+pub fn open_device_handle(
+    device: &rusb::Device<rusb::GlobalContext>,
+    describe: impl FnOnce(rusb::Error) -> String,
+) -> Result<rusb::DeviceHandle<rusb::GlobalContext>, String> {
+    device.open().map_err(describe)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn open_device_handle(
+    _: &rusb::Device<rusb::GlobalContext>,
+    _: impl FnOnce(rusb::Error) -> String,
+) -> Result<rusb::DeviceHandle<rusb::GlobalContext>, String> {
+    Err(super::TEST_DEVICE_REFUSAL.into())
+}
+
+#[cfg(not(any(test, feature = "test-support")))]
+pub fn claim_interface(
+    handle: &rusb::DeviceHandle<rusb::GlobalContext>,
+    interface: u8,
+) -> rusb::Result<()> {
+    handle.claim_interface(interface)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn claim_interface(_: &rusb::DeviceHandle<rusb::GlobalContext>, _: u8) -> rusb::Result<()> {
+    Err(rusb::Error::NotSupported)
+}
+
 const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 
 pub struct UsbInterfaceLink<Rig = Option<DeviceLock>> {
@@ -52,7 +97,7 @@ impl UsbInterfaceLink {
         #[cfg(target_os = "macos")]
         macos::check_open(spec, false)?;
         podxt::check_open(spec, false)?;
-        let devices = rusb::devices().map_err(|e| format!("USB list: {e}"))?;
+        let devices = enumerate_devices(|e| format!("USB list: {e}"))?;
         let found: Vec<_> = devices
             .iter()
             .filter(|d| {
@@ -167,7 +212,7 @@ impl<Rig> UsbInterfaceLink<Rig> {
         device: &rusb::Device<rusb::GlobalContext>,
         rig: Rig,
     ) -> Result<Self, String> {
-        let handle = device.open().map_err(|error| {
+        let handle = open_device_handle(device, |error| {
             #[cfg(target_os = "macos")]
             return if spec == variax_interface::SPEC {
                 format!("Open Variax USB Interface: {}", macos::open_error(error))
@@ -271,7 +316,7 @@ impl<Rig> UsbInterfaceLink<Rig> {
             self.route,
             &mut self.claimed,
             || {
-                self.handle.claim_interface(interface).map_err(|error| {
+                claim_interface(&self.handle, interface).map_err(|error| {
                     #[cfg(target_os = "macos")]
                     return if self.route.is_variax_usb_interface() {
                         format!(
@@ -417,6 +462,9 @@ pub fn return_variax_driver(
     handle: &rusb::DeviceHandle<rusb::GlobalContext>,
     detached: bool,
 ) -> Result<(), String> {
+    if super::TEST_DEVICE_ACCESS_DISABLED {
+        return Err(super::TEST_DEVICE_REFUSAL.into());
+    }
     #[cfg(target_os = "linux")]
     {
         let device = handle.device();
@@ -460,11 +508,14 @@ pub fn return_variax_driver(
 pub use crate::family::variax::driver::linux::Binding as VariaxDriverBinding;
 
 #[cfg(target_os = "linux")]
+#[cfg(not(any(test, feature = "test-support")))]
 pub fn variax_driver_binding(path: &str, address: u8) -> Result<VariaxDriverBinding, String> {
-    if cfg!(test) {
-        return Err("Test builds must inject synthetic USB metadata.".into());
-    }
     crate::family::variax::driver::linux::check(std::path::Path::new("/"), path, address)
+}
+
+#[cfg(all(target_os = "linux", any(test, feature = "test-support")))]
+pub fn variax_driver_binding(_: &str, _: u8) -> Result<VariaxDriverBinding, String> {
+    Err(super::TEST_DEVICE_REFUSAL.into())
 }
 
 /// Claim and release a still-unbound Variax interface when recovery is authorized.
@@ -477,8 +528,8 @@ pub fn reattach_variax_driver(
     address: u8,
     cancel: &AtomicBool,
 ) -> Result<(), String> {
-    if cfg!(test) {
-        return Err("Test builds do not open a USB device.".into());
+    if cfg!(any(test, feature = "test-support")) {
+        return Err(super::TEST_DEVICE_REFUSAL.into());
     }
     let spec = VARIAX_VIA_PODXT_LIVE;
     recover_unbound_variax(
@@ -584,7 +635,7 @@ fn with_matching_attachment<T>(
     #[cfg(target_os = "macos")]
     macos::check_open(spec, true)?;
     podxt::check_open(spec, true)?;
-    let devices = rusb::devices().map_err(|e| format!("USB list: {e}"))?;
+    let devices = enumerate_devices(|e| format!("USB list: {e}"))?;
     with_matching_device(
         devices.iter(),
         |device| {

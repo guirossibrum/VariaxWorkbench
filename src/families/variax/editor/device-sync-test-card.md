@@ -1,7 +1,7 @@
 # First Write to device and Sync (#205)
 
-Write to device and Sync are enabled. Run each with its own confirmation
-and a verified backup. Bank-name store remains disabled. Use the Variax 600 on 3.10 and PODxt Live on
+Write to device, Sync and bank-name store are enabled. Run each with its
+own confirmation. This test card keeps a backup for its restoration checks. Use the Variax 600 on 3.10 and PODxt Live on
 3.01. Leave Follow and Live editing off. Import a complete, verified
 byte-level library backup and prepare the candidate Workbench reference
 images using the [reference recipe](live-edit-test-card.md). The source

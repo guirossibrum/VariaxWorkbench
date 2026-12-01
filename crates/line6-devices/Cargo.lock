@@ -93,6 +93,7 @@ name = "line6-devices"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "line6-devices",
  "macos-usb-inventory",
  "rusb",
  "sha2",
