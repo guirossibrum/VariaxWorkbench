@@ -90,3 +90,50 @@ selector subtables contain six and eight entries respectively. The
 python3 scripts/map_jtv_dispatch.py /path/to/TylerVariax_2.23.vxf \
   --check research/jtv-223-dispatch.json
 ```
+
+## Stored programs and tables
+
+Type 1 contains 64 consecutive 4,096-byte sectors. Sectors 0–59 hold
+3,276-byte named programs followed by FF padding. Each program's first
+1,091 little-endian 24-bit words sum modulo `2^24` to the stored
+checksum at byte `0xCC9`. Sector 60 begins with another named record
+that passes the same check and has a different tail. Sectors 61–63 are
+outside this named-record inventory. The 18-byte name at byte `0x9F9`
+is stored with bytes reversed within every word. Both the name field and
+the 3,276-byte extent match the [3.10 factory format](factory-extraction.md).
+That agreement leaves field-by-field compatibility unverified.
+
+The nine groups of five at sectors 10–54 have a common name stem within
+each group and descend from suffix 5 to 1. The group at sectors 5–9 also
+has that pattern, making ten named groups. Sectors 0–4 duplicate
+individual programs elsewhere, and sectors 55–59 include three differently
+named programs and two duplicates. These are archive groups; displayed
+banks, bank names and model-specific assignments need the host mapping.
+
+The firmware's read check at `P:0x288D` sums `0x443` packed words,
+then `P:0x28A2` compares against the word at slot base plus `0xCC9`.
+The read and store paths compute a flash address from `0x040000` and
+the slot index shifted by 12. This is a firmware address expression,
+separate from the region's offset in the container. The load path at
+`P:0x54AC` takes the verified record into `Y:0x1117` and requests
+`0x444` words. On checksum failure it writes `0x10` to `Y:0x1118`
+before continuing through its common apply path.
+
+Type 2 has six `0x5000`-byte blocks. The first starts with coherent
+DSP56300 instructions in a file-relative decode. Blocks 1–5 start
+with their block number in the high byte of a little-endian word, then
+contain 6,176 more words and FF padding. The five equal-length payloads
+are table candidates. Their body/pickup assignments and mapping to
+processor address spaces remain unverified. The tuning path has a
+runtime six-word lookup at `Y:0x07DA + 3 * selector`; its apply routine
+at `P:0x54D0` caps the selector at 11 before looking up the values.
+This trace identifies the runtime tuning lookup, while its fully
+initialized table and names remain to be mapped.
+
+The [program index](../research/jtv-223-programs.json) records the
+sector offsets, names, identical-program groups and table boundaries.
+
+```sh
+python3 scripts/map_jtv_programs.py /path/to/TylerVariax_2.23.vxf \
+  --check research/jtv-223-programs.json
+```

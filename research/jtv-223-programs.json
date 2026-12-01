@@ -1,0 +1,445 @@
+{
+  "archive_sha256": "2fef487fa9e16ff0db123d8c7a53ffc8bfdcdf0cf7e100d20f91f305f10f01cf",
+  "type_1_sector_bytes": 4096,
+  "type_1_sector_count": 64,
+  "named_program_bytes": 3276,
+  "checksum_offset": 3273,
+  "checked_programs": 61,
+  "name_offset": 2553,
+  "name_bytes": 18,
+  "identical_program_sector_groups": [
+    [
+      0,
+      40
+    ],
+    [
+      1,
+      53
+    ],
+    [
+      2,
+      45
+    ],
+    [
+      3,
+      13
+    ],
+    [
+      4,
+      19
+    ],
+    [
+      14,
+      59
+    ],
+    [
+      50,
+      55
+    ]
+  ],
+  "named_programs": [
+    {
+      "sector": 0,
+      "offset_in_type_1": 0,
+      "name": "JazzBox-5",
+      "program_sha256": "94527dfadb62dc1829fb6d9353f215c3970750033ecfa054d407cbe39a0c8e3d"
+    },
+    {
+      "sector": 1,
+      "offset_in_type_1": 4096,
+      "name": "Reso-2",
+      "program_sha256": "8125ae4db375c7392fc222113c5bdf198d4e64e1402780f536562aee5100cd43"
+    },
+    {
+      "sector": 2,
+      "offset_in_type_1": 8192,
+      "name": "Acoustic-5",
+      "program_sha256": "5552b873fa195bb7c5b3d31d22c75fe9b17e0ac32fe685b1213978231e527a14"
+    },
+    {
+      "sector": 3,
+      "offset_in_type_1": 12288,
+      "name": "Spank-2",
+      "program_sha256": "0e2a2ed4e6414914efd4aaf422c76737a7d186c1088415e07562e5c88d80ce1f"
+    },
+    {
+      "sector": 4,
+      "offset_in_type_1": 16384,
+      "name": "Lester-1",
+      "program_sha256": "dfe36ebb931e1bc14785f53aaf2b764d98893e03af4e3c5acf4968e3b0411988"
+    },
+    {
+      "sector": 5,
+      "offset_in_type_1": 20480,
+      "name": "T-Model-5",
+      "program_sha256": "b628ff89806b8b741583022ed6d14245107aac9bbdf6aac149c4a95c1f79323e"
+    },
+    {
+      "sector": 6,
+      "offset_in_type_1": 24576,
+      "name": "T-Model-4",
+      "program_sha256": "6721873de82ea6a982fc698027d968c099a628d90218baaea43e130ae766c615"
+    },
+    {
+      "sector": 7,
+      "offset_in_type_1": 28672,
+      "name": "T-Model-3",
+      "program_sha256": "82d19c43695716139b6627ce0dc85d8852c6eba2cc8be0a6bad2e09c81205939"
+    },
+    {
+      "sector": 8,
+      "offset_in_type_1": 32768,
+      "name": "T-Model-2",
+      "program_sha256": "09b3d05e0d2fa74f1aa53ba0f7f2ca1a30703c124ae8db76c453578f7ae1ca3f"
+    },
+    {
+      "sector": 9,
+      "offset_in_type_1": 36864,
+      "name": "T-Model-1",
+      "program_sha256": "21ce600c37926dcdc442b2b77faeb21f6cdaa60d6833ced722925b0c03231885"
+    },
+    {
+      "sector": 10,
+      "offset_in_type_1": 40960,
+      "name": "Spank-5",
+      "program_sha256": "7544f50c072a46aab72a9f0fa545e5d685637cb2932ab5e9208d86835dce7010"
+    },
+    {
+      "sector": 11,
+      "offset_in_type_1": 45056,
+      "name": "Spank-4",
+      "program_sha256": "596c2802eef6a3d4885278dab7806ef9a1682e2dd124f2f92379157db19f4d93"
+    },
+    {
+      "sector": 12,
+      "offset_in_type_1": 49152,
+      "name": "Spank-3",
+      "program_sha256": "929c974d9ffb2d26c88ea43dc604cebe1a303de31a60ae8f8b327b3658035d13"
+    },
+    {
+      "sector": 13,
+      "offset_in_type_1": 53248,
+      "name": "Spank-2",
+      "program_sha256": "0e2a2ed4e6414914efd4aaf422c76737a7d186c1088415e07562e5c88d80ce1f"
+    },
+    {
+      "sector": 14,
+      "offset_in_type_1": 57344,
+      "name": "Spank-1",
+      "program_sha256": "9f913fc4c85dfa54eaec6adbf8cd1f20cd59eb7fe55afe5033e2ccdfa91062d7"
+    },
+    {
+      "sector": 15,
+      "offset_in_type_1": 61440,
+      "name": "Lester-5",
+      "program_sha256": "99f0a84a9b5a6a57126c4dd8de732b9639e9e9ecf016b7e216e2f6423fae1056"
+    },
+    {
+      "sector": 16,
+      "offset_in_type_1": 65536,
+      "name": "Lester-4",
+      "program_sha256": "54e2c1f98ce7617cb8154134c8846c1a89614da7eb251965c7ba66ed69a30850"
+    },
+    {
+      "sector": 17,
+      "offset_in_type_1": 69632,
+      "name": "Lester-3",
+      "program_sha256": "1a28694c9212973d0d28abb77343451c1ceb207fc88ff4ff287ea36757fdf20e"
+    },
+    {
+      "sector": 18,
+      "offset_in_type_1": 73728,
+      "name": "Lester-2",
+      "program_sha256": "5c3f96a6a561fe60d444ab42dfe0c121cc7e1e0ee7b5aff0c7cfcc999145c6c6"
+    },
+    {
+      "sector": 19,
+      "offset_in_type_1": 77824,
+      "name": "Lester-1",
+      "program_sha256": "dfe36ebb931e1bc14785f53aaf2b764d98893e03af4e3c5acf4968e3b0411988"
+    },
+    {
+      "sector": 20,
+      "offset_in_type_1": 81920,
+      "name": "Special-5",
+      "program_sha256": "61a61cbaeb7ca6904195f937106454bcfe5d0df1c12b9e926bfd6aafef80e18e"
+    },
+    {
+      "sector": 21,
+      "offset_in_type_1": 86016,
+      "name": "Special-4",
+      "program_sha256": "5c755941254686a3eacee767cb3891f0dac58f24eef2f676189519930b36f612"
+    },
+    {
+      "sector": 22,
+      "offset_in_type_1": 90112,
+      "name": "Special-3",
+      "program_sha256": "3a3ca6767ce0db60422a197ed300732f08cd23a21ce9f0831324ef7eb88d4e1a"
+    },
+    {
+      "sector": 23,
+      "offset_in_type_1": 94208,
+      "name": "Special-2",
+      "program_sha256": "dc7b54e6923b7a47228a556256495bfe8a56afa94d3fe0f5fa045865b006d2c4"
+    },
+    {
+      "sector": 24,
+      "offset_in_type_1": 98304,
+      "name": "Special-1",
+      "program_sha256": "19ed43e99da48e2c2a856149322db99c9d7360670ae5763a63313a12340dc3a0"
+    },
+    {
+      "sector": 25,
+      "offset_in_type_1": 102400,
+      "name": "R-Billy-5",
+      "program_sha256": "09131b828a35d3f57afb53ecf2005771bb1e65d1ecf72e7e59bb8c26bcf22323"
+    },
+    {
+      "sector": 26,
+      "offset_in_type_1": 106496,
+      "name": "R-Billy-4",
+      "program_sha256": "e57b119b5d7019a881dfe19a6d0f8e0682199889668695606fc2e6a428b1cd10"
+    },
+    {
+      "sector": 27,
+      "offset_in_type_1": 110592,
+      "name": "R-Billy-3",
+      "program_sha256": "9e9a298dc5eba3daa3b1e5127bbcc720cf4cacba26b01bfcb603277c4c5c5cb0"
+    },
+    {
+      "sector": 28,
+      "offset_in_type_1": 114688,
+      "name": "R-Billy-2",
+      "program_sha256": "dc1299db48636ce9c060cce01005db94e13439b2ed6b1564a151d3e15f846fda"
+    },
+    {
+      "sector": 29,
+      "offset_in_type_1": 118784,
+      "name": "R-Billy-1",
+      "program_sha256": "9f2755c9459e597ad1a1f2e34c3c0b6938bd07b70e54d552a63b59f4296dec48"
+    },
+    {
+      "sector": 30,
+      "offset_in_type_1": 122880,
+      "name": "Chime-5",
+      "program_sha256": "c606f6918f222d17958a1ce6bee1ca4caaec679907586e1d06e534e367f384a8"
+    },
+    {
+      "sector": 31,
+      "offset_in_type_1": 126976,
+      "name": "Chime-4",
+      "program_sha256": "927e261ce818d85d75a7e738e933cf0a2443a2455c8b8d31a8298323203b5bd9"
+    },
+    {
+      "sector": 32,
+      "offset_in_type_1": 131072,
+      "name": "Chime-3",
+      "program_sha256": "57e8c0d5871297d8f0ce238a829ef88d058e4ecc665ac23f56fc825ef6b3015d"
+    },
+    {
+      "sector": 33,
+      "offset_in_type_1": 135168,
+      "name": "Chime-2",
+      "program_sha256": "0b2f278bc937680fc74fb2d7f8b2e98612aec41fe7b69bd8b1160f679476d40f"
+    },
+    {
+      "sector": 34,
+      "offset_in_type_1": 139264,
+      "name": "Chime-1",
+      "program_sha256": "beb738615bd9fa9a76bef0a67d5afb9d2e9f98976a220d04d395d55e35f1b7c1"
+    },
+    {
+      "sector": 35,
+      "offset_in_type_1": 143360,
+      "name": "Semi-5",
+      "program_sha256": "37f48fa0f3a26c4c2daf1b88dd8d666423aa68f110fe12ee111e20019e27329d"
+    },
+    {
+      "sector": 36,
+      "offset_in_type_1": 147456,
+      "name": "Semi-4",
+      "program_sha256": "bb30c34f1e5b517ea771a70c276c9970ee0c5411b67ed6a62e98e81d2bf3bfe3"
+    },
+    {
+      "sector": 37,
+      "offset_in_type_1": 151552,
+      "name": "Semi-3",
+      "program_sha256": "56c6592c607e3d8fae04bf4deff3fbec8f86ed70d390fff9d614e4c2c93359eb"
+    },
+    {
+      "sector": 38,
+      "offset_in_type_1": 155648,
+      "name": "Semi-2",
+      "program_sha256": "2285e91d50d2c22af40d9d998ae0f24dba8d7032e662e4b5781d3b0f0f4b5076"
+    },
+    {
+      "sector": 39,
+      "offset_in_type_1": 159744,
+      "name": "Semi-1",
+      "program_sha256": "bc79e742789d8f9bdf1d3d8be482a1ba72648b24e7251cb0648808b73a39100a"
+    },
+    {
+      "sector": 40,
+      "offset_in_type_1": 163840,
+      "name": "JazzBox-5",
+      "program_sha256": "94527dfadb62dc1829fb6d9353f215c3970750033ecfa054d407cbe39a0c8e3d"
+    },
+    {
+      "sector": 41,
+      "offset_in_type_1": 167936,
+      "name": "JazzBox-4",
+      "program_sha256": "e500141db17430d4134e4b46145e65ba2bca2510474930a2debab1f1952ce912"
+    },
+    {
+      "sector": 42,
+      "offset_in_type_1": 172032,
+      "name": "JazzBox-3",
+      "program_sha256": "9da68ff8d82d91f830fa392d1a4a4e93e53e17f8a6585fd3ef8a3c353c4726e9"
+    },
+    {
+      "sector": 43,
+      "offset_in_type_1": 176128,
+      "name": "JazzBox-2",
+      "program_sha256": "1b8fa08bee891a1fe7af39ca0c60fde36494e60cd2cbd99d863b55c9e84aabb4"
+    },
+    {
+      "sector": 44,
+      "offset_in_type_1": 180224,
+      "name": "JazzBox-1",
+      "program_sha256": "1c7e41e98ed1b69a4464d326f57a1023eea53dc001028b6ed933ce434153f5b2"
+    },
+    {
+      "sector": 45,
+      "offset_in_type_1": 184320,
+      "name": "Acoustic-5",
+      "program_sha256": "5552b873fa195bb7c5b3d31d22c75fe9b17e0ac32fe685b1213978231e527a14"
+    },
+    {
+      "sector": 46,
+      "offset_in_type_1": 188416,
+      "name": "Acoustic-4",
+      "program_sha256": "766bf8435aff7597c3102835b5384ef092fe40403cdc529b044385d1960b1872"
+    },
+    {
+      "sector": 47,
+      "offset_in_type_1": 192512,
+      "name": "Acoustic-3",
+      "program_sha256": "463db6b335e50d341ea7a9a858573484694901b3418014912df1e3fb47034a7d"
+    },
+    {
+      "sector": 48,
+      "offset_in_type_1": 196608,
+      "name": "Acoustic-2",
+      "program_sha256": "08e5d977aa87008f29bb3582c7a57dec8eb2aaaca04575dc84339a61fb79200e"
+    },
+    {
+      "sector": 49,
+      "offset_in_type_1": 200704,
+      "name": "Acoustic-1",
+      "program_sha256": "7f94402aed22d61a6bf38b21af0eff2f2cc06b399d4d459bd27d12b5592add9e"
+    },
+    {
+      "sector": 50,
+      "offset_in_type_1": 204800,
+      "name": "Reso-5",
+      "program_sha256": "f8cbb2a85960ec7e26e4790f2a8d0ffc64e40b808622b15f0ff983fe68f04884"
+    },
+    {
+      "sector": 51,
+      "offset_in_type_1": 208896,
+      "name": "Reso-4",
+      "program_sha256": "f87e1cd57266a852ca28204ef032969deb652560a6215d41d569a21b15fbf299"
+    },
+    {
+      "sector": 52,
+      "offset_in_type_1": 212992,
+      "name": "Reso-3",
+      "program_sha256": "0cc8f8112f02e296f530de5121e1b34ddd84a97ad36b77fb8ed8b42700e7ba3b"
+    },
+    {
+      "sector": 53,
+      "offset_in_type_1": 217088,
+      "name": "Reso-2",
+      "program_sha256": "8125ae4db375c7392fc222113c5bdf198d4e64e1402780f536562aee5100cd43"
+    },
+    {
+      "sector": 54,
+      "offset_in_type_1": 221184,
+      "name": "Reso-1",
+      "program_sha256": "a67ce6b1e745e45c287e304a00cef6819b8840c1108419dbbff568019dc90f5e"
+    },
+    {
+      "sector": 55,
+      "offset_in_type_1": 225280,
+      "name": "Reso-5",
+      "program_sha256": "f8cbb2a85960ec7e26e4790f2a8d0ffc64e40b808622b15f0ff983fe68f04884"
+    },
+    {
+      "sector": 56,
+      "offset_in_type_1": 229376,
+      "name": "Open C",
+      "program_sha256": "e3ca17dbf0edbb4a2153cb290b3c34cad300dcaf4fc037b014b78aaf474d1771"
+    },
+    {
+      "sector": 57,
+      "offset_in_type_1": 233472,
+      "name": "Open D",
+      "program_sha256": "b6fd0400dc36fe1ba16c7ea98f5077774bdc29b5ea1124b0a52add33f063a3cc"
+    },
+    {
+      "sector": 58,
+      "offset_in_type_1": 237568,
+      "name": "Open A",
+      "program_sha256": "a1ba74fb0c5dd1a7d494860409227b16a96bde58c9895d6b7ce1a024aac87929"
+    },
+    {
+      "sector": 59,
+      "offset_in_type_1": 241664,
+      "name": "Spank-1",
+      "program_sha256": "9f913fc4c85dfa54eaec6adbf8cd1f20cd59eb7fe55afe5033e2ccdfa91062d7"
+    },
+    {
+      "sector": 60,
+      "offset_in_type_1": 245760,
+      "name": "89-NECK",
+      "program_sha256": "2f1c1bbaf024da723188a857efefab4182cc7e23de4b7ea6fe3cc8e4bc082325"
+    }
+  ],
+  "type_2_candidate_table_blocks": [
+    {
+      "offset_in_type_2": 20480,
+      "prefix_high_byte": 1,
+      "used_bytes": 18531,
+      "words_after_prefix": 6176,
+      "sha256": "a6d3794cbf13bc0dcba28b490feaf6157d1e2e68225f0670a0033a335a1c48dd"
+    },
+    {
+      "offset_in_type_2": 40960,
+      "prefix_high_byte": 2,
+      "used_bytes": 18531,
+      "words_after_prefix": 6176,
+      "sha256": "75daccc1ba0ecd1937d64b55a2b893c687e3cc4da82766a1558126a1ddb3662e"
+    },
+    {
+      "offset_in_type_2": 61440,
+      "prefix_high_byte": 3,
+      "used_bytes": 18531,
+      "words_after_prefix": 6176,
+      "sha256": "82d1d0c4d913b708b97d5838218f7d9a5ba6bd1ba7ffa5506ed63ff0d7b16b42"
+    },
+    {
+      "offset_in_type_2": 81920,
+      "prefix_high_byte": 4,
+      "used_bytes": 18531,
+      "words_after_prefix": 6176,
+      "sha256": "c5af8aaa9513ff2840c7b02516576c56406fa2bfb503bed25ecef2f55465da02"
+    },
+    {
+      "offset_in_type_2": 102400,
+      "prefix_high_byte": 5,
+      "used_bytes": 18531,
+      "words_after_prefix": 6176,
+      "sha256": "79faad66ada308da460447ad27105a44aacf7450afb70ecc4ea74374ec868d1b"
+    }
+  ]
+}

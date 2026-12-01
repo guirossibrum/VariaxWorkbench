@@ -1,0 +1,105 @@
+"""Check Tyler Variax 2.23 program names and additive checksums in type 1."""
+
+import argparse
+from collections import defaultdict
+import hashlib
+import json
+from pathlib import Path
+
+from map_jtv_container import ARCHIVE_SHA256, parse
+
+SECTOR_BYTES = 0x1000
+PROGRAM_BYTES = 0xCCC
+NAME_OFFSET = 0x9F9
+NAME_BYTES = 18
+
+
+def name_of(program):
+    raw = program[NAME_OFFSET:NAME_OFFSET + NAME_BYTES]
+    text = b"".join(raw[i:i + 3][::-1] for i in range(0, len(raw), 3))
+    if not all(0x20 <= character <= 0x7E for character in text):
+        raise ValueError("program name is not printable ASCII")
+    return text.decode("ascii").rstrip()
+
+
+def inventory(archive):
+    _, regions, data = parse(archive)
+    _, _, offset, size = next(region for region in regions if region[0] == 1)
+    if size != 64 * SECTOR_BYTES:
+        raise ValueError("unexpected type-1 region size")
+    records = []
+    copies = defaultdict(list)
+    for index in range(61):
+        start = offset + index * SECTOR_BYTES
+        sector = data[start:start + SECTOR_BYTES]
+        payload = sector[:PROGRAM_BYTES - 3]
+        stored = int.from_bytes(sector[PROGRAM_BYTES - 3:PROGRAM_BYTES], "little")
+        checksum = sum(
+            int.from_bytes(payload[i:i + 3], "little")
+            for i in range(0, len(payload), 3)
+        ) & 0xFFFFFF
+        if checksum != stored:
+            raise ValueError(f"program checksum mismatch in sector {index}")
+        if index < 60 and sector[PROGRAM_BYTES:] != b"\xff" * (SECTOR_BYTES - PROGRAM_BYTES):
+            raise ValueError(f"unexpected padding in sector {index}")
+        digest = hashlib.sha256(sector[:PROGRAM_BYTES]).hexdigest()
+        copies[digest].append(index)
+        records.append({
+            "sector": index,
+            "offset_in_type_1": index * SECTOR_BYTES,
+            "name": name_of(payload),
+            "program_sha256": digest,
+        })
+
+    _, _, model_offset, model_size = next(region for region in regions if region[0] == 2)
+    if model_size != 6 * 0x5000:
+        raise ValueError("unexpected type-2 region size")
+    tables = []
+    for index in range(1, 6):
+        start = model_offset + index * 0x5000
+        block = data[start:start + 0x5000]
+        used = len(block.rstrip(b"\xff"))
+        identifier = int.from_bytes(block[:3], "little")
+        if (used, identifier) != (0x4863, index << 16):
+            raise ValueError(f"unexpected type-2 block boundary or prefix at {index}")
+        tables.append({
+            "offset_in_type_2": index * 0x5000,
+            "prefix_high_byte": index,
+            "used_bytes": used,
+            "words_after_prefix": (used - 3) // 3,
+            "sha256": hashlib.sha256(block[:used]).hexdigest(),
+        })
+    return {
+        "archive_sha256": ARCHIVE_SHA256,
+        "type_1_sector_bytes": SECTOR_BYTES,
+        "type_1_sector_count": 64,
+        "named_program_bytes": PROGRAM_BYTES,
+        "checksum_offset": PROGRAM_BYTES - 3,
+        "checked_programs": len(records),
+        "name_offset": NAME_OFFSET,
+        "name_bytes": NAME_BYTES,
+        "identical_program_sector_groups": [group for group in copies.values() if len(group) > 1],
+        "named_programs": records,
+        "type_2_candidate_table_blocks": tables,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path)
+    parser.add_argument("--check", type=Path)
+    args = parser.parse_args()
+    try:
+        result = inventory(args.archive.read_bytes())
+        if args.check is None:
+            print(json.dumps(result, indent=2))
+        elif result != json.loads(args.check.read_text()):
+            raise ValueError(f"inventory differs from {args.check}")
+        else:
+            print(f"PASS: {result['checked_programs']} program checksums and five type-2 blocks")
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"{parser.prog}: {error}\n")
+
+
+if __name__ == "__main__":
+    main()
