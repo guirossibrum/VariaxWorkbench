@@ -71,7 +71,9 @@ Agents never run device tools against real hardware or open USB, MIDI or
 audio devices. Use captured data, fake transports and CPU emulation. Tests
 must not enumerate real devices or read real `/proc` or `/sys`.
 
-Live operations use [hardware gates G1–G8](docs/hardware-gates.md). Each
+Live operations use hardware gates G1–G7 in `src/hardware_gates.rs`; there is
+no G8 constant, and firmware install and reset stay outside the product scope
+([gate notes](docs/hardware-gates.md)). Each
 device path names its gate and goes through `run_if_unlocked`. Per-path
 switches control build availability. A gate can be closed again by setting
 its constant to `true`. There is no environment,
@@ -82,12 +84,16 @@ to work on this project does not grant gate permission. The owner does not
 authorize anything by signing a GitHub issue. If an older gate note omits a
 requested device option, ask the owner before dropping it.
 
-Stored writes, including Variax Write to device, Sync, Store and bank writes,
-require a verified backup (G5), the coefficient-parity decision recorded in
-#6/#22 and the applicable restore procedure. Variax live and working-buffer
-sends are exempt from G5 (#426). Use the required backup for PODxt
-edit-buffer test procedures. The test cards describe starting state, backups
-and restoration.
+**Backups (owner decision 2026-11-30, #470).** "Suggest one backup to the
+user when the application starts for the first time; after that no more
+backups are necessary. If the user does not want to back up, he can skip it,
+or back up in the future." The app offers one library backup on the first
+verified connection to each device family, with Yes focused, and remembers
+Yes or Skip. Stores (Variax Write to device, Sync, bank names, String Volume,
+and PODxt stores) then need no backup; backups stay available on demand.
+Stored writes still follow the coefficient-parity decision recorded in
+#6/#22. Owner-run test cards describe their own starting state, backups and
+restoration.
 
 **Editor sends and stores (owner decision 2026-11-25, after the #238 ladder and
 listen-list passed).** The Variax editor may send programs to the guitar's
@@ -137,6 +143,10 @@ app actually uses:
 - **UI art** (owner decision 2026-11-24, layout work #215–#217, #219, #224):
   Line 6 UI art from POD Farm 2, Variax Workbench and Line 6 Edit, under
   `assets/ui/`, with `assets/ui/SOURCES.md`.
+- **Workbench HD art** (owner decision 2026-12-01, #474): device and
+  guitar art from Workbench HD 2.15 and, for a device it has no image of,
+  the other Line 6 apps, under `assets/ui/workbench-hd/`, with
+  `assets/ui/workbench-hd/SOURCES.md`.
 - **Variax model data** (#278): the body, pickup and special-model
   definitions the host engine needs to render programs, converted into the
   app's own format and built into the app, with a sources file.
@@ -184,6 +194,27 @@ behavior. Do not mark simulation success as physical safety, audio equivalence,
 recovery capability or permission to unlock hardware. Keep issue links and
 status consistent with actual completion. README.md keeps short capability lists.
 Update it only when user-visible capability changes.
+
+## Documentation sprawl (owner decision 2026-11-30, #468)
+
+1. Keep one living page per subject. Add a section to that page before
+   creating another file.
+2. When a conclusion is already in the status page or the living guide, move
+   the investigation or finished handoff to `docs/archive/` or leave it on the
+   GitHub issue.
+3. A new file at `docs/` root needs an owner decision and a row in
+   `docs/README.md`.
+4. Do not copy a compile-time switch into prose. Name the user-visible path
+   and link to the generated [switch page](docs/switch-state.md); the switch
+   test fails the build when a page disagrees.
+5. Put a new test card in `docs/test-cards/`. Leave a card under `src/` only
+   while a Rust file includes that path.
+6. Keep a script's steps in the script or in the one document that script
+   reads. Do not add a second runbook.
+7. Keep a hash-pinned input byte-stable until the pin, the generator and the
+   committed output change in one commit.
+8. Keep a living page under about 200 lines. Move checklist history to
+   `docs/status-history.md` instead of growing the current page.
 
 ## Work tracking
 

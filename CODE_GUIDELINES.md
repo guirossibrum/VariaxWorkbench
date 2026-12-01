@@ -202,7 +202,7 @@ only, with no connection.
 
 | Device | Role | Status | Systems |
 | --- | --- | --- | --- |
-| PODxt Live (`0e41:4650`) | Modelling device, and the USB interface for a Variax plugged into it | Approved (firmware 3.01) | Linux, macOS |
+| PODxt Live (`0e41:4650`) | Modelling device, and the USB interface for a Variax plugged into it | Approved on Linux (firmware 3.01). macOS: one owner library-sync session (Build 778), not full acceptance | Linux, macOS |
 | Variax USB Interface (`0e41:534d`) | USB interface for a Variax, without a POD | Supported, untested | Linux, macOS |
 | POD HD500X | Modelling device | Offline | All |
 
@@ -227,8 +227,8 @@ Most contributions plug into one of these steps.
 1. **Shell and registry.** The window opens and reads `FAMILIES` and
    `DEVICE_PROFILES` (`src/app/registry.rs`). The Variax model bundle is built
    into the binary (`src/host/embedded_models.rs`).
-2. **Detection scan.** About once a second the detection service lists USB
-   devices and matches each profile: `Automatic`, `ViaBridge` (a device
+2. **Detection scan.** The detection service lists USB devices (about once a
+   second on Linux, every 500 ms on macOS) and matches each profile: `Automatic`, `ViaBridge` (a device
    reached through another) or `Manual` (`src/app/detection`).
 3. **Identity check.** The native adapter opens the route and asks the device
    who it is. A card appears in the connection window.
@@ -392,6 +392,17 @@ decision. Device Check and the CLI can back up later. Store actions use their
 existing consent, destination confirmation, gates, and checked release. A
 library backup is optional under [#470](https://github.com/guirossibrum/VariaxWorkbench/issues/470).
 Diagnostic test cards and explicit recovery actions still specify their inputs.
+
+## Documentation
+
+- Do not restate a compile-time switch as open or closed; link to the
+  [switch page](docs/switch-state.md).
+- Add a section to the existing page before adding a file. Do not add a
+  `docs/` root file without a row in `docs/README.md`.
+- Put a new test card in `docs/test-cards/` unless a source file already
+  includes the path you are editing.
+- Keep the steps for a script in that script or in the one page the script
+  names.
 
 ## Checks before every pull request
 

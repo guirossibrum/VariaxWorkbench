@@ -4,30 +4,14 @@ GitHub issues and the project boards are the progress and dependency source of
 truth. This file records **who owns which files**, so that parallel agents never
 edit the same code. It is not a task queue.
 
-## Lanes (owner decision 2026-11-24)
+## Lanes
 
-Craft Anything is retired. Work runs in four implementation lanes plus research.
-Each lane edits only the files it owns. A change needed in another lane's files
-is reported to the reviewer and goes to that lane's queue; it is not made
-directly.
+The GitHub issue is the lane list. A table in this file goes stale in a day.
+Free-lane selection is the rule below.
 
-| Lane | Owns | 2026-11-24 snapshot (see GitHub for current assignments) |
-| --- | --- | --- |
-| **1. Shell and devices** | `src/app/` (shell, registry, detection), `src/app/shell/device_check_stage.rs` and related Device Check code, `crates/line6-devices` session, gate, transport, identity and backup code, the device lock in `tools/reso5-test` and `tools/variax-probe` (lock only) | Done: #212–#214, #228, #201 work, #235, #233 (shell part), opener-borrow, #236, #199 (window/quit), #239 (driver return, merged 71aeffb; hardware verification pending). Next: hardware checks (#201 notice probe, #239 card); #209 packaging when the owner calls the final phase |
-| **2. Design and layout** | `docs/design/`, `src/shared/ui/` (theme and components), `assets/ui/` (committed art); after #213, the visuals of `src/app/shell/` | Done: #215, #216, #217, Variax components and tuning panel. Queue empty: new design work only on owner request |
-| **3. Variax editor** | `src/families/variax/` (editor and file) | Done: #192–#200, #203, #224, #237, #240, #241, #188. Now: #204 (live editing) → #205 (Write to device, Read unmodified, Copy/Paste, Sync, copied from Workbench 1.75), against lane 5's shared API (#245). Then #189–#191, #206, #230. |
-| **4. PODxt editor** | `src/families/podxt/`, `crates/line6-devices/src/family/podxt/` | Done offline: #210, #218, #219, #220, #221, #222, #223. Now: #242 (open on the POD's current tone, librarian beside the stage, device actions in context). Hardware coverage pending: #220 reads, #221 live edit, #222 stages a and b |
-| **5. Variax device tests** | `crates/line6-devices/src/family/variax/` (read and write messages), `tools/reso5-test/` except its device lock (lane 1) | Done: #225, #177, #229, #234, #238 (ladder 4a–4c, listen-list A–D). Now: #245 (shared Variax procedures for the editor and Rig Check) with a hardware test card for difference messages (0x3B). Then Rig Check #252, #255, #257, #258; #178 later. |
-| Research | `docs/firmware-*.md`, `research/`, `scripts/` (own files only) | Grok: #231 (handbook Custom comparator, scripts/research only). PODxt research agent: #232 remainder (bounded owner-check design for Variax control ownership and linked audition) |
-
-Cross-lane exception (owner, 2026-11-25, #241): lane 3 may make the minimal shell command routing for Open/Ctrl+O/Save/Save As to the active Variax editor (`src/app/shell/`, lane 1) and the `DocumentTab` title/marker fix (`src/shared/ui/`, lane 2), as separate small commits.
-
-Shared files: `docs/status.md` (one line per delivered item, in your lane's
-section), `Cargo.toml`/`src/lib.rs` (only the wiring your change needs). The
-reviewer reconciles conflicts in shared files during integration.
-
-The editor lanes use the components from `src/shared/ui/` and never change them.
-Component changes are requested from lane 2. Lane 2 never edits family editors.
+Shared files: add one line per delivered item to [status](status.md), and
+touch `Cargo.toml` or `src/lib.rs` only for the wiring your change needs. The
+Gatekeeper reconciles conflicts in shared files during integration.
 
 ## Worktrees and delivery
 

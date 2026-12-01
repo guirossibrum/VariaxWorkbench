@@ -5,8 +5,9 @@ and POD processors. The goal is to bring preset editing, libraries, backups,
 recording, and device maintenance into one app that can work offline.
 
 The first target is a Variax 600 connected by VDI to a PODxt Live on Linux.
-Offline alpha packages are available to build for Windows and macOS. Broader
-device support and live connections on those systems are longer-term goals. [Product vision](docs/product-vision.md)
+Offline alpha packages are available to build for Windows and macOS. The
+Windows hardware connection is untested. One macOS owner session completed
+library sync; broader macOS acceptance is still open. [Product vision](docs/product-vision.md)
 
 ## Screenshots
 
@@ -97,7 +98,9 @@ Earlier captures from floating windows using test presets with device discovery 
   automatically. A verified paired relay can find a guitar connected later,
   download its library, and reuse that library after a verified return in the
   same session. The guitar temporarily switches presets during its first
-  download. The paired macOS workflow is untested on hardware. Open a
+  download. One macOS owner session (Build 778, 2026-11-30) completed the PODxt
+  library sync and the following Variax sync; that is not full macOS
+  acceptance. Open a
   completed device’s editor while the other download continues in the movable
   connection window.
   Home lists verified devices with actions to open or reopen their editors.
@@ -134,7 +137,8 @@ Earlier captures from floating windows using test presets with device discovery 
 - **Saving to the guitar.** Variax preset stores have been tested on hardware
   with an owner-run tool: a rename, a restore, a factory preset, and a preset
   edited in this app (with alternate tuning), each read back byte for byte.
-  The editor offers preset Write to device and Sync with a verified backup.
+  The editor offers preset Write to device, Sync and bank-name writes. The app
+  offers one library backup on the first connection; stores don't require one.
   Those editor store paths are untested on hardware.
 - **Recording.** Try the recorder with synthetic audio or a WAV file and save
   a take from the desktop or CLI. This workflow is offline only.
@@ -155,7 +159,9 @@ Earlier captures from floating windows using test presets with device discovery 
   smaller reads.
 - Reads through the PODxt Live occasionally lose a byte. The app rejects the
   damaged reply and retries it.
-- Native Windows and macOS apps and hardware connections remain untested. [macOS packaging](docs/macos-package.md) · [Windows packaging](docs/windows-package.md)
+- The native Windows app and its hardware connection remain untested. One
+  macOS owner session (Build 778) completed library sync and presence checks;
+  broader macOS acceptance, including editor Write and Sync, is still open. [macOS packaging](docs/macos-package.md) · [Windows packaging](docs/windows-package.md)
 - Live audio and firmware installation are unavailable.
 
 ## Safety

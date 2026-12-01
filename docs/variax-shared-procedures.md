@@ -14,8 +14,8 @@ the correct bridge path and release the USB interface even when the
 procedure returns early. Keep PODxt Live 3.01 identity verification
 and the path-specific compile-time approval switches in the caller. Use the caller's
 `run_if_unlocked` gates and a narrow `GatePolicy`; each request still
-checks its operation. Before writes, establish the required verified backup
-and applicable restore procedure.
+checks its operation. Stores need no backup since #470; owner-run test cards
+name their own backup and restore steps.
 
 | Procedure | Operation and result |
 | --- | --- |
@@ -36,7 +36,7 @@ word and names the settings field where possible.
 The editor and its matching CLI actions use `read_editor_buffer`,
 `read_editor_patch`, `write::edit_editor` and the ACK-only
 `write::store_editor_patch`. These follow the
-[original message sequences](original-parity-audit.md#editor-backups-and-read-backs-405).
+[original message sequences](reference/original-parity-history.md#editor-backups-and-read-backs-405).
 The checked procedures below apply to hardware test tools.
 
 ## Verify working-buffer edits

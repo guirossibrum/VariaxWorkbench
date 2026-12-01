@@ -1159,7 +1159,7 @@ slot name when the name argument is omitted. A single `--cancel` after
 any action leaves the library and current patch as they were.
 
 Attach the Tone Locker with an explicit device read before requesting a
-native send. Both send routes are enabled through their separate switches. See [P08](original-parity-audit.md#podxt-targeted-patch-transfers-and-setup-saves-395).
+native send. Both send routes are enabled through their separate switches. See [P08](reference/original-parity-history.md#podxt-targeted-patch-transfers-and-setup-saves-395).
 
 #### PODxt Librarian setup apply and bundle replacement (#406)
 
@@ -1177,7 +1177,7 @@ with substituted models. The desktop's Buy Model Packs button opens the
 same informational URL used by Get Edit Buffer. Bundle replacement marks every
 slot for Sync. Locker status, copies and bundle export use the complete
 in-memory names and file metadata until the next applicable device read.
-[Original flow](original-parity-audit.md#podxt-librarian-setup-apply-and-device-image-406)
+[Original flow](reference/original-parity-history.md#podxt-librarian-setup-apply-and-device-image-406)
 
 #### PODxt session modes, tone recovery and Device Check
 
