@@ -303,9 +303,8 @@ fn disconnect_attempts_both_cleanup_sends_and_preserves_all_failures() {
         let mut quiet = Quiet;
         let mut session = Session::new(Disconnect(fake), &READS, &mut quiet);
         let reported = Cell::new(false);
-        let error = follow_on_reporting_cleanup(
+        let error = follow_on_link(
             &mut session,
-            None,
             || false,
             |_| panic!("unexpected update"),
             || reported.set(true),

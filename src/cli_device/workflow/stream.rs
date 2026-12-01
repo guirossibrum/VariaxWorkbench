@@ -7,12 +7,19 @@ use crate::{
     session_log::{
         Control, EditorAction, PodxtAction, SharedWidget, TunerView, UiAction, WidgetInput,
     },
+    session_patch::{PatchSelection, SelectionSource, SessionCopies},
 };
 use line6_devices::family::{
     podxt::{self, ReadCommand, ReadUpdate},
     variax::FollowUpdate,
 };
-use std::{cell::Cell, fmt, time::Instant};
+use std::{
+    cell::{Cell, RefCell},
+    fmt,
+    time::Instant,
+};
+
+mod replay;
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
@@ -295,6 +302,8 @@ impl Stream {
     fn on_link(
         self,
         link: &mut dyn Link,
+        trace: &Trace,
+        drafts: &replay::Drafts,
         stopping: impl Fn() -> bool,
         mut publish: impl FnMut(Event),
     ) -> Result<&'static str, Failure> {
@@ -306,27 +315,64 @@ impl Stream {
                 let cleanup_failed = Cell::new(false);
                 let disconnected = Cell::new(false);
                 let mut last_program = None;
-                let result = variax::follow_on_link(
+                let publish = RefCell::new(&mut publish);
+                let latest = Cell::new(None);
+                let pending = Cell::new(None);
+                let result = variax::follow_on_link_serviced(
                     &mut session,
                     &stopping,
                     |update| {
                         let now = Instant::now();
                         match update {
-                            FollowUpdate::ProgramChange(_) => last_program = Some(now),
+                            FollowUpdate::ProgramChange(preset) => {
+                                last_program = Some(now);
+                                pending.set(None);
+                                if drafts
+                                    .slot_sync(replay::position(preset))
+                                    .selection(SelectionSource::Hardware)
+                                    == PatchSelection::EditBuffer
+                                {
+                                    latest.set(Some(preset));
+                                    return;
+                                }
+                                latest.set(None);
+                            }
                             FollowUpdate::Volume(_) | FollowUpdate::TonePosition(_)
-                                if last_program.is_some_and(|changed| {
-                                    now.duration_since(changed) <= FOLLOW_CONTROLLER_SETTLE
-                                }) =>
+                                if latest.get().is_some()
+                                    || pending.get().is_some()
+                                    || last_program.is_some_and(|changed| {
+                                        now.duration_since(changed) <= FOLLOW_CONTROLLER_SETTLE
+                                    }) =>
                             {
                                 return;
                             }
                             FollowUpdate::Disconnected => disconnected.set(true),
                             _ => (),
                         }
-                        publish(guitar_event(update));
+                        publish.borrow_mut()(guitar_event(update));
                     },
                     || cleanup_failed.set(true),
                     |_| {},
+                    |session| {
+                        if stopping() {
+                            return Ok(());
+                        }
+                        let now = session.link.elapsed();
+                        if let Some(preset) = latest.take() {
+                            pending.set(Some((
+                                preset,
+                                now + crate::variax_live_buffer::FOLLOW_DRAFT_SETTLE,
+                            )));
+                        }
+                        if let Some((preset, _)) = pending.get().filter(|(_, ready)| now >= *ready)
+                        {
+                            pending.set(None);
+                            let draft = &drafts[&replay::position(preset)];
+                            replay::send(session, trace, preset, draft, &stopping)?;
+                            publish.borrow_mut()(guitar_event(FollowUpdate::ProgramChange(preset)));
+                        }
+                        Ok(())
+                    },
                 );
                 result.map_err(|detail| {
                     if cleanup_failed.get() {
@@ -437,6 +483,9 @@ pub(in crate::cli_device) fn run<B: Backend>(
             run_if_unlocked(Gate::OsDiscovery, || {
                 let run = || {
                     run_if_unlocked(Gate::CurrentSettingsRead, || {
+                        let preferences = crate::session_log::default_data_root()
+                            .map(|root| root.join("editor-preferences.txt"));
+                        let drafts = replay::prepare(request, preferences.as_deref())?;
                         let bridges = discover(&trace, inventory)?;
                         let candidates = list(&bridges).units;
                         let index = select(request, &candidates)?[0];
@@ -459,7 +508,7 @@ pub(in crate::cli_device) fn run<B: Backend>(
                         );
                         let result =
                             backend.with_link(&lease, location, stream.profile(), &trace, |link| {
-                                stream.on_link(link, stopping, |event| {
+                                stream.on_link(link, &trace, &drafts, stopping, |event| {
                                     if !stopping()
                                         && let Err(error) = emit(unit, event)
                                     {

@@ -1992,6 +1992,7 @@ impl VariaxEditor {
         let closing = matches!(self.pending, Some(GuitarPending::Quit));
         let saving_patch = closing
             || matches!(self.pending, Some(GuitarPending::Open(_)))
+            || self.waiting_for_follow_save()
             || self
                 .new_file
                 .as_ref()
@@ -2077,6 +2078,14 @@ impl VariaxEditor {
         })
     }
 
+    fn waiting_for_follow_save(&self) -> bool {
+        #[cfg(feature = "usb")]
+        if matches!(self.pending, Some(GuitarPending::Follow(_))) {
+            return true;
+        }
+        false
+    }
+
     fn cancel_pending(&mut self, services: &mut EditorServices<'_>) {
         if matches!(
             self.pending,
@@ -2090,6 +2099,11 @@ impl VariaxEditor {
             Some(GuitarPending::Open(OpenDestination::EditBuffer))
         ) {
             self.cancel_get_edit_buffer();
+        }
+        #[cfg(feature = "usb")]
+        if let Some(GuitarPending::Follow(position)) = self.pending {
+            let trace = self.pending_trace.take().unwrap_or_else(diagnostics::begin);
+            Self::with_operation(&trace, || self.cancel_follow_selection(position));
         }
         if matches!(self.pending, Some(GuitarPending::Quit)) {
             services.close = CloseResult::Cancelled;
@@ -2135,6 +2149,8 @@ impl VariaxEditor {
             Some(GuitarPending::Open(OpenDestination::Download)) => self.open_download(),
             #[cfg(feature = "usb")]
             Some(GuitarPending::Open(OpenDestination::EditBuffer)) => self.accept_get_edit_buffer(),
+            #[cfg(feature = "usb")]
+            Some(GuitarPending::Follow(position)) => self.continue_follow_selection(position),
             #[cfg(test)]
             Some(GuitarPending::ReadCurrent) => self.launch_read(),
             Some(GuitarPending::Quit) => services.finish_close_if(true),
@@ -2156,6 +2172,8 @@ impl Drop for VariaxEditor {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum GuitarPending {
     Open(OpenDestination),
+    #[cfg(feature = "usb")]
+    Follow((usize, usize)),
     #[cfg(test)]
     ReadCurrent,
     Quit,

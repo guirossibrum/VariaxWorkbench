@@ -23,8 +23,9 @@ use variax_workbench::{
     session_log::{ConnectionOutcome, ConnectionReason, ConnectionStage},
 };
 
-const SLOT_SETTLE: Duration = Duration::from_millis(300);
-const EDITED_SLOT_SETTLE: Duration = Duration::from_secs(1);
+use variax_workbench::variax_live_buffer::{
+    FOLLOW_DRAFT_SETTLE as EDITED_SLOT_SETTLE, FOLLOW_SLOT_SETTLE as SLOT_SETTLE,
+};
 const CLIP_PULSE: Duration = Duration::from_millis(200);
 const RESUME_DELAY: Duration = Duration::from_millis(100);
 const RIG_RETRY: Duration = Duration::from_millis(150);
@@ -1193,9 +1194,10 @@ impl VariaxEditor {
         // A post-PC knob report belongs to the destination, including while
         // its unsynchronized draft is waiting to be replayed.
         if !self.live_edit.selecting()
+            && !self.waiting_for_follow_save()
             && !self
-                .document
-                .as_ref()
+                .parked_follow_library()
+                .or(self.document.as_ref())
                 .is_some_and(|document| self.follow.pending_selection(document))
             && let Some((value, _)) = self.follow.take_tone_position()
         {
@@ -1227,10 +1229,28 @@ impl VariaxEditor {
         }
     }
 
+    pub(super) fn parked_follow_library(&self) -> Option<&EditorDocument> {
+        let library = self.parked_library.as_ref()?;
+        library
+            .origin
+            .as_ref()?
+            .belongs_to(self.connected_library_attachment())
+            .then_some(&library.document)
+    }
+
     fn follow_settled_slot(&mut self, ctx: &egui::Context, now: Instant) {
-        if let Some(document) = &mut self.document
-            && let Some(position) = self.follow.take_settled_slot(document, now, ctx)
-            && let Err(error) = self.follow_physical_selection(position)
+        let parked = self.parked_follow_library().is_some();
+        let document = if parked {
+            self.parked_library
+                .as_ref()
+                .map(|library| &library.document)
+        } else {
+            self.document.as_ref()
+        };
+        if let Some(document) = document
+            && let Some((bank, slot)) = self.follow.take_settled_slot(document, now, ctx)
+            && (!parked || document.slot_is_unsent(bank, slot))
+            && let Err(error) = self.follow_physical_selection((bank, slot))
         {
             self.follow.error = Some(error);
         }

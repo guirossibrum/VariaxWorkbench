@@ -62,3 +62,11 @@ pub trait SessionCopies<Position> {
             .filter_map(|position| Some((position, self.modified_copy(position)?)))
     }
 }
+
+impl<Position: Ord, Patch> SessionCopies<Position> for std::collections::BTreeMap<Position, Patch> {
+    type Patch = Patch;
+
+    fn modified_copy(&self, position: Position) -> Option<&Patch> {
+        self.get(&position)
+    }
+}

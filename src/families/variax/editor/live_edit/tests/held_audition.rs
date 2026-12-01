@@ -327,7 +327,6 @@ fn assert_selection_transcript(
         .apply(|preset| preset.rename("Wire draft"))
         .unwrap();
     document.select(clean.0, clean.1).unwrap();
-    editor.live_edit.fake_follow_replay_unlocked = true;
     let start = companion.fixture_writes().len();
 
     assert!(editor.live_select_explicit(dirty, WidgetInput::Pointer, diagnostics::begin()));

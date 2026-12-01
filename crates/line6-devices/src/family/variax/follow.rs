@@ -99,13 +99,37 @@ pub fn follow_on_link<L: Link>(
     cleanup_failed: impl Fn(),
     identity_missed: impl Fn(FollowIdentityMiss),
 ) -> Result<(), String> {
-    follow_on_reporting_cleanup(
+    follow_on_link_serviced(
         session,
-        None,
         cancelled,
         publish,
         cleanup_failed,
         identity_missed,
+        |_| Ok(()),
+    )
+}
+
+/// Service optional work after reading each event batch on the checked Follow
+/// link. The caller supplies the policy for any scoped exchange it runs.
+pub fn follow_on_link_serviced<L: Link>(
+    session: &mut Session<L>,
+    cancelled: impl Fn() -> bool,
+    publish: impl FnMut(FollowUpdate),
+    cleanup_failed: impl Fn(),
+    identity_missed: impl Fn(FollowIdentityMiss),
+    service: impl FnMut(&mut Session<L>) -> Result<(), String>,
+) -> Result<(), String> {
+    if !verify_follow_link(session, &cancelled, identity_missed)? {
+        return Ok(());
+    }
+    listen_updates(
+        session,
+        None,
+        true,
+        cancelled,
+        publish,
+        cleanup_failed,
+        service,
     )
 }
 
@@ -116,18 +140,7 @@ fn follow_on<L: Link>(
     cancelled: impl Fn() -> bool,
     publish: impl FnMut(FollowUpdate),
 ) -> Result<(), String> {
-    follow_on_reporting_cleanup(session, window, cancelled, publish, || {}, |_| {})
-}
-
-fn follow_on_reporting_cleanup<L: Link>(
-    session: &mut Session<L>,
-    window: Option<Duration>,
-    cancelled: impl Fn() -> bool,
-    publish: impl FnMut(FollowUpdate),
-    cleanup_failed: impl Fn(),
-    identity_missed: impl Fn(FollowIdentityMiss),
-) -> Result<(), String> {
-    if !verify_follow_link(session, &cancelled, identity_missed)? {
+    if !verify_follow_link(session, &cancelled, |_| {})? {
         return Ok(());
     }
     listen_updates(
@@ -136,7 +149,8 @@ fn follow_on_reporting_cleanup<L: Link>(
         window.is_none(),
         cancelled,
         publish,
-        cleanup_failed,
+        || {},
+        |_| Ok(()),
     )
 }
 
@@ -266,9 +280,28 @@ pub fn follow_window<L: Link>(
     publish: impl FnMut(FollowUpdate),
 ) -> Result<(), String> {
     if waiting_for_replug {
-        listen_updates(session, Some(window), false, cancelled, publish, || {})
+        listen_updates(
+            session,
+            Some(window),
+            false,
+            cancelled,
+            publish,
+            || {},
+            |_| Ok(()),
+        )
     } else {
-        follow_on_reporting_cleanup(session, Some(window), cancelled, publish, || {}, |_| {})
+        if !verify_follow_link(session, &cancelled, |_| {})? {
+            return Ok(());
+        }
+        listen_updates(
+            session,
+            Some(window),
+            false,
+            cancelled,
+            publish,
+            || {},
+            |_| Ok(()),
+        )
     }
 }
 
@@ -292,7 +325,7 @@ pub fn follow_action<L: Link>(
             "Variax Follow requires the PODxt Live relay and identity and read permissions.".into(),
         );
     }
-    listen_updates(session, None, false, cancelled, publish, || {})
+    listen_updates(session, None, false, cancelled, publish, || {}, |_| Ok(()))
 }
 
 fn listen_updates<L: Link>(
@@ -302,6 +335,7 @@ fn listen_updates<L: Link>(
     cancelled: impl Fn() -> bool,
     mut publish: impl FnMut(FollowUpdate),
     cleanup_failed: impl Fn(),
+    mut service: impl FnMut(&mut Session<L>) -> Result<(), String>,
 ) -> Result<(), String> {
     let setup = Trace::FollowSetup.event();
     setup.record(session, Outcome::Started);
@@ -340,6 +374,7 @@ fn listen_updates<L: Link>(
                 )? {
                     break;
                 }
+                service(session)?;
             }
             Ok(())
         },

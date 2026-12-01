@@ -25,18 +25,13 @@ use variax_workbench::session_log::LiveSubmitEvent;
 use variax_workbench::{
     HistoryAction,
     hardware_gates::{Gate, VARIAX_PRESET_SELECT_LOCKED, run_if_unlocked},
-    session_patch::{PatchSelection, SelectionSource, SlotSync},
+    session_patch::{PatchSelection, SelectionSource, SessionCopies},
     variax_live_buffer::{
-        LIBRARIAN_AUDITION_LOCKED, MANUAL_EDIT_BUFFER_SEND_LOCKED, MANUAL_SEND_LOCK_REASON,
-        Previous, live_edit_admission, tone_only_change,
+        FOLLOW_DRAFT_REPLAY_LOCK_REASON, FOLLOW_DRAFT_REPLAY_LOCKED, LIBRARIAN_AUDITION_LOCKED,
+        MANUAL_EDIT_BUFFER_SEND_LOCKED, MANUAL_SEND_LOCK_REASON, Previous, live_edit_admission,
+        tone_only_change,
     },
 };
-
-// PCFilterThread.DoPC reaches L6Editor.SetCurrentPatch and AskSave. The
-// current Follow path skips AskSave and the CLI listener has no draft input.
-const FOLLOW_DRAFT_REPLAY_LOCKED: bool = true;
-const FOLLOW_DRAFT_REPLAY_LOCK_REASON: &str =
-    "Follow draft replay is disabled because it needs a save prompt and a CLI draft input.";
 
 /// Editor commands borrow the current guitar connection. Working-buffer
 /// sends return the transmitted image for subsequent differences. A preset
@@ -124,6 +119,7 @@ enum Action {
     },
     Tone(f32),
     Select,
+    FollowReplay,
     Program(Preset),
     Send,
     Get,
@@ -140,7 +136,7 @@ impl Action {
         match self {
             Self::Automatic | Self::Tone(_) => Command::LiveEditUpdate,
             Self::History { restore, .. } => restore.into(),
-            Self::Select => Command::LoadSlot,
+            Self::Select | Self::FollowReplay => Command::LoadSlot,
             Self::Program(_) => Command::SelectDevicePreset,
             Self::Send => Command::SendEditBuffer,
             Self::LibrarianAudition => Command::AuditionLibraryModel,
@@ -240,8 +236,6 @@ pub(super) struct LiveEdit {
     worker: Option<Work>,
     pub(super) waiting: bool,
     fetched: Option<(PresetFile, Operation)>,
-    #[cfg(test)]
-    fake_follow_replay_unlocked: bool,
     #[cfg(test)]
     fake_librarian_unlocked: bool,
 }
@@ -378,6 +372,7 @@ impl LiveEdit {
             Action::Automatic | Action::History { .. } | Action::Tone(_) | Action::Select => {
                 live_edit_admission().is_ok()
             }
+            Action::FollowReplay => !FOLLOW_DRAFT_REPLAY_LOCKED,
             Action::Program(_) => !VARIAX_PRESET_SELECT_LOCKED,
             Action::Send => !MANUAL_EDIT_BUFFER_SEND_LOCKED,
             Action::LibrarianAudition => !LIBRARIAN_AUDITION_LOCKED,
@@ -386,14 +381,6 @@ impl LiveEdit {
                 !variax_workbench::variax_live_buffer::GET_EDIT_BUFFER_PLAYBACK_LOCKED
             }
         }
-    }
-
-    fn permits_follow_replay(&self) -> bool {
-        #[cfg(test)]
-        if self.fake_follow_replay_unlocked {
-            return true;
-        }
-        !FOLLOW_DRAFT_REPLAY_LOCKED
     }
 
     fn ready(&self, action: Action) -> bool {
@@ -746,6 +733,50 @@ impl VariaxEditor {
         &mut self,
         position: (usize, usize),
     ) -> Result<(), String> {
+        // Workbench's OnMIDIPatchChange enters SetCurrentPatch and asks
+        // about the active standalone patch before adopting a device slot.
+        if self.parked_follow_library().is_some() && !FOLLOW_DRAFT_REPLAY_LOCKED {
+            if self.ask_save_needed() {
+                self.pend(super::GuitarPending::Follow(position));
+                return Ok(());
+            }
+            self.restore_parked_library();
+        }
+        self.resume_follow_selection(position)
+    }
+
+    pub(super) fn continue_follow_selection(&mut self, position: (usize, usize)) {
+        if self.parked_follow_library().is_some() {
+            self.restore_parked_library();
+            if let Err(error) = self.resume_follow_selection(position) {
+                self.error = Some(error);
+            }
+        }
+    }
+
+    pub(super) fn cancel_follow_selection(&mut self, position: (usize, usize)) {
+        let selection = Selection {
+            position,
+            input: WidgetInput::Other,
+            trace: diagnostics::begin(),
+            physical: true,
+        };
+        self.record_selection(&selection, Disposition::Cancelled);
+        if self.parked_follow_library().is_some() && self.live_edit.ready(Action::FollowReplay) {
+            // AskSave cancellation sends the retained working buffer after
+            // the guitar has already moved. Leave the open document selected.
+            let save_error = self.error.take();
+            self.start_edit_buffer_with(Action::FollowReplay, self.live_model(), selection.trace);
+            if let Some(save_error) = save_error {
+                self.error = Some(match self.error.take() {
+                    Some(replay_error) => format!("{save_error} {replay_error}"),
+                    None => save_error,
+                });
+            }
+        }
+    }
+
+    fn resume_follow_selection(&mut self, position: (usize, usize)) -> Result<(), String> {
         let selection = Selection {
             position,
             input: WidgetInput::Other,
@@ -753,11 +784,13 @@ impl VariaxEditor {
             physical: true,
         };
         self.live_edit.discard_queue();
-        if self.selection_target(position, true).is_some() && self.live_edit.ready(Action::Select) {
+        if self.selection_target(position, true).is_some()
+            && self.live_edit.ready(Action::FollowReplay)
+        {
             self.live_edit.selections.push_back(selection);
             self.start_next_selection();
         } else {
-            if !self.live_edit.permits_follow_replay()
+            if FOLLOW_DRAFT_REPLAY_LOCKED
                 && self.has_current_guitar_library()
                 && self
                     .document
@@ -827,15 +860,13 @@ impl VariaxEditor {
         (bank, slot): (usize, usize),
         physical: bool,
     ) -> Option<(Action, Model)> {
-        if self.has_historical_guitar_library() {
+        if self.has_historical_guitar_library() || (physical && !self.has_current_guitar_library())
+        {
             return None;
         }
         let document = self.document.as_ref()?;
-        let preset = document.banks()?.get(bank)?.presets().get(slot)?;
-        if !preset.is_legacy_electric() {
-            return None;
-        }
-        let sync = SlotSync::from_modified(document.slot_is_unsent(bank, slot));
+        let position = (bank, slot);
+        let sync = document.slot_sync(position);
         let source = if physical {
             SelectionSource::Hardware
         } else {
@@ -843,14 +874,18 @@ impl VariaxEditor {
         };
         let action = match sync.selection(source) {
             PatchSelection::Follow => return None,
-            PatchSelection::EditBuffer if physical && !self.live_edit.permits_follow_replay() => {
-                return None;
-            }
+            PatchSelection::EditBuffer if physical => Action::FollowReplay,
             PatchSelection::ProgramChange if self.has_current_guitar_library() => Action::Program(
                 Preset::new(u8::try_from(bank).ok()?, u8::try_from(slot).ok()?)?,
             ),
             PatchSelection::ProgramChange | PatchSelection::EditBuffer => Action::Select,
         };
+        let preset = document
+            .modified_copy(position)
+            .or_else(|| document.banks()?.get(bank)?.presets().get(slot))?;
+        if !preset.is_legacy_electric() {
+            return None;
+        }
         Some((
             action,
             Model {
@@ -1215,8 +1250,8 @@ impl VariaxEditor {
     }
 
     fn follow_selection_pending(&self) -> bool {
-        self.document
-            .as_ref()
+        self.parked_follow_library()
+            .or(self.document.as_ref())
             .is_some_and(|document| self.follow.pending_selection(document))
     }
 
@@ -1370,11 +1405,14 @@ impl VariaxEditor {
                 self.apply_history(restore, true, &work.trace);
                 self.status = "Restored the guitar working buffer.".into();
             }
-            (Action::Automatic | Action::Send | Action::GetPlayback, Ok(Reply::Sent(image))) => {
+            (
+                Action::Automatic | Action::Send | Action::GetPlayback | Action::FollowReplay,
+                Ok(Reply::Sent(image)),
+            ) => {
                 record(&work.trace, work.action, Disposition::Applied);
                 self.live_edit.sent = work.model.map(|model| (model, image));
                 self.live_edit.recalled = None;
-                if matches!(work.action, Action::Send) {
+                if matches!(work.action, Action::Send | Action::FollowReplay) {
                     self.status = "Sent the guitar working buffer.".into();
                 }
             }
@@ -1877,16 +1915,6 @@ mod tests {
         assert_eq!(editor.document.as_ref().unwrap().selection(), Some(origin));
         assert!(device.calls.lock().unwrap().is_empty());
 
-        // The replay switch stays closed with ordinary Live editing enabled.
-        editor
-            .follow
-            .test_program(dirty, now - Duration::from_secs(2));
-        editor.advance_follow(&ctx);
-        assert_eq!(editor.document.as_ref().unwrap().selection(), Some((4, 2)));
-        assert!(device.calls.lock().unwrap().is_empty());
-
-        assert_eq!(editor.status, FOLLOW_DRAFT_REPLAY_LOCK_REASON);
-
         // A clean physical destination never echoes the PC.
         let clean = Preset::new(origin.0 as u8, origin.1 as u8).unwrap();
         editor
@@ -1896,7 +1924,6 @@ mod tests {
         assert_eq!(editor.document.as_ref().unwrap().selection(), Some(origin));
         assert!(device.calls.lock().unwrap().is_empty());
 
-        editor.live_edit.fake_follow_replay_unlocked = true;
         editor
             .follow
             .test_program(dirty, now - Duration::from_secs(3));
@@ -1928,6 +1955,76 @@ mod tests {
                 Call::Full("Destination draft".into())
             ]
         );
+    }
+
+    #[test]
+    fn physical_draft_waits_for_save_discard_or_cancel_of_the_standalone_model() {
+        use super::super::{EditorDocument, GuitarPending};
+        use crate::editor::{FakeDialogs, tests::click_prompt};
+
+        for choice in ["save", "discard", "cancel"] {
+            let (ctx, mut app) = app();
+            ctx.style_mut(|style| style.animation_time = 0.);
+            let folder = tempfile::tempdir().unwrap();
+            let saved = folder.path().join("retained.vwm");
+            app.dialogs = Box::new(FakeDialogs {
+                save: [Some(saved.clone())].into(),
+                ..Default::default()
+            });
+            let editor = app.variax_mut();
+            editor.open_example();
+            let device = connect(editor, None);
+            super::super::refresh::tests::download(editor, &ctx);
+            let destination = (4, 2);
+            let document = editor.document.as_mut().unwrap();
+            document.select(destination.0, destination.1).unwrap();
+            document
+                .apply(|preset| preset.rename("Device draft"))
+                .unwrap();
+            document.select(0, 0).unwrap();
+
+            let draft = EditorDocument::from_preset(
+                PresetFile::default_legacy_model().unwrap(),
+                Default::default(),
+            );
+            editor.adopt_opened_document_with_library(draft, None, true);
+            editor.change(|preset| preset.rename("Retained model"));
+            editor.follow.test_program(
+                Preset::new(4, 2).unwrap(),
+                Instant::now() - Duration::from_secs(2),
+            );
+            editor.advance_follow(&ctx);
+            assert_eq!(editor.pending, Some(GuitarPending::Follow(destination)));
+            assert!(device.calls.lock().unwrap().is_empty());
+
+            click_prompt(&ctx, &mut app, choice);
+            let editor = app.variax_mut();
+            assert!(editor.pending.is_none(), "{choice}");
+            complete(editor);
+            let current = editor.document.as_ref().unwrap();
+            if choice == "cancel" {
+                assert!(current.is_dirty());
+                assert_eq!(current.preset().name(), "Retained model");
+                assert_eq!(current.selection(), None);
+                assert_eq!(
+                    *device.calls.lock().unwrap(),
+                    [Call::Full("Retained model".into())]
+                );
+            } else {
+                assert_eq!(current.selection(), Some(destination));
+                assert_eq!(
+                    *device.calls.lock().unwrap(),
+                    [Call::Full("Device draft".into())]
+                );
+            }
+            assert_eq!(saved.exists(), choice == "save");
+            if choice == "save" {
+                assert_eq!(
+                    EditorDocument::open(&saved).unwrap().preset().name(),
+                    "Retained model"
+                );
+            }
+        }
     }
 
     #[test]

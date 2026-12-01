@@ -1751,6 +1751,8 @@ impl Workbench {
         }
         match self.variax().pending {
             Some(GuitarPending::Open(_)) => Some(Pending::Open),
+            #[cfg(feature = "usb")]
+            Some(GuitarPending::Follow(_)) => Some(Pending::Open),
             Some(GuitarPending::ReadCurrent) => Some(Pending::ReadCurrent),
             Some(GuitarPending::Quit) => Some(Pending::Quit),
             None => None,

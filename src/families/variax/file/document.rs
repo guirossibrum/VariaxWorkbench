@@ -199,6 +199,27 @@ impl EditorDocument {
         ))
     }
 
+    #[cfg(any(
+        test,
+        all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+    ))]
+    pub(crate) fn use_guitar_baseline(&mut self, baseline: BundleFile) -> Result<(), String> {
+        use line6_devices::family::variax::{BANKS, PRESETS_PER_BANK};
+
+        if !self.bundle().is_some_and(|bundle| {
+            bundle.fixed
+                && bundle.banks().len() == BANKS.len()
+                && bundle
+                    .banks()
+                    .iter()
+                    .all(|bank| bank.presets().len() == usize::from(PRESETS_PER_BANK))
+        }) {
+            return Err("Choose a complete fixed Variax library draft (.vwb).".into());
+        }
+        self.library_baseline = Some(Arc::new(baseline));
+        Ok(())
+    }
+
     fn from_state(state: DocumentState, source: PathBuf) -> Self {
         Self {
             saved: state.clone(),

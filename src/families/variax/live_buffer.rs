@@ -32,6 +32,14 @@ pub fn live_edit_admission() -> Result<(), &'static str> {
     }
 }
 
+// Workbench's PCFilterThread settles the last selector event before the
+// editor handles AskSave and replays the unsynchronized working copy.
+pub const FOLLOW_DRAFT_REPLAY_LOCKED: bool = false;
+pub const FOLLOW_DRAFT_REPLAY_LOCK_REASON: &str = "Follow draft replay is disabled in this build.";
+
+pub const FOLLOW_SLOT_SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
+pub const FOLLOW_DRAFT_SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
+
 // L6Editor.SetCurrentPatch can resend the prior buffer on a cancelled file load.
 pub const LIBRARIAN_AUDITION_LOCKED: bool = true;
 pub const LIBRARIAN_AUDITION_LOCK_REASON: &str =

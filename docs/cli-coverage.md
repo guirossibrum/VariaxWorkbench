@@ -1489,7 +1489,7 @@ Bank-name storage remains unavailable pending separate backup and recovery cover
 | Refresh playback | `device download variax --refresh --playing-model FILE --yes --output NEW.vwb` | Refuses playback. The switch also controls startup, which sends an extra Program Change after a successful sweep. The checked `--library` download remains available. |
 | Write and Sync playback | Add `--playing-slot BANK SLOT` or `--playing-model FILE` to Write, Sync, Read Unmodified or Revert | Playback flags are refused. The app skips current-preset reselection after a stopped write. The underlying commands remain available with their existing consent and backup requirements. |
 | Librarian audition | In `session`, `variax library audition BANK SLOT [--unit ID] --yes --confirm` | Refuses device audition until cancelling a file load restores the retained working buffer. |
-| Follow draft replay | `device follow variax --yes` | Reports physical changes. Replay stays closed and needs support for a CLI draft and the original save prompt in the editor. |
+| Follow draft replay | `device follow variax --yes --draft FILE.vwb --backup DIR --confirm` | Compares the draft against the verified backup of the selected guitar, then replays an edited slot on the held Follow session after the 1 s settle. The editor uses its Save Changes prompt when a standalone model has unsaved changes. Basic Follow remains read-only. |
 
 The enabled paths have offline transcript coverage. Hardware verification is
 pending. Banks and slots are zero-based. Save Backup Bundle writes a settings
