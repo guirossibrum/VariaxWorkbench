@@ -4,6 +4,8 @@ This is the firmware side of [#473](https://github.com/guirossibrum/VariaxWorkbe
 for James Tyler Variax, Variax Shuriken and Variax Standard. Addresses in the
 archive, the DSP's loaded word addresses, and runtime flash addresses are
 different coordinate systems. The findings below come from local files.
+Execution of the same handlers is recorded in
+[jtv-handler-emulation.md](jtv-handler-emulation.md).
 
 ## Container and first load image
 
@@ -630,9 +632,10 @@ For the edit-buffer request the host hardcodes program `0x7F`.
 `P:0x399D` uses the same flash helper `P:0x2914` for this selector,
 forming `0x040000 + (0x7F << 12) = 0x0BF000`. There is no observed
 RAM branch. The firmware explicitly reads working RAM through `3C`,
-which the examined HD read builders do not use. The apparent
-edit-buffer read mismatch remains open at the physical flash or route
-boundary.
+which the examined HD read builders do not use. The
+[handler run](jtv-handler-emulation.md) reads flash at `0x0BF000` for
+selector `0x7F` and returns the planted bytes. A physical read of that
+selector is still an owner check.
 
 **Q8.** `61` at `P:0x35AF` recalculates the working checksum, erases
 the selected slot sector through its store helper, and programs 1,092
@@ -643,6 +646,9 @@ machine at `0x100015ADC` waits 5,000 ms after sending `61`. Its
 program's last three bytes, offsets `0xCC9–0xCCB`, at the same
 version floor. The host callback recognizes a three-byte `21`
 response as a little-endian checksum and signals a separate event.
+The [handler run](jtv-handler-emulation.md) returns those three flash
+bytes in address order, which is the little-endian order of the
+checksum word stored with the slot.
 This is a stored-slot readback of one word. The firmware's separate
 `2D` opcode compares the saved working checksum with a recomputation
 and replies `2D 71` or `2D 66`. No HD builder examined uses `2D`.
