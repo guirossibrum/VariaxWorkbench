@@ -263,14 +263,14 @@ fn audition_cancel_restores_only_with_explicit_consent_and_confirmation() {
         Ok(Request::Cancel)
     ));
     assert!(request(&["--cancel".into(), "--yes".into()], Mode::Audition).is_err());
-    assert!(matches!(
+    // Full consent passes parsing and stops at the test-build device boundary (#471).
+    assert_eq!(
         request(
             &["--cancel".into(), "--yes".into(), "--confirm".into()],
             Mode::Audition
-        ),
-        Ok(Request::Send {
-            unit: None,
-            restore: true
-        })
-    ));
+        )
+        .err()
+        .as_deref(),
+        Some(super::TEST_DEVICE_REFUSAL)
+    );
 }
