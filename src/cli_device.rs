@@ -1102,8 +1102,12 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
     } else {
         parse(command, args).map_err(CommandError::usage)?
     };
+    let confirmation_required = match request.action {
+        Action::Follow => request.follow_draft.is_some(),
+        _ => command.spec().arguments.contains("--confirm"),
+    };
     if matches!(request.action, Action::List)
-        || (request.yes && (request.confirm || !command.spec().arguments.contains("--confirm")))
+        || (request.yes && (request.confirm || !confirmation_required))
     {
         require_native_devices()?;
     }
