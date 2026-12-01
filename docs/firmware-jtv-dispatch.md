@@ -534,5 +534,245 @@ at `0x10003B7AE` and the Windows executable at `0x420090`. Both
 apply the same subtype table under product key `0x00070005`.
 The macOS image with SHA-256
 `531bbcf1a187afe4243c9e48af491acb64841f3986383bb099c69fd9a0be1fe8`
-also selects the variant tuning names at `0x10000D728`. This is
-display and catalog evidence. The sender-to-handler pass is separate.
+also selects the variant tuning names at `0x10000D728`. The sender-to-handler match follows below.
+
+## Workbench HD 2.15 messages against Tyler 2.23
+
+The H numbers and question numbers below follow the
+[Workbench HD inventory at 49a0e9a9](https://github.com/guirossibrum/VariaxWorkbench/blob/49a0e9a9/docs/workbench-hd-inventory.md).
+Host addresses refer to the macOS Mach-O identified above. Firmware
+addresses refer to the type-0 DSP program. The match is static. Routing
+through a POD HD or Helix, physical model configuration, and replies on
+actual hardware need separate evidence.
+
+### Connection, identity and MIDI
+
+**Q1.** The host's `L6Version::SetVersionNum` at `0x100061560` packs
+`major << 24 | minor_tens << 20 | minor_ones << 16 | build << 8 | suffix`.
+The suffix is a lowercase ASCII letter or zero. The text parser at
+`0x100061190` separates the two minor digits. The two floors decode as
+1.99p and 2.00j, with build zero. Revision 2.23 with no build or suffix
+packs to `0x02230000`, above both floors. The firmware's initialized
+identity revision at `Y:0x1101` is the four ASCII digits `0223`.
+The universal reply at `P:0x37AD` and Line 6 reply at `P:0x378D`
+both copy those four positions. The localized POD HD requirement
+“2.01” and the exact compare at 2.00j describe the same host gate
+at different precision.
+
+**Q2.** The host sends `18 00 00` and waits through
+`JTVDetectCallback` (`0x100013D92`). `P:0x323F` consumes both
+operands, checks F7 and, for selector 0, returns the live `Y:0x0757`
+value as the first byte after the manufacturer header. There is no
+separate echoed `18` byte. The host uses that byte directly. Values
+1, 2, 4, 5, 6 and 7 display JTV-69, JTV-89, JTV-89F, Standard, SR270
+and SR250 respectively. Values 0 and 3 both reach the JTV-59 fallback.
+This identifies the effect of each reply value. Which value is stored
+on a physical JTV-59, and whether all units carry their expected
+configuration, remain unverified.
+
+**Q3.** The manufacturer parser accepts workbench family `07` and
+member `05`. Values `00`, `01` and `04` also pass its manufacturer
+member filter. The reply helper at `P:0x3830` copies its header from
+`Y:0x1105–1109`, initialized with member `05`. The host installs the
+detection callback with filter argument `0x7007F`. The model configuration
+in the `18` reply is a separate field. `44` has no comparison in 2.23 and therefore no current-buffer
+selector there. The `7F` convention does have the claimed meaning in
+the 3.10 `44` handler at `P:0x147F2`.
+
+| Host path | Matching 2.23 path |
+| --- | --- |
+| H01–H02, H23. Detection, selection and Device Info | Identity paths above, then `2A 01` at `P:0x3345` sets the session flag and can schedule a notice. `18 00 00` reads the configuration. Device Info formats cached detection data. Port-name flags, progress events and error fourccs live in the host. |
+| H03. Ping | Redetection can use the identity path. The opened ping function builds no separate guitar SysEx command. |
+| H04. Sleep | `SleepMode` at `0x10001308A` closes or opens the host MIDI ports. There is no sleep command in that function. |
+| H05. Program selection | A channel-matched MIDI Program Change reaches `P:0x3105`. Outgoing program notices use `P:0x3966`. The host chooses `C0` or `CF` and its own 500 ms settle interval. Delivery and any channel translation by an intermediate device remain unverified. |
+| H06. Tone follow | Firmware local tone changes and `4E` can reach the session-gated Control Change sender `P:0x3819` with controller `4F`. The host's Helix branch filters for `BF` and `CF`. The outgoing saved tone position is SysEx `37` through `P:0x3385` as detailed below. |
+
+A direct USB Interface send uses the host's one-shot branch. The `POD HD`
+and `Helix` flags let `SendMIDI` slice long SysEx at 512 bytes with
+5 ms after successful slices and a 2,000 ms timeout per send. These
+are host transport boundaries. The firmware parser consumes a byte
+stream.
+
+### Program reads, edits and stores
+
+**Q4.** Both full builders (`0x100014138`, `0x1000143E6`) emit
+`43`, a six-nibble count of 1,092, a six-nibble zero offset, 6,552
+program nibbles, and F7. The 6,572-byte total includes the manufacturer
+header. `ToSysEx` at `0x100021584` serializes the updated
+`VariaxPatchStruct`. The 2.23 handler at `P:0x340E` consumes both
+words, applies the count at `Y:0x1117 + offset`, recalculates the
+working checksum and calls the apply helper on F7, then sends `71`.
+For a bad terminator it replies `66` after the RAM writes. The
+[3.10 full handler](firmware-variax-dispatch.md#0x43-at-p0x14668)
+uses the same opcode and nibble word encoding, but takes a count
+followed immediately by words, starting at its fixed RAM base. Its
+checksum and reply paths also differ. These full write formats are
+incompatible. The old HD `44` request and callback's 6,561-byte
+`45` reply match the [3.10 read framing](firmware-variax-dispatch.md#read-of-one-stored-slot-0x44).
+The 2.23 dispatch has no `44` handler or matching `45` reply.
+
+**Q5.** At or above `0x0200006A`, both ordinary read builders use
+four 21-byte `21` messages. Each sends a program byte, two six-nibble
+words for inclusive byte offsets, and F7. A host program word is 24
+bits (three stored bytes and six reconstructed nibbles). Each
+`0x111`-word window is 819 bytes. The four ranges are 0–818,
+819–1637, 1638–2456 and 2457–3275. `P:0x3329` calls `P:0x399D`,
+which clamps each endpoint to 3,275 and echoes the program, endpoints,
+and extent 3,276 before the data. `P:0x39E8` streams seven low
+seven-bit values followed by a byte holding the high bits in bit
+positions 6 through 0. It pads the final group if needed. Each
+819-byte response has 936 data bytes and 27 framing/metadata bytes.
+`SysExCallback` (`0x100013676`) unpacks from frame offset 26
+and appends each recovered byte low nibble first to the `0x1998`
+program buffer.
+
+For the edit-buffer request the host hardcodes program `0x7F`.
+`P:0x399D` uses the same flash helper `P:0x2914` for this selector,
+forming `0x040000 + (0x7F << 12) = 0x0BF000`. There is no observed
+RAM branch. The firmware explicitly reads working RAM through `3C`,
+which the examined HD read builders do not use. The apparent
+edit-buffer read mismatch remains open at the physical flash or route
+boundary.
+
+**Q8.** `61` at `P:0x35AF` recalculates the working checksum, erases
+the selected slot sector through its store helper, and programs 1,092
+words when the slot is below 60 and the trailer is F7. `71` is an
+acknowledgement even when these guards reject the store. The HD state
+machine at `0x100015ADC` waits 5,000 ms after sending `61`. Its
+`GetPresetChecksum` at `0x100015846` sends `21` for the stored
+program's last three bytes, offsets `0xCC9–0xCCB`, at the same
+version floor. The host callback recognizes a three-byte `21`
+response as a little-endian checksum and signals a separate event.
+This is a stored-slot readback of one word. The firmware's separate
+`2D` opcode compares the saved working checksum with a recomputation
+and replies `2D 71` or `2D 66`. No HD builder examined uses `2D`.
+The host callback treats an eight-byte `66` in transfer kinds 0, 1 or
+5 as error `0x80007104`. The same callback treats `71` as success.
+The firmware sends a bare `66` on a bad trailer for `43`, `7B` or
+the recognized `7F` paths. A bare `66` and the second byte of a
+`2D` reply are separate cases.
+
+| Host path | Matching 2.23 path |
+| --- | --- |
+| H08. Send edit buffer | Queues the full `43` as transfer kind 0. There is no store in that builder. |
+| H09. Request edit buffer | Version split `44 7F` or four `21` windows with selector `7F`. See Q3–Q5 for the missing old handler and the unresolved newer read. |
+| H10–H11. Download selected or all | `SyncPresets` (`0x10000D1DC`) calls the version-selected `RequestPreset` per requested bank/slot. Its second flag supplies a local `SYST` checksum, if readable. For transfer kind 2 with a nonzero checksum, the host can skip downloading a matching program after the three-byte `21` read. |
+| H12–H13. Upload selected or all | Upload transfer kind 1 sends full `43`, then at completed progress sends `61` and reads the checksum as above. The upload-all backup is a separate host operation. |
+| H14. Progress and errors | The host reports its own events and fourccs. Actual transfer replies and waits are listed above. Cancel calls `AbortTransfers` (`0x100012E70`), sets a host abort flag and waits up to 10 seconds. The transfer loop checks that flag as it drains entries. There is no Cancel opcode and no firmware rollback evidence. |
+| H20. Clipboard, revert, undo, redo and selection | Copy and Select All are host operations in the inspected paths. Paste calls `SetPreset` (`0x10000A7E0`), which updates the local bundle and calls `SendEditBuffer` when the slot index matches the selected index and the guitar is connected. That branch does not compare the bank index. `RevertPreset` (`0x10000BCFE`) also contains a conditional full-buffer send. Undo and redo delegate to `ApplyUndoRedoEdit` (`0x10000BF78`), which reapplies the relevant parameter, name, tuning or Pitch FX change through the editor setters. |
+| H25. Extract all models | `OnExtractAllModels` calls `ExtractAllModels` (`0x10000E268`), which calls `RequestPresetForModels` (`0x100014F02`). This always queues a nine-byte `44` for `bank * 5 + slot`, with no version split. No counterpart is present in 2.23. Menu reachability remains unverified. |
+
+### Controls, tunings and asset names
+
+The computed opcode in `SendParam` (`0x100013E2A`) comes from
+`ParamToSysEx` (`0x1000217C4`), except for the full-buffer body
+change and the Pitch FX preload. These are the branches used by
+H07 and H17. Full or partial `43` messages share one 2.23 handler.
+
+| Host edit or builder | Message selected | Matching 2.23 path |
+| --- | --- | --- |
+| BODY index 0 | Full `43` through `SendEditBuffer` | `P:0x340E`, full working buffer |
+| Pickup model, PUP1–PUP3 index 0 | `7F`, subtype 0–2, 31 words after the subtype | `P:0x36D0`, selected pickup's model fields |
+| Pickup switch or BODY indices 1–4, 7 and 8 | `7F`, subtype 3, 12 words | `P:0x36D0`, body electronics |
+| Pickup position or angle | `7F`, subtype 4, 12 words | `P:0x36D0`, pickup placement |
+| Pickup index 4 and other generic addressed edits | `43`, one or two words at the parameter definition's offset | `P:0x340E`; `GenerateGenericParamSysEx` (`0x100021FF4`) supplies count and offset |
+| BODY indices 5 and 6, tone position and save state | `37`, one nibble-coded word when the builder emits it. Saved position is rounded on a 0–255 scale, and disabling the save uses `0x1FF`. | `P:0x3385` updates `Y:0x113B` and `X:0x150B` |
+| BODY index 9, preset volume | `7F`, subtype 8, one word | `P:0x36D0` writes `Y:0x1482` |
+| BODY index 10, magnetic blend | `14`, two complementary fractional words | `P:0x3232` writes `Y:0x1541–1542` |
+| `SendStringLevels` (`0x100014734`) and `STRG` preset edits | `7F`, subtype 5, six words | `P:0x36D0` writes `Y:0x153A`. This is the preset-level path. |
+| `SendAltTunings` (`0x100014574`) and six `ALTT` preset offsets | `43`, six words at offset `0x41C` | `P:0x340E` writes `Y:0x1533–1538`. The separate knob-slot dialog uses the Q7 commands. |
+| `SendPitchFXPitch` (`0x100014876`) | `43`, six words at offset `0x2A8` | `P:0x340E` writes `Y:0x13BF–13C4` |
+| `SendPitchFXMix` (`0x100014A36`) and `PIFX` indices 7–12 | `43`, 12 words at offset `0x2F0` | `P:0x340E` writes `Y:0x1407–1412` |
+| Positive `PIFX` index 0, Pitch FX enable | Preload `43`, 78 words at offset `0x2AE`, then the generic `43` parameter message | Both go to `P:0x340E`. The host waits 500 ms after sending the preload. |
+
+**Q6 / H15.** The global dialog's update and Cancel restore both
+send `54`, 44 frame bytes with six 24-bit gains, each low-nibble
+first. The host converts dB to gain with `10^(dB/20)`, clamps it at
+unity and rounds with a scale of 8,388,607. If the encoded word is
+zero it substitutes `0F 0F 0F 0F 0F 07`. The firmware's ordinary
+nibble decoder interprets this as `0x7FFFFF`, the positive full-scale
+gain, and stores it literally. The 8-byte `57` read returns the same
+36 nibbles in a 44-byte frame. The host maps all-zero data to its
+0 dB display fallback and bounds the converted display to −18 through
+0 dB, using 0 dB for values outside that interval. The 8-byte `56`
+stores settings. The 2.23 handler consumes one byte and calls its shared
+152-word persistence routine, then sends `71`. The
+[3.10 handlers](firmware-variax-dispatch.md#string-levels-0x54-0x56-and-0x57)
+have the same three opcodes and six-word nibble framing. Its store
+checks F7 and updates only six words. The HD zero substitution is a
+host policy and no corresponding 1.75 policy is established here.
+
+**Q7 / H16 and H18.** The knob tuning request `1B` and send `3D`
+use selector `(ui_index + 1) & 0x7F`, with the host list skipping the
+model position. At `P:0x32C3`, `1B` returns that selector and
+12 words: six signed semitone offsets, then six name words holding
+18 characters. The reply is 81 bytes. The host copies the 72
+nibble bytes from frame offset 8. `WB2AltTuning::ToSysEx`
+(`0x100008090`) emits the same order for the 81-byte `3D` write.
+`P:0x33BD` updates both live and persisted tuning data, emits a
+standalone F7, stores settings, then replies with an eight-byte
+`3D` frame. The host accepts that `3D` frame for transfer kind 3.
+The loaded tuning directories use fractional semitones on a
+`12 / 2^23` scale. The classic profile covers values 1, 3 and 5.
+The middle profile includes JTV-89/89F values 2 and 4. The third
+covers both Shurikens, values 6 and 7. The loaded profile names and
+offsets are in the program index. Individual tuning-dialog button
+bindings remain host-side evidence.
+
+**Q9.** The dispatch includes `3C` (`P:0x3393`, a counted
+working-RAM window), `4C` (`P:0x344B`, a one-byte state update
+and a conditional identity-style reply), and `6D`
+(`P:0x360F`, bank name). `3B` and `6C` are absent.
+The inspected HD builders use none of these five opcodes. The
+3.10 DSP-bypass meaning for `4C` remains unverified for 2.23.
+
+**Q10 / H24.** The [asset index](../research/jtv-223-host-assets.json)
+joins all 58 names from Workbench HD's local `WB2Base.ast` to the
+60 paired host and firmware factory programs. It verifies a firmware
+table code for 23 of 24 body names and 32 of 34 pickup names. Neutral
+Body, 89 Neck and 89 Bridge are present in the host catalog but have
+no direct association in those factory pairs. The five packed `89`
+programs have zero in the ordinary body and pickup metadata positions,
+so their names alone cannot identify the two pickup codes. The edit
+branches examined here consume model coefficient blocks. They expose
+no per-Standard or per-Shuriken list of legal AST names. The 55
+matches establish presence in shared-image factory data. Exact
+per-unit availability and the remaining three associations remain open.
+The HD `EMDB`, `EMDP` and `ESLG` fourccs are host error
+messages, with no like-named status in the firmware. The global
+string-level read uses the `57` callback path above. The editor widget handler at
+`0x100037104` posts the body/pickup error when its parameter setter
+returns `0x80000009`, using the group ID to choose the message.
+
+Reproduce the asset join using the private files:
+
+```sh
+python3 scripts/map_jtv_factory_crosscheck.py /path/to/TylerVariax_2.23.vxf \
+  /path/to/FactoryPresets.bun --assets /path/to/WB2Base.ast \
+  --check research/jtv-223-host-assets.json
+```
+
+**Q11.** `61` accepts stored indices 0 through 59, matching the
+host's 12 by 5 arrangement. For the name-only `6D` reply, the
+firmware uses the current program rather than taking a bank operand.
+It maps program values 5–54 up by 55 at `P:0x54A1`, divides by
+five, then uses the quotient in a `maci #3` at `P:0x3887` to
+form a pointer into the `Y:0x0D23` directory. The reply reads six
+words at that pointer as 18 bytes. The exact pointer arithmetic
+still needs measurement on the DSP. The program load path maps the
+extended display indices back to physical slots at `P:0x54AC`. Values 6 and 7
+select the Shuriken directory on the bank initialization path. The
+two 22-name directories and the 60 stored slots therefore use
+distinct indices.
+
+**Q12.** The Helix port-name questions belong to the host inventory.
+The 2.23 image has no model-specific host port name evidence.
+
+H19 preset open calls `LoadPresetFile` (`0x10003A19E`) and then
+`SetPreset`, so it can take the same conditional `43` send as paste.
+The opened bank and bundle loaders update host data. Save and
+recent-list management have no direct DSP opcode. H21–H22 Help,
+About and Preferences are host paths. H26 startup loads the two
+bundles and the user tuning file. Shutdown can save the last-guitar
+bundle and user tunings. H27 builds a dated backup filename. Any
+device download for the library is accounted for in H10–H11.

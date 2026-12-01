@@ -1,0 +1,406 @@
+{
+  "archive_sha256": "2fef487fa9e16ff0db123d8c7a53ffc8bfdcdf0cf7e100d20f91f305f10f01cf",
+  "asset_sha256": "80286d1101f879affe3ebacc629d229e9690d9f0febd829778ca5a9baab9cfd3",
+  "bundle_sha256": "aa39230491ceee7f49db8b1b7aca0d721ab6654d2b433b4e512b81d76fa48d1f",
+  "matching_presets": 60,
+  "scope": "AST names matched through the 60 paired factory presets; null means unpaired",
+  "assets_by_host_id": {
+    "0x03100100": {
+      "name": "Neutral Body",
+      "factory_association": null
+    },
+    "0x03100101": {
+      "name": "T-Model Custom",
+      "factory_association": {
+        "kind": "body",
+        "firmware_code": 1
+      }
+    },
+    "0x03100102": {
+      "name": "Spank",
+      "factory_association": {
+        "kind": "body",
+        "firmware_code": 2000
+      }
+    },
+    "0x03100103": {
+      "name": "Lester Flametop",
+      "factory_association": {
+        "kind": "body",
+        "firmware_code": 501
+      }
+    },
+    "0x03100104": {
+      "name": "Special Bird",
+      "factory_association": {
+        "kind": "body",
+        "firmware_code": 901
+      }
+    },
+    "0x03100105": {
+      "name": "Special Special",
+      "factory_association": {
+        "kind": "body",
+        "firmware_code": 701
+      }
+    },
+    "0x03100106": {
+      "name": "R-Billy G-Brand",
+      "factory_association": {
+        "kind": "body",
+        "firmware_code": 201
+      }
+    },
+    "0x03100107": {
+      "name": "R-Billy Jetliner",
+      "factory_association": {
+        "kind": "body",
+        "firmware_code": 101
+      }
+    },
+    "0x03100108": {
+      "name": "Chime FullCircle",
+      "factory_association": {
+        "kind": "body",
+        "firmware_code": 1101
+      }
+    },
+    "0x03100109": {
+      "name": "Chime FullCircle-12",
+      "factory_association": {
+        "kind": "body",
+        "firmware_code": 1201
+      }
+    },
+    "0x0310010a": {
+      "name": "Semi BluesKing",
+      "factory_association": {
+        "kind": "body",
+        "firmware_code": 301
+      }
+    },
+    "0x0310010b": {
+      "name": "Semi Pokerface",
+      "factory_association": {
+        "kind": "body",
+        "firmware_code": 801
+      }
+    },
+    "0x0310010c": {
+      "name": "Jazz Seventy Five",
+      "factory_association": {
+        "kind": "body",
+        "firmware_code": 401
+      }
+    },
+    "0x0310010d": {
+      "name": "Jazz Super Four",
+      "factory_association": {
+        "kind": "body",
+        "firmware_code": 601
+      }
+    },
+    "0x0310010e": {
+      "name": "Acoustic D",
+      "factory_association": {
+        "kind": "body",
+        "firmware_code": 10001
+      }
+    },
+    "0x0310010f": {
+      "name": "Acoustic D12",
+      "factory_association": {
+        "kind": "body",
+        "firmware_code": 10002
+      }
+    },
+    "0x03100110": {
+      "name": "Acoustic 0",
+      "factory_association": {
+        "kind": "body",
+        "firmware_code": 10101
+      }
+    },
+    "0x03100111": {
+      "name": "Acoustic G12",
+      "factory_association": {
+        "kind": "body",
+        "firmware_code": 10201
+      }
+    },
+    "0x03100112": {
+      "name": "Acoustic J",
+      "factory_association": {
+        "kind": "body",
+        "firmware_code": 10301
+      }
+    },
+    "0x03100113": {
+      "name": "Masonite Plank",
+      "factory_association": {
+        "kind": "body",
+        "firmware_code": 1001
+      }
+    },
+    "0x03100114": {
+      "name": "Resonator Biscuit Bridge",
+      "factory_association": {
+        "kind": "body",
+        "firmware_code": 10401
+      }
+    },
+    "0x03100115": {
+      "name": "Electric Sitar",
+      "factory_association": {
+        "kind": "body",
+        "firmware_code": 20001
+      }
+    },
+    "0x03100116": {
+      "name": "Lester's Banjo",
+      "factory_association": {
+        "kind": "body",
+        "firmware_code": 10601
+      }
+    },
+    "0x03100117": {
+      "name": "Tricone Resonator",
+      "factory_association": {
+        "kind": "body",
+        "firmware_code": 10501
+      }
+    },
+    "0x03110100": {
+      "name": "T-Model Neck",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 2
+      }
+    },
+    "0x03110101": {
+      "name": "T-Model Bridge",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 1
+      }
+    },
+    "0x03110102": {
+      "name": "Spank Single Coil Neck",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 1002
+      }
+    },
+    "0x03110103": {
+      "name": "Spank Single Coil Middle",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 60001
+      }
+    },
+    "0x03110104": {
+      "name": "Spank Single Coil Bridge",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 1001
+      }
+    },
+    "0x03110105": {
+      "name": "Special 90 Neck",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 206
+      }
+    },
+    "0x03110106": {
+      "name": "Special 90 Bridge",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 205
+      }
+    },
+    "0x03110107": {
+      "name": "Dogear 90 Neck",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 208
+      }
+    },
+    "0x03110108": {
+      "name": "Dogear 90 Bridge",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 207
+      }
+    },
+    "0x03110109": {
+      "name": "Semi 90 Neck",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 202
+      }
+    },
+    "0x0311010a": {
+      "name": "Semi 90 Bridge",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 201
+      }
+    },
+    "0x0311010b": {
+      "name": "Jazz 90 Neck",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 204
+      }
+    },
+    "0x0311010c": {
+      "name": "Jazz 90 Bridge",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 203
+      }
+    },
+    "0x0311010d": {
+      "name": "R-Billy Tron Neck",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 11002
+      }
+    },
+    "0x0311010e": {
+      "name": "R-Billy Tron Bridge",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 11001
+      }
+    },
+    "0x0311010f": {
+      "name": "R-Billy D'Almond Neck",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 102
+      }
+    },
+    "0x03110110": {
+      "name": "R-Billy D'Almond Bridge",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 101
+      }
+    },
+    "0x03110111": {
+      "name": "Toaster Neck",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 12102
+      }
+    },
+    "0x03110112": {
+      "name": "Toaster Bridge",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 12101
+      }
+    },
+    "0x03110113": {
+      "name": "Lipgloss Neck",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 302
+      }
+    },
+    "0x03110114": {
+      "name": "Lipgloss Bridge",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 301
+      }
+    },
+    "0x03110115": {
+      "name": "Sitar Neck",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 1052
+      }
+    },
+    "0x03110116": {
+      "name": "Sitar Bridge",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 1051
+      }
+    },
+    "0x03110117": {
+      "name": "Toaster Middle",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 12501
+      }
+    },
+    "0x03118100": {
+      "name": "Lester Neck",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 10004
+      }
+    },
+    "0x03118101": {
+      "name": "Lester Bridge",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 10003
+      }
+    },
+    "0x03118102": {
+      "name": "Semi Humbucker Neck",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 10002
+      }
+    },
+    "0x03118103": {
+      "name": "Semi Humbucker Bridge",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 10001
+      }
+    },
+    "0x03118104": {
+      "name": "Mini Humbucker Neck",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 12002
+      }
+    },
+    "0x03118105": {
+      "name": "Mini Humbucker Bridge",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 12001
+      }
+    },
+    "0x03118106": {
+      "name": "Wide Range Humbucker Bridge",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 12701
+      }
+    },
+    "0x03118107": {
+      "name": "89 Neck",
+      "factory_association": null
+    },
+    "0x03118108": {
+      "name": "89 Bridge",
+      "factory_association": null
+    },
+    "0x03118109": {
+      "name": "Wide Range Humbucker Neck",
+      "factory_association": {
+        "kind": "pickup",
+        "firmware_code": 12702
+      }
+    }
+  }
+}
