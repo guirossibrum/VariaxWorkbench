@@ -1,0 +1,60 @@
+{
+  "label": "emulated",
+  "quantizer": "clamp to [-1, 1] as float32, multiply by 8388607, add +0.5 or -0.5, truncate toward zero, keep 24 bits",
+  "pitch": "divide the float32 by 12, then the quantizer",
+  "pickup_gain": "pow(10, x/20) * 0.0625, round to float32, then the quantizer",
+  "preset_volume": "pow(10, x/20) * 0.5, round to float32, then the quantizer",
+  "vxfloat": "bit repack of the float32; exponent is the IEEE exponent plus one",
+  "libm_on_the_program_path": [
+    "pow in pickup gain",
+    "pow in preset volume"
+  ],
+  "libm_not_on_the_program_path": [
+    "log10 in the three inverse converters",
+    "pow in GlobalStringLevelToFractionalVXWORD, which is outside the 1,092-word program",
+    "sin, cos, sinf and cosf in pickup-widget and carousel UI"
+  ],
+  "macos": {
+    "method": "Unicorn x86-64 of the original Mach-O instructions, MXCSR 0x1F80",
+    "pow_and_log10": "hooked to CPython math.pow and math.log10; no historical libSystem image was substituted",
+    "libm_stub_inventory": {
+      "stub_count": 6,
+      "call_counts": {
+        "cos": 1,
+        "cosf": 4,
+        "log10": 4,
+        "pow": 3,
+        "sin": 1,
+        "sinf": 4
+      }
+    },
+    "compared_values": {
+      "scalar": 149,
+      "pitch": 16,
+      "pickup-gain": 1,
+      "preset-volume": 1,
+      "vxfloat": 149
+    },
+    "mismatch_count": 0
+  },
+  "windows": {
+    "image_sha256": "be268d1a7e22ce792e9055152a81bb013edd8047fb87c2236dd4bce057f8a3cd",
+    "emulated": true,
+    "method": "Unicorn i386 of the original PE32 instructions; x87 control word 0x027F; ftol flag at 0x5252A0 set so the final truncate is cvttsd2si; pow flag at 0x525198 clear so pow is the executable's fyl2x path. The x87 ftol fallback and the SSE pow at 0x4C47C0 were not executed.",
+    "entries": {
+      "scalar": "0x00404a70",
+      "pitch": "0x00404b10",
+      "pickup-gain": "0x00404c20",
+      "preset-volume": "0x00404cf0",
+      "vxfloat": "0x004049b0"
+    },
+    "compared_values": {
+      "scalar": 149,
+      "pitch": 16,
+      "pickup-gain": 1,
+      "preset-volume": 1,
+      "vxfloat": 149
+    },
+    "mismatches": []
+  }
+}
