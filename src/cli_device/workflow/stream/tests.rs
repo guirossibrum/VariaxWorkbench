@@ -18,6 +18,8 @@ struct Fake {
     disconnect_after: Option<usize>,
     release_failure: bool,
     tuner_off_failure: bool,
+    library_follow_preset: Option<variax::Preset>,
+    writes_log: RefCell<Vec<Vec<u8>>>,
 }
 
 struct Script<'a> {
@@ -27,6 +29,7 @@ struct Script<'a> {
     packets: VecDeque<Vec<u8>>,
     writes: usize,
     now: Duration,
+    session_ons: usize,
 }
 
 impl Link for Script<'_> {
@@ -35,6 +38,30 @@ impl Link for Script<'_> {
     }
 
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+        if let Some(preset) = self.fake.library_follow_preset {
+            self.fake.writes_log.borrow_mut().push(bytes.to_vec());
+            let packets = if bytes == variax::VariaxRequest::Identity.bytes() {
+                vec![guitar_reply()]
+            } else if bytes == variax::VariaxRequest::Metadata1.bytes() {
+                vec![metadata_reply(0)]
+            } else if bytes == variax::VariaxRequest::Metadata2.bytes() {
+                vec![metadata_reply(1)]
+            } else if bytes == [0x6d] {
+                vec![bank_name_reply()]
+            } else if bytes == variax::VariaxRequest::SessionOn.bytes() {
+                self.session_ons += 1;
+                if self.session_ons == 1 {
+                    vec![vec![0xc0, preset.program_number()]]
+                } else {
+                    Vec::new()
+                }
+            } else {
+                Vec::new()
+            };
+            self.packets.extend(packets);
+            self.writes += 1;
+            return Ok(());
+        }
         let (expected, packets) = self.steps.pop_front().expect("unexpected device request");
         assert_eq!(bytes, expected);
         self.packets.extend(packets);
@@ -46,6 +73,13 @@ impl Link for Script<'_> {
     }
 
     fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+        if self.fake.library_follow_preset.is_some() {
+            if let Some(packet) = self.packets.pop_front() {
+                return Ok(Some(packet));
+            }
+            self.now += wait;
+            return Ok(None);
+        }
         self.now += wait;
         assert!(self.now < Duration::from_secs(20), "fixture failed to stop");
         if self.fake.disconnect_after == Some(self.writes) && self.packets.is_empty() {
@@ -61,6 +95,27 @@ impl Link for Script<'_> {
     fn pause(&mut self, duration: Duration) {
         self.now += duration;
     }
+}
+
+fn metadata_reply(block: usize) -> Vec<u8> {
+    let mut raw = [0u8; 96];
+    if block == 0 {
+        raw[..13].copy_from_slice(b"Factory model");
+    }
+    let mut reply = vec![0xf0, 0, 1, 0x0c, 7, 4, 0x3c];
+    for word in raw.as_chunks::<3>().0 {
+        let value = u32::from_be_bytes([0, word[0], word[1], word[2]]);
+        reply.extend((0..6).map(|index| ((value >> (index * 4)) & 15) as u8));
+    }
+    reply.push(0xf7);
+    reply
+}
+
+fn bank_name_reply() -> Vec<u8> {
+    let mut reply = vec![0xf0, 0, 1, 0x0c, 7, 4, 0x6d];
+    reply.extend_from_slice(b"Factory bank      ");
+    reply.push(0xf7);
+    reply
 }
 
 impl Backend for Fake {
@@ -97,6 +152,7 @@ impl Backend for Fake {
                 packets: VecDeque::new(),
                 writes: 0,
                 now: Duration::ZERO,
+                session_ons: 0,
             },
             trace,
             read,
@@ -717,13 +773,16 @@ fn variax_follow_replays_only_the_settled_draft_before_publishing_the_slot() {
         steps,
         ..Fake::default()
     };
-    let drafts = replay::Drafts::from([
-        (
-            replay::position(abandoned),
-            prepare_send(Some(&preferences), &model, None).unwrap(),
-        ),
-        (replay::position(settled), draft),
-    ]);
+    let mut drafts = replay::Drafts::from_sends(
+        [
+            (
+                replay::position(abandoned),
+                prepare_send(Some(&preferences), &model, None).unwrap(),
+            ),
+            (replay::position(settled), draft),
+        ]
+        .into(),
+    );
     let trace = Trace::begin(Endpoint::Variax);
     let mut selections = Vec::new();
     let result = fake
@@ -736,7 +795,7 @@ fn variax_follow_replays_only_the_settled_draft_before_publishing_the_slot() {
                 Stream::Variax.on_link(
                     link,
                     &trace,
-                    &drafts,
+                    &mut drafts,
                     || fake.stopping(),
                     |event| {
                         if let Event::Preset { slot, .. } = event {
@@ -756,18 +815,131 @@ fn variax_follow_replays_only_the_settled_draft_before_publishing_the_slot() {
 }
 
 #[test]
-fn variax_follow_requires_explicit_draft_consent_before_discovery() {
-    let fake = Fake::default();
-    let result = call(
+fn variax_follow_without_backup_downloads_library_before_draft_replay() {
+    use crate::{bundle::BundleFile, document::EditorDocument, variax_live_buffer::prepare_send};
+    use line6_devices::family::variax::{BankName, PresetMetadata, backup::LoadedVariax};
+
+    let folder = tempfile::tempdir().unwrap();
+    let preferences = folder.path().join("editor-preferences.txt");
+    let draft_path = folder.path().join("draft.vwb");
+    let mut raw = [0u8; 192];
+    raw[..13].copy_from_slice(b"Factory model");
+    let metadata = PresetMetadata::from_bytes(raw).unwrap();
+    let baseline = BundleFile::from_editor_variax(
+        &LoadedVariax {
+            original: None,
+            presets: variax::Preset::all()
+                .map(|preset| (preset, metadata.clone()))
+                .collect(),
+            bank_names: (0..12)
+                .map(|bank| {
+                    (
+                        bank,
+                        BankName {
+                            name: format!("Factory {bank}"),
+                            reply: bank_name_reply(),
+                        },
+                    )
+                })
+                .collect(),
+        },
+        "",
+    )
+    .unwrap();
+    let target = variax::Preset::new(0, 4).unwrap();
+    let mut document = EditorDocument::from_bundle(baseline, draft_path.clone()).unwrap();
+    document.select(0, 4).unwrap();
+    document
+        .apply(|model| model.rename("Edited draft slot"))
+        .unwrap();
+    std::fs::write(&draft_path, document.as_bytes()).unwrap();
+    let expected_draft = prepare_send(Some(&preferences), document.preset(), None).unwrap();
+    let request = request(
         WorkbenchCommand::DeviceFollow,
         &[
             "variax",
             "--yes",
             "--draft",
-            "draft.vwb",
-            "--backup",
-            "backup",
+            draft_path.to_str().unwrap(),
+            "--confirm",
         ],
+    )
+    .unwrap();
+    let mut drafts = replay::prepare(&request, Some(&preferences)).unwrap();
+    assert!(drafts.needs_baseline_download());
+
+    let fake = Fake {
+        library_follow_preset: Some(target),
+        ..Fake::default()
+    };
+    let trace = Trace::begin(Endpoint::Variax);
+    let result = fake
+        .with_link(
+            &(),
+            inventory()[0].location.as_ref().unwrap(),
+            ProductProfile::Variax600,
+            &trace,
+            |link| {
+                Stream::Variax.on_link(
+                    link,
+                    &trace,
+                    &mut drafts,
+                    || fake.stopping(),
+                    |event| {
+                        if matches!(event, Event::Preset { slot, .. } if slot == target.slot() + 1)
+                        {
+                            fake.stop.set(true);
+                        }
+                    },
+                )
+            },
+        )
+        .unwrap();
+    assert_eq!(result, "stopped");
+    assert!(fake.released.get());
+    assert!(!drafts.needs_baseline_download());
+
+    let writes = fake.writes_log.borrow();
+    assert_eq!(
+        writes
+            .iter()
+            .filter(|bytes| **bytes == variax::VariaxRequest::Metadata1.bytes())
+            .count(),
+        61
+    );
+    assert_eq!(
+        writes
+            .iter()
+            .filter(|bytes| bytes.as_slice() == [0x6d])
+            .count(),
+        12
+    );
+    let program = expected_draft.program().unwrap();
+    let mut replay = vec![0xf0, 0, 1, 0x0c, 7, 0, 0x43, 4, 4, 4, 0, 0, 0];
+    for word in program.bytes().as_chunks::<3>().0 {
+        for byte in word.iter().rev() {
+            replay.extend([byte & 0xf, byte >> 4]);
+        }
+    }
+    replay.push(0xf7);
+    let first_replay_chunk = replay.chunks(256).next().unwrap();
+    let replay_at = writes
+        .iter()
+        .position(|bytes| bytes.as_slice() == first_replay_chunk)
+        .expect("the edited draft replay follows the library download");
+    let final_library_slot = writes
+        .iter()
+        .rposition(|bytes| bytes.len() == 2 && bytes[0] == 0xc0)
+        .unwrap();
+    assert!(replay_at > final_library_slot);
+}
+
+#[test]
+fn variax_follow_requires_explicit_draft_consent_before_discovery() {
+    let fake = Fake::default();
+    let result = call(
+        WorkbenchCommand::DeviceFollow,
+        &["variax", "--yes", "--draft", "draft.vwb"],
         &fake,
         || panic!("discovery before consent"),
         |_, _| panic!("device output before consent"),
