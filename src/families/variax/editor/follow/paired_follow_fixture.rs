@@ -7,6 +7,7 @@ use line6_devices::{
     gate::{GatePolicy, Operation},
     session::{Link, Path, RouteClass, Session, Stage, observe_boundary},
 };
+use std::cell::Cell;
 
 pub(super) fn unavailable(
     _: &Attachment,
@@ -24,6 +25,8 @@ struct Input<'a> {
     dispatch: &'a Dispatch,
     identity: Option<Vec<u8>>,
     elapsed: Duration,
+    listening: &'a Cell<bool>,
+    silence_started: bool,
 }
 
 impl Link for Input<'_> {
@@ -48,24 +51,32 @@ impl Link for Input<'_> {
     }
 
     fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
-        self.elapsed += wait;
+        // #464: idle polling must not advance the fake presence clock while
+        // the UI drives selector and recall actions. Preflight and the scripted
+        // silent identity exchange still need their protocol deadlines.
+        let listening = self.listening.get();
+        let silent = self.dispatch.fixture_follow_silent();
+        if listening && silent && !self.silence_started {
+            self.elapsed += line6_devices::family::variax::FOLLOW_PRESENCE_INTERVAL;
+            self.silence_started = true;
+        }
+        if !listening || silent {
+            self.elapsed += wait;
+        }
         if let Some(identity) = self.identity.take() {
             return Ok(Some(identity));
         }
         if let Some(packet) = self.dispatch.fixture_read() {
             return Ok(Some(packet));
         }
-        std::thread::sleep(wait.min(Duration::from_millis(5)));
+        if listening && !silent {
+            std::thread::sleep(wait.min(Duration::from_millis(5)));
+        }
         Ok(None)
     }
 
     fn elapsed(&self) -> Duration {
         self.elapsed
-            + if self.dispatch.fixture_follow_silent() {
-                line6_devices::family::variax::FOLLOW_PRESENCE_INTERVAL
-            } else {
-                Duration::ZERO
-            }
     }
 
     fn pause(&mut self, duration: Duration) {
@@ -90,8 +101,13 @@ pub(super) fn follow(
     ready: &mut dyn FnMut(),
     publish: &mut dyn FnMut(FollowUpdate, Instant),
 ) -> Completed<Result<ListenEnd, String>> {
+    let listening = Cell::new(false);
+    let mut mark_ready = || {
+        listening.set(true);
+        ready();
+    };
     let mut log = ListenerLog {
-        ready,
+        ready: &mut mark_ready,
         listening: false,
     };
     let mut link = Input {
@@ -99,6 +115,8 @@ pub(super) fn follow(
         dispatch,
         identity: None,
         elapsed: Duration::ZERO,
+        listening: &listening,
+        silence_started: false,
     };
     let mut session = Session::new(&mut link as &mut dyn Link, &ReadOnly, &mut log);
     session.log_packets = false;
