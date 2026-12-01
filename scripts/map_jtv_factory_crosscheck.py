@@ -6,9 +6,10 @@ import json
 from pathlib import Path
 import struct
 
-from map_jtv_container import parse
+from map_jtv_container import ARCHIVE_SHA256, parse
 from map_jtv_programs import PROGRAM_BYTES, SECTOR_BYTES, name_of
 
+ASSET_SHA256 = "80286d1101f879affe3ebacc629d229e9690d9f0febd829778ca5a9baab9cfd3"
 BUNDLE_SHA256 = "aa39230491ceee7f49db8b1b7aca0d721ab6654d2b433b4e512b81d76fa48d1f"
 BODY_WORDS = {8: 999, 1: 1000, 3: 1002, 4: 1003}
 PICKUP_GROUPS = (b"PUP1", b"PUP2", b"PUP3")
@@ -18,19 +19,20 @@ PICKUP_SELECT = {
 }
 
 
-def chunks(data, start, end):
+def chunks(data, start, end, *, pad=True):
     while start < end:
         if start + 8 > end:
             raise ValueError("incomplete IFF chunk header")
         tag, length = struct.unpack_from(">4sI", data, start)
         body = start + 8
         stop = body + length
-        if stop + length % 2 > end:
+        next_chunk = stop + (length % 2 if pad else 0)
+        if next_chunk > end:
             raise ValueError("IFF child exceeds parent")
         if tag in (b"FORM", b"LIST") and length < 4:
             raise ValueError("truncated IFF form/list type")
         yield tag, body, stop
-        start = stop + length % 2
+        start = next_chunk
 
 
 def find_presets(data, start, end):
@@ -126,13 +128,66 @@ def compare(archive, bundle):
     }
 
 
+def compare_assets(factory, asset):
+    if hashlib.sha256(asset).hexdigest() != ASSET_SHA256:
+        raise ValueError("expected the exact Workbench HD 2.15 asset catalog")
+    [(tag, start, end)] = chunks(asset, 0, len(asset), pad=False)
+    if tag != b"FORM" or asset[start:start + 4] != b"WB2A":
+        raise ValueError("expected a FORM/WB2A asset catalog")
+
+    catalog = {}
+    for tag, start, end in chunks(asset, start + 4, end, pad=False):
+        if tag != b"LIST" or asset[start:start + 4] != b"MDEF":
+            continue
+        [(begin, stop)] = (
+            (begin, stop) for tag, begin, stop in chunks(asset, start + 4, end, pad=False)
+            if tag == b"MINF"
+        )
+        host_id = f"{struct.unpack_from('>I', asset, begin)[0]:#010x}"
+        name = asset[begin + 4:stop].rstrip(b"\0").decode("ascii")
+        if host_id in catalog or not name:
+            raise ValueError(f"invalid asset entry for {host_id}")
+        catalog[host_id] = name
+    if len(catalog) != 58:
+        raise ValueError("expected 58 named asset entries")
+
+    associations = {}
+    for kind in ("body", "pickup"):
+        for host_id, code in factory[f"{kind}_codes_by_host_id"].items():
+            associations[host_id] = {"kind": kind, "firmware_code": code}
+    if associations.keys() - catalog.keys():
+        raise ValueError("factory bundle references an unknown catalog entry")
+
+    return {
+        "archive_sha256": ARCHIVE_SHA256,
+        "asset_sha256": ASSET_SHA256,
+        "bundle_sha256": BUNDLE_SHA256,
+        "matching_presets": factory["matching_names_in_order"],
+        "scope": "AST names matched through the 60 paired factory presets; null means unpaired",
+        "assets_by_host_id": {
+            host_id: {"name": name, "factory_association": associations.get(host_id)}
+            for host_id, name in sorted(catalog.items())
+        },
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     parser.add_argument("factory_bundle", type=Path)
+    parser.add_argument("--assets", type=Path)
+    parser.add_argument("--check", type=Path)
     args = parser.parse_args()
     try:
-        print(json.dumps(compare(args.archive.read_bytes(), args.factory_bundle.read_bytes()), indent=2))
+        report = compare(args.archive.read_bytes(), args.factory_bundle.read_bytes())
+        if args.assets:
+            report = compare_assets(report, args.assets.read_bytes())
+        output = json.dumps(report, indent=2) + "\n"
+        if args.check:
+            if args.check.read_text() != output:
+                raise ValueError(f"index differs from {args.check}")
+        else:
+            print(output, end="")
     except (KeyError, OSError, ValueError, struct.error) as error:
         parser.exit(1, f"{parser.prog}: {error}\n")
 
