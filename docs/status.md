@@ -40,6 +40,9 @@ Editors and CLI:
 - Workbench HD 2.15 WB2P file reader extracts PINF, grouped PARM records and
   the optional INAM name. Five offline tests cover field decoding, malformed
   lengths, and all 60 presets in a synthetic 12-by-5 bundle ([#520](https://github.com/guirossibrum/VariaxWorkbench/issues/520)).
+- Workbench HD 2.15 tuning streams read and write LIST/TUNE, preserving the
+  six stored ALTT float bit patterns. Six synthetic offline tests cover
+  round-trip, slot mapping and malformed streams ([#522](https://github.com/guirossibrum/VariaxWorkbench/issues/522)).
 - Rig Check reports and checkpoints and editor documents clean up failed
   atomic saves. The next save removes older app-owned staging files in its
   destination directory, while other active saves keep theirs (#539).
