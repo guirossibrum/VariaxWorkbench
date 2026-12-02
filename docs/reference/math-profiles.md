@@ -39,8 +39,9 @@ the observed ARM/x86 NaN-sign difference. Within this normalization, finite valu
 infinities retain their bits. A sole active pickup is still copied verbatim,
 including any supplied NaN payload; it does not undergo computed normalization.
 
-The optional dependency is exactly `libm` 0.2.16, with default features disabled
-and `force-soft-floats` enabled. The algorithms compile into the program; they
+The pinned dependency is `libm` 0.2.16, with default features disabled and
+`force-soft-floats` enabled. Workbench HD gain and volume use this software
+implementation under every build profile. The algorithms compile into the program and
 do not require Linux libm, MPFR, Python, Java, Monkey or an original Line 6
 library at runtime. Cargo records the archive checksum. Research helpers verify
 the archive and all 155 archived files, and independently check Cargo's resolved

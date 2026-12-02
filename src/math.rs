@@ -14,6 +14,12 @@ pub const PROFILE: &str = "software-wide-v1/libm-0.2.16";
 #[cfg(not(feature = "portable-math"))]
 pub const PROFILE: &str = "host-std-v1";
 
+// #504 matched this pinned software pow against the Workbench HD 2.15
+// gain and volume converters over all 502 UI steps.
+pub(crate) fn engine_wb2_pow10(exponent: f64) -> f64 {
+    libm::pow(10.0, exponent)
+}
+
 pub(crate) trait EngineFloat: Sized {
     fn engine_canonical(self) -> Self;
     fn engine_powf(self, exponent: Self) -> Self;

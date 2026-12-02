@@ -63,8 +63,8 @@ def validate(root: Path = ROOT) -> list[str]:
     if (dependency.get("version") != "=0.2.16" or dependency.get("default-features") is not False
             or dependency.get("features") != ["force-soft-floats"]):
         errors.append("Cargo.toml must preserve the libm version/features contract")
-    if cargo.get("features", {}).get("portable-math") != ["dep:libm"]:
-        errors.append("the optional portable-math feature must remain the only direct libm activation")
+    if dependency.get("optional", False) or cargo.get("features", {}).get("portable-math") != []:
+        errors.append("Workbench HD requires libm in every profile; portable-math selects the legacy renderer backend")
 
     toolchain = re.search(r'^\s*toolchain:\s*["\']?([^"\'\s]+)', workflow, re.MULTILINE)
     if not toolchain or toolchain.group(1) != "1.99.1":

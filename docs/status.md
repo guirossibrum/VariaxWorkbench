@@ -37,6 +37,10 @@ Editors and CLI:
   bytes and save new copies atomically. Six offline tests cover a byte-for-byte
   12-bank, 60-preset synthetic round trip, malformed files and destination
   preservation ([#521](https://github.com/guirossibrum/VariaxWorkbench/issues/521)).
+- Workbench HD host rendering matches the #504 offline oracle for all 65,520
+  words across 60 factory presets, including the four flagged bodies that
+  retain their EQ. The Rust writer uses supplied model assets and has no
+  guitar model byte input ([#523](https://github.com/guirossibrum/VariaxWorkbench/issues/523)).
 - Workbench HD 2.15 WB2P file reader extracts PINF, grouped PARM records and
   the optional INAM name. Five offline tests cover field decoding, malformed
   lengths, and all 60 presets in a synthetic 12-by-5 bundle ([#520](https://github.com/guirossibrum/VariaxWorkbench/issues/520)).

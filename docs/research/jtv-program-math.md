@@ -342,15 +342,21 @@ version bytes `n182`. The nearest 2.15 body, by Hamming distance over all
 open point already recorded in the dispatch audit. Their pitch words are the
 asset-style pattern, not the disabled-pitch template.
 
-## What a Rust port has to reproduce
+## Rust offline renderer
 
-**Static.** The derivation of the host image is settled. A later Rust port
-should copy the body asset, apply the 12-string default when word 1 lacks
-`0x80010`, copy the three pickup assets, encode the parameters with the
-next-entry kinds, and write the name. Integer, VXFLOAT, scalar and pitch need
-no `libm`. Gain and preset volume need the `pow` formulas above, then the
-float32 quantizer. The port is not in this change. Proving that Rust matches
-on Linux, macOS and Windows is part of that port, not of this file comparison.
+[#523](https://github.com/guirossibrum/VariaxWorkbench/issues/523) implements the
+host writer in `src/families/workbench_hd/program.rs`. It takes the #520 WB2P
+reader's complete, named preset, caller-supplied decoded model payloads keyed
+by MINFO ID, and the 60 default EQ coefficient words. It selects the EQ overlay
+from the copied body before writing the preset's pitch flag. It has no guitar
+model input. Gain and volume use the pinned Rust `libm` pow under every build
+profile. The assets and EQ coefficient inputs used for verification stay local.
+
+On Linux the Rust output matches the #504 Python oracle for all 65,520 words
+across 60 factory presets, including all four bodies that retain their own EQ.
+A separate comparison matched 502 gain and volume words from the original
+Mac converters under CPU emulation. macOS and Windows Rust runs of this
+comparison remain pending.
 
 **Unverified.** Byte-exact agreement with a guitar remains unverified. What
 would settle it is an owner-run read of a stored program, which this pass
