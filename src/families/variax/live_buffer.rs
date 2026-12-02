@@ -54,6 +54,25 @@ pub fn librarian_audition_admission() -> Result<(), &'static str> {
     }
 }
 
+pub enum LibrarianRestoreState<T> {
+    Pending,
+    Interrupted { retained: Option<T> },
+}
+
+/// AskSave may decline before the destination is sent. After an audition
+/// attempts a send, only the pre-audition snapshot can be restored.
+pub fn librarian_restore_target<T>(
+    state: LibrarianRestoreState<T>,
+    current: Option<T>,
+    eligible: impl FnOnce(&T) -> bool,
+) -> Option<T> {
+    match state {
+        LibrarianRestoreState::Pending => current,
+        LibrarianRestoreState::Interrupted { retained } => retained,
+    }
+    .filter(eligible)
+}
+
 // Switch path: Variax Send Edit Buffer
 // #460: L6VariaxPatchManager.SendDeviceEditBuffer sends one full program.
 pub const MANUAL_EDIT_BUFFER_SEND_LOCKED: bool = false;
@@ -433,4 +452,37 @@ fn bundled_default_and_strict_local_reference() {
             .verify(&[0; line6_devices::family::variax::procedures::PROGRAM_BYTES])
             .is_err()
     );
+}
+
+#[cfg(test)]
+#[test]
+fn librarian_restore_qualifies_the_target_without_falling_back_after_audition() {
+    use LibrarianRestoreState::{Interrupted, Pending};
+
+    let cases = [
+        (Pending, Some("current"), Some("current")),
+        (Pending, None, None),
+        (Pending, Some("ineligible"), None),
+        (
+            Interrupted {
+                retained: Some("retained"),
+            },
+            Some("current"),
+            Some("retained"),
+        ),
+        (Interrupted { retained: None }, Some("current"), None),
+        (
+            Interrupted {
+                retained: Some("ineligible"),
+            },
+            Some("current"),
+            None,
+        ),
+    ];
+    for (state, current, expected) in cases {
+        assert_eq!(
+            librarian_restore_target(state, current, |target| *target != "ineligible"),
+            expected
+        );
+    }
 }

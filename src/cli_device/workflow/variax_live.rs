@@ -4,7 +4,10 @@ use crate::{
     document::EditorDocument,
     preset::PresetFile,
     session_log::{EditorAction, LiveStage},
-    variax_live_buffer::{BufferWrite, PreparedSend, Previous, send_tone, tone_only_change},
+    variax_live_buffer::{
+        BufferWrite, LibrarianRestoreState, PreparedSend, Previous, librarian_restore_target,
+        send_tone, tone_only_change,
+    },
 };
 use line6_devices::family::variax::procedures::{self, Image};
 
@@ -124,16 +127,19 @@ fn run<B: Backend>(
             )
         })?;
         let retained = if restore {
-            let baseline = match &buffers.audition {
-                Some(audition) => audition.retained.as_ref(),
-                None => buffers.current.as_ref(),
+            let state = match &buffers.audition {
+                Some(audition) => LibrarianRestoreState::Interrupted {
+                    retained: audition.retained.as_ref(),
+                },
+                None => LibrarianRestoreState::Pending,
             };
             Some(
-                baseline
-                    .filter(|baseline| baseline.location == *location)
-                    .ok_or_else(|| {
-                        Failure::refused("No retained guitar working buffer for this route.")
-                    })?,
+                librarian_restore_target(state, buffers.current.as_ref(), |baseline| {
+                    baseline.location == *location
+                })
+                .ok_or_else(|| {
+                    Failure::refused("No retained guitar working buffer for this route.")
+                })?,
             )
         } else {
             None

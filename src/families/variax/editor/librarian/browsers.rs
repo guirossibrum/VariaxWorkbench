@@ -16,6 +16,9 @@ use variax_workbench::{
     document::{CollectionEdit, LibraryDirectory},
 };
 
+#[cfg(feature = "usb")]
+use variax_workbench::variax_live_buffer::{LibrarianRestoreState, librarian_restore_target};
+
 mod ui;
 
 type BrowserId = u64;
@@ -722,12 +725,15 @@ impl VariaxEditor {
             // declines a file load. The destination never reaches the device.
             #[cfg(feature = "usb")]
             {
-                let retained = self
+                let current = self
                     .document
                     .as_ref()
-                    .and_then(|document| document.selected_preset())
-                    .cloned();
-                self.try_librarian_audition(retained, &load.trace, true);
+                    .and_then(EditorDocument::selected_preset);
+                let retained =
+                    librarian_restore_target(LibrarianRestoreState::Pending, current, |preset| {
+                        preset.is_legacy_electric()
+                    });
+                self.try_librarian_audition(retained.cloned(), &load.trace, true);
             }
         }
     }
