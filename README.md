@@ -113,13 +113,14 @@ Earlier captures from floating windows using test presets with device discovery 
 - **Rig Check.** Rehearse the checks in Practice or run the guided checks on a
   supported rig. Recover eligible skipped checks from the current run's history.
   Open a saved report at launch to continue a compatible run
-  after verifying its starting state and backup evidence. On Mac, new reports
-  and evidence go to `Documents/Rig Check` by default. Earlier reports in
-  Application Support are available from the launch screen.
+  after verifying its starting state and backup evidence. New reports and evidence
+  go to `Documents/Rig Check/report/`. Browse earlier reports from the
+  launch screen.
   The Workbench CLI can run Practice, start or continue a Real run, and read or copy reports.
   [Rig Check CLI](docs/cli-coverage.md#rig-check).
 - **Backups.** Select connected devices in the first-launch offer or start a
-  backup from Device Check. Both show progress and the saved folder. Full
+  backup from Device Check. Both default to `Documents/Rig Check/backup/`
+  and show progress and the saved folder. Full
   Variax 600 backups and PODxt Live library backups have been tested on hardware.
 - **Live reads and edits.** Device check has read current settings on both
   devices. PODxt Live edit-buffer changes have been tested in owner-run tools.

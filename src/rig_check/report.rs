@@ -352,43 +352,28 @@ pub fn render(run: &RunRecord, redactor: &Redactor, written: &str) -> String {
     redactor.apply(&render_plain(run, written))
 }
 
-/// Select the current report folder and, on macOS, the legacy recovery folder.
+/// Choose the report output and retain the older platform-specific read location.
 pub fn locations(explicit: Option<PathBuf>) -> (PathBuf, Option<PathBuf>) {
-    if cfg!(target_os = "macos") {
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        return mac_report_locations(explicit, home.as_deref(), &std::env::temp_dir());
-    }
-    (explicit.unwrap_or_else(default_out), None)
-}
-
-fn mac_report_locations(
-    explicit: Option<PathBuf>,
-    home: Option<&Path>,
-    temp: &Path,
-) -> (PathBuf, Option<PathBuf>) {
     let out = explicit.unwrap_or_else(|| {
-        home.map(|home| home.join("Documents/Rig Check"))
-            .unwrap_or_else(|| temp.join("rig-check-output"))
+        crate::output_paths::report()
+            .unwrap_or_else(|| std::env::temp_dir().join("Rig Check/report"))
     });
-    let legacy = home
-        .map(|home| home.join("Library/Application Support/Rig Check/reports"))
-        .filter(|legacy| legacy != &out);
+    let legacy = legacy_out().filter(|legacy| legacy != &out);
     (out, legacy)
 }
 
-fn default_out() -> PathBuf {
+fn legacy_out() -> Option<PathBuf> {
+    if cfg!(target_os = "macos") {
+        return crate::variax_preferences::absolute_env("HOME")
+            .map(|home| home.join("Library/Application Support/Rig Check/reports"));
+    }
     if cfg!(target_os = "windows") {
-        return std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .unwrap_or_else(std::env::temp_dir)
-            .join("Rig Check")
-            .join("reports");
+        return crate::variax_preferences::absolute_env("LOCALAPPDATA")
+            .map(|root| root.join("Rig Check/reports"));
     }
     std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join("rig-check-output")))
-        .unwrap_or_else(|| PathBuf::from("rig-check-output"))
 }
 
 /// Writes the report into its own file after every update. The first write
@@ -521,38 +506,11 @@ pub fn interrupted_step(text: &str) -> Option<StepId> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn mac_output_defaults_to_documents_and_keeps_the_legacy_search_root() {
-        let home = tempfile::tempdir().unwrap();
-        let temp = tempfile::tempdir().unwrap();
-        let (out, legacy) = mac_report_locations(None, Some(home.path()), temp.path());
-        assert_eq!(out, home.path().join("Documents/Rig Check"));
-        assert_eq!(
-            legacy.unwrap(),
-            home.path()
-                .join("Library/Application Support/Rig Check/reports")
-        );
-        assert!(!out.exists(), "path selection does not create folders");
-        assert_eq!(
-            mac_report_locations(None, None, temp.path()),
-            (temp.path().join("rig-check-output"), None)
-        );
-    }
-
-    #[test]
     fn explicit_output_still_controls_where_reports_are_written() {
-        let home = tempfile::tempdir().unwrap();
         let explicit = PathBuf::from("custom-reports");
-        let (out, legacy) =
-            mac_report_locations(Some(explicit.clone()), Some(home.path()), home.path());
-        assert_eq!(out, explicit);
         assert_eq!(locations(Some(explicit.clone())).0, explicit);
-        let legacy = legacy.unwrap();
-        assert_eq!(
-            mac_report_locations(Some(legacy.clone()), Some(home.path()), home.path()),
-            (legacy, None)
-        );
-        if !cfg!(target_os = "macos") {
-            assert_eq!(locations(None), (default_out(), None));
+        if let Some(legacy) = legacy_out() {
+            assert_eq!(locations(Some(legacy.clone())), (legacy, None));
         }
     }
 

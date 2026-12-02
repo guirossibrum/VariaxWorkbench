@@ -24,8 +24,7 @@ const USAGE: &str = "Usage: rig-check [--practice | --real] [--text] [--out DIR]
   Without --text, a build with the gui feature opens the wizard window.
   --practice  rehearse every step with simulated devices (nothing is sent to real hardware)
   --real      use the connected PODxt Live and Variax (device steps need the owner's approval)
-  --out DIR   report folder (macOS: ~/Documents/Rig Check, Windows: Local AppData,
-              other platforms: rig-check-output next to this program)
+  --out DIR   report folder (default: Documents/Rig Check/report)
   --evidence  save raw evidence in practice (always saved for real runs)
   --engine-folder DIR  use local Variax models and reference programs instead of the bundle (models.tsv, NAME.vwm, NAME.packed or NAME.sha256)";
 
@@ -257,9 +256,8 @@ fn main() -> std::process::ExitCode {
             std::process::exit(2);
         }
     };
-    let _session = variax_workbench::session_log::start(
-        variax_workbench::session_log::default_data_root().map(|root| root.join("rig-check")),
-    );
+    let _session =
+        variax_workbench::session_log::start(variax_workbench::output_paths::rig_check_log());
     #[cfg(feature = "gui")]
     if !options.text {
         return window(options);

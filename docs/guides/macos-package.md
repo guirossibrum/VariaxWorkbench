@@ -40,8 +40,10 @@ Rig Check still offers **Practice**. Choose **This Mac** for steps 0.1
 comparison, with the built byte hashes and any differences in the report)
 and 8.1 (Core Audio device listing from `system_profiler`). It sends no device
 commands and starts no audio stream. New reports, companion checkpoints and
-evidence default to `~/Documents/Rig Check`. At launch, **Choose report…**
-starts in the output folder. **Browse Application Support…** opens
+evidence default to `~/Documents/Rig Check/report/`. Workbench backups and
+session logs use the adjacent `backup/` and `log/` folders. At launch,
+**Choose report…** starts in the output folder. **Browse earlier reports…**
+opens reports left directly under `~/Documents/Rig Check/`. **Browse Application Support…** opens
 `~/Library/Application Support/Rig Check/reports` when the earlier folder
 exists. Compatible earlier reports can be resumed in place, with the
 continuation saved to the current output folder.

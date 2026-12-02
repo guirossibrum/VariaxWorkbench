@@ -270,7 +270,7 @@ pub fn run(args: &[OsString]) -> Result<(), super::CommandError> {
         )),
         _ => return Err(usage()),
     };
-    let _guard = session_log::start(session_log::default_data_root());
+    let _guard = session_log::start(crate::output_paths::log());
     let mut execute = |session: &mut Session, send: Send<'_>, trace: &Operation| {
         super::require_native_devices().map_err(|error| blocked(error.detail))?;
         #[cfg(all(

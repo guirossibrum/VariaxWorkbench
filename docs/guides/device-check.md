@@ -79,10 +79,19 @@ covers the physical rig.
 
 ## First-launch library backup
 
-After the first connection check, Workbench offers to back up the verified
-Variax and PODxt Live libraries. Choose the devices, select **Back up**, then
-choose one destination folder. **Skip** and unchecked devices are remembered.
-A family verified later gets its own offer if it has never been offered.
+On the first verified connection for each family in a launch, Workbench checks
+for a complete backup with a valid manifest. The dialog lists the devices
+that need an offer. **Back up** creates a dated folder for each selected
+family in `Documents/Rig Check/backup/`. Use **Back up to another folder…**
+to choose a different parent. Device Check uses the same default and lets
+you choose another folder. Its report picker starts in
+`Documents/Rig Check/report/device-check/`.
+
+If the backup is deleted or no longer verifies, the family is offered again
+on a later launch. A backup outside the default folder counts if Workbench
+recorded its path and the backup still verifies there. **Skip** and unchecked
+families stay skipped. Workbench keeps the choice and its editor cache in
+the OS application data folder.
 
 The dialog and **Tools → Device check** show the current device, item and count.
 The result shows success or the failure reason, the counts, and **Reveal

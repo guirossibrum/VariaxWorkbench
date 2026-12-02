@@ -101,8 +101,11 @@ or back up in the future." Owner decision 2026-12-01 (#512): "one offer
 should show (not only success or failure)". The app shows one first-launch
 dialog that lists each verified device family with a checkbox, runs the
 selected backups with live progress, and then shows each result (success or
-failure, counts and folder). It remembers the Back up or Skip choice; a family
-verified later that was never offered gets the same dialog. Stores (Variax
+failure, counts and folder). On the first verified connection for each family
+in a launch, the app checks whether a complete library backup still verifies.
+The default folder is `Documents/Rig Check/backup/`. A backup elsewhere counts
+while its recorded path verifies. If no verified backup remains, the app
+offers again. A remembered Skip suppresses the offer (#538). Stores (Variax
 Write to device, Sync, bank names, String Volume,
 and PODxt stores) then need no backup; backups stay available on demand.
 Stored writes still follow the coefficient-parity decision recorded in

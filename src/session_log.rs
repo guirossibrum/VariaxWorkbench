@@ -41,7 +41,7 @@ pub use podxt_ui::{PodxtCommandInput, PodxtDropDirection, PodxtSelection, PodxtS
 pub use profile::{DEFAULT_LEVEL, Severity};
 pub use sink::{
     Export, LogStatus, SelectedLogStatus, SessionGuard, SessionLog, SinkState, current, data_root,
-    default_data_root, export_current, export_selected, inspect_selected, log_folder,
+    default_data_root, export_current, export_selected, inspect_selected, legacy_log_folder,
     session_files, start, status,
 };
 

@@ -34,26 +34,14 @@ fn check_binary_references(directory: &Path, helper: &Path) {
 fn spawned_cli_resolves_and_writes_logs_inside_the_fixture() {
     let fixture = tempfile::tempdir().unwrap();
     let root = fixture.path().join("app-data");
-    let fallback_home = fixture.path().join("fallback-home");
-    let command = || {
-        let command = workbench_command!("variax-workbench", &root);
-        // Also redirect the final HOME fallback on Linux. A path resolution
-        // regression in this test must land somewhere inside the fixture.
-        #[cfg(not(target_os = "macos"))]
-        let command = {
-            let mut command = command;
-            command.env("HOME", &fallback_home);
-            command
-        };
-        command
-    };
+    let command = || workbench_command!("variax-workbench", &root);
 
     let output = command()
         .args(["diagnostics", "log-folder"])
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    let folder = root.join("logs");
+    let folder = root.join("test-home/Documents/Rig Check/log");
     let reported = std::str::from_utf8(&output.stdout).unwrap().trim_end();
     assert_eq!(Path::new(reported), folder);
     assert!(!folder.exists());
@@ -65,5 +53,31 @@ fn spawned_cli_resolves_and_writes_logs_inside_the_fixture() {
     assert!(output.status.success(), "{output:?}");
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
     assert!(!root.join("platform-data").exists());
-    assert!(!fallback_home.exists());
+    assert!(!root.join("logs").exists());
+}
+
+#[test]
+fn rig_check_practice_creates_its_report_and_log_in_the_shared_output_tree() {
+    let fixture = tempfile::tempdir().unwrap();
+    let state = fixture.path().join("app-data");
+    let output = workbench_command!("rig-check", &state)
+        .args(["--practice", "--text"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let visible = state.join("test-home/Documents/Rig Check");
+    let reported = String::from_utf8_lossy(&output.stdout);
+    let report = reported
+        .lines()
+        .find_map(|line| line.strip_prefix("Working report: "))
+        .map(Path::new)
+        .expect("Practice prints its report path");
+    assert_eq!(report.parent().unwrap(), visible.join("report"));
+    assert!(report.is_file());
+    assert_eq!(
+        fs::read_dir(visible.join("log/rig-check")).unwrap().count(),
+        1
+    );
+    assert!(!state.join("rig-check").exists());
 }

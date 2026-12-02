@@ -1781,12 +1781,19 @@ fn report_destination() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
+    let name = "rig-check-report.txt";
+    let folder = crate::output_paths::picker_directory(crate::output_paths::report_copies());
     #[cfg(target_os = "macos")]
-    return crate::macos_dialog::Dialog::Save("rig-check-report.txt".into()).select();
+    return crate::macos_dialog::Dialog::save_in(name.into(), folder).select();
     #[cfg(not(target_os = "macos"))]
-    rfd::FileDialog::new()
-        .set_file_name("rig-check-report.txt")
+    {
+        let dialog = rfd::FileDialog::new().set_file_name(name);
+        match folder {
+            Some(folder) => dialog.set_directory(folder),
+            None => dialog,
+        }
         .save_file()
+    }
 }
 
 fn save_dialog(
@@ -1873,19 +1880,21 @@ impl Launch {
                     log.control_value(Control::StartNew, Disposition::Accepted, mode, None, None);
                 }
             }
-            let legacy = self.legacy_dir.as_deref();
-            let last = resume::last_report(&self.dir);
-            let has_report =
-                last.is_some() || legacy.is_some_and(|dir| resume::has_mac_reports(&self.dir, dir));
+            let locations = [
+                Some(self.dir.as_path()),
+                crate::output_paths::legacy_loose_reports(&self.dir),
+                self.legacy_dir.as_deref(),
+            ];
+            let has_report = locations.into_iter().flatten().any(resume::has_reports);
             if button(ui, "Open last report", has_report).clicked() {
                 let log = log.map(Active::child);
                 if let Some(log) = &log {
                     log.control(Control::OpenLastReport, Disposition::Accepted);
                 }
-                let selected = match legacy {
-                    Some(dir) => resume::last_mac_report(&self.dir, dir, self.requested_mode),
-                    None => last,
-                };
+                let selected = resume::last_report_across(
+                    locations.into_iter().flatten(),
+                    self.requested_mode,
+                );
                 if let Some(path) = selected {
                     self.open(path, log.as_ref(), Control::OpenLastReport);
                 } else if let Some(log) = &log {
@@ -1900,14 +1909,35 @@ impl Launch {
                 self.picked(pick(&self.dir), log.as_ref(), Control::ChooseReport);
             }
         });
-        if let Some(dir) = self.legacy_dir.as_deref().filter(|dir| dir.is_dir())
-            && button(ui, "Browse Application Support…", true).clicked()
-        {
+        let mut browse = None;
+        for (folder, label) in [
+            (
+                crate::output_paths::legacy_loose_reports(&self.dir),
+                "Browse earlier reports…",
+            ),
+            (
+                self.legacy_dir.as_deref(),
+                if cfg!(target_os = "macos") {
+                    "Browse Application Support…"
+                } else {
+                    "Browse previous report location…"
+                },
+            ),
+        ] {
+            if let Some(dir) = folder.filter(|dir| dir.is_dir())
+                && button(ui, label, true).clicked()
+            {
+                browse = Some(dir);
+                break;
+            }
+        }
+        if let Some(dir) = browse {
             let log = log.map(Active::child);
             if let Some(log) = &log {
                 log.control(Control::BrowseLegacyReports, Disposition::Accepted);
             }
-            self.picked(pick(dir), log.as_ref(), Control::BrowseLegacyReports);
+            let path = pick(dir);
+            self.picked(path, log.as_ref(), Control::BrowseLegacyReports);
         }
         if let Some(path) = &self.report {
             ui.add_space(SPACE_16);

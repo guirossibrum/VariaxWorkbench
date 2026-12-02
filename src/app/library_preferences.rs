@@ -21,24 +21,106 @@ struct LibraryStore {
     directory: PathBuf,
 }
 
-/// The first backup decision is durable and independent for each supported family.
+/// A remembered Skip or an existing verified backup satisfies the startup offer.
 pub fn startup_backup_decided(root: &Path, family: &str) -> bool {
-    root.join(format!("first-backup-{family}.txt")).is_file()
+    let folder = (!cfg!(test)).then(crate::output_paths::backup).flatten();
+    startup_backup_decided_in(root, folder.as_deref(), family)
+}
+
+pub fn startup_backup_decided_in(root: &Path, folder: Option<&Path>, family: &str) -> bool {
+    let verify_family: fn(&Path) -> bool = match family {
+        "variax" => |path| CompletedVariaxBackup::import(path).is_ok(),
+        "podxt" => |path| crate::podxt_library::verify_complete_manifest(path).is_ok(),
+        _ => return false,
+    };
+    let verify = |path: &Path| {
+        !path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().ends_with(".partial"))
+            && verify_family(path)
+    };
+    if remembered_skip(root, family) {
+        return true;
+    }
+    folder
+        .and_then(|folder| fs::read_dir(folder).ok())
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .any(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()) && verify(&entry.path()))
+        || backup_sources(root, family)
+            .records::<BackupPath>("source-")
+            .any(|source| verify(&source.path))
+        || (family == "podxt"
+            && LibraryStore {
+                directory: root.join("podxt-library-backups"),
+            }
+            .records::<ImportedBackupPath>("backup-")
+            .any(|source| verify(&source.path)))
+}
+
+fn remembered_skip(root: &Path, family: &str) -> bool {
+    let store = LibraryStore {
+        directory: root.to_owned(),
+    };
+    let line = format!("{family}=skip");
+    fs::read_to_string(root.join(format!("first-backup-{family}.txt")))
+        .is_ok_and(|contents| contents.trim() == "skip")
         || ["variax", "podxt", "variax-podxt"]
             .into_iter()
             .any(|offer| {
-                offer.split('-').any(|offered| offered == family)
-                    && root
-                        .join(format!("first-backup-offer-{offer}.txt"))
-                        .is_file()
+                fs::read_to_string(root.join(format!("first-backup-offer-{offer}.txt")))
+                    .is_ok_and(|contents| contents.lines().any(|choice| choice == line))
             })
+        || store
+            .records::<String>("first-backup-choice-")
+            .any(|contents| contents.lines().any(|choice| choice == line))
+}
+
+#[derive(Deserialize, Serialize)]
+struct BackupPath {
+    #[serde(with = "os_path")]
+    path: PathBuf,
+}
+
+// The editor's older "Use library backup" choice used a UTF-8 PathBuf.
+#[derive(Deserialize)]
+struct ImportedBackupPath {
+    path: PathBuf,
+}
+
+fn backup_sources(root: &Path, family: &str) -> LibraryStore {
+    LibraryStore {
+        directory: root.join(format!("{family}-library-preferences")),
+    }
+}
+
+/// Called only after a completed library passes the family manifest check.
+#[cfg(all(
+    not(test),
+    feature = "usb",
+    any(target_os = "linux", target_os = "macos")
+))]
+pub(crate) fn record_verified_backup_path(
+    root: &Path,
+    family: &str,
+    path: &Path,
+) -> Result<(), String> {
+    backup_sources(root, family).remember_source(path)
 }
 
 pub fn remember_startup_backup(root: &Path, family: &str, accepted: bool) -> Result<(), String> {
     std::fs::create_dir_all(root).map_err(|error| error.to_string())?;
     let path = root.join(format!("first-backup-{family}.txt"));
-    crate::document::save_new(&path, if accepted { b"yes\n" } else { b"skip\n" })
-        .or_else(|error| if path.is_file() { Ok(()) } else { Err(error) })
+    crate::document::save_new(&path, if accepted { b"yes\n" } else { b"skip\n" }).or_else(|error| {
+        if path.is_file() && !accepted && !remembered_skip(root, family) {
+            remember_startup_backup_offer(root, &[(family, false)])
+        } else if path.is_file() {
+            Ok(())
+        } else {
+            Err(error)
+        }
+    })
 }
 
 /// Save all decisions from one dialog in one atomic record.
@@ -57,8 +139,21 @@ pub fn remember_startup_backup_offer(root: &Path, choices: &[(&str, bool)]) -> R
     }
     std::fs::create_dir_all(root).map_err(|error| error.to_string())?;
     let path = root.join(format!("first-backup-offer-{}.txt", offered.join("-")));
-    crate::document::save_new(&path, decisions.as_bytes())
-        .or_else(|error| if path.is_file() { Ok(()) } else { Err(error) })
+    crate::document::save_new(&path, decisions.as_bytes()).or_else(|error| {
+        if !path.is_file() {
+            return Err(error);
+        }
+        if choices
+            .iter()
+            .any(|(family, accepted)| !accepted && !remembered_skip(root, family))
+        {
+            LibraryStore {
+                directory: root.to_owned(),
+            }
+            .record("first-backup-choice", &decisions)?;
+        }
+        Ok(())
+    })
 }
 
 impl LibraryPreferences {
@@ -105,8 +200,10 @@ impl LibraryPreferences {
     /// Copy the verified files into app data and publish a startup receipt
     /// only after the independent copy passes the same checks.
     pub fn remember_backup(&self, backup: &CompletedVariaxBackup) -> Result<(), String> {
+        let entries = backup.verified_entries()?;
+        self.variax.remember_source(backup.folder())?;
         self.variax
-            .save_snapshot(backup.folder(), &backup.verified_entries()?, |folder| {
+            .save_snapshot(backup.folder(), &entries, |folder| {
                 let mut receipt = backup.clone();
                 receipt.folder = folder;
                 receipt.verified_entries()?;
@@ -116,8 +213,10 @@ impl LibraryPreferences {
 
     /// Keep an independent copy of the Device check PODxt Live backup in app data.
     pub fn remember_podxt_backup(&self, backup: &CompletedPodxtBackup) -> Result<(), String> {
+        let entries = backup.verified_entries()?;
+        self.podxt.remember_source(backup.folder())?;
         self.podxt
-            .save_snapshot(backup.folder(), &backup.verified_entries()?, |folder| {
+            .save_snapshot(backup.folder(), &entries, |folder| {
                 let mut receipt = backup.clone();
                 receipt.folder = folder;
                 receipt.verified_entries()?;
@@ -158,6 +257,11 @@ impl LibraryPreferences {
 }
 
 impl LibraryStore {
+    fn remember_source(&self, path: &Path) -> Result<(), String> {
+        let path = std::path::absolute(path).map_err(|error| error.to_string())?;
+        self.record("source", &BackupPath { path })
+    }
+
     fn save_snapshot<T: Serialize>(
         &self,
         source: &Path,
@@ -441,6 +545,64 @@ mod tests {
                 product_id: 0x0007_0004,
             },
         )
+    }
+
+    #[test]
+    fn accepted_offer_is_repeated_if_the_backup_folder_is_empty_deleted_or_damaged() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("app-data");
+        let backups = dir.path().join("Documents/Rig Check/backup");
+        let decided = || startup_backup_decided_in(&state, Some(&backups), "variax");
+        remember_startup_backup_offer(&state, &[("variax", true)]).unwrap();
+
+        let saved = capture(&backups, "variax-library", true, false, false);
+        assert!(decided());
+        assert!(!startup_backup_decided_in(&state, Some(&backups), "podxt"));
+
+        fs::write(saved.join("MANIFEST.sha256"), "corrupt").unwrap();
+        assert!(!decided());
+        fs::remove_dir_all(&saved).unwrap();
+        assert!(backups.is_dir());
+        assert!(!decided());
+        fs::remove_dir(&backups).unwrap();
+        assert!(!decided());
+
+        capture(&backups, "incomplete", false, false, false);
+        let staged = capture(&backups, "staged", true, false, false);
+        fs::rename(&staged, staged.with_extension("partial")).unwrap();
+        capture(&backups, "missing-file", true, true, false);
+        assert!(!decided());
+
+        remember_startup_backup_offer(&state, &[("variax", false)]).unwrap();
+        assert!(decided(), "a Skip after an earlier Back up is durable");
+        assert!(!startup_backup_decided_in(&state, Some(&backups), "podxt"));
+    }
+
+    #[test]
+    fn external_backup_counts_only_while_the_recorded_original_verifies() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("app-data");
+        let backups = dir.path().join("Documents/Rig Check/backup");
+        let preferences = LibraryPreferences::new(&state.join("editor-preferences.txt"));
+        let saved = capture(dir.path(), "custom-backup", true, false, false);
+        let decided = || startup_backup_decided_in(&state, Some(&backups), "variax");
+        assert!(!decided());
+        preferences
+            .remember_backup(&receipt(saved.clone(), 1, BackupSource::DeviceCheck).unwrap())
+            .unwrap();
+        assert!(decided());
+
+        fs::remove_dir_all(saved).unwrap();
+        assert!(preferences.latest_variax_library().is_some());
+        assert!(!decided(), "the app-data cache is not the user's backup");
+    }
+
+    #[test]
+    fn legacy_cli_skip_remains_decided_without_any_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        remember_startup_backup(dir.path(), "podxt", false).unwrap();
+        assert!(startup_backup_decided_in(dir.path(), None, "podxt"));
+        assert!(!startup_backup_decided_in(dir.path(), None, "variax"));
     }
 
     #[test]

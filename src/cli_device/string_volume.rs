@@ -142,7 +142,7 @@ fn command(trace: &Operation, disposition: Disposition) {
 
 pub(super) fn run(args: &[OsString]) -> Result<(), CommandError> {
     let request = parse(args).map_err(CommandError::usage)?;
-    let _guard = crate::session_log::start(crate::session_log::default_data_root());
+    let _guard = crate::session_log::start(crate::output_paths::log());
     let trace = Operation::begin(Endpoint::Variax);
     let Request::Setup {
         setup,

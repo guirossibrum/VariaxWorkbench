@@ -13,6 +13,7 @@
     "--socket=fallback-x11",
     "--device=dri",
     "--device=usb",
+    "--filesystem=xdg-documents/Rig Check:create",
     "--filesystem=xdg-run/variax-workbench-podxt-live.lock:ro",
     "--filesystem=xdg-run/variax-workbench-podxt-live.active.lock:ro"
   ],

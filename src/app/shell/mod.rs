@@ -86,6 +86,12 @@ impl Workbench {
             device_check_open: false,
             device_check_notice: String::new(),
             backup_choice: None,
+            backup_root: if cfg!(test) {
+                None
+            } else {
+                variax_workbench::output_paths::backup()
+            },
+            startup_backup_decisions: Default::default(),
             startup_backup: Vec::new(),
             startup_backup_run: None,
             backup_active: None,
@@ -287,9 +293,15 @@ impl Workbench {
                 target,
                 invocation,
             } => {
+                invocation.record(DeviceCheckAuxEvent::PickerResult, disposition);
                 self.start_backup_in(choice, target, path, invocation);
             }
             PickerAction::StartupBackup(choices) => {
+                for selected in &choices {
+                    selected
+                        .invocation
+                        .record(DeviceCheckAuxEvent::PickerResult, disposition);
+                }
                 self.start_startup_backups(choices, path);
                 ctx.request_repaint();
             }

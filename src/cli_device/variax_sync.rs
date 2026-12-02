@@ -154,8 +154,9 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
     if request.yes && request.confirm {
         super::require_native_devices()?;
     }
+    #[cfg(all(not(test), feature = "usb", target_os = "linux"))]
     let data_root = crate::session_log::default_data_root();
-    let _guard = crate::session_log::start(data_root.clone());
+    let _guard = crate::session_log::start(crate::output_paths::log());
     let trace = Operation::begin(Endpoint::Variax);
     let record_command = |disposition| {
         let command = match command {

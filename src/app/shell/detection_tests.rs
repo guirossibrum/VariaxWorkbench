@@ -1568,7 +1568,7 @@ fn device_check_auxiliary_actions_correlate_consent_picker_wire_and_release() {
     });
 
     app.device_check_aux(BackupChoice::Variax, Consent::No);
-    app.start_backup(&ctx, BackupChoice::Variax);
+    app.start_backup(&ctx, BackupChoice::Variax, true);
     app.poll_picker(&ctx);
     assert!(app.backup_rx.is_none());
 
@@ -1578,11 +1578,11 @@ fn device_check_auxiliary_actions_correlate_consent_picker_wire_and_release() {
         BackupChoice::Podxt,
     ] {
         let baseline = replay(choice.into(), "");
-        app.device_check_backup_fixture = Some(Box::new(move |choice, _| {
+        app.device_check_backup_fixture = Some(Box::new(move |choice, _, _| {
             assert_eq!(replay(choice.into(), ""), baseline);
             Err("private backup result 330".into())
         }));
-        app.start_backup(&ctx, choice);
+        app.start_backup(&ctx, choice, true);
         app.poll_picker(&ctx);
         assert!(app.backup_rx.is_some());
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -5138,6 +5138,7 @@ fn startup_backup_offers_both_verified_families_and_remembers_one_skip() {
         SessionLog::open_lossless_for_test(Some(folder.path().into()), Severity::Trace);
     app.session_log_panel.use_log(log.clone());
     app.defaults.preferences = Some(folder.path().join("editor-preferences.txt"));
+    app.backup_root = Some(folder.path().join("Documents/Rig Check/backup"));
     app.startup_backup_enabled = true;
     app.startup_connection = true;
     startup_backup_frame(&ctx, &mut app, vec![]);
@@ -5175,6 +5176,7 @@ fn startup_backup_selects_one_family_shows_progress_and_result_and_offers_a_late
     source.finish(relay, SimulatedGuitar::Silent);
     tick(&ctx, &mut app);
     app.defaults.preferences = Some(folder.path().join("editor-preferences.txt"));
+    app.backup_root = Some(folder.path().join("Documents/Rig Check/backup"));
     app.startup_backup_enabled = true;
     startup_backup_frame(&ctx, &mut app, vec![]);
     let output = startup_backup_frame(&ctx, &mut app, vec![]);
@@ -5184,13 +5186,15 @@ fn startup_backup_selects_one_family_shows_progress_and_result_and_offers_a_late
     assert!(!app.startup_backup[0].checked);
     click_startup_backup(&ctx, &mut app, "startup-backup-yes");
     assert!(!app.picker.is_open());
-    assert!(!variax_workbench::startup_backup_decided(
+    assert!(!variax_workbench::startup_backup_decided_in(
         folder.path(),
-        "podxt"
+        app.backup_root.as_deref(),
+        "podxt",
     ));
     click_startup_backup(&ctx, &mut app, "podxt");
 
-    let path = folder.path().join("podxt-library");
+    let backup_root = app.backup_root.clone().unwrap();
+    let path = backup_root.join("podxt-library");
     let receipt = serde_json::from_value(serde_json::json!({
         "folder": path.as_os_str(), "completed_at": std::time::UNIX_EPOCH,
         "firmware": "3.01", "product_id": 0, "midi_device": std::ffi::OsStr::new("fixture"),
@@ -5198,8 +5202,9 @@ fn startup_backup_selects_one_family_shows_progress_and_result_and_offers_a_late
     }))
     .unwrap();
     let (release, wait) = std::sync::mpsc::channel();
-    app.device_check_backup_fixture = Some(Box::new(move |choice, tx| {
+    app.device_check_backup_fixture = Some(Box::new(move |choice, path, tx| {
         assert_eq!(choice, BackupChoice::Podxt);
+        assert_eq!(path, backup_root);
         tx.send(DeviceOperationEvent::Progress(
             "PODxt Live 285 of 299. FX setup 50.".into(),
         ))
@@ -5210,11 +5215,8 @@ fn startup_backup_selects_one_family_shows_progress_and_result_and_offers_a_late
             notice: "Stored entries read: 299 of 299.".into(),
         })
     }));
-    app.dialogs = Box::new(FakeDialogs {
-        folder: [Some(folder.path().into())].into(),
-        ..Default::default()
-    });
     click_startup_backup(&ctx, &mut app, "startup-backup-yes");
+    assert!(!app.picker.is_open());
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let output = startup_backup_frame(&ctx, &mut app, vec![]);
@@ -5265,7 +5267,7 @@ fn device_check_shows_backup_progress_and_failure_with_the_partial_folder() {
         ..Default::default()
     });
     let (release, wait) = std::sync::mpsc::channel();
-    app.device_check_backup_fixture = Some(Box::new(move |choice, tx| {
+    app.device_check_backup_fixture = Some(Box::new(move |choice, _, tx| {
         assert_eq!(choice, BackupChoice::Variax);
         tx.send(DeviceOperationEvent::Progress(
             "Variax 48 of 60. Reso 3.".into(),
@@ -5275,7 +5277,7 @@ fn device_check_shows_backup_progress_and_failure_with_the_partial_folder() {
         tx.send(DeviceOperationEvent::Saved(partial)).unwrap();
         Err("Presets read: 48 of 60. The guitar stopped replying.".into())
     }));
-    app.start_backup(&ctx, BackupChoice::Variax);
+    app.start_backup(&ctx, BackupChoice::Variax, true);
     app.poll_picker(&ctx);
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {

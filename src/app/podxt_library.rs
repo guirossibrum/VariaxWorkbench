@@ -68,7 +68,7 @@ impl CompletedPodxtBackup {
     }
 }
 
-fn verify_complete_manifest(folder: &Path) -> Result<(Vec<String>, Identity), String> {
+pub(crate) fn verify_complete_manifest(folder: &Path) -> Result<(Vec<String>, Identity), String> {
     if folder
         .file_name()
         .is_some_and(|name| name.to_string_lossy().ends_with("-INCOMPLETE"))
@@ -108,12 +108,14 @@ mod tests {
     use super::*;
     use line6_devices::backup::{BackupFolder, load_podxt_library};
     use line6_devices::family::podxt::EDIT_BUFFER_LEN;
+    use line6_devices::session::Log;
     use std::fs;
     use std::time::{Duration, UNIX_EPOCH};
 
     fn tone(name: &str) -> [u8; EDIT_BUFFER_LEN] {
         let mut dump = [0; EDIT_BUFFER_LEN];
         dump[..6].copy_from_slice(&[0xf0, 0, 1, 0x0c, 3, 0x74]);
+        dump[6] = PODXT_LIVE_MEMBER as u8;
         dump[7..23].fill(b' ');
         dump[7..7 + name.len()].copy_from_slice(name.as_bytes());
         dump[EDIT_BUFFER_LEN - 1] = 0xf7;
@@ -128,6 +130,7 @@ mod tests {
         identity: &[u8],
     ) -> PathBuf {
         let mut folder = BackupFolder::create(root, name).unwrap();
+        folder.line("PODxt Live library backup at fixture time.".into());
         folder.file("identity.syx", identity).unwrap();
         folder.file("current-before.syx", &tone(name)).unwrap();
         for location in Location::all(&BankKind::ALL) {
@@ -146,6 +149,41 @@ mod tests {
             UNIX_EPOCH + Duration::from_secs(seconds),
             PathBuf::from("/dev/snd/midiC4D0"),
         )
+    }
+
+    #[test]
+    fn a_complete_podxt_library_satisfies_only_the_podxt_offer() {
+        let dir = tempfile::tempdir().unwrap();
+        let backups = dir.path().join("backup");
+        capture(
+            &backups,
+            "podxt-library",
+            true,
+            None,
+            &crate::identity_stage::bridge_reply(),
+        );
+        let decided = |family| crate::startup_backup_decided_in(dir.path(), Some(&backups), family);
+        assert!(decided("podxt"));
+        assert!(!decided("variax"));
+    }
+
+    #[test]
+    fn a_podxt_editor_backup_choice_counts_from_its_original_recorded_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let prefs = dir.path().join("editor-preferences.txt");
+        let backup = capture(
+            &dir.path().join("another folder"),
+            "podxt-library",
+            true,
+            None,
+            &crate::identity_stage::bridge_reply(),
+        );
+        let decided = || crate::startup_backup_decided_in(dir.path(), None, "podxt");
+        assert!(!decided());
+        crate::pod_preset::remember_podxt_backup(&prefs, &backup).unwrap();
+        assert!(decided());
+        fs::remove_dir_all(backup).unwrap();
+        assert!(!decided());
     }
 
     #[test]

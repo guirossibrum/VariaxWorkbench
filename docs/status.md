@@ -65,6 +65,11 @@ Editors and CLI:
 
 Connections and startup:
 
+- [#538](https://github.com/guirossibrum/VariaxWorkbench/issues/538) puts user output under `Documents/Rig Check/`.
+  New backups, logs and reports use `backup/`, `log/` and `report/`.
+  The startup offer repeats when no verified library backup remains,
+  unless the user skipped that family. Offline tests cover both families,
+  missing or damaged backups, and recorded custom backup folders.
 - [#512](https://github.com/guirossibrum/VariaxWorkbench/issues/512) groups verified Variax and PODxt Live libraries in one first-launch backup dialog. The app remembers the choices, offers a newly verified family later, and shows progress, results and saved folders in the dialog and Device Check. Stores do not require a library backup (#470).
 - PODxt library before the linked Variax library (#457). Build 778 is one
   macOS session of that order, not acceptance.

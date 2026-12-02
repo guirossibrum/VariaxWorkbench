@@ -308,7 +308,7 @@ pub fn print_download_help() -> Result<(), CommandError> {
 }
 
 pub(super) fn standalone(args: &[OsString]) -> Result<(), CommandError> {
-    let _log = crate::session_log::start(crate::session_log::default_data_root());
+    let _log = crate::session_log::start(crate::output_paths::log());
     let root = Operation::begin(Endpoint::Workbench);
     let result = Downloads::default().execute(args, &root, &mut io::stdout().lock(), true);
     root.finished(result.is_ok());

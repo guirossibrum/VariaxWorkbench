@@ -228,12 +228,9 @@ pub(super) fn before_new_run(
     dir: &Path,
     legacy_dir: Option<&Path>,
 ) -> Result<(), String> {
-    // The old Mac location stays in place. Require manual verification there
-    // without running a restore that would rewrite its original checkpoint.
-    if let Some(legacy_dir) = legacy_dir
-        && legacy_dir.canonicalize().ok() != dir.canonicalize().ok()
-    {
-        confirm_pending(op, legacy_dir, port.mode(), None)?;
+    // Check old locations without running a restore that would rewrite an old checkpoint.
+    for legacy in other_report_dirs(dir, legacy_dir) {
+        confirm_pending(op, &legacy, port.mode(), None)?;
     }
     let (cleanup, interrupted): (Vec<_>, Vec<_>) = pending(dir)
         .into_iter()
@@ -294,20 +291,28 @@ pub(super) fn before_continuation(
     output_dir: &Path,
     legacy_dir: Option<&Path>,
 ) -> Result<(), String> {
-    let output = output_dir.canonicalize().ok();
-    let legacy = legacy_dir.and_then(|dir| dir.canonicalize().ok());
-    for dir in [
-        output.as_deref(),
-        legacy
-            .as_deref()
-            .filter(|dir| Some(*dir) != output.as_deref()),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        confirm_pending(op, dir, mode, Some(plan))?;
+    confirm_pending(op, output_dir, mode, Some(plan))?;
+    for legacy in other_report_dirs(output_dir, legacy_dir) {
+        confirm_pending(op, &legacy, mode, Some(plan))?;
     }
     Ok(())
+}
+
+fn other_report_dirs(dir: &Path, legacy_dir: Option<&Path>) -> Vec<PathBuf> {
+    let mut known = vec![dir.canonicalize().ok()];
+    let mut result = Vec::new();
+    for candidate in [crate::output_paths::legacy_loose_reports(dir), legacy_dir]
+        .into_iter()
+        .flatten()
+    {
+        if let Ok(path) = candidate.canonicalize()
+            && !known.contains(&Some(path.clone()))
+        {
+            known.push(Some(path.clone()));
+            result.push(path);
+        }
+    }
+    result
 }
 
 fn confirm_pending(

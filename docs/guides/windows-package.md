@@ -31,8 +31,9 @@ Check offers **Practice** with a simulated rig and **This computer** with the
 Windows version and build, Windows USB and driver inventory, the built-in
 offline engine comparison, and Windows sound-device inventory. The audio
 inventory reports PODxt names when Windows lists them. It sends no messages
-and opens no audio stream. Rig Check saves reports to
-`%LOCALAPPDATA%\Rig Check\reports`.
+and opens no audio stream. Rig Check saves new reports under
+`%USERPROFILE%\Documents\Rig Check\report`. The launch screen can browse
+older reports under `%LOCALAPPDATA%\Rig Check\reports`.
 
 Device actions show “The Windows connection isn't available in this version
 yet.” The build omits the USB feature.

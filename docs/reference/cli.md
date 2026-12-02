@@ -61,14 +61,16 @@ Read its result and preserve partial backup or report files for review.
 
 ### Back up both libraries
 
-These examples assume one eligible rig and two new destination directories.
+With one eligible rig, the backups go into dated folders under
+`Documents/Rig Check/backup/`. Pass `--output DIRECTORY` to choose another
+parent folder. Diagnostics uses `Documents/Rig Check/log/` and Real Rig
+Check saves new reports in `Documents/Rig Check/report/`. Commands that
+take an explicit file still use the path you give them.
 
 ```sh
 variax-workbench device list
-variax-workbench device backup podxt --output podxt-backup --yes --json
-variax-workbench device backup variax --output guitar-backup --yes --json
-variax-workbench podxt backup-list podxt-backup
-variax-workbench variax inspect-backup guitar-backup
+variax-workbench device backup podxt --yes --json
+variax-workbench device backup variax --yes --json
 ```
 
 Device backup writes the current item and count to standard error as it runs.

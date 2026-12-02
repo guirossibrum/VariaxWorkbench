@@ -44,7 +44,7 @@ existing restoration of the captured working buffer in the second test.
 ## Evidence to retain
 
 Keep both original reports and their companion `*-evidence/` directories
-from the run location (default on Mac is **Documents/Rig Check**). Real runs
+from the run location (default is **Documents/Rig Check/report**). Real runs
 save evidence automatically. Record the starting slot, edited field and
 knob positions with the reports. Use **Show technical details** to inspect
 results. The written report includes the technical lines and hex messages.

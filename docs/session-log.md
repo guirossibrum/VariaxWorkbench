@@ -1,6 +1,6 @@
 # Workbench session log
 
-Workbench writes a local JSON Lines log for each desktop session under the configured application data folder. Each line carries the schema version, Unix timestamp in milliseconds, application version, build, revision, severity, platform, endpoint and event category. Every line also carries an opaque session ID. Related events share a process-local operation ID. A distinct child phase names its immediate parent operation. When a connection outcome has typed causal evidence from a different operation, it names that operation separately. A Variax reuse outcome can reference a completed live fetch only within the same log session. Package builds use the pinned source revision. Local builds record the Git checkout's commit when available.
+Workbench writes a local JSON Lines log for each desktop session under `Documents/Rig Check/log/`. Each line carries the schema version, Unix timestamp in milliseconds, application version, build, revision, severity, platform, endpoint and event category. Every line also carries an opaque session ID. Related events share a process-local operation ID. A distinct child phase names its immediate parent operation. When a connection outcome has typed causal evidence from a different operation, it names that operation separately. A Variax reuse outcome can reference a completed live fetch only within the same log session. Package builds use the pinned source revision. Local builds record the Git checkout's commit when available.
 
 ## Format and locations
 
@@ -10,18 +10,19 @@ operation, with child operations for commands and affected tabs. The log
 records typed actions and outcomes. Script text, paths, edited preset
 values and recovery files stay outside the log.
 
-| Platform | Log folder |
-| --- | --- |
-| Linux with an absolute `XDG_DATA_HOME` | `$XDG_DATA_HOME/variax-workbench/logs/` |
-| Linux otherwise | `$HOME/.local/share/variax-workbench/logs/` |
-| macOS | `$HOME/Library/Application Support/VariaxWorkbench/logs/` |
-| Windows | `%LOCALAPPDATA%\VariaxWorkbench\logs\` |
+Workbench uses `Documents/Rig Check/log/` on Linux, macOS and Windows.
+On Unix, an absolute `XDG_DOCUMENTS_DIR` selects the Documents folder.
+Rig Check writes its session logs to `log/rig-check/`. Preferences, first-launch
+backup choices and caches remain in the OS application data folder.
+Existing logs stay in their previous folders. `diagnostics logs` lists
+Workbench sessions from both the current and previous folders. Use
+`--data-dir` to list logs from a specific older data folder.
 
-The first part is `workbench-session-<20-digit Unix milliseconds>-<unique suffix>.jsonl`. Later parts append `-part-000002`, `-part-000003`, and so on before `.jsonl`. Every part carries the same session ID and starts on a new record. A supplied `--data-dir` takes precedence over the absolute `VARIAX_WORKBENCH_DATA_DIR` override and the platform defaults. The log folder is `logs/` under that root. If Workbench cannot resolve or write the folder, logging is unavailable and Workbench can continue.
+The first part is `workbench-session-<20-digit Unix milliseconds>-<unique suffix>.jsonl`. Later parts append `-part-000002`, `-part-000003`, and so on before `.jsonl`. Every part carries the same session ID and starts on a new record. If Workbench cannot resolve or write the folder, logging is unavailable and Workbench can continue.
 
 ## Export and diagnostics
 
-In Workbench, open **Help → Diagnostics** to see the first part of the current session, log folder, active minimum level and sink status. **Open log folder** opens the folder in the system file manager. **Export session log…** uses the app's save picker to copy all current parts into one JSONL file in order while Workbench stays open. Choose a new file name if one already exists. The panel shows canceled, completed and failed exports. Rig Check reports and exports have their own locations.
+In Workbench, open **Help → Diagnostics** to see the first part of the current session, log folder, active minimum level and sink status. **Open log folder** opens the folder in the system file manager. **Export session log…** opens a save picker in `Documents/Rig Check/log/export/` and copies all current parts into one JSONL file in order while Workbench stays open. Choose a new file name if one already exists. The panel shows canceled, completed and failed exports. Rig Check reports and exports have their own locations.
 
 ## Levels
 

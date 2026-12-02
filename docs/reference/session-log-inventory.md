@@ -372,7 +372,7 @@ The scripted startup failure runs the production refresh procedure with an orpha
 ### Rig Check session log
 
 Opening the Rig Check wizard or a text-mode run starts a local session log.
-The path is `rig-check/logs/workbench-session-<20-digit Unix milliseconds>-<unique suffix>.jsonl`
+The path is `Documents/Rig Check/log/rig-check/workbench-session-<20-digit Unix milliseconds>-<unique suffix>.jsonl`
 under the Workbench platform data root listed above. Rig Check honors the
 absolute `VARIAX_WORKBENCH_DATA_DIR` override. Report output selection through
 `--out` continues to select the report directory. The log uses the shared

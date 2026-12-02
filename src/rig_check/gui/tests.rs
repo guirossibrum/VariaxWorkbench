@@ -1411,7 +1411,11 @@ fn startup_opens_saved_reports_without_starting_a_run() {
         "Start new",
         "Open last report",
         "Choose report…",
-        "Browse Application Support…",
+        if cfg!(target_os = "macos") {
+            "Browse Application Support…"
+        } else {
+            "Browse previous report location…"
+        },
     ] {
         assert!(text.iter().any(|line| line == label), "{text:?}");
     }

@@ -190,7 +190,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), CommandError> {
                 .map_err(|error| format!("Cannot open session script {path:?}: {error}"))
         })
         .transpose()?;
-    let _log = session_log::start(session_log::default_data_root());
+    let _log = session_log::start(variax_workbench::output_paths::log());
     let mut session = Session::default();
     let operation = Operation::begin(Endpoint::Workbench);
     let output = io::stdout().lock();

@@ -25,6 +25,9 @@ pub(super) enum PickRequest {
         extension: String,
     },
     SaveSessionLog,
+    SaveDeviceCheckReport {
+        name: String,
+    },
     #[allow(dead_code)]
     Artwork,
     OpenWav,
@@ -41,10 +44,30 @@ pub(super) enum PickRequest {
     Folder,
 }
 
+#[cfg(not(test))]
+impl PickRequest {
+    fn save_directory(&self) -> Option<PathBuf> {
+        use variax_workbench::output_paths;
+        let directory = match self {
+            Self::SaveSessionLog => output_paths::log_exports(),
+            Self::SaveDeviceCheckReport { .. } => output_paths::device_check_reports(),
+            Self::SaveWorkbenchFile { .. } | Self::SaveTone { .. } | Self::SaveAudio { .. } => {
+                output_paths::file_copies()
+            }
+            _ => None,
+        };
+        output_paths::picker_directory(directory)
+    }
+}
+
 #[cfg(all(not(test), not(target_os = "macos")))]
 impl PickRequest {
     pub fn native(self) -> PickFuture {
         let dialog = rfd::AsyncFileDialog::new();
+        let dialog = match self.save_directory() {
+            Some(directory) => dialog.set_directory(directory),
+            None => dialog,
+        };
         match self {
             Self::OpenEditorFile(filters) => {
                 let all: Vec<_> = filters
@@ -75,6 +98,12 @@ impl PickRequest {
             Self::SaveWorkbenchFile { name, extension } => file_path(
                 dialog
                     .add_filter("Workbench document", &[extension])
+                    .set_file_name(name)
+                    .save_file(),
+            ),
+            Self::SaveDeviceCheckReport { name } => file_path(
+                dialog
+                    .add_filter("Device Check report", &["txt"])
                     .set_file_name(name)
                     .save_file(),
             ),
@@ -115,16 +144,21 @@ impl PickRequest {
     pub fn native(self) -> PickFuture {
         use variax_workbench::macos_dialog::Dialog;
 
+        let directory = self.save_directory();
         let dialog = match self {
             Self::Artwork | Self::Folder => Dialog::Folder,
             Self::SaveWorkbenchFile { name, extension } => {
-                Dialog::Save(name_with_extension(name, &extension))
+                Dialog::save_in(name_with_extension(name, &extension), directory)
             }
-            Self::SaveSessionLog => Dialog::Save("workbench-session-log.jsonl".into()),
-            Self::SaveAudio { name, aiff } => {
-                Dialog::Save(name_with_extension(name, if aiff { "aiff" } else { "wav" }))
+            Self::SaveSessionLog => {
+                Dialog::save_in("workbench-session-log.jsonl".into(), directory)
             }
-            Self::SaveTone { name } => Dialog::Save(name_with_extension(name, "l6t")),
+            Self::SaveDeviceCheckReport { name } => Dialog::save_in(name, directory),
+            Self::SaveAudio { name, aiff } => Dialog::save_in(
+                name_with_extension(name, if aiff { "aiff" } else { "wav" }),
+                directory,
+            ),
+            Self::SaveTone { name } => Dialog::save_in(name_with_extension(name, "l6t"), directory),
             Self::OpenWorkbenchFile(Some(home)) => Dialog::OpenIn(home),
             Self::OpenEditorFile(_)
             | Self::OpenWorkbenchFile(None)

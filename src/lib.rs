@@ -133,6 +133,7 @@ pub mod library_backup;
 mod library_preferences;
 pub use library_preferences::{
     remember_startup_backup, remember_startup_backup_offer, startup_backup_decided,
+    startup_backup_decided_in,
 };
 pub mod linux_transport;
 #[cfg(test)]
@@ -143,6 +144,7 @@ pub mod manual_check;
 pub mod math;
 pub mod midi;
 pub mod models;
+pub mod output_paths;
 pub mod pickup;
 pub mod pod_assets;
 pub mod pod_audio;

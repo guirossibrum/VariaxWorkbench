@@ -36,7 +36,7 @@ CONTEXT = {
     "shared": {"ipc"},
     "sockets": {"wayland", "fallback-x11"},
     "devices": {"dri", "usb"},
-    "filesystems": {f"xdg-run/{name}:ro" for name in LOCKS},
+    "filesystems": {"xdg-documents/Rig Check:create", *(f"xdg-run/{name}:ro" for name in LOCKS)},
 }
 
 
