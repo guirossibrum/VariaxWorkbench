@@ -62,6 +62,7 @@ type UsbId = (u16, u16);
 #[derive(Clone, Copy)]
 pub(super) enum DeviceDiscovery {
     Automatic(UsbId),
+    #[allow(dead_code)] // No manual profile until another offline device editor is registered.
     Manual(UsbId),
     ViaBridge(UsbId),
 }

@@ -16,7 +16,9 @@ use variax_workbench::hardware_gates;
 use variax_workbench::hardware_gates::Gate;
 use variax_workbench::pod_preset;
 use variax_workbench::recording;
-use variax_workbench::rig::{ProductProfile, Rejection, RoleKind, Session};
+#[cfg(test)]
+use variax_workbench::rig::ProductProfile;
+use variax_workbench::rig::{Rejection, RoleKind, Session};
 use variax_workbench::session_log::{
     DeviceCheckAuxAction, DeviceCheckAuxEvent, DeviceCheckIntent, Disposition, Operation,
 };
@@ -28,10 +30,13 @@ use variax_workbench::{
 mod variax_panel;
 use variax_workbench::ui::{connections::Connections, theme};
 
+#[cfg(test)]
 #[path = "families/hd500x/editor/mod.rs"]
 mod hd500x_panel;
 #[path = "families/podxt/editor/mod.rs"]
 mod podxt_panel;
+#[path = "families/workbench_hd/editor/mod.rs"]
+mod workbench_hd_panel;
 
 #[path = "tools/recording/panel.rs"]
 mod recording_panel;
@@ -2229,7 +2234,9 @@ impl Workbench {
         if let Some(id) = self.closing_tab {
             return Some(if id == self.test_editor_id::<PodxtEditor>() {
                 Pending::QuitPod
-            } else if id == self.test_editor_id::<HdEditor>() {
+            } else if self.tabs.entries.iter().any(|entry| {
+                entry.id == id && (entry.editor.as_ref() as &dyn std::any::Any).is::<HdEditor>()
+            }) {
                 Pending::QuitHd
             } else {
                 Pending::Quit

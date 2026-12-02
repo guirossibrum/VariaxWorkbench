@@ -2,6 +2,8 @@ use super::podxt_panel::tests::sample_pod_tone;
 use super::tests::{click_prompt, prompt_frame};
 use super::*;
 
+use super::workbench_hd_panel::tests::EMPTY_PRESET;
+
 const GUITAR: &[u8] = include_bytes!("../../../tests/fixtures/editor-preset.vwm");
 const HD: &[u8] = include_bytes!("../../../tests/fixtures/type12-source.h5ep");
 
@@ -117,7 +119,7 @@ fn app_open_routes_files_by_content_and_ignores_misleading_suffixes() {
     for (name, bytes, family) in [
         ("guitar.5xe", GUITAR.to_vec(), "variax"),
         ("pod.vwm", sample_pod_tone(), "podxt"),
-        ("hd.vwb", HD.to_vec(), "hd500x"),
+        ("hd.vwb", EMPTY_PRESET.to_vec(), "workbench-hd"),
     ] {
         let path = directory.path().join(name);
         fs::write(&path, bytes).unwrap();
@@ -135,8 +137,8 @@ fn app_open_routes_files_by_content_and_ignores_misleading_suffixes() {
         assert!(!app.tabs.entries[index].editor.dirty());
     }
     let previous = app.tabs.active;
-    let bad = directory.path().join("truncated.5xe");
-    fs::write(&bad, b"H5EP").unwrap();
+    let bad = directory.path().join("hd500x.whd");
+    fs::write(&bad, HD).unwrap();
     app.dialogs = Box::new(FakeDialogs {
         open: [Some(bad)].into(),
         ..Default::default()
@@ -212,11 +214,11 @@ fn pending_picker_keeps_rendering_and_routes_an_editor_result_to_its_origin() {
 }
 
 #[test]
-fn cli_startup_routes_hd_files_and_keeps_the_explicit_variax_view_option() {
+fn cli_startup_routes_wb2_files_and_keeps_the_explicit_variax_view_option() {
     let ctx = egui::Context::default();
     let directory = tempfile::tempdir().unwrap();
-    let hd = directory.path().join("direct.5xe");
-    fs::write(&hd, HD).unwrap();
+    let hd = directory.path().join("direct.whd");
+    fs::write(&hd, EMPTY_PRESET).unwrap();
     let data_root = directory.path().display().to_string();
     let options = parse_options(
         [
@@ -229,7 +231,7 @@ fn cli_startup_routes_hd_files_and_keeps_the_explicit_variax_view_option() {
     .unwrap();
     let app = Workbench::from_options(&ctx, options);
     assert_eq!(app.tabs.entries.len(), 1);
-    assert_eq!(app.tabs.entries[0].family.info().id, "hd500x");
+    assert_eq!(app.tabs.entries[0].family.info().id, "workbench-hd");
 
     let options = parse_options(
         [
@@ -1047,7 +1049,7 @@ fn shell_at(
     if !editor
         && !painted_text(&output)
             .iter()
-            .any(|(label, _)| label == "POD HD500X")
+            .any(|(label, _)| label == "Workbench HD")
     {
         let mut input = layout_input(width, height, pixels_per_point);
         input.events = vec![
@@ -1067,6 +1069,54 @@ fn shell_at(
 }
 
 #[test]
+fn workbench_hd_regions_follow_the_wireframe_and_reflow() {
+    let regions = |width, height| {
+        let ctx = egui::Context::default();
+        let mut app = empty_shell(&ctx);
+        app.new_tab(&workbench_hd_panel::FAMILY);
+        ctx.run(layout_input(width, height, 1.0), |ctx| app.render(ctx))
+    };
+
+    for (width, height) in [(1120.0, 760.0), (960.0, 680.0)] {
+        let output = regions(width, height);
+        let labels = painted_text(&output);
+        let at = |name| {
+            labels
+                .iter()
+                .find(|(label, _)| label == name)
+                .unwrap_or_else(|| panic!("{width}×{height}: missing {name}; {labels:?}"))
+                .1
+        };
+
+        assert!(at("Retry guitar connection").right() < at("Link").left());
+        assert!(at("Link").right() < at("Neck").left());
+        assert!(at("Bridge").right() < at("Undo").left());
+        assert!(at("Undo").right() < at("Redo").left());
+        assert!(at("Model list").bottom() < at("Download selected").top());
+        assert!(at("Upload all").bottom() < at("Bank 1").top());
+        assert!(at("Model list").right() < at("Body").left());
+        assert!(at("Body").bottom() < at("Body artwork unavailable").top());
+        assert!(at("Body artwork unavailable").right() < at("Pickups").left());
+        assert!(at("Pickups").right() < at("Strings").left());
+        assert!(at("Strings").right() < at("Pots").left());
+        assert!(at("Body artwork unavailable").bottom() < at("Body carousel").top());
+        assert!(at("Body carousel").bottom() < at("Preset volume  —").top());
+        assert!(at("Preset volume  —").right() < at("Magnetics blend  —").left());
+        assert!(
+            at("Preset volume  —").bottom()
+                < at("Open a Workbench HD preset, bank, or bundle").top()
+        );
+    }
+
+    let labels = painted_text(&regions(480.0, 720.0));
+    let at = |name| labels.iter().find(|(label, _)| label == name).unwrap().1;
+    assert!(at("Retry guitar connection").bottom() < at("Link").top());
+    assert!(at("Link").bottom() < at("Model list").top());
+    assert!(at("Model list").bottom() < at("Body").top());
+    assert!(at("Body").bottom() < at("Body artwork unavailable").top());
+}
+
+#[test]
 fn shell_menu_buttons_align_and_wrap_at_each_tab_and_width() {
     let labels = [
         "Open…",
@@ -1082,7 +1132,7 @@ fn shell_menu_buttons_align_and_wrap_at_each_tab_and_width() {
     for width in [1280.0, 1120.0, 960.0, 720.0, 400.0] {
         for (inset, scale, modal) in [(false, 1.0, false), (true, 2.0, false), (true, 2.0, true)] {
             let mut home_rects = Vec::new();
-            for family in [None, Some("podxt"), Some("variax"), Some("hd500x")] {
+            for family in [None, Some("podxt"), Some("variax"), Some("workbench-hd")] {
                 let ctx = egui::Context::default();
                 let mut app = empty_shell(&ctx);
                 let data = tempfile::tempdir().unwrap();

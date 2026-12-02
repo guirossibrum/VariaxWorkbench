@@ -1,10 +1,10 @@
 use super::detection::{DeviceDiscovery, DiscoveryProfile};
-use super::{ProductFamily, hd500x_panel, podxt_panel, variax_panel};
+use super::{ProductFamily, podxt_panel, variax_panel, workbench_hd_panel};
 
 pub(super) const FAMILIES: &[&dyn ProductFamily] = &[
     &variax_panel::FAMILY,
     &podxt_panel::FAMILY,
-    &hd500x_panel::FAMILY,
+    &workbench_hd_panel::FAMILY,
 ];
 
 pub(super) const LEGACY_STARTUP: &dyn ProductFamily = &variax_panel::FAMILY;
@@ -21,13 +21,6 @@ pub(super) const DEVICE_PROFILES: &[DiscoveryProfile] = &[
     DiscoveryProfile {
         family: &variax_panel::FAMILY,
         discovery: DeviceDiscovery::Automatic(variax_workbench::device_probe::VARIAX_USB_INTERFACE),
-    },
-    DiscoveryProfile {
-        family: &hd500x_panel::FAMILY,
-        discovery: DeviceDiscovery::Manual((
-            variax_workbench::pod_hd500x::USB_VENDOR_ID,
-            variax_workbench::pod_hd500x::USB_PRODUCT_ID,
-        )),
     },
 ];
 
@@ -54,4 +47,16 @@ fn every_registered_desktop_family_has_a_cli_profile() {
             "missing CLI profile for discovery family {id}"
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn workbench_hd_replaces_hd500x_without_registering_a_discovery_route() {
+    let ids: Vec<_> = FAMILIES.iter().map(|family| family.info().id).collect();
+    assert_eq!(ids, ["variax", "podxt", "workbench-hd"]);
+    assert!(
+        DEVICE_PROFILES
+            .iter()
+            .all(|profile| !matches!(profile.family.info().id, "hd500x" | "workbench-hd"))
+    );
 }

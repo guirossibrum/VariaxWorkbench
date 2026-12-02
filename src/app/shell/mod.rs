@@ -1884,6 +1884,7 @@ fn card_icon(id: &str) -> Option<&'static str> {
     match id {
         "variax" => Some("shell/variax.png"),
         "podxt" => Some("shell/podxt-live.png"),
+        "workbench-hd" => Some("workbench-hd/james-tyler-variax.png"),
         _ => None,
     }
 }
@@ -1918,6 +1919,7 @@ fn card_blurb(id: &str) -> &'static str {
     match id {
         "variax" => "Open a Variax file or start with your saved library.",
         "podxt" => "Example tone. Nothing is sent, and no preset is switched.",
+        "workbench-hd" => "Preview a Workbench HD preset, bank, or bundle.",
         _ => "File editor. Live connection not supported yet.",
     }
 }

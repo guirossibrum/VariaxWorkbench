@@ -253,6 +253,9 @@ pub(super) trait FamilyTab: std::any::Any {
     fn source_path(&self) -> Option<&Path> {
         None
     }
+    fn can_save(&self) -> bool {
+        true
+    }
     fn save_copy(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>);
     fn undo(&mut self) {}
     fn redo(&mut self) {}
