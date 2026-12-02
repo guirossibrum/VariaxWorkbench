@@ -691,6 +691,10 @@ fn every_stream_event_matches_schema_one() {
             slot: "1B".into(),
             name: "Test tone".into(),
         },
+        Event::BaselineProgress {
+            read: 12,
+            total: 60,
+        },
         Event::CurrentTone {
             name: "Test tone".into(),
         },
@@ -806,6 +810,7 @@ fn variax_follow_replays_only_the_settled_draft_before_publishing_the_slot() {
                         }
                     },
                     || true,
+                    || Err("unexpected unsaved prompt".into()),
                 )
             },
         )
@@ -855,6 +860,7 @@ fn variax_follow_without_backup_downloads_library_before_draft_replay() {
         .unwrap();
     std::fs::write(&draft_path, document.as_bytes()).unwrap();
     let expected_draft = prepare_send(Some(&preferences), document.preset(), None).unwrap();
+    document.select(0, 3).unwrap();
     let request = request(
         WorkbenchCommand::DeviceFollow,
         &[
@@ -874,7 +880,13 @@ fn variax_follow_without_backup_downloads_library_before_draft_replay() {
         library_follow_preset: Some(target),
         ..Fake::default()
     };
-    let trace = Trace::begin(Endpoint::Variax);
+    let log_folder = folder.path().join("logs");
+    let (session_log, session_guard) = crate::session_log::SessionLog::open_lossless_for_test(
+        Some(log_folder),
+        crate::session_log::Severity::Trace,
+    );
+    let trace = Trace::with_log(&session_log, Endpoint::Workbench);
+    let baseline_progress = Cell::new(0);
     let result = fake
         .with_link(
             &(),
@@ -888,6 +900,9 @@ fn variax_follow_without_backup_downloads_library_before_draft_replay() {
                     &mut drafts,
                     || fake.stopping(),
                     |event| {
+                        if let Event::BaselineProgress { read, total: 60 } = event {
+                            baseline_progress.set(read);
+                        }
                         if matches!(event, Event::Preset { slot, .. } if slot == target.slot() + 1)
                         {
                             fake.stop.set(true);
@@ -899,6 +914,7 @@ fn variax_follow_without_backup_downloads_library_before_draft_replay() {
                         assert!(!fake.released.get());
                         true
                     },
+                    || Err("unexpected unsaved prompt".into()),
                 )
             },
         )
@@ -906,6 +922,23 @@ fn variax_follow_without_backup_downloads_library_before_draft_replay() {
     assert_eq!(result, "stopped");
     assert!(fake.released.get());
     assert!(!drafts.needs_baseline_download());
+    assert_eq!(baseline_progress.get(), 60);
+    drop(session_guard);
+
+    let log_text = std::fs::read_to_string(session_log.status().path.unwrap()).unwrap();
+    let log_rows: Vec<Value> = log_text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|row: &Value| row["category"] == "ui")
+        .collect();
+    assert!(
+        log_rows.iter().any(|row| {
+            row["action"]["id"] == "selection"
+                && row["action"]["old"] == json!({"bank": 0, "slot": 0})
+                && row["action"]["new"] == json!({"bank": 0, "slot": 4})
+        }),
+        "{log_rows:?}"
+    );
 
     let writes = fake.writes_log.borrow();
     assert_eq!(
