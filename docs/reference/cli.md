@@ -151,7 +151,7 @@ The Open commands validate the selected container and list the preset names.
 Save As uses the output path you supply and refuses an existing destination.
 Use `--cancel` in place of the Open path or the Save As output path to cancel.
 On the desktop, each Open action starts a new tab. Save Bundle As suggests
-a dated `User Backup` filename using UTC.
+the open bundle’s filename.
 
 ### Reload selected Variax items
 

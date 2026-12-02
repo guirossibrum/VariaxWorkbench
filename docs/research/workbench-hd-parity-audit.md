@@ -54,7 +54,7 @@ None.
 | H24 | Invalid body or pickup, and a failed string-level read, use `EMDB`, `EMDP`, and `ESLG`. The producers were not opened. | None. | Session-log them only after a producer is traced. | Open |
 | H25 | Extract all models is command 3. No English menu title was recovered. | None. | Leave it out. | Open |
 | H26 | Startup names `FactoryPresets.bun`, `LastGuitarPresets.bun`, and `AltTunings.dat`. Read versus write is only partly traced. | None. #470 is a different backup offer. | Read the factory bundle locally. Ask before writing the other two on exit. | Open |
-| H27 | A dated `.bun` name, labelled with the model or with `User`. The name sends no SysEx. | #241: a new copy does not replace an existing file. | Apply #241. Use HD's name for the H13 file. | Open. Offline Save Bundle As uses the H27 name in #527. H13 integration remains pending. |
+| H27 | A dated `.bun` name, labelled with the model or with `User`. The name sends no SysEx. | #241: a new copy does not replace an existing file. | Apply #241. Use HD's name for the H13 file. | Open. The original clock, month text, and time suffix remain unverified. |
 
 Changed model names are red with an asterisk in the Pilot's Guide. That
 marker is not its own action row. Question 3 asks which wording to use.

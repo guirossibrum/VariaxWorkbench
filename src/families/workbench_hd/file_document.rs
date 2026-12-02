@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 
 use super::{
     bank_bundle::{BANKS_PER_BUNDLE, PRESETS_PER_BANK, Wb2Bank, Wb2Bundle, Wb2PresetRecord},
-    model::Wb2ModelByte,
     preset::PresetParameter,
     preview::{FILE_BYTES_CEILING, FileKind},
 };
@@ -162,36 +161,6 @@ fn encode_bank(bank: &Wb2Bank<'_>, edits: BankEdits<'_>) -> Result<Vec<u8>, Stri
         })
         .collect::<Result<Vec<_>, _>>()?;
     bank.encode_presets(presets)
-}
-
-#[derive(Clone, Copy)]
-pub enum BackupLabel {
-    User,
-    Guitar(Option<Wb2ModelByte>),
-}
-
-/// H27 name using the shared UTC clock. The original format uses an
-/// abbreviated month, a two-digit day and minute/second, and a 12-hour clock.
-pub fn dated_bundle_name(label: BackupLabel, unix_seconds: u64) -> String {
-    let label = match label {
-        BackupLabel::User => "User",
-        BackupLabel::Guitar(Some(model)) => model.backup_model_label(),
-        BackupLabel::Guitar(None) => "JTV",
-    };
-    let (_, date) = line6_devices::backup::utc(unix_seconds);
-    let (year, rest) = date.split_once('-').expect("UTC year");
-    let (date, time) = rest.split_once(' ').expect("UTC date and time");
-    let (month, day) = date.split_once('-').expect("UTC month and day");
-    let month: usize = month.parse().expect("UTC month");
-    let month = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ][month - 1];
-    let hour: u8 = time[..2].parse().expect("UTC hour");
-    let clock_hour = (hour + 11) % 12 + 1;
-    let minute = &time[3..5];
-    let second = &time[6..8];
-    let period = if hour < 12 { "AM" } else { "PM" };
-    format!("{label} Backup {month}-{day}-{year} {clock_hour}.{minute}.{second}{period}.bun")
 }
 
 impl FileKind {

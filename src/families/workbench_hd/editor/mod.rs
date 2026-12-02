@@ -3,15 +3,12 @@ use super::{
     egui,
     shell::{ShellInvocation, toolbar_command},
 };
-use std::{
-    path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::path::{Path, PathBuf};
 
 use variax_workbench::{
     HistoryAction,
     session_log::{Disposition, ShellAction},
-    workbench_hd_file::{BackupLabel, Document, dated_bundle_name},
+    workbench_hd_file::Document,
     workbench_hd_preview::{FILE_BYTES_CEILING, FileKind},
 };
 
@@ -98,18 +95,12 @@ impl WorkbenchHdTab {
             return;
         };
         let kind = file.kind();
-        let name = if kind == FileKind::Bundle {
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default();
-            dated_bundle_name(BackupLabel::User, now.as_secs())
-        } else {
-            file.source()
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .unwrap_or(kind.label())
-                .to_owned()
-        };
+        let name = file
+            .source()
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or(kind.label())
+            .to_owned();
         let request = PickRequest::SaveWorkbenchFile {
             name,
             extension: kind.extension().into(),

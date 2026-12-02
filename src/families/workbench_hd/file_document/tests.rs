@@ -200,29 +200,3 @@ fn unsupported_edit_shapes_do_not_publish() {
         assert!(!destination.exists());
     }
 }
-
-#[test]
-fn dated_bundle_uses_h27_and_the_model_label() {
-    assert_eq!(
-        dated_bundle_name(BackupLabel::User, 0),
-        "User Backup Jan-01-1970 12.00.00AM.bun",
-    );
-    assert_eq!(
-        dated_bundle_name(BackupLabel::Guitar(None), 12 * 3600 + 125),
-        "JTV Backup Jan-01-1970 12.02.05PM.bun",
-    );
-    assert_eq!(
-        dated_bundle_name(
-            BackupLabel::Guitar(Some(Wb2ModelByte::from_byte(5))),
-            13 * 3600
-        ),
-        "Variax Std Backup Jan-01-1970 1.00.00PM.bun",
-    );
-    assert_eq!(
-        dated_bundle_name(
-            BackupLabel::Guitar(Some(Wb2ModelByte::from_byte(7))),
-            1_767_225_599
-        ),
-        "Shuriken Variax SR250 Backup Dec-31-2025 11.59.59PM.bun",
-    );
-}
