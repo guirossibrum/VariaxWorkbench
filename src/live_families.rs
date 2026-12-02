@@ -25,7 +25,7 @@ use line6_devices::gate::{GatePolicy, Operation};
 use line6_devices::session::Quiet;
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 use line6_devices::session::{Link, Session};
-#[cfg(all(not(test), target_os = "linux"))]
+#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
 use line6_devices::transport::usb::UsbInterfaceLink;
 
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
