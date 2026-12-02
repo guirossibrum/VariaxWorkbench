@@ -1654,3 +1654,94 @@ fn home_and_editor_tabs_keep_keyboard_focus_and_unsaved_edits_during_connection_
         );
     });
 }
+
+#[test]
+fn workbench_hd_real_tab_edits_coalesces_history_and_prompts_before_close() {
+    use super::workbench_hd_panel::tests::{editable_preset, volume, volume_rect};
+    use variax_workbench::HistoryAction;
+
+    let ctx = egui::Context::default();
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let mut app = empty_shell(&ctx);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("private.whd");
+    let bytes = editable_preset("Private preset");
+    fs::write(&path, &bytes).unwrap();
+    app.dialogs = Box::new(FakeDialogs {
+        open: [Some(path.clone())].into(),
+        ..Default::default()
+    });
+    app.open_file_dialog();
+    let tab = app.tabs.active.unwrap();
+    let current = |app: &Workbench| volume(app.tabs.entries[0].editor.as_ref());
+    assert_eq!(current(&app), 0.0);
+    let frame =
+        |app: &mut Workbench| ctx.run(layout_input(1120.0, 760.0, 1.0), |ctx| app.render(ctx));
+    let _ = frame(&mut app);
+    let slider = volume_rect(app.tabs.entries[0].editor.as_ref());
+    let pointer = |app: &mut Workbench, x: f32, pressed| {
+        let pos = egui::pos2(slider.left() + x, slider.center().y);
+        let mut input = layout_input(1120.0, 760.0, 1.0);
+        input.events.push(egui::Event::PointerMoved(pos));
+        if let Some(pressed) = pressed {
+            input.events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            });
+        }
+        let _ = ctx.run(input, |ctx| app.render(ctx));
+    };
+    pointer(&mut app, 12.0, Some(true));
+    let first = current(&app);
+    pointer(&mut app, 40.0, None);
+    let middle = current(&app);
+    pointer(&mut app, 62.0, Some(false));
+    let edited = current(&app);
+    assert_ne!(first, 0.0);
+    assert_ne!(middle, first);
+    assert_ne!(edited, middle);
+    assert!(app.tabs.entries[0].editor.dirty());
+
+    let button = |app: &mut Workbench, label| {
+        let position = painted_text(&frame(app))
+            .into_iter()
+            .find(|(text, _)| text == label)
+            .unwrap_or_else(|| panic!("missing visible command {label}"))
+            .1
+            .center();
+        click_shell_at(&ctx, app, position);
+    };
+    button(&mut app, "Undo");
+    assert_eq!(current(&app), 0.0);
+    assert!(!app.tabs.entries[0].editor.dirty());
+    assert!(
+        !app.tabs.entries[0]
+            .editor
+            .history_available(HistoryAction::Undo)
+    );
+    button(&mut app, "Redo");
+    assert_eq!(current(&app), edited);
+    click_shell_command(&ctx, &mut app, "Edit");
+    button(&mut app, "Revert to original");
+    assert_eq!(current(&app), 0.0);
+    let _ = ctx.run(shortcut_input(&ctx, egui::Key::Z, false), |ctx| {
+        app.render(ctx)
+    });
+    assert_eq!(current(&app), edited);
+
+    let _ = ctx.run(layout_input(1120.0, 760.0, 1.0), |ctx| {
+        app.close_tab(tab, ctx)
+    });
+    assert!(app.has_prompt());
+    click_prompt(&ctx, &mut app, "cancel");
+    assert_eq!(current(&app), edited);
+    assert!(app.tabs.entries[0].editor.dirty());
+    let _ = ctx.run(layout_input(1120.0, 760.0, 1.0), |ctx| {
+        app.close_tab(tab, ctx)
+    });
+    click_prompt(&ctx, &mut app, "discard");
+    assert!(app.tabs.entries.is_empty());
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}

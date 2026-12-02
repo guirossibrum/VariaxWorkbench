@@ -78,7 +78,13 @@ fn registered_cli_runs_ordered_edits_and_history_without_writing_the_source() {
     let dir = dir.path();
     let original = fixture(dir);
     let help = success(cli(dir, &["--help"]));
-    for flag in ["--set", "--undo", "--redo", "--revert-to-original"] {
+    for flag in [
+        "--slot",
+        "--set",
+        "--undo",
+        "--redo",
+        "--revert-to-original",
+    ] {
         assert!(help.contains(flag), "{help}");
     }
 
@@ -231,4 +237,53 @@ fn cli_logs_only_the_typed_address_and_disposition() {
             );
         }
     }
+}
+
+#[test]
+fn bank_selection_retains_each_presets_draft_and_history() {
+    use variax_workbench::workbench_hd_bank_bundle::{Wb2Bank, Wb2PresetRecord};
+
+    let dir = tempfile::tempdir().unwrap();
+    let original = fixture(dir.path());
+    let bank = Wb2Bank::new(
+        &[0; 12],
+        std::array::from_fn(|_| Wb2PresetRecord::parse(&original).unwrap()),
+    )
+    .unwrap()
+    .to_bytes()
+    .unwrap();
+    fs::write(dir.path().join("fixture.bnk"), &bank).unwrap();
+
+    let output = success(cli(
+        dir.path(),
+        &[
+            "edit",
+            "fixture.bnk",
+            "--set",
+            "BODY",
+            "5",
+            "float",
+            "0.25",
+            "--slot",
+            "0",
+            "1",
+            "--set",
+            "BODY",
+            "5",
+            "float",
+            "0.75",
+            "--slot",
+            "0",
+            "0",
+            "--undo",
+            "--redo",
+        ],
+    ));
+    assert!(output.contains("BODY\t5\t1\t0x3e800000"));
+    assert_eq!(fs::read(dir.path().join("fixture.bnk")).unwrap(), bank);
+
+    let missing = cli(dir.path(), &["edit", "fixture.bnk", "--slot", "1", "0"]);
+    assert!(!missing.status.success());
+    assert!(missing.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("outside the loaded file"));
 }

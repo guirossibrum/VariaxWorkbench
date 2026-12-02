@@ -1,5 +1,8 @@
 //! Local edits to the source parameters used by Workbench HD's program writer.
 
+mod drafts;
+pub use drafts::{Drafts, PresetSlot};
+
 use super::{
     preset::{PresetInfo, PresetParameter, Wb2Preset},
     program::{DEFAULT_EQ_WORDS, PROGRAM_WORDS, render_program},
@@ -44,6 +47,7 @@ pub struct Document {
     name: Option<Vec<u8>>,
     parameters: Vec<PresetParameter>,
     history: History<Vec<PresetParameter>>,
+    saved: Option<Vec<PresetParameter>>,
 }
 
 impl Document {
@@ -57,6 +61,7 @@ impl Document {
             name: preset.name.map(<[u8]>::to_vec),
             history: History::new(preset.parameters.clone()),
             parameters: preset.parameters,
+            saved: None,
         }
     }
 
@@ -64,12 +69,33 @@ impl Document {
         self.parameters.iter().rfind(|p| key.matches(p))
     }
 
+    pub fn value(&self, key: ParameterKey) -> Option<ParameterValue> {
+        let parameter = self.parameter(key)?;
+        match parameter.type_tag {
+            0 => Some(ParameterValue::Integer(parameter.value_bits)),
+            1 => {
+                let value = f32::from_bits(parameter.value_bits);
+                value.is_finite().then_some(ParameterValue::Float(value))
+            }
+            _ => None,
+        }
+    }
+
     pub fn parameters(&self) -> &[PresetParameter] {
         &self.parameters
     }
 
     pub fn is_dirty(&self) -> bool {
-        &self.parameters != self.history.original()
+        &self.parameters
+            != self
+                .saved
+                .as_ref()
+                .unwrap_or_else(|| self.history.original())
+    }
+
+    pub(super) fn mark_saved(&mut self) {
+        self.end_gesture();
+        self.saved = (&self.parameters != self.history.original()).then(|| self.parameters.clone());
     }
 
     pub fn can_restore(&self, action: HistoryAction) -> bool {

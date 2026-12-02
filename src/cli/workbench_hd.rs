@@ -5,13 +5,14 @@ use variax_workbench::{
     cli_output::CommandError,
     open_candidate, outputln,
     session_log::{self, Endpoint, Operation, WidgetInput},
-    workbench_hd_editor::{Action, Document, ParameterKey, ParameterValue},
+    workbench_hd_editor::{Action, Drafts, ParameterKey, ParameterValue, PresetSlot},
     workbench_hd_preview::FILE_BYTES_CEILING,
 };
 
 pub(super) fn print_help() -> Result<(), CommandError> {
     outputln!(
-        "\nEdits and history run in order on one in-memory FORM/WB2P preset.\n\
+        "\nEdits and history run in order on the active preset in a WB2P, WB2K or WB2B file.\n\
+         Use --slot BANK SLOT to select a zero-based bank and slot. The first preset is active on open.\n\
          Output is tab-separated: group, zero-based index, type tag, raw value bits.\n\
          Use decimal or 0x-prefixed hexadecimal for uint, and a finite decimal for float.\n\
          Example: workbench-hd edit preset.whd --set BODY 5 float 0.25 --undo --redo\n\
@@ -22,7 +23,7 @@ pub(super) fn print_help() -> Result<(), CommandError> {
 pub(super) fn edit(path: &Path, edits: &[OsString]) -> Result<(), CommandError> {
     if path.as_os_str().as_encoded_bytes().starts_with(b"--") {
         return Err(CommandError::usage(
-            "Supply a WB2P file first. Use ./ for file names starting with --.",
+            "Supply a Workbench HD file first. Use ./ for file names starting with --.",
         ));
     }
 
@@ -35,9 +36,27 @@ pub(super) fn edit(path: &Path, edits: &[OsString]) -> Result<(), CommandError> 
 
 fn preview(path: &Path, mut edits: &[OsString], operation: &Operation) -> Result<(), CommandError> {
     let bytes = open_candidate(path, FILE_BYTES_CEILING)?;
-    let mut document = Document::parse(&bytes)?;
+    let mut drafts = Drafts::parse(&bytes)?;
     while let Some((first, tail)) = edits.split_first() {
+        let child = operation.child(Endpoint::WorkbenchHd);
         let (action, rest) = match first.to_str() {
+            Some("--slot") => {
+                let [bank, slot, rest @ ..] = tail else {
+                    return Err(CommandError::usage("Use --slot BANK SLOT."));
+                };
+                let index = |arg: &OsString| {
+                    arg.to_str()
+                        .and_then(|value| value.parse().ok())
+                        .ok_or("Use a zero-based bank and slot.")
+                };
+                drafts.select(
+                    PresetSlot::new(index(bank)?, index(slot)?)?,
+                    WidgetInput::Other,
+                    &child,
+                )?;
+                edits = rest;
+                continue;
+            }
             Some("--set") => {
                 let [group, index, kind, value, rest @ ..] = tail else {
                     return Err(CommandError::usage(
@@ -66,18 +85,21 @@ fn preview(path: &Path, mut edits: &[OsString], operation: &Operation) -> Result
             }
             _ => {
                 return Err(CommandError::usage(
-                    "Use --set, --undo, --redo or --revert-to-original.",
+                    "Use --slot, --set, --undo, --redo or --revert-to-original.",
                 ));
             }
         };
-        document.apply(
-            action,
-            WidgetInput::Other,
-            &operation.child(Endpoint::WorkbenchHd),
-        )?;
+        drafts
+            .active_mut()
+            .expect("a WB2 file has a preset")
+            .apply(action, WidgetInput::Other, &child)?;
         edits = rest;
     }
-    for parameter in document.parameters() {
+    for parameter in drafts
+        .active()
+        .expect("a WB2 file has a preset")
+        .parameters()
+    {
         outputln!(
             "{}\t{}\t{}\t0x{:08x}",
             String::from_utf8_lossy(&parameter.group),

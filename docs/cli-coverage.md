@@ -202,13 +202,14 @@ track their respective family file workflows.
 
 #### Workbench HD offline editing (#525)
 
-`workbench-hd edit FILE [--set GROUP INDEX uint|float VALUE | --undo | --redo |
---revert-to-original]...` applies actions in order to one WB2P draft and
-prints the parameter records. Use the stored group code and zero-based
-parameter index. Revert restores the loaded records and is one undo step.
-The preview reads the source file and reports the draft on standard output.
-The #524 desktop tab shows the file preview. Its controls and history buttons
-need to route to the editable draft. File saving is tracked in #527.
+`workbench-hd edit FILE [--slot BANK SLOT | --set GROUP INDEX uint|float VALUE |
+--undo | --redo | --revert-to-original]...` uses the same offline drafts as
+the Workbench HD desktop tab. The first preset is active when opening a WB2P,
+WB2K or WB2B file. Select a different preset by its zero-based bank and slot.
+Each preset keeps its own history. Edits use the stored group code and
+zero-based parameter index. Revert restores the loaded records and is one undo
+step. The CLI prints the active preset's parameter records. File saving is
+tracked in #527.
 
 #### Remaining offline editor actions (#369)
 

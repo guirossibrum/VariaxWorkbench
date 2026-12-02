@@ -23,7 +23,7 @@ use serde::Serialize;
 
 use crate::device_probe::{Consent, Stage, StageStatus};
 use crate::rig_check::diagnostics as rig_check;
-use crate::workbench_hd_editor::ParameterKey;
+use crate::workbench_hd_editor::{ParameterKey, PresetSlot};
 use transport::serialize_observation;
 
 pub use crate::families::variax::diagnostics::*;
@@ -97,6 +97,10 @@ pub enum Control {
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(tag = "intent", rename_all = "snake_case")]
 pub enum WorkbenchHdIntent {
+    SelectPreset {
+        #[serde(flatten)]
+        slot: PresetSlot,
+    },
     SetParameter {
         #[serde(flatten)]
         key: ParameterKey,

@@ -659,6 +659,7 @@ fn coverage_lists_gui_controls_and_capabilities() {
         "`podxt/BindDriver` · PODxt Live | Catalogue only",
         "`DeviceCheckAuxAction::VariaxFullBackup` | Implemented · `device backup`",
         "`hd500x/EditPodPreset` · POD HD500X | Implemented · `hd500x edit`",
+        "`WorkbenchHdIntent::SelectPreset` | Implemented · `workbench-hd edit`",
         "`WorkbenchHdIntent::SetParameter` | Implemented · `workbench-hd edit`",
         "`WorkbenchHdIntent::Undo` | Implemented · `workbench-hd edit`",
         "`WorkbenchHdIntent::Redo` | Implemented · `workbench-hd edit`",

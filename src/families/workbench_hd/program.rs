@@ -130,6 +130,23 @@ impl ParameterKey {
         Ok(Self { group, index })
     }
 
+    pub fn all() -> impl Iterator<Item = Self> {
+        GROUPS
+            .into_iter()
+            .filter(|(group, _)| *group != "SYST")
+            .flat_map(|(group, writers)| {
+                (0..writers.len() as u32).map(move |index| Self { group, index })
+            })
+    }
+
+    pub fn group(self) -> &'static str {
+        self.group
+    }
+
+    pub fn index(self) -> u32 {
+        self.index
+    }
+
     pub(super) fn matches(self, parameter: &PresetParameter) -> bool {
         parameter.group == self.group.as_bytes() && parameter.index == self.index
     }
