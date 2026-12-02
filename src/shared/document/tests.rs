@@ -1,0 +1,137 @@
+use super::*;
+use crate::shared::document::failure::{STAGES, fail_at};
+
+#[test]
+fn every_document_save_failure_leaves_only_the_original() {
+    let directory = tempfile::tempdir().unwrap();
+    let original = directory.path().join("Original.vwm");
+    let copy = directory.path().join("Copy.vwm");
+    fs::write(&original, b"old").unwrap();
+
+    for stage in STAGES {
+        let new = fail_at(stage, || save_new(&copy, b"new"));
+        let named = fail_at(stage, || {
+            save_named_copies(directory.path(), "vwm", [("Named", &b"new"[..])])
+        });
+        let opened = fail_at(stage, || save_open(&original, b"old", b"new"));
+        let replaced = fail_at(stage, || {
+            crate::shared::file::replace_editor_file(&original, b"old", b"new")
+        });
+        for result in [new, named.map(|_| ()), opened, replaced] {
+            assert!(result.unwrap_err().contains(&format!("{stage:?}")));
+        }
+        assert_eq!(fs::read(&original).unwrap(), b"old", "{stage:?}");
+        assert_eq!(
+            fs::read_dir(directory.path()).unwrap().count(),
+            1,
+            "{stage:?}"
+        );
+    }
+}
+
+#[test]
+fn a_cancelled_reader_after_a_partial_write_never_publishes() {
+    struct Cancel;
+    impl Read for Cancel {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::other("save cancelled"))
+        }
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("Copy.vwm");
+    let source = b"partial".as_slice().chain(Cancel);
+    assert_eq!(save_new_from(&path, source).unwrap_err(), "save cancelled");
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn destination_collisions_and_changed_originals_leave_no_staging_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("Original.vwm");
+    fs::write(&path, b"old").unwrap();
+    assert!(save_new(&path, b"new").is_err());
+    assert!(save_open(&path, b"external change", b"new").is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"old");
+
+    let reserved = directory.path().join(format!("{TEMP_PREFIX}AbC123DeF456"));
+    fs::write(&reserved, b"keep").unwrap();
+    assert!(save_new(&reserved, b"new").is_err());
+    assert_eq!(fs::read(reserved).unwrap(), b"keep");
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);
+}
+
+#[test]
+fn failed_replacement_of_a_directory_leaves_no_staging_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("Destination.state");
+    fs::create_dir(&path).unwrap();
+    assert!(replace_owned(&path, b"new state").is_err());
+    assert!(path.is_dir());
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn stale_cleanup_recognizes_our_names_and_leaves_new_or_locked_files() {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let old = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let started = old + Duration::from_secs(30);
+    let dated = |name: &str, modified| {
+        let path = root.join(name);
+        let file = File::create(&path).unwrap();
+        file.set_modified(modified).unwrap();
+        (path, file)
+    };
+
+    let active = stage_save(root, None, |file| file.write_all(b"active")).unwrap();
+    active.as_file().set_modified(old).unwrap();
+    let active_path = active.path().to_owned();
+
+    let (stale, file) = dated(&format!("{TEMP_PREFIX}AbC123DeF456"), old);
+    drop(file);
+    let (new, _) = dated(&format!("{TEMP_PREFIX}AbC123DeF457"), started);
+    let (legacy, _) = dated(".tmpD3FG12", old);
+    let (lookalike, _) = dated(&format!("{TEMP_PREFIX}AbC123De.tmp"), old);
+    let folder = root.join(format!("{TEMP_PREFIX}AbC123DeF458"));
+    fs::create_dir(&folder).unwrap();
+    #[cfg(unix)]
+    let symlink = {
+        let path = root.join(format!("{TEMP_PREFIX}AbC123DeF459"));
+        std::os::unix::fs::symlink(&legacy, &path).unwrap();
+        path
+    };
+
+    cleanup_stale_saves(root, started, None);
+    assert!(!stale.exists());
+    for path in [new, legacy, lookalike, folder, active_path.clone()] {
+        assert!(path.exists(), "removed {}", path.display());
+    }
+    #[cfg(unix)]
+    assert!(symlink.symlink_metadata().unwrap().is_symlink());
+    drop(active);
+    assert!(!active_path.exists());
+}
+
+#[test]
+fn report_start_sweeps_only_owned_staging_files() {
+    let directory = tempfile::tempdir().unwrap();
+    let name = format!("{TEMP_PREFIX}aaabbb111222");
+    let stale = directory.path().join(name);
+    let file = File::create(&stale).unwrap();
+    file.set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000))
+        .unwrap();
+    drop(file);
+    let legacy = directory.path().join(".tmpAbC123");
+    fs::write(&legacy, b"legacy").unwrap();
+    let report = crate::rig_check::report::ReportFile::create(
+        directory.path(),
+        crate::rig_check::redact::Redactor::default(),
+    )
+    .unwrap();
+    assert!(report.path.is_file());
+    assert!(!stale.exists());
+    assert_eq!(fs::read(legacy).unwrap(), b"legacy");
+}

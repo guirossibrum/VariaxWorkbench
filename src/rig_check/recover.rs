@@ -173,15 +173,7 @@ pub(super) fn lock_checkpoint(path: &Path) -> Result<CheckpointLock, String> {
 
 /// Write the state file next to the report (atomic replace of our own file).
 pub fn write_state(path: &Path, state: &RigState) -> Result<(), String> {
-    use std::io::Write;
-    let dir = path.parent().unwrap_or(Path::new("."));
-    let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
-    file.write_all(state.text().as_bytes())
-        .map_err(|e| e.to_string())?;
-    file.as_file().sync_all().map_err(|e| e.to_string())?;
-    file.persist(path)
-        .map_err(|e| format!("{}: {}", path.display(), e.error))?;
-    Ok(())
+    crate::shared::document::replace_owned(path, state.text().as_bytes())
 }
 
 /// Runs with pending recovery or unverified USB cleanup, newest first.

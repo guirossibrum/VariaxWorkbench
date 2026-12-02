@@ -33,6 +33,9 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 Editors and CLI:
 
+- Rig Check reports and checkpoints and editor documents clean up failed
+  atomic saves. The next save removes older app-owned staging files in its
+  destination directory, while other active saves keep theirs (#539).
 - Variax editor: live audition, preset selection, Write, Sync, bank-name
   store, Read unmodified, Follow, Refresh, Send Edit Buffer, Get Edit
   Buffer playback, Refresh and Sync playback, librarian audition and Save

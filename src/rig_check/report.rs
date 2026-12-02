@@ -7,7 +7,6 @@ use super::redact::Redactor;
 use super::resume::{ResumeCleanup, VERIFY_USB_CLEANUP};
 use super::runner::ReportSink;
 use std::fmt::Write as _;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 pub const REPORT_FORMAT: u32 = 1;
@@ -410,7 +409,9 @@ impl ReportFile {
     }
 
     fn create_at(dir: &Path, redactor: Redactor, seconds: u64) -> Result<Self, String> {
+        let started = std::time::SystemTime::now();
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        crate::shared::document::cleanup_stale_saves(dir, started, None);
         let stamp = utc_stamp(seconds);
         for n in 1..1000 {
             let stem = if n == 1 {
@@ -449,16 +450,7 @@ impl ReportFile {
     }
 
     fn replace(&self, text: &str) -> Result<(), String> {
-        let dir = self.path.parent().unwrap_or(Path::new("."));
-        let mut temporary = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
-        temporary
-            .write_all(text.as_bytes())
-            .map_err(|e| e.to_string())?;
-        temporary.as_file().sync_all().map_err(|e| e.to_string())?;
-        temporary
-            .persist(&self.path)
-            .map_err(|e| format!("{}: {}", self.path.display(), e.error))?;
-        Ok(())
+        crate::shared::document::replace_owned(&self.path, text.as_bytes())
     }
 }
 
@@ -592,6 +584,43 @@ mod tests {
             self.1.push(std::fs::read_to_string(&self.0.path).unwrap());
             Ok(())
         }
+    }
+
+    #[test]
+    fn interrupted_report_and_checkpoint_saves_keep_the_last_complete_files() {
+        use crate::rig_check::recover::{RigState, write_state};
+        use crate::shared::document::failure::{STAGES, fail_at};
+
+        let directory = tempfile::tempdir().unwrap();
+        let mut report = ReportFile::create(directory.path(), redactor()).unwrap();
+        let state_path = report.path.with_extension("state");
+        let state = RigState::default();
+        write_state(&state_path, &state).unwrap();
+        let mut run = RunRecord::new(Mode::Practice, utc_text(1_764_000_000));
+        report.update(&run).unwrap();
+        let previous = report.last.clone();
+        run.started = utc_text(1_765_000_000);
+        let next = RigState {
+            finished: true,
+            ..state.clone()
+        };
+
+        for stage in STAGES {
+            let error = fail_at(stage, || report.update(&run)).unwrap_err();
+            assert!(error.contains(&format!("{stage:?}")));
+            let error = fail_at(stage, || write_state(&state_path, &next)).unwrap_err();
+            assert!(error.contains(&format!("{stage:?}")));
+            assert_eq!(report.last, previous);
+            assert_eq!(std::fs::read_to_string(&report.path).unwrap(), previous);
+            assert_eq!(std::fs::read_to_string(&state_path).unwrap(), state.text());
+            assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 2);
+        }
+
+        report.update(&run).unwrap();
+        write_state(&state_path, &next).unwrap();
+        assert_ne!(report.last, previous);
+        assert_eq!(std::fs::read_to_string(&state_path).unwrap(), next.text());
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 2);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 //! Common regular-file and bounded input helpers.
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 #[cfg(test)]
 use {std::cell::Cell, std::rc::Rc};
@@ -130,26 +130,7 @@ pub(crate) fn editor_save_target(path: &Path) -> Result<PathBuf, String> {
 
 pub(crate) fn replace_editor_file(path: &Path, saved: &[u8], edited: &[u8]) -> Result<(), String> {
     let permissions = fs::metadata(path).map_err(|e| e.to_string())?.permissions();
-    let parent = path.parent().expect("canonical file has a parent");
-    let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-    temporary.write_all(edited).map_err(|e| e.to_string())?;
-    temporary
-        .as_file()
-        .set_permissions(permissions)
-        .map_err(|e| e.to_string())?;
-    temporary.as_file().sync_all().map_err(|e| e.to_string())?;
-    // Compare just before publishing so an external edit is normally caught.
-    let mut current = Vec::new();
-    fs::File::open(path)
-        .and_then(|file| file.take(saved.len() as u64 + 1).read_to_end(&mut current))
-        .map_err(|e| e.to_string())?;
-    if current != saved {
-        return Err("The original changed on disk. Use Save As to keep your edits.".into());
-    }
-    temporary
-        .persist(path)
-        .map_err(|e| format!("{}: {}", path.display(), e.error))?;
-    Ok(())
+    super::document::replace_checked(path, saved, edited, permissions)
 }
 
 #[cfg(test)]
