@@ -33,6 +33,10 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 Editors and CLI:
 
+- Workbench HD 2.15 WB2K banks and WB2B bundles preserve header and preset
+  bytes and save new copies atomically. Six offline tests cover a byte-for-byte
+  12-bank, 60-preset synthetic round trip, malformed files and destination
+  preservation ([#521](https://github.com/guirossibrum/VariaxWorkbench/issues/521)).
 - Workbench HD 2.15 WB2P file reader extracts PINF, grouped PARM records and
   the optional INAM name. Five offline tests cover field decoding, malformed
   lengths, and all 60 presets in a synthetic 12-by-5 bundle ([#520](https://github.com/guirossibrum/VariaxWorkbench/issues/520)).
