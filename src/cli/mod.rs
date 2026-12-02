@@ -207,6 +207,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
                 | W::PodxtNewBank
                 | W::PodxtNewCollection
                 | W::PodxtEdit
+                | W::PodxtConvertToLive
                 | W::PodxtCopy
                 | W::PodxtExtract
                 | W::PodxtDuplicate

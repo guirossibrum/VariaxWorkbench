@@ -1,4 +1,4 @@
-//! Offline PODxt Live tone files.
+//! Offline Guitar XT tone files.
 //!
 //! The container is the shared Workbench IFF patch, not a Variax model program
 //! and not a firmware resource-directory or region-17 record. `L6ToneFileIFFMap`
@@ -25,6 +25,8 @@
 
 use super::*;
 use crate::pod_assets::{self, SlotRole};
+
+const GUITARPORT_TONE_ID: u32 = 0x0008_0001;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ContainerKind {
@@ -124,6 +126,7 @@ pub struct PodTone {
 #[derive(PartialEq, Eq)]
 pub struct PodToneSettings {
     container: ContainerKind,
+    device_id: u32,
     model_chunks: Vec<Vec<u8>>,
 }
 
@@ -184,20 +187,53 @@ fn read_parameters(
 }
 
 impl PodTone {
+    /// Read a Guitar XT file while preserving its stored target.
     pub fn parse(bytes: Vec<u8>) -> Result<Self, ToneError> {
-        Self::parse_with_target(bytes, false).map(|(tone, _)| tone)
+        Self::parse_file(bytes, false)
     }
 
-    /// Import one tone using the original editor's data-compatible targets.
-    /// A retagged tone needs a new destination to keep the source intact.
+    pub(crate) fn parse_live(bytes: Vec<u8>) -> Result<Self, ToneError> {
+        let tone = Self::parse(bytes)?;
+        tone.require_live_target()?;
+        Ok(tone)
+    }
+
+    /// Check admission to the existing PODxt Live file-to-device workflows.
+    pub fn require_live_target(&self) -> Result<(), ToneError> {
+        if self.device_id == PODXT_LIVE_TONE_ID {
+            Ok(())
+        } else {
+            Err(ToneError::WrongTarget {
+                device_id: self.device_id,
+            })
+        }
+    }
+
+    /// Preserve Guitar XT targets on open. The legacy GuitarPort import still
+    /// makes a Live draft that must be saved to a new path.
     pub fn import_editor_tone(bytes: Vec<u8>) -> Result<(Self, bool), ToneError> {
-        Self::parse_with_target(bytes, true)
+        let tone = Self::parse_file(bytes, true)?;
+        let guitarport = tone.device_id == GUITARPORT_TONE_ID;
+        Ok((
+            if guitarport {
+                tone.into_live_target()
+            } else {
+                tone
+            },
+            guitarport,
+        ))
     }
 
-    fn parse_with_target(
-        mut bytes: Vec<u8>,
-        allow_compatible: bool,
-    ) -> Result<(Self, bool), ToneError> {
+    /// Explicitly translate a compatible file to the Live target. The PINF
+    /// product word is the only change.
+    pub fn into_live_target(mut self) -> Self {
+        self.bytes[self.name_offset - 4..self.name_offset]
+            .copy_from_slice(&PODXT_LIVE_TONE_ID.to_be_bytes());
+        self.device_id = PODXT_LIVE_TONE_ID;
+        self
+    }
+
+    fn parse_file(bytes: Vec<u8>, allow_guitarport: bool) -> Result<Self, ToneError> {
         if bytes.len() as u64 > TONE_BYTES_CEILING {
             return Err(ToneError::format(
                 "tone file exceeds the 1 MiB offline librarian ceiling",
@@ -228,17 +264,15 @@ impl PodTone {
             ));
         }
         let source_target = preset::word(&bytes, start + 4);
-        let retagged = source_target != PODXT_LIVE_TONE_ID;
-        if retagged {
-            // L6ToneCompatibilityFilter.IsDataCompatible groups these with PODxt Live.
-            if !allow_compatible
-                || !matches!(source_target, 0x0003_0002 | 0x0003_0005 | 0x0008_0001)
-            {
-                return Err(ToneError::WrongTarget {
-                    device_id: source_target,
-                });
-            }
-            bytes[start + 4..start + 8].copy_from_slice(&PODXT_LIVE_TONE_ID.to_be_bytes());
+        // Line 6 Edit 3.06 L6ToneFileIFFMap.CreateContainer shares these
+        // containers. L6ToneCompatibilityFilter.IsDataCompatible groups their
+        // products with GuitarPort. Keep the file ID until explicit translation.
+        if !(guitar_xt_target_label(source_target).is_some()
+            || allow_guitarport && source_target == GUITARPORT_TONE_ID)
+        {
+            return Err(ToneError::WrongTarget {
+                device_id: source_target,
+            });
         }
         let name_offset = start + 8;
         let name = utf16_name(&bytes[name_offset..name_offset + 64])?;
@@ -299,29 +333,27 @@ impl PodTone {
             parameter_value_offsets.push(offsets);
             opaque_parameter_id_hints.push(id_hints);
         }
-        Ok((
-            Self {
-                bytes,
-                name_offset,
-                name,
-                device_id: PODXT_LIVE_TONE_ID,
-                device_version,
-                pinf_data_len: info.data.len(),
-                container,
-                models,
-                model_minfo_ranges,
-                patch_children: patch.data.start + 4..patch.data.end,
-                model_chunk_ranges,
-                parameter_value_offsets,
-                opaque_parameter_id_hints,
-            },
-            retagged,
-        ))
+        Ok(Self {
+            bytes,
+            name_offset,
+            name,
+            device_id: source_target,
+            device_version,
+            pinf_data_len: info.data.len(),
+            container,
+            models,
+            model_minfo_ranges,
+            patch_children: patch.data.start + 4..patch.data.end,
+            model_chunk_ranges,
+            parameter_value_offsets,
+            opaque_parameter_id_hints,
+        })
     }
 
     pub fn settings(&self) -> PodToneSettings {
         PodToneSettings {
             container: self.container,
+            device_id: self.device_id,
             model_chunks: self
                 .model_chunk_ranges
                 .iter()
@@ -347,6 +379,11 @@ impl PodTone {
     }
 
     fn replace_models(&self, settings: &PodToneSettings) -> Result<Self, ToneError> {
+        if self.device_id != settings.device_id {
+            return Err(ToneError::format(
+                "Model data belongs to a different Guitar XT file target.",
+            ));
+        }
         let mut models = settings.model_chunks.iter();
         let mut children = Vec::new();
         let mut start = self.patch_children.start;
@@ -386,6 +423,10 @@ impl PodTone {
 
     pub fn device_id(&self) -> u32 {
         self.device_id
+    }
+
+    pub fn target_label(&self) -> &'static str {
+        guitar_xt_target_label(self.device_id).expect("validated Guitar XT file target")
     }
 
     pub fn device_version(&self) -> u32 {
@@ -466,6 +507,15 @@ impl PodTone {
 
     pub fn save_copy(&self, path: &Path) -> Result<(), ToneError> {
         document::save_new(path, &self.bytes).map_err(ToneError::format)
+    }
+}
+
+pub(crate) fn guitar_xt_target_label(device_id: u32) -> Option<&'static str> {
+    match device_id {
+        0x0003_0002 => Some("PODxt"),
+        0x0003_0005 => Some("PODxt Pro"),
+        PODXT_LIVE_TONE_ID => Some("PODxt Live"),
+        _ => None,
     }
 }
 

@@ -1181,7 +1181,7 @@ fn podxt_presentation_uses_verified_captures_for_read_only_views() {
 }
 
 #[test]
-fn podxt_compatible_import_protects_the_source_and_named_save_publishes_after_the_choice() {
+fn guitarport_import_protects_the_source_and_named_save_publishes_after_the_choice() {
     use variax_workbench::pod_preset::PodTone;
 
     let fixture = Fixture::new();
@@ -1191,7 +1191,7 @@ fn podxt_compatible_import_protects_the_source_and_named_save_publishes_after_th
         .windows(4)
         .position(|window| window == 0x0003_000au32.to_be_bytes())
         .unwrap();
-    legacy[target..target + 4].copy_from_slice(&0x0003_0002u32.to_be_bytes());
+    legacy[target..target + 4].copy_from_slice(&0x0008_0001u32.to_be_bytes());
     fs::write(fixture.path("legacy.l6t"), &legacy).unwrap();
 
     let output = fixture.script(
@@ -1213,6 +1213,35 @@ fn podxt_compatible_import_protects_the_source_and_named_save_publishes_after_th
     assert_eq!(imported.device_id(), 0x0003_000a);
     let renamed = PodTone::parse(fs::read(fixture.path("Renamed.l6t")).unwrap()).unwrap();
     assert_eq!(renamed.name(), "Kept name");
+}
+
+#[test]
+fn guitar_xt_session_open_save_and_save_as_keep_the_file_target() {
+    for device_id in [0x0003_0002u32, 0x0003_0005] {
+        let fixture = Fixture::new();
+        let mut original = PodTone::new_podxt_tone("Original").unwrap().into_bytes();
+        let pinf = original.windows(4).position(|tag| tag == b"PINF").unwrap() + 8;
+        original[pinf + 4..pinf + 8].copy_from_slice(&device_id.to_be_bytes());
+        fs::write(fixture.path("source.l6t"), &original).unwrap();
+
+        let output = fixture.script(
+            "open podxt source.l6t\n\
+             save-as pristine.l6t\n\
+             save-as copy.l6t\n\
+             podxt edit --name Renamed\n\
+             save --confirm\n\
+             quit\n",
+        );
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(fs::read(fixture.path("source.l6t")).unwrap(), original);
+        assert_eq!(fs::read(fixture.path("pristine.l6t")).unwrap(), original);
+        let mut renamed = PodTone::parse(original).unwrap();
+        renamed.rename("Renamed").unwrap();
+        assert_eq!(
+            fs::read(fixture.path("copy.l6t")).unwrap(),
+            renamed.as_bytes()
+        );
+    }
 }
 
 #[test]

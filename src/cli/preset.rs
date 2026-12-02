@@ -14,7 +14,7 @@ use variax_workbench::{
 
 enum OfflinePreset {
     Variax(PresetFile),
-    PodxtLive(PodTone),
+    GuitarXt(PodTone),
 }
 
 impl OfflinePreset {
@@ -22,7 +22,7 @@ impl OfflinePreset {
         // The containers are shared. PodTone validates the framing and unique
         // PINF before reporting the target; only known Variax IDs allow fallback.
         match PodTone::parse(bytes.clone()) {
-            Ok(tone) => Ok(Self::PodxtLive(tone)),
+            Ok(tone) => Ok(Self::GuitarXt(tone)),
             Err(ToneError::WrongTarget {
                 device_id: VARIAX_300_600_PRODUCT_ID | VARIAX_500_700_PRODUCT_ID,
             }) => PresetFile::parse(bytes).map(Self::Variax),
@@ -61,7 +61,7 @@ pub(super) fn print_formats() -> Result<(), CommandError> {
     for profile in ProductProfile::ALL {
         let support = match profile {
             ProductProfile::Variax600 => "inspect, rename (also Variax 300/500/700)",
-            ProductProfile::PodxtLive => "inspect, rename",
+            ProductProfile::PodxtLive => "inspect, rename (also PODxt and PODxt Pro)",
             ProductProfile::WorkbenchHd => "inspect (read-only preset, bank and bundle names)",
             ProductProfile::Jtv69 | ProductProfile::PodHd500x => "unavailable for this product",
         };
@@ -107,8 +107,8 @@ pub(super) fn inspect(path: &Path) -> Result<(), CommandError> {
                 preset.models().len(),
             )
         }
-        OfflinePreset::PodxtLive(tone) => (
-            ProductProfile::PodxtLive.label(),
+        OfflinePreset::GuitarXt(tone) => (
+            tone.target_label(),
             tone.name(),
             tone.container().tag(),
             tone.device_id(),
@@ -129,7 +129,7 @@ pub(super) fn rename(input: &Path, output: &Path, name: &str) -> Result<(), Stri
             preset.rename(name)?;
             save_new(output, preset.as_bytes())
         }
-        OfflinePreset::PodxtLive(mut tone) => {
+        OfflinePreset::GuitarXt(mut tone) => {
             if name != tone.name() {
                 tone.rename(name).map_err(|error| error.detail())?;
             }

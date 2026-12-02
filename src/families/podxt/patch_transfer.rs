@@ -86,6 +86,12 @@ pub fn plan(
     cached: &PodTone,
     fx_name: &str,
 ) -> Result<Change, String> {
+    current
+        .require_live_target()
+        .map_err(|error| error.detail())?;
+    cached
+        .require_live_target()
+        .map_err(|error| error.detail())?;
     let expected = match action.bank() {
         BankKind::Tones => ContainerKind::L6pa,
         BankKind::AmpSetups => ContainerKind::L6as,

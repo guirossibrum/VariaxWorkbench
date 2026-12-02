@@ -84,6 +84,8 @@ impl PodTone {
                 ));
             }
         };
+        self.require_live_target()?;
+        setup.require_live_target()?;
         self.editable_table_tone()?;
         setup.editable_table_tone()?;
         let table = pod_parameter_table();

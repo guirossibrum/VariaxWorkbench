@@ -404,6 +404,17 @@ The imported backup commands take a directory per invocation. Persistence
 of the selected startup library remains on
 [#345](https://github.com/guirossibrum/VariaxWorkbench/issues/345).
 
+Individual PODxt, PODxt Pro and PODxt Live files keep the stored target,
+version and unknown chunks with `podxt copy` or a normal editor save.
+`podxt inspect FILE` displays the stored product. Use
+`podxt convert-to-live INPUT OUTPUT` to change the target word in a new copy.
+The Line 6 Edit 3.06 reference is `L6ToneFileIFFMap.CreateContainer` for the
+shared IFF containers and `L6ToneCompatibilityFilter.IsDataCompatible` for the
+product grouping. `L6SharcToneMIDITranscoder.DecodePatch` supplies the selected
+product identity to patches decoded from device data. See
+[the model coverage evidence](research/line6-edit-model-coverage.md) and
+[record 483](../research/line6-edit-models.json).
+
 ### Offline editor sessions
 
 Run `variax-workbench session` to read commands from stdin, or

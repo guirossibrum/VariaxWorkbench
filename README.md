@@ -25,7 +25,8 @@ Earlier captures from floating windows using test presets with device discovery 
   lists all affected tabs, including live working-buffer edits. Keep editing
   preserves pending drafts.
 - **Offline CLI.** Run `variax-workbench --help` for commands. Inspect or save a
-  renamed copy of an original Variax electric preset or PODxt Live tone.
+  renamed copy of an original Variax electric preset or a PODxt, PODxt Pro, or
+  PODxt Live tone. Use `podxt convert-to-live` to create a Live-target copy.
   Use `variax-workbench variax --help` to edit tuning and pickups, manage tuning
   presets, convert verified backups, and export HTML model lists.
   Use `variax-workbench podxt --help` to edit and copy PODxt Live tones,

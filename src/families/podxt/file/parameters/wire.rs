@@ -146,6 +146,7 @@ impl PodTone {
     /// Encode the file's PODxt controls using Line 6 Edit's whole-tone fields.
     /// Metadata outside PINF and parameters outside the PODxt profile stay in the file.
     pub fn to_podxt_payload(&self) -> Result<[u8; PODXT_PAYLOAD_BYTES], ToneError> {
+        self.require_live_target()?;
         self.editable_table_tone()?;
         let mut payload = [0; PODXT_PAYLOAD_BYTES];
         encode_name(&mut payload[..32], self.name());

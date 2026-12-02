@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! PODxt Live tone and bank files.
+//! Guitar XT tone files and PODxt Live banks.
 use crate::shared::document;
 use crate::shared::file::{PathFacts, ToneError};
 use crate::shared::iff as preset;

@@ -6519,7 +6519,7 @@ fn each_mapped_effect_family_rejects_bad_targets_records_and_values_transactiona
         let pinf = find_chunk_data(&wrong_target, b"PINF");
         wrong_target[pinf + 4..pinf + 8].copy_from_slice(&0x0003_0002u32.to_be_bytes());
         let original = wrong_target.clone();
-        assert!(PodTone::parse(wrong_target.clone()).is_err());
+        assert!(PodTone::parse_live(wrong_target.clone()).is_err());
         assert_eq!(wrong_target, original);
     }
 }
@@ -6567,7 +6567,7 @@ fn stomp_controls_reject_unsupported_targets_records_and_values_transactionally(
             &[&[1, 2, 3, 4], &drive],
         ),
     ];
-    assert!(PodTone::parse(wrong_product).is_err());
+    assert!(PodTone::parse_live(wrong_product).is_err());
     for model_id in STOMP_CONTROL_MODEL_IDS {
         for control in StompControl::ALL {
             let Some(parameter_id) = control.param_id(model_id) else {
@@ -6888,7 +6888,7 @@ fn missing_amp_is_absent_and_other_products_are_rejected() {
         0x0007_0004u32,
         0x0007_0000,
         0x0003_000b,
-        0x0003_0002,
+        0x0003_0006,
         196_608,
     ] {
         let error = PodTone::parse(fixture(ContainerKind::L6pa, device_id, 0, &[(AMP_SLOT, 1)]))
@@ -6896,6 +6896,81 @@ fn missing_amp_is_absent_and_other_products_are_rejected() {
         assert_eq!(error, ToneError::WrongTarget { device_id });
         assert!(!error.detail().contains("decoded"));
     }
+}
+
+#[test]
+fn guitar_xt_tones_keep_source_targets_and_opaque_bytes_until_explicit_translation() {
+    for kind in [
+        ContainerKind::L6pa,
+        ContainerKind::L6fs,
+        ContainerKind::L6as,
+    ] {
+        for device_id in [0x0003_0002, 0x0003_0005, PODXT_LIVE_TONE_ID] {
+            let version = 0x0312_3456;
+            let mut original = fixture(kind, device_id, version, &[(AMP_SLOT, 7)]);
+            original.extend_from_slice(b"XTRA\0\0\0\x03abc\xa5");
+            let length = (original.len() - 8) as u32;
+            original[4..8].copy_from_slice(&length.to_be_bytes());
+            let parsed = PodTone::parse(original.clone()).unwrap();
+            let (opened, retagged) = PodTone::import_editor_tone(original.clone()).unwrap();
+            assert!(!retagged);
+            assert_eq!(parsed, opened);
+            assert_eq!(opened.container(), kind);
+            assert_eq!(opened.device_id(), device_id);
+            assert_eq!(opened.device_version(), version);
+            assert_eq!(opened.as_bytes(), original);
+
+            let target = find_chunk_data(&original, b"PINF") + 4;
+            let mut translated = original.clone();
+            translated[target..target + 4].copy_from_slice(&PODXT_LIVE_TONE_ID.to_be_bytes());
+            if device_id != PODXT_LIVE_TONE_ID {
+                assert_eq!(
+                    opened.to_podxt_payload(),
+                    Err(ToneError::WrongTarget { device_id }),
+                );
+                assert!(matches!(
+                    PodBundleLibrary::parse(bundle_with_tone(&original)),
+                    Err(ToneError::WrongTarget { device_id: found }) if found == device_id
+                ));
+            }
+            let live = PodTone::parse_live(translated.clone()).unwrap();
+            if device_id != PODXT_LIVE_TONE_ID {
+                assert!(live.with_patch_models(&opened).is_err());
+                assert!(live.with_settings(&opened.settings()).is_err());
+                assert_eq!(live.as_bytes(), translated);
+            }
+            assert_eq!(opened.into_live_target().into_bytes(), translated);
+            assert_eq!(live.device_version(), version);
+        }
+    }
+}
+
+#[test]
+fn guitar_xt_file_open_refuses_other_families_and_keeps_guitarport_editor_import() {
+    for device_id in [0x0003_0006, 0x0003_0008, 0x0000_0300, 0x1234_5678] {
+        let bytes = fixture(ContainerKind::L6pa, device_id, 1, &[]);
+        assert_eq!(
+            PodTone::parse(bytes.clone()),
+            Err(ToneError::WrongTarget { device_id })
+        );
+        assert_eq!(
+            PodTone::import_editor_tone(bytes),
+            Err(ToneError::WrongTarget { device_id })
+        );
+    }
+
+    let device_id = 0x0008_0001;
+    let bytes = fixture(ContainerKind::L6pa, device_id, 1, &[]);
+    assert_eq!(
+        PodTone::parse(bytes.clone()),
+        Err(ToneError::WrongTarget { device_id })
+    );
+    let (imported, retagged) = PodTone::import_editor_tone(bytes).unwrap();
+    assert!(retagged);
+    assert_eq!(
+        imported.as_bytes(),
+        fixture(ContainerKind::L6pa, PODXT_LIVE_TONE_ID, 1, &[])
+    );
 }
 
 #[test]

@@ -458,6 +458,7 @@ impl PodxtEditor {
                     | PodxtAction::OpenLockerFile
             )
             && let Ok(setup) = PodTone::parse(bytes.clone())
+            && setup.require_live_target().is_ok()
             && setup.container() != ContainerKind::L6pa
         {
             self.apply_locker_setup(ctx, setup, log.child(PodxtAction::ApplyLockerSetup));
@@ -529,6 +530,10 @@ impl PodxtEditor {
             document.audition = ctx.is_some()
                 && self.live.connected()
                 && document.bundle.is_none()
+                && document
+                    .library
+                    .tone(0)
+                    .is_some_and(|tone| tone.require_live_target().is_ok())
                 && log.as_ref().is_some_and(|log| {
                     matches!(
                         log.action,

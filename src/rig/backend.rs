@@ -324,13 +324,9 @@ fn map_tone(error: ToneError, operation: Operation) -> Rejection {
                 operation,
             }
         }
-        ToneError::WrongTarget { device_id } => Rejection::Format {
-            detail: format!(
-                "PINF target {device_id:08x} is not PODxt Live {:08x}",
-                pod_preset::PODXT_LIVE_TONE_ID
-            ),
+        error => Rejection::Format {
+            detail: error.detail(),
         },
-        ToneError::Format { detail } => Rejection::Format { detail },
     }
 }
 

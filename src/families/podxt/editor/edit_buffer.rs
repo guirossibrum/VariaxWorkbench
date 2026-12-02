@@ -103,6 +103,9 @@ impl PodxtEditor {
                 .cloned()
         }
         .ok_or("Select a tone first.")?;
+        current
+            .require_live_target()
+            .map_err(|error| error.detail())?;
         if command.sends(&self.edit_buffer.swap) {
             patch::send_admission()?;
         }

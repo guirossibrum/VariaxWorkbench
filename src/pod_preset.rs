@@ -16,6 +16,7 @@ const VARIAX_FAMILY_HIGH: u32 = 0x0007_0000;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PodPresetFile {
     PodxtLive(PodTone),
+    GuitarXt(PodTone),
     H5ep(OpaqueH5epPreset),
     H5es(H5esSetlist),
     H5eb(H5ebBundle),
@@ -31,7 +32,12 @@ impl PodPresetFile {
         } else if bytes.starts_with(b"H5EB") {
             H5ebBundle::parse(bytes).map(Self::H5eb)
         } else if bytes.starts_with(b"FORM") {
-            PodTone::parse(bytes).map(Self::PodxtLive)
+            let tone = PodTone::parse(bytes)?;
+            if tone.device_id() == PODXT_LIVE_TONE_ID {
+                Ok(Self::PodxtLive(tone))
+            } else {
+                Ok(Self::GuitarXt(tone))
+            }
         } else {
             Err(ToneError::format(
                 "unrecognized individual POD file structure",
@@ -41,7 +47,7 @@ impl PodPresetFile {
 
     pub fn as_bytes(&self) -> &[u8] {
         match self {
-            Self::PodxtLive(tone) => tone.as_bytes(),
+            Self::PodxtLive(tone) | Self::GuitarXt(tone) => tone.as_bytes(),
             Self::H5ep(preset) => preset.as_bytes(),
             Self::H5es(setlist) => setlist.as_bytes(),
             Self::H5eb(bundle) => bundle.as_bytes(),
@@ -62,7 +68,7 @@ impl PodPresetFile {
             Self::H5ep(_) => Some("H5EP preset"),
             Self::H5es(_) => Some("H5ES setlist"),
             Self::H5eb(_) => Some("H5EB bundle"),
-            Self::PodxtLive(_) => None,
+            Self::PodxtLive(_) | Self::GuitarXt(_) => None,
         }
     }
 }
@@ -78,7 +84,15 @@ impl ToneError {
         match self {
             Self::Format { detail } => detail.clone(),
             Self::WrongTarget { device_id } => {
-                format!("PINF target {device_id:08x} is not PODxt Live {PODXT_LIVE_TONE_ID:08x}")
+                if guitar_xt_target_label(*device_id).is_some() {
+                    format!(
+                        "PINF target {device_id:08x} requires explicit translation to PODxt Live"
+                    )
+                } else {
+                    format!(
+                        "PINF target {device_id:08x} is not PODxt Live or another Guitar XT file target"
+                    )
+                }
             }
         }
     }
