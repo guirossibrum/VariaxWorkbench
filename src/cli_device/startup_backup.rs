@@ -82,6 +82,9 @@ pub(super) fn run<B: super::workflow::Backend>(
     root: Option<&Path>,
     choose: impl FnMut(&UnitReport) -> Result<Option<Choice>, CommandError>,
 ) -> Result<Report, CommandError> {
+    let Some(root) = root.filter(|_| request.action.admits_startup_backup()) else {
+        return Ok(super::workflow::run(request, trace, inventory, backend));
+    };
     let mut observed = Vec::new();
     let mut report = super::workflow::run(
         request,
@@ -93,22 +96,18 @@ pub(super) fn run<B: super::workflow::Backend>(
         },
         backend,
     );
-    if !request.action.is_backup()
-        && let Some(root) = root
-    {
-        offer(
-            request.startup_backup.as_ref(),
-            &mut report,
-            root,
-            trace,
-            choose,
-            |backup, trace| {
-                // Reuse the verified attachment coordinates. The native opener
-                // checks that the attachment is still current before opening it.
-                super::workflow::run(backup, trace, || Ok(observed.clone()), backend)
-            },
-        )?;
-    }
+    offer(
+        request.startup_backup.as_ref(),
+        &mut report,
+        root,
+        trace,
+        choose,
+        |backup, trace| {
+            // Reuse the verified attachment coordinates. The native opener
+            // checks that the attachment is still current before opening it.
+            super::workflow::run(backup, trace, || Ok(observed.clone()), backend)
+        },
+    )?;
     Ok(report)
 }
 

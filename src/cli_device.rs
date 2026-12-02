@@ -94,6 +94,17 @@ impl Action {
     const fn is_backup(&self) -> bool {
         matches!(self, Self::Backup | Self::FullBackup)
     }
+
+    const fn admits_startup_backup(&self) -> bool {
+        matches!(
+            self,
+            Self::Status
+                | Self::ReadCurrent
+                | Self::PodxtDiagnostic(_)
+                | Self::Follow
+                | Self::Tuner
+        )
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -294,14 +305,7 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
     ) || action.is_variax_recall();
     let mut request = Request::new(action, family);
     let extracted;
-    let args = if matches!(
-        request.action,
-        Action::Status
-            | Action::ReadCurrent
-            | Action::Follow
-            | Action::Tuner
-            | Action::PodxtDiagnostic(_)
-    ) {
+    let args = if request.action.admits_startup_backup() {
         let (remaining, choice) =
             startup_backup::extract_choice(args).map_err(|error| error.detail)?;
         extracted = remaining;

@@ -1142,3 +1142,42 @@ fn tuner_starts_accepted_backup_after_release_and_resumes_the_original_attachmen
     ));
     backend.assert_finished(3);
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn unverified_status_leaves_an_explicit_startup_skip_unrecorded() {
+    use crate::{
+        cli_device::startup_backup,
+        session_log::{SessionLog, Severity},
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let (log, guard) = SessionLog::open_lossless_for_test(Some(root.join("logs")), Severity::Trace);
+    let trace = Trace::with_log(&log, Endpoint::Workbench);
+    let request = parse(
+        W::DeviceStatus,
+        &["podxt", "--yes", "--skip-startup-backup"].map(OsString::from),
+    )
+    .unwrap();
+    let backend = Fake {
+        unverified_pod: true,
+        ..Fake::default()
+    };
+    let report = startup_backup::run(
+        &request,
+        &trace,
+        || Ok(fixture()),
+        &backend,
+        Some(root),
+        |_| panic!("unsupported firmware may not prompt"),
+    )
+    .unwrap();
+    assert_eq!(report.units[0].state, State::Unverified);
+    assert_eq!(backend.closed.get(), 1);
+    assert!(!crate::startup_backup_decided(root, "podxt"));
+    drop(guard);
+    let rows = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    assert!(!rows.contains(r#""phase":"startup_offer""#));
+    assert!(!rows.contains(r#""phase":"startup_choice""#));
+}
