@@ -2,8 +2,8 @@ use crate::{
     document::EditorDocument,
     session_log::{Command, Disposition, EditorAction, Operation, WidgetInput},
     variax_live_buffer::{
-        LIBRARIAN_AUDITION_LOCK_REASON, LIBRARIAN_AUDITION_LOCKED, MANUAL_EDIT_BUFFER_SEND_LOCKED,
-        MANUAL_SEND_LOCK_REASON, live_edit_admission,
+        MANUAL_EDIT_BUFFER_SEND_LOCKED, MANUAL_SEND_LOCK_REASON, librarian_audition_admission,
+        live_edit_admission,
     },
 };
 
@@ -16,14 +16,14 @@ const CONSENT: &str = "Live editing is declined by default. Supply --yes for dev
 #[derive(Default)]
 pub struct VariaxLiveEdit {
     #[cfg(all(not(test), feature = "usb", target_os = "linux"))]
-    baseline: Option<super::workflow::variax_live::Baseline>,
+    buffers: super::workflow::variax_live::Buffers,
 }
 
 #[derive(Clone, Copy)]
 pub(super) enum Mode {
     Automatic,
     Manual,
-    Audition,
+    Audition { restore: bool },
 }
 
 impl Mode {
@@ -31,7 +31,7 @@ impl Mode {
         match self {
             Self::Automatic => Command::LiveEditUpdate,
             Self::Manual => Command::SendEditBuffer,
-            Self::Audition => Command::AuditionLibraryModel,
+            Self::Audition { .. } => Command::AuditionLibraryModel,
         }
     }
 
@@ -39,34 +39,31 @@ impl Mode {
         match self {
             Self::Automatic => live_edit_admission().map_err(str::to_owned),
             Self::Manual if MANUAL_EDIT_BUFFER_SEND_LOCKED => Err(MANUAL_SEND_LOCK_REASON.into()),
-            Self::Audition if LIBRARIAN_AUDITION_LOCKED => {
-                Err(LIBRARIAN_AUDITION_LOCK_REASON.into())
-            }
+            Self::Audition { .. } => librarian_audition_admission().map_err(str::to_owned),
             _ => Ok(()),
         }
     }
 }
 
-enum Request<'a> {
+pub(super) enum Request<'a> {
     Cancel,
-    Send {
-        unit: Option<&'a str>,
-        restore: bool,
-    },
+    Send { unit: Option<&'a str>, mode: Mode },
 }
 
-fn request(options: &[String], mode: Mode) -> Result<Request<'_>, String> {
+pub(super) fn request(options: &[String], mode: Mode) -> Result<Request<'_>, String> {
     if matches!(options, [flag] if flag == "--cancel") {
         return Ok(Request::Cancel);
     }
-    let (restore, options) = match options {
-        [flag, rest @ ..] if flag == "--cancel" && matches!(mode, Mode::Audition) => (true, rest),
-        _ => (false, options),
+    let (mode, options) = match options {
+        [flag, rest @ ..] if flag == "--cancel" && matches!(mode, Mode::Audition { .. }) => {
+            (Mode::Audition { restore: true }, rest)
+        }
+        _ => (mode, options),
     };
     let usage = match mode {
         Mode::Automatic => USAGE,
         Mode::Manual => MANUAL_USAGE,
-        Mode::Audition => AUDITION_USAGE,
+        Mode::Audition { .. } => AUDITION_USAGE,
     };
     let mut unit = None;
     let mut yes = false;
@@ -90,12 +87,15 @@ fn request(options: &[String], mode: Mode) -> Result<Request<'_>, String> {
     if !(yes && confirm) {
         return Err(CONSENT.into());
     }
-    super::require_native_devices().map_err(|error| error.detail)?;
-    mode.admission()?;
-    Ok(Request::Send { unit, restore })
+    Ok(Request::Send { unit, mode })
 }
 
 impl VariaxLiveEdit {
+    pub fn selection_changed(&mut self) {
+        #[cfg(all(not(test), feature = "usb", target_os = "linux"))]
+        self.buffers.selection_changed();
+    }
+
     pub fn usage() -> &'static str {
         USAGE
     }
@@ -128,7 +128,12 @@ impl VariaxLiveEdit {
         options: &[String],
         operation: &Operation,
     ) -> Result<String, String> {
-        self.run(document, options, operation, Mode::Audition)
+        self.run(
+            document,
+            options,
+            operation,
+            Mode::Audition { restore: false },
+        )
     }
 
     fn run(
@@ -138,7 +143,13 @@ impl VariaxLiveEdit {
         operation: &Operation,
         mode: Mode,
     ) -> Result<String, String> {
-        let request = request(options, mode);
+        let request = request(options, mode).and_then(|request| {
+            if let Request::Send { mode, .. } = request {
+                super::require_native_devices().map_err(|error| error.detail)?;
+                mode.admission()?;
+            }
+            Ok(request)
+        });
         let record = |outcome| {
             operation.variax_editor(
                 EditorAction::Command {
@@ -154,7 +165,7 @@ impl VariaxLiveEdit {
                 Ok(match mode {
                     Mode::Automatic => "Variax live edit cancelled.\n",
                     Mode::Manual => "Variax Send Edit Buffer cancelled.\n",
-                    Mode::Audition => "Variax librarian audition cancelled.\n",
+                    Mode::Audition { .. } => "Variax librarian audition cancelled.\n",
                 }
                 .into())
             }
@@ -162,8 +173,8 @@ impl VariaxLiveEdit {
                 record(Disposition::Blocked);
                 Err(error)
             }
-            Ok(Request::Send { unit, restore }) => {
-                if restore {
+            Ok(Request::Send { unit, mode }) => {
+                if matches!(mode, Mode::Audition { restore: true }) {
                     operation.variax_editor(
                         EditorAction::Decision {
                             dialog: crate::session_log::Dialog::UnsavedChanges,
@@ -179,7 +190,7 @@ impl VariaxLiveEdit {
                     super::workflow::variax_live::run_native(
                         (unit, mode),
                         document,
-                        &mut self.baseline,
+                        &mut self.buffers,
                         operation,
                     )
                 }
@@ -259,18 +270,33 @@ fn manual_send_requires_both_flags_and_reaches_the_platform_boundary() {
 #[test]
 fn audition_cancel_restores_only_with_explicit_consent_and_confirmation() {
     assert!(matches!(
-        request(&["--cancel".into()], Mode::Audition),
+        request(&["--cancel".into()], Mode::Audition { restore: false }),
         Ok(Request::Cancel)
     ));
-    assert!(request(&["--cancel".into(), "--yes".into()], Mode::Audition).is_err());
-    // Full consent passes parsing and stops at the test-build device boundary (#471).
-    assert_eq!(
+    assert!(
         request(
-            &["--cancel".into(), "--yes".into(), "--confirm".into()],
-            Mode::Audition
+            &["--cancel".into(), "--yes".into()],
+            Mode::Audition { restore: false }
         )
-        .err()
-        .as_deref(),
-        Some(super::TEST_DEVICE_REFUSAL)
+        .is_err()
+    );
+    let flags = ["--cancel".into(), "--yes".into(), "--confirm".into()];
+    assert!(matches!(
+        request(&flags, Mode::Audition { restore: false }),
+        Ok(Request::Send {
+            mode: Mode::Audition { restore: true },
+            ..
+        })
+    ));
+    let document = EditorDocument::from_preset(
+        crate::preset::PresetFile::default_legacy_model().unwrap(),
+        "test.vwm".into(),
+    );
+    let trace = Operation::begin(crate::session_log::Endpoint::Variax);
+    assert_eq!(
+        VariaxLiveEdit::default()
+            .audition(&document, &flags, &trace)
+            .unwrap_err(),
+        super::TEST_DEVICE_REFUSAL
     );
 }

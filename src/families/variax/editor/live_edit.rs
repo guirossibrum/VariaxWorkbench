@@ -25,9 +25,9 @@ use variax_workbench::{
     hardware_gates::{Gate, VARIAX_PRESET_SELECT_LOCKED, run_if_unlocked},
     session_patch::{PatchSelection, SelectionSource, SessionCopies},
     variax_live_buffer::{
-        FOLLOW_DRAFT_REPLAY_LOCK_REASON, FOLLOW_DRAFT_REPLAY_LOCKED, LIBRARIAN_AUDITION_LOCKED,
-        MANUAL_EDIT_BUFFER_SEND_LOCKED, MANUAL_SEND_LOCK_REASON, Previous, live_edit_admission,
-        tone_only_change,
+        FOLLOW_DRAFT_REPLAY_LOCK_REASON, FOLLOW_DRAFT_REPLAY_LOCKED,
+        MANUAL_EDIT_BUFFER_SEND_LOCKED, MANUAL_SEND_LOCK_REASON, Previous,
+        librarian_audition_admission, live_edit_admission, tone_only_change,
     },
 };
 
@@ -146,6 +146,9 @@ impl Action {
 }
 
 fn record(trace: &Operation, action: Action, outcome: Disposition) {
+    if let Action::LibrarianAudition { restore } = action {
+        trace.variax_editor(EditorAction::LibrarianAudition { restore }, outcome);
+    }
     if matches!(action, Action::History { .. }) {
         trace.variax_editor(
             EditorAction::CommandResult {
@@ -369,7 +372,7 @@ impl LiveEdit {
             Action::FollowReplay => !FOLLOW_DRAFT_REPLAY_LOCKED,
             Action::Program(_) => !VARIAX_PRESET_SELECT_LOCKED,
             Action::Send => !MANUAL_EDIT_BUFFER_SEND_LOCKED,
-            Action::LibrarianAudition { .. } => !LIBRARIAN_AUDITION_LOCKED,
+            Action::LibrarianAudition { .. } => librarian_audition_admission().is_ok(),
             Action::Get => true,
             Action::GetPlayback => {
                 !variax_workbench::variax_live_buffer::GET_EDIT_BUFFER_PLAYBACK_LOCKED

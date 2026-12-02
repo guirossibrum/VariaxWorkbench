@@ -663,6 +663,7 @@ gui_inventory! {
         ParameterNumber,
       ];
       workbench(W::Session) => [
+        LibrarianAudition,
         LiveDispatch,
         LiveSubmit,
         RenderedSend,

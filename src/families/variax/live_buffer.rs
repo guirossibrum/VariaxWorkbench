@@ -46,6 +46,14 @@ pub const FOLLOW_DRAFT_SETTLE: std::time::Duration = std::time::Duration::from_s
 pub const LIBRARIAN_AUDITION_LOCKED: bool = false;
 pub const LIBRARIAN_AUDITION_LOCK_REASON: &str = "Librarian audition is disabled in this build.";
 
+pub fn librarian_audition_admission() -> Result<(), &'static str> {
+    if LIBRARIAN_AUDITION_LOCKED {
+        Err(LIBRARIAN_AUDITION_LOCK_REASON)
+    } else {
+        Ok(())
+    }
+}
+
 // Switch path: Variax Send Edit Buffer
 // #460: L6VariaxPatchManager.SendDeviceEditBuffer sends one full program.
 pub const MANUAL_EDIT_BUFFER_SEND_LOCKED: bool = false;
@@ -219,6 +227,19 @@ pub(crate) fn prepare_rendered(
 }
 
 impl PreparedSend {
+    #[cfg(any(test, all(feature = "usb", target_os = "linux")))]
+    pub(crate) fn retained(model: &PresetFile, mut image: Image) -> Result<Self, String> {
+        // A 0x3b difference leaves the old checksum in the device buffer.
+        // A full 0x43 upload requires the checksum for the retained contents.
+        procedures::set_firmware_checksum(&mut image);
+        Program::new(model.name(), &image)?;
+        Ok(Self {
+            name: model.name().into(),
+            image,
+            transition: None,
+        })
+    }
+
     pub(crate) fn program(&self) -> Result<Program<'_>, String> {
         Program::new(&self.name, &self.image)
     }
