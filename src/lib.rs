@@ -178,6 +178,7 @@ pub mod usb;
 #[path = "app/variax_library.rs"]
 pub mod variax_library;
 pub mod workbench_asset;
+pub use families::workbench_hd::preset as workbench_hd_preset;
 
 pub const HEADER: [u8; 6] = [0xf0, 0, 1, 0x0c, 7, 0];
 pub const PODXT_ROUTING_ENABLE: [u8; 8] = [0xf0, 0, 1, 0x0c, 3, 0x23, 1, 0xf7];
