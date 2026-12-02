@@ -1,24 +1,139 @@
-//! Atomic non-overwriting saves for editor copies.
+//! Atomic saves for Rig Check and editor documents.
 use std::{
-    io::{self, Read},
+    ffi::OsStr,
+    fs::{self, File, Permissions, TryLockError},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
+    time::SystemTime,
 };
+use tempfile::NamedTempFile;
+
+const TEMP_PREFIX: &str = ".variax-workbench-save-";
+const TEMP_RANDOM_LEN: usize = 12;
+
+fn parent_folder(path: &Path) -> &Path {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
+pub(crate) fn cleanup_stale_saves(
+    directory: &Path,
+    started: SystemTime,
+    destination: Option<&OsStr>,
+) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    let is_old = |metadata: &fs::Metadata| {
+        metadata.is_file() && metadata.modified().is_ok_and(|modified| modified < started)
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if destination == Some(name.as_os_str()) {
+            continue;
+        }
+        let Some(random) = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(TEMP_PREFIX))
+        else {
+            continue;
+        };
+        if random.len() != TEMP_RANDOM_LEN
+            || !random.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        {
+            continue;
+        }
+        let path = entry.path();
+        if !path
+            .symlink_metadata()
+            .is_ok_and(|metadata| is_old(&metadata))
+        {
+            continue;
+        }
+        // A concurrently running save holds this lock until publication or
+        // cleanup. Recheck age and file type after acquiring it.
+        if let Ok(file) = File::options().read(true).write(true).open(&path)
+            && file.try_lock().is_ok()
+            && file.metadata().is_ok_and(|metadata| is_old(&metadata))
+            && path
+                .symlink_metadata()
+                .is_ok_and(|metadata| is_old(&metadata))
+        {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
+fn stage_save(
+    directory: &Path,
+    destination: Option<&OsStr>,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> Result<NamedTempFile, String> {
+    cleanup_stale_saves(directory, SystemTime::now(), destination);
+    #[cfg(test)]
+    failure::check(failure::Stage::Create)?;
+    let mut temporary = loop {
+        let temporary = tempfile::Builder::new()
+            .prefix(TEMP_PREFIX)
+            .rand_bytes(TEMP_RANDOM_LEN)
+            .tempfile_in(directory)
+            .map_err(|error| error.to_string())?;
+        match temporary.as_file().try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => continue,
+            Err(error) => return Err(error.to_string()),
+        }
+        // Cleanup can win the race just after creation and before the lock.
+        match temporary.path().symlink_metadata() {
+            Ok(_) => break temporary,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.to_string()),
+        }
+    };
+    #[cfg(test)]
+    failure::check(failure::Stage::Write)?;
+    write(temporary.as_file_mut()).map_err(|error| error.to_string())?;
+    #[cfg(test)]
+    failure::check(failure::Stage::Sync)?;
+    temporary
+        .as_file()
+        .sync_all()
+        .map_err(|error| error.to_string())?;
+    #[cfg(test)]
+    failure::check(failure::Stage::Cancel)?;
+    Ok(temporary)
+}
 
 pub fn save_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
     save_new_from(path, bytes)
 }
 
 pub fn save_new_from(path: &Path, mut source: impl Read) -> Result<(), String> {
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-    io::copy(&mut source, &mut temporary).map_err(|e| e.to_string())?;
-    temporary.as_file().sync_all().map_err(|e| e.to_string())?;
+    let temporary = stage_save(parent_folder(path), path.file_name(), |file| {
+        io::copy(&mut source, file).map(|_| ())
+    })?;
+    #[cfg(test)]
+    failure::check(failure::Stage::Publish)?;
     temporary
         .persist_noclobber(path)
-        .map_err(|e| format!("{}: {}", path.display(), e.error))?;
+        .map_err(|error| format!("{}: {}", path.display(), error.error))?;
+    Ok(())
+}
+
+pub(crate) fn replace_owned(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let temporary = stage_save(parent_folder(path), path.file_name(), |file| {
+        file.write_all(bytes)
+    })?;
+    publish_replacement(temporary, path)
+}
+
+fn publish_replacement(temporary: NamedTempFile, path: &Path) -> Result<(), String> {
+    #[cfg(test)]
+    failure::check(failure::Stage::Publish)?;
+    temporary
+        .persist(path)
+        .map_err(|error| format!("{}: {}", path.display(), error.error))?;
     Ok(())
 }
 
@@ -29,7 +144,6 @@ pub(crate) fn save_named_copies<'a>(
     extension: &str,
     entries: impl IntoIterator<Item = (&'a str, &'a [u8])>,
 ) -> Result<Vec<PathBuf>, String> {
-    use std::io::Write;
     entries
         .into_iter()
         .map(|(name, bytes)| {
@@ -46,15 +160,9 @@ pub(crate) fn save_named_copies<'a>(
             let stem = stem.trim_matches([' ', '.']);
             let stem = if stem.is_empty() { "(unnamed)" } else { stem };
 
-            let mut temporary =
-                tempfile::NamedTempFile::new_in(directory).map_err(|error| error.to_string())?;
-            temporary
-                .write_all(bytes)
-                .map_err(|error| error.to_string())?;
-            temporary
-                .as_file()
-                .sync_all()
-                .map_err(|error| error.to_string())?;
+            let mut temporary = stage_save(directory, None, |file| file.write_all(bytes))?;
+            #[cfg(test)]
+            failure::check(failure::Stage::Publish)?;
             for index in 0.. {
                 let file = if index == 0 {
                     format!("{stem}.{extension}")
@@ -77,8 +185,6 @@ pub(crate) fn save_named_copies<'a>(
 
 /// Replace a regular editor source after verifying the current bytes.
 pub(crate) fn save_open(path: &Path, saved: &[u8], bytes: &[u8]) -> Result<(), String> {
-    use std::{fs, io::Write};
-
     let metadata = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
     let canonical = path.canonicalize().map_err(|error| error.to_string())?;
     let protected = [path, canonical.as_path()].into_iter().any(|location| {
@@ -103,30 +209,32 @@ pub(crate) fn save_open(path: &Path, saved: &[u8], bytes: &[u8]) -> Result<(), S
     if protected || !metadata.is_file() || metadata.permissions().readonly() {
         return Err("Save requires a writable editor source outside protected folders.".into());
     }
-    let parent = canonical.parent().expect("canonical source has a parent");
-    let mut temporary =
-        tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
-    temporary
-        .write_all(bytes)
-        .map_err(|error| error.to_string())?;
-    temporary
-        .as_file()
-        .set_permissions(metadata.permissions())
-        .map_err(|error| error.to_string())?;
-    temporary
-        .as_file()
-        .sync_all()
-        .map_err(|error| error.to_string())?;
+    replace_checked(&canonical, saved, bytes, metadata.permissions())
+}
 
+pub(super) fn replace_checked(
+    path: &Path,
+    saved: &[u8],
+    bytes: &[u8],
+    permissions: Permissions,
+) -> Result<(), String> {
+    let temporary = stage_save(parent_folder(path), path.file_name(), |file| {
+        file.write_all(bytes)?;
+        file.set_permissions(permissions)
+    })?;
+
+    // Compare just before publishing so an external edit is normally caught.
     let mut current = Vec::new();
-    fs::File::open(&canonical)
+    File::open(path)
         .and_then(|file| file.take(saved.len() as u64 + 1).read_to_end(&mut current))
         .map_err(|error| error.to_string())?;
     if current != saved {
         return Err("The original changed on disk. Use Save As to keep your edits.".into());
     }
-    temporary
-        .persist(canonical)
-        .map_err(|error| error.to_string())?;
-    Ok(())
+    publish_replacement(temporary, path)
 }
+
+#[cfg(test)]
+pub(crate) mod failure;
+#[cfg(test)]
+mod tests;
