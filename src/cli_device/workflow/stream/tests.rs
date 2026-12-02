@@ -19,8 +19,11 @@ struct Fake {
     release_failure: bool,
     tuner_off_failure: bool,
     library_follow_preset: Option<variax::Preset>,
+    library_follow_program_changes: Vec<u8>,
     library_follow_tone_position: bool,
     stop_after_replay: bool,
+    observed_program_changes: RefCell<Vec<u8>>,
+    observed_program_change_elapsed: RefCell<Vec<Duration>>,
     writes_log: RefCell<Vec<Vec<u8>>>,
 }
 
@@ -64,7 +67,16 @@ impl Link for Script<'_> {
                     if self.fake.library_follow_tone_position {
                         updates.push(vec![0xb0, 79, 30]);
                     }
-                    updates.push(vec![0xc0, preset.program_number()]);
+                    if self.fake.library_follow_program_changes.is_empty() {
+                        updates.push(vec![0xc0, preset.program_number()]);
+                    } else {
+                        updates.extend(
+                            self.fake
+                                .library_follow_program_changes
+                                .iter()
+                                .map(|program| vec![0xc0, *program]),
+                        );
+                    }
                     updates
                 } else {
                     Vec::new()
@@ -89,6 +101,18 @@ impl Link for Script<'_> {
     fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
         if self.fake.library_follow_preset.is_some() {
             if let Some(packet) = self.packets.pop_front() {
+                if packet.first().is_some_and(|status| status & 0xf0 == 0xc0)
+                    && let Some(program) = packet.get(1)
+                {
+                    self.fake
+                        .observed_program_changes
+                        .borrow_mut()
+                        .push(*program);
+                    self.fake
+                        .observed_program_change_elapsed
+                        .borrow_mut()
+                        .push(self.now);
+                }
                 return Ok(Some(packet));
             }
             self.now += wait;
@@ -1018,12 +1042,18 @@ fn dirty_standalone_cancel_keeps_selection_replays_buffer_and_logs_cancelled() {
     document
         .apply(|model| model.rename("Unsaved model"))
         .unwrap();
-    let previous = document.selection();
+    let previous = Some((0, 0));
     let expected = prepare_send(Some(&preferences), document.preset(), None).unwrap();
     let mut drafts = replay::Drafts::from_standalone(document, Some(preferences));
+    drafts.set_selected_position(previous);
     let target = variax::Preset::new(0, 4).unwrap();
+    let intermediate = variax::Preset::new(0, 3).unwrap();
     let fake = Fake {
         library_follow_preset: Some(target),
+        library_follow_program_changes: vec![
+            intermediate.program_number(),
+            target.program_number(),
+        ],
         stop_after_replay: true,
         ..Fake::default()
     };
@@ -1060,6 +1090,18 @@ fn dirty_standalone_cancel_keeps_selection_replays_buffer_and_logs_cancelled() {
         .unwrap();
     assert_eq!(result, "stopped");
     assert!(fake.released.get());
+    assert_eq!(
+        fake.observed_program_changes.borrow().as_slice(),
+        [intermediate.program_number(), target.program_number()]
+    );
+    let selection_times = fake.observed_program_change_elapsed.borrow();
+    assert_eq!(selection_times.len(), 2);
+    assert!(
+        selection_times
+            .iter()
+            .all(|elapsed| *elapsed < crate::variax_live_buffer::FOLLOW_DRAFT_SETTLE),
+        "B and C arrive before the settle interval advances: {selection_times:?}"
+    );
     assert!(drafts.is_standalone());
     assert!(drafts.needs_save());
     assert_eq!(drafts.selected_position(), previous);
@@ -1098,9 +1140,7 @@ fn dirty_standalone_cancel_keeps_selection_replays_buffer_and_logs_cancelled() {
         .collect();
     assert_eq!(selection_rows.len(), 1, "{selection_rows:?}");
     assert_eq!(selection_rows[0]["disposition"], "cancelled");
-    let expected_old = previous
-        .map(|(bank, slot)| json!({"bank": bank, "slot": slot}))
-        .unwrap_or(Value::Null);
+    let expected_old = json!({"bank": 0, "slot": 0});
     assert_eq!(selection_rows[0]["action"]["old"], expected_old);
     assert_eq!(
         selection_rows[0]["action"]["new"],

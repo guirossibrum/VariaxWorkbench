@@ -56,9 +56,13 @@ impl Drafts {
         }
     }
 
-    #[cfg(test)]
     pub(super) fn selected_position(&self) -> Option<(usize, usize)> {
         self.selected
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_selected_position(&mut self, position: Option<(usize, usize)>) {
+        self.selected = position;
     }
 
     pub(super) fn needs_baseline_download(&self) -> bool {

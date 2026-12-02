@@ -497,8 +497,6 @@ impl Stream {
                             FollowUpdate::ProgramChange(preset) => {
                                 last_program.set(Some(now));
                                 pending.set(None);
-                                let previous =
-                                    drafts.borrow_mut().note_selection(replay::position(preset));
                                 if drafts.borrow().is_standalone()
                                     || !drafts.borrow().is_ready()
                                     || drafts
@@ -506,10 +504,11 @@ impl Stream {
                                         .selection(replay::position(preset))
                                         .is_some()
                                 {
-                                    latest.set(Some((preset, previous)));
+                                    latest.set(Some(preset));
                                     return;
                                 }
                                 latest.set(None);
+                                drafts.borrow_mut().note_selection(replay::position(preset));
                             }
                             FollowUpdate::TonePosition(_)
                                 if latest.get().is_some()
@@ -558,7 +557,7 @@ impl Stream {
                                     publish.borrow_mut()(Event::BaselineProgress { read, total });
                                 },
                             )?;
-                            if let Some((preset, previous)) = latest.get() {
+                            if let Some(preset) = latest.get() {
                                 if drafts.borrow().is_standalone()
                                     || drafts
                                         .borrow()
@@ -569,33 +568,32 @@ impl Stream {
                                         + crate::variax_live_buffer::FOLLOW_DRAFT_SETTLE;
                                     pending.set(Some((
                                         preset,
-                                        previous,
                                         now + deadline.saturating_duration_since(Instant::now()),
                                     )));
                                 } else {
                                     latest.set(None);
+                                    drafts.borrow_mut().note_selection(replay::position(preset));
                                     publish.borrow_mut()(guitar_event(
                                         FollowUpdate::ProgramChange(preset),
                                     ));
                                 }
                             }
                         }
-                        if let Some((preset, previous)) = latest.take()
+                        if let Some(preset) = latest.take()
                             && pending
                                 .get()
-                                .is_none_or(|(pending_preset, _, _)| pending_preset != preset)
+                                .is_none_or(|(pending_preset, _)| pending_preset != preset)
                         {
                             pending.set(Some((
                                 preset,
-                                previous,
                                 now + crate::variax_live_buffer::FOLLOW_DRAFT_SETTLE,
                             )));
                         }
-                        if let Some((preset, previous, _)) =
-                            pending.get().filter(|(_, _, ready)| now >= *ready)
+                        if let Some((preset, _)) = pending.get().filter(|(_, ready)| now >= *ready)
                         {
                             pending.set(None);
                             let position = replay::position(preset);
+                            let previous = drafts.borrow().selected_position();
                             let decision = {
                                 let drafts = drafts.borrow();
                                 crate::session_patch::follow_physical_selection_decision(
@@ -621,9 +619,11 @@ impl Stream {
                                         return Ok(());
                                     }
                                     drafts.borrow_mut().resolve_unsaved(choice)?;
+                                    drafts.borrow_mut().note_selection(position);
                                 }
                                 crate::session_patch::FollowSelectionDecision::RestoreLibrary => {
                                     drafts.borrow_mut().close_standalone();
+                                    drafts.borrow_mut().note_selection(position);
                                 }
                                 crate::session_patch::FollowSelectionDecision::Resume => {
                                     if let Some(draft) = drafts.borrow().send(position) {
@@ -631,6 +631,7 @@ impl Stream {
                                             session, trace, preset, previous, draft, &stopping,
                                         )?;
                                     }
+                                    drafts.borrow_mut().note_selection(position);
                                 }
                             }
                             publish.borrow_mut()(guitar_event(FollowUpdate::ProgramChange(preset)));
