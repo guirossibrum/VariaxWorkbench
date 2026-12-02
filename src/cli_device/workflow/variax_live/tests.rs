@@ -19,7 +19,7 @@ struct Fake {
     releases: Cell<usize>,
     cancel_on_upload: bool,
     stopping: Cell<bool>,
-    fail_release: bool,
+    fail_release: Cell<bool>,
     verifying_guitar: Cell<bool>,
 }
 
@@ -123,7 +123,7 @@ impl Backend for Fake {
         checked_link(link, trace, work, |link| {
             assert!(link.steps.is_empty(), "missing requests: {:?}", link.steps);
             link.fake.releases.set(link.fake.releases.get() + 1);
-            if link.fake.fail_release && !pod && !verifying_guitar {
+            if link.fake.fail_release.get() && !pod && !verifying_guitar {
                 Err("Fake checked release failed.".into())
             } else {
                 Ok(())
@@ -341,7 +341,7 @@ fn partial_upload_cancellation_ends_sysex_and_checks_release() {
         let rig = Fake {
             script: steps.into(),
             cancel_on_upload: true,
-            fail_release,
+            fail_release: fail_release.into(),
             ..Fake::default()
         };
         let mut baseline = Buffers::default();
@@ -686,4 +686,87 @@ fn audition_cancel_without_a_retained_buffer_on_the_selected_route_sends_nothing
     assert!(rig.opened.borrow().is_empty());
     assert_eq!(rig.releases.get(), 0);
     assert!(buffers.current.is_some());
+}
+
+#[test]
+fn audition_cancel_restores_a_successful_intervening_send() {
+    for mode in [Mode::Manual, Mode::Automatic] {
+        check_intervening_send(mode, false);
+    }
+}
+
+#[test]
+fn audition_cancel_keeps_the_original_snapshot_after_an_unconfirmed_send() {
+    check_intervening_send(Mode::Manual, true);
+}
+
+fn check_intervening_send(intervening: Mode, fail_release: bool) {
+    let temp = tempfile::tempdir().unwrap();
+    let source = Rendering::load(&temp.path().join("preferences")).unwrap();
+    let trace = Trace::begin(Endpoint::Variax);
+    let rig = Fake::default();
+    let mut buffers = Buffers::default();
+    let models = ["Model1", "Model2", "Model3", "Model4"].map(|name| {
+        let mut document = fixture();
+        document.apply(|preset| preset.rename(name)).unwrap();
+        let image = render(document.preset(), &source.models, false).unwrap();
+        (document, image)
+    });
+    let [a, b, c, d] = &models;
+
+    let mut send = |mode, document: &EditorDocument, image: &Image, delta| {
+        let mut steps = vec![identity(guitar_reply())];
+        if delta {
+            difference(&mut steps, image);
+        } else {
+            start(&mut steps);
+            steps.extend(upload_packets(image));
+            finish(&mut steps);
+        }
+        rig.script.replace(steps);
+        run(
+            (None, mode),
+            document,
+            &mut buffers,
+            &trace,
+            || Ok(inventory(&["8-2.1"])),
+            &rig,
+            |model, previous, tone| {
+                assert!(tone.is_none());
+                assert!(
+                    !matches!(mode, Mode::Audition { restore: true }),
+                    "Cancel must use the retained image"
+                );
+                prepare_rendered(&source, model, previous)
+                    .map(|program| Send::Program(Box::new(program)))
+            },
+        )
+    };
+
+    // #518: A send, B audition, C send, D audition, then Cancel.
+    let audition = Mode::Audition { restore: false };
+    send(Mode::Manual, &a.0, &a.1, false).unwrap();
+    send(audition, &b.0, &b.1, false).unwrap();
+    rig.fail_release.set(fail_release);
+    let result = send(
+        intervening,
+        &c.0,
+        &c.1,
+        matches!(intervening, Mode::Automatic),
+    );
+    if fail_release {
+        assert!(result.unwrap_err().contains("Fake checked release failed"));
+    } else {
+        result.unwrap();
+    }
+    rig.fail_release.set(false);
+    send(audition, &d.0, &d.1, false).unwrap();
+
+    let expected = if fail_release { a } else { c };
+    send(Mode::Audition { restore: true }, &d.0, &expected.1, false).unwrap();
+    let restored = buffers.current.unwrap();
+    assert_eq!(*restored.image, expected.1);
+    assert_eq!(restored.model.name(), expected.0.preset().name());
+    assert!(buffers.audition.is_none());
+    assert_eq!(rig.releases.get(), 15);
 }

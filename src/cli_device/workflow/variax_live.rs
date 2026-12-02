@@ -250,7 +250,9 @@ fn run<B: Backend>(
         if stopping() {
             return Err(stopped());
         }
-        if restore {
+        // A completed manual or automatic send establishes a new working
+        // buffer. Keep the old restore target until checked release succeeds.
+        if audition != Some(false) {
             buffers.audition = None;
         }
         buffers.current = Some(Baseline {
