@@ -1,13 +1,20 @@
 use super::{
     EditorDefaults, EditorServices, FamilyInfo, FamilyTab, PickRequest, ProductFamily, TabSource,
     egui,
+};
+use crate::editor::{
     shell::{ShellInvocation, toolbar_command},
+    tabs::CloseResult,
 };
 use std::path::{Path, PathBuf};
-
 use variax_workbench::{
     HistoryAction,
-    session_log::{Disposition, ShellAction},
+    session_log::{Disposition, Endpoint, Operation, ShellAction, WidgetInput},
+    ui::{
+        chrome,
+        interaction::{ValueOutput, button_input},
+    },
+    workbench_hd_editor::{Action, Drafts, ParameterKey, ParameterValue, PresetSlot},
     workbench_hd_file::Document,
     workbench_hd_preview::{FILE_BYTES_CEILING, FileKind},
 };
@@ -40,22 +47,32 @@ impl ProductFamily for Family {
         _defaults: &EditorDefaults,
         source: TabSource,
     ) -> Result<Box<dyn FamilyTab>, String> {
-        let file = match source {
-            TabSource::New => None,
-            TabSource::File(path, bytes) => Some(Document::parse(path, bytes, None)?),
+        let (file, drafts) = match source {
+            TabSource::New => (None, Drafts::default()),
+            TabSource::File(path, bytes) => {
+                let drafts = Drafts::parse(&bytes)?;
+                let file = Document::parse(path, bytes, None)?;
+                (Some(file), drafts)
+            }
         };
         Ok(Box::new(WorkbenchHdTab {
+            drafts,
             file,
+            gesture: None,
             error: None,
-            saved: false,
+            #[cfg(test)]
+            volume_rect: None,
         }))
     }
 }
 
 pub(super) struct WorkbenchHdTab {
+    drafts: Drafts,
     file: Option<Document>,
+    gesture: Option<ParameterKey>,
     error: Option<String>,
-    saved: bool,
+    #[cfg(test)]
+    volume_rect: Option<egui::Rect>,
 }
 
 impl WorkbenchHdTab {
@@ -64,18 +81,15 @@ impl WorkbenchHdTab {
     }
 
     fn finish_save_as(&mut self, destination: PathBuf) -> Disposition {
-        let result = self
-            .file
-            .as_mut()
-            .expect("the open file")
-            .save_as(destination);
-        self.saved = result.is_ok();
-        self.error = result.err();
-        if self.saved {
+        let file = self.file.as_mut().expect("the open Workbench HD file");
+        let result = self.drafts.save_as(file, destination);
+        let outcome = if result.is_ok() {
             Disposition::Applied
         } else {
             Disposition::Failed
-        }
+        };
+        self.error = result.err();
+        outcome
     }
 
     pub(super) fn request_save_as(
@@ -84,6 +98,7 @@ impl WorkbenchHdTab {
         services: &mut EditorServices<'_>,
         invocation: Option<ShellInvocation>,
     ) {
+        self.finish_gesture();
         let closing = services.close_discards.is_some();
         let Some(file) = &self.file else {
             if let Some(invocation) = invocation {
@@ -145,27 +160,115 @@ impl WorkbenchHdTab {
             services.close_save(admission);
         }
     }
+
+    fn finish_gesture(&mut self) {
+        if self.gesture.take().is_some()
+            && let Some(document) = self.drafts.active_mut()
+        {
+            document.end_gesture();
+        }
+    }
+
+    fn select(&mut self, slot: PresetSlot, input: WidgetInput) {
+        self.finish_gesture();
+        self.error = self
+            .drafts
+            .select(slot, input, &Operation::begin(Endpoint::WorkbenchHd))
+            .err();
+    }
+
+    fn apply(&mut self, action: Action, input: WidgetInput, operation: &Operation) {
+        if let Some(document) = self.drafts.active_mut() {
+            self.error = document.apply(action, input, operation).err();
+        }
+    }
+
+    fn local_history(&mut self, action: HistoryAction, input: WidgetInput, operation: &Operation) {
+        self.finish_gesture();
+        self.apply(Action::History(action), input, operation);
+    }
+
+    fn control<T>(
+        &mut self,
+        key: ParameterKey,
+        output: ValueOutput<T>,
+        value: impl FnOnce(T) -> ParameterValue,
+    ) {
+        let held = output.response.is_pointer_button_down_on();
+        if let Some(change) = output.change {
+            if self.gesture != Some(key) {
+                self.finish_gesture();
+                if held
+                    && change.input == WidgetInput::Pointer
+                    && let Some(document) = self.drafts.active_mut()
+                {
+                    document.begin_gesture();
+                    self.gesture = Some(key);
+                }
+            }
+            self.apply(
+                Action::SetParameter {
+                    key,
+                    value: value(change.new),
+                },
+                change.input,
+                &Operation::begin(Endpoint::WorkbenchHd),
+            );
+        }
+        if self.gesture == Some(key) && (output.response.drag_stopped() || !held) {
+            self.finish_gesture();
+        }
+    }
 }
 
 impl FamilyTab for WorkbenchHdTab {
     fn show(&mut self, ui: &mut egui::Ui, _services: &mut EditorServices<'_>) {
-        let names = self.file.as_ref().map_or(&[][..], Document::names);
-        layout::show(ui, names);
+        layout::show(ui, self);
+        if self.gesture.is_some()
+            && !ui.input(|input| input.focused && input.pointer.primary_down())
+        {
+            self.finish_gesture();
+        }
     }
 
     fn pending_changes(&self) -> Vec<String> {
-        Vec::new()
+        self.drafts.dirty_entries().map(str::to_owned).collect()
     }
 
-    fn close_prompt(&mut self, _ui: &mut egui::Ui, _services: &mut EditorServices<'_>) {}
+    fn close_prompt(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>) {
+        let buttons = chrome::close_buttons(
+            ui,
+            (!self.can_save()).then_some("Workbench HD file saving is unavailable."),
+        );
+        #[cfg(test)]
+        {
+            services.prompt_buttons.insert("save", buttons.save.rect);
+            services
+                .prompt_buttons
+                .insert("cancel", buttons.keep_editing.rect);
+            services
+                .prompt_buttons
+                .insert("discard", buttons.discard.rect);
+        }
+        if button_input(&buttons.keep_editing).is_some() {
+            services.close = CloseResult::Cancelled;
+        } else if button_input(&buttons.discard).is_some() {
+            // The shell applies this approval only after all quit prompts
+            // succeed. This tab is then removed along with its draft.
+            services.defer_discard::<Self>(egui::Id::new("workbench-hd-draft"), |_| {});
+            services.finish_close_if(true);
+        } else if button_input(&buttons.save).is_some() {
+            self.save_copy(ui.ctx(), services);
+        }
+    }
 
     fn status(&self) -> (&str, Option<&str>) {
-        let status = if self.saved {
-            "Workbench HD copy saved"
-        } else if self.file.is_none() {
+        let status = if self.drafts.active().is_none() {
             "Open a Workbench HD preset, bank, or bundle"
+        } else if self.drafts.dirty_entries().next().is_some() {
+            "Workbench HD offline draft · Unsaved"
         } else {
-            "Read-only Workbench HD file preview"
+            "Workbench HD offline editor"
         };
         (status, self.error.as_deref())
     }
@@ -208,7 +311,17 @@ impl FamilyTab for WorkbenchHdTab {
             .then_some(kind.save_action())
     }
 
-    fn history_available(&self, _action: HistoryAction) -> bool {
-        false
+    fn history_available(&self, action: HistoryAction) -> bool {
+        self.drafts
+            .active()
+            .is_some_and(|document| document.can_restore(action))
+    }
+
+    fn run_history(&mut self, action: HistoryAction, trace: &Operation) {
+        self.local_history(
+            action,
+            WidgetInput::Other,
+            &trace.child(Endpoint::WorkbenchHd),
+        );
     }
 }

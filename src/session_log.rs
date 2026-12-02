@@ -23,6 +23,7 @@ use serde::Serialize;
 
 use crate::device_probe::{Consent, Stage, StageStatus};
 use crate::rig_check::diagnostics as rig_check;
+use crate::workbench_hd_editor::{ParameterKey, PresetSlot};
 use transport::serialize_observation;
 
 pub use crate::families::variax::diagnostics::*;
@@ -58,6 +59,7 @@ pub enum Endpoint {
     Variax,
     Podxt,
     Hd500x,
+    WorkbenchHd,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -80,6 +82,7 @@ pub enum Control {
     HdEffectEnabled,
     HdEffectSlot,
     Hd500xEditor,
+    WorkbenchHdEditor,
     PodxtChannel,
     PodxtControl,
     PodxtFileControl,
@@ -89,6 +92,22 @@ pub enum Control {
     DeviceCheck,
     SharedWidget,
     VariaxEditor,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(tag = "intent", rename_all = "snake_case")]
+pub enum WorkbenchHdIntent {
+    SelectPreset {
+        #[serde(flatten)]
+        slot: PresetSlot,
+    },
+    SetParameter {
+        #[serde(flatten)]
+        key: ParameterKey,
+    },
+    Undo,
+    Redo,
+    RevertToOriginal,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -103,6 +122,11 @@ pub enum UiAction {
         input: WidgetInput,
         #[serde(flatten)]
         intent: Hd500xIntent,
+    },
+    WorkbenchHdEditor {
+        input: WidgetInput,
+        #[serde(flatten)]
+        intent: WorkbenchHdIntent,
     },
     ShellCommand {
         id: ShellAction,
@@ -1040,8 +1064,18 @@ impl Operation {
     }
 
     pub fn ui(&self, control: Control, action: UiAction, disposition: Disposition) {
+        self.record_ui(Severity::Trace, control, action, disposition);
+    }
+
+    fn record_ui(
+        &self,
+        severity: Severity,
+        control: Control,
+        action: UiAction,
+        disposition: Disposition,
+    ) {
         self.record(
-            Severity::Trace,
+            severity,
             Event::Ui {
                 control,
                 action,
@@ -1050,6 +1084,25 @@ impl Operation {
                 podxt_action: None,
                 disposition,
             },
+        );
+    }
+
+    pub(crate) fn workbench_hd_editor(
+        &self,
+        input: WidgetInput,
+        intent: WorkbenchHdIntent,
+        disposition: Disposition,
+    ) {
+        let severity = if disposition == Disposition::Failed {
+            Severity::Warn
+        } else {
+            Severity::Trace
+        };
+        self.record_ui(
+            severity,
+            Control::WorkbenchHdEditor,
+            UiAction::WorkbenchHdEditor { input, intent },
+            disposition,
         );
     }
 

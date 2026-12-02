@@ -15,7 +15,7 @@ use crate::{
         NumericGesture as VariaxNumericGesture, PodxtAction, PodxtDropDirection, PodxtEditScope,
         PodxtFileControl, PodxtSelection, PodxtStageBlock, RecordingAction, RecordingFormat,
         SharedWidget, ShellAction, TextField as VariaxTextField, Transfer as VariaxTransfer,
-        TransferBuffer as VariaxTransferBuffer, UiAction,
+        TransferBuffer as VariaxTransferBuffer, UiAction, WorkbenchHdIntent,
     },
 };
 
@@ -39,6 +39,10 @@ macro_rules! gui_inventory {
 
 // Desktop metadata and family-specific coverage for shared actions.
 const DESKTOP_METADATA: &[(&str, Coverage)] = &[
+    (
+        "Workbench HD Save As · edited drafts",
+        workbench(W::WorkbenchHdEdit),
+    ),
     (
         "PODxt Live channel recall · linked Variax model",
         workbench(W::DeviceRecallLinked),
@@ -78,7 +82,11 @@ const SHELL_LOG_WRAPPER: Coverage = Coverage::Exempt {
 };
 
 gui_inventory! {
+    WorkbenchHdIntent {
+      workbench(W::WorkbenchHdEdit) => [SelectPreset, SetParameter, Undo, Redo, RevertToOriginal,];
+    }
     Control {
+      workbench(W::WorkbenchHdEdit) => [WorkbenchHdEditor,];
       workbench(W::HdInspect) => [HdOpenFile, Hd500xEditor,];
       workbench(W::HdEdit) => [HdEffectEnabled,];
       workbench(W::HdControls) => [HdEffectSlot,];
@@ -102,6 +110,7 @@ gui_inventory! {
       ];
     }
     UiAction {
+      workbench(W::WorkbenchHdEdit) => [WorkbenchHdEditor,];
       Coverage::Exempt {
         issue: 366,
         reason: "Generic desktop button activation log wrapper.",

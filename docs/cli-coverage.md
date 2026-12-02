@@ -65,7 +65,8 @@ as `preset inspect FILE`. It prints the format and names from WB2P presets,
 WB2K banks and WB2B bundles, with one-based bank and slot positions
 ([#524](https://github.com/guirossibrum/VariaxWorkbench/issues/524)).
 The Workbench HD toolbar's preset, bank and bundle Open and Save As actions
-map to the six typed commands in `workbench-hd --help` (#527).
+map to the six typed commands in `workbench-hd --help` (#527). Use
+`workbench-hd edit FILE … --save-as OUTPUT` to save the current drafts.
 Broader Workbench HD CLI and session-log coverage is tracked in
 [#535](https://github.com/guirossibrum/VariaxWorkbench/issues/535).
 
@@ -201,6 +202,17 @@ pickup foreground gesture in #366. Use `open-downloaded variax` to reopen a
 PODxt [#345](https://github.com/guirossibrum/VariaxWorkbench/issues/345) and
 HD500X [#346](https://github.com/guirossibrum/VariaxWorkbench/issues/346)
 track their respective family file workflows.
+
+#### Workbench HD offline editing (#525)
+
+`workbench-hd edit FILE [--slot BANK SLOT | --set GROUP INDEX uint|float VALUE |
+--undo | --redo | --revert-to-original]...` uses the same offline drafts as
+the Workbench HD desktop tab. The first preset is active when opening a WB2P,
+WB2K or WB2B file. Select a different preset by its zero-based bank and slot.
+Each preset keeps its own history. Edits use the stored group code and
+zero-based parameter index. Revert restores the loaded records and is one undo
+step. The CLI prints the active preset's parameter records. File saving is
+tracked in #527.
 
 #### Remaining offline editor actions (#369)
 
@@ -1535,7 +1547,10 @@ every listed family selector. **Family row** means the profile entry itself.
 | `variax`, `workbench-hd`, `jtv` | `OpenPodPreset`, `EditPodPreset` | 6 | **Exempt.** These are POD-family file workflows. The guitar profiles have no cross-family codec or conversion contract. |
 | `podxt`, `hd500x` | `OpenGuitarPreset`, `OpenGuitarBank`, `SaveGuitarCopy`, `ApplyFamilyMath` | 8 | **Exempt.** Guitar files and original Variax coefficient identity belong to the guitar family. |
 | `variax`, `podxt`, `workbench-hd`, `jtv` | `InspectOfflineDeviceDescriptor`, `TransformOfflineRecord` | 8 | **Exempt.** The Windows descriptor and source-scoped offline record transformation are specific to HD500X. |
-| `workbench-hd`, `jtv` | **Family row**, `OpenGuitarPreset`, `OpenGuitarBank`, `SaveGuitarCopy`, `ApplyFamilyMath`, `InspectFirmware` | 12 | **Tracked pending.** Register each family's offline workflows when its preset and bank formats, math, or firmware artifacts have independently verified applicability for the operation. |
+| `workbench-hd` | **Family row** | 1 | **Implemented.** `preset inspect` shares the desktop file preview (#524). |
+| `workbench-hd` | `OpenGuitarPreset` | 1 | **Implemented.** Load and edit a WB2P draft locally with `workbench-hd edit` (#525). |
+| `jtv` | **Family row**, `OpenGuitarPreset` | 2 | **Tracked pending.** The model-specific profile needs independent verification. |
+| `workbench-hd`, `jtv` | `OpenGuitarBank`, `SaveGuitarCopy`, `ApplyFamilyMath`, `InspectFirmware` | 8 | **Tracked pending.** Register each family's offline workflows as its bank, save, math and firmware operations become available to users. |
 | `workbench-hd`, `jtv` | `ReadInstalledUsbComponent`, `SwitchBank`, `EnumerateUsb`, `OpenMidi`, `SendControl`, `BindDriver` | 12 | **Tracked pending.** Each family needs verified model identity and an eligible native route or connection lifecycle for the operation before app and CLI integration. |
 
 The three cross-family entries cover 22 rows. Existing HD500X offline commands

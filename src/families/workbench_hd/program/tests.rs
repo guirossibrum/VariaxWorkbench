@@ -20,7 +20,7 @@ fn fixture(model_byte: u8, pitch_enabled: bool) -> Wb2Preset<'static> {
                 VxFloat(_) => (1, (-1.0_f32).to_bits()),
             };
             parameters.push(PresetParameter {
-                group,
+                group: group.as_bytes().try_into().unwrap(),
                 index: index as u32,
                 type_tag,
                 value_bits,
@@ -147,5 +147,158 @@ fn rejects_incomplete_parameters_and_invalid_values() {
     assert_eq!(
         render_program(&preset, &models, &eq).unwrap_err(),
         "WB2P BODY parameter 5: non-finite float"
+    );
+}
+
+#[test]
+fn edited_parameters_feed_the_same_program_writer_through_history() {
+    use crate::{
+        HistoryAction::*,
+        session_log::{Disposition, Endpoint, Operation, WidgetInput},
+        workbench_hd_editor::{Action, Document, ParameterKey, ParameterValue::*},
+    };
+
+    let body = [0; PROGRAM_WORDS * 4];
+    let flagged_body = {
+        let mut words = [0; PROGRAM_WORDS];
+        words[1] = PITCH_FX_FLAG;
+        le_bytes(&words)
+    };
+    let pickup = [0; PICKUP_WORDS * 4];
+    let replacement_pickup = {
+        let mut words = [0; PICKUP_WORDS];
+        words[0] = 0xff;
+        le_bytes(&words)
+    };
+    let models = [
+        model(BODY_ID, &body),
+        model(BODY_ID + 1, &flagged_body),
+        model(PICKUP_ID, &pickup),
+        model(PICKUP_ID + 1, &pickup),
+        model(PICKUP_ID + 2, &pickup),
+        model(PICKUP_ID + 3, &replacement_pickup),
+    ];
+    let eq = [123; DEFAULT_EQ_WORDS];
+    let mut preset = fixture(42, false);
+    preset.parameters.insert(
+        0,
+        PresetParameter {
+            group: *b"BODY",
+            index: 5,
+            type_tag: 1,
+            value_bits: 0,
+        },
+    );
+    let original = render_program(&preset, &models, &eq).unwrap();
+    let mut document = Document::new(preset.clone());
+    let operation = Operation::begin(Endpoint::WorkbenchHd);
+    let apply = |document: &mut Document, action| {
+        assert_eq!(
+            document
+                .apply(action, WidgetInput::Other, &operation)
+                .unwrap(),
+            Disposition::Applied
+        );
+    };
+    for (group, index, value) in [
+        ("BODY", 0, Integer(BODY_ID + 1)),
+        ("BODY", 1, Integer(77)),
+        ("BODY", 5, Float(0.25)),
+        ("PUP1", 0, Integer(PICKUP_ID + 3)),
+        ("PUP2", 3, Float(1.0)),
+        ("PUP3", 1, Integer(0)),
+        ("STRG", 0, Float(0.0)),
+        ("ALTT", 1, Float(12.0)),
+        ("PIFX", 0, Integer(1)),
+    ] {
+        let key = ParameterKey::new(group, index).unwrap();
+        apply(&mut document, Action::SetParameter { key, value });
+    }
+    let edited = document.render(&models, &eq).unwrap();
+    assert_eq!(edited[1], PITCH_FX_FLAG);
+    assert_eq!(edited[36], 64);
+    assert_eq!(edited[692], 0);
+    assert_eq!(edited[905], 0xff);
+    assert_eq!(edited[998], 4);
+    assert_eq!(edited[1000], 77);
+    assert_eq!(edited[1019..1021], [128, 0x400000]);
+    assert_eq!(edited[1052], 0x7fffff);
+    assert_eq!(edited[1059], 0);
+    assert_eq!(edited[851..857], original[851..857]);
+    assert_eq!(edited[1091], original[1091]);
+    assert_eq!(document.parameters()[0], preset.parameters[0]);
+    assert!(document.is_dirty());
+
+    apply(&mut document, Action::History(Undo));
+    assert_eq!(document.render(&models, &eq).unwrap()[1], 0);
+    apply(&mut document, Action::History(Redo));
+    assert_eq!(document.render(&models, &eq).unwrap(), edited);
+    apply(&mut document, Action::History(RevertToOriginal));
+    assert_eq!(document.parameters(), preset.parameters);
+    assert_eq!(document.render(&models, &eq).unwrap(), original);
+    assert!(!document.is_dirty());
+    apply(&mut document, Action::History(Undo));
+    assert_eq!(document.render(&models, &eq).unwrap(), edited);
+}
+
+#[test]
+fn rejected_and_noop_edits_preserve_redo_and_a_gesture_is_one_step() {
+    use crate::{
+        HistoryAction::*,
+        session_log::{Disposition, Endpoint, Operation, WidgetInput},
+        workbench_hd_editor::{Action, Document, ParameterKey, ParameterValue::*},
+    };
+
+    let mut preset = fixture(42, false);
+    preset.parameters.retain(|p| p.group != *b"STRG");
+    let mut document = Document::new(preset);
+    let operation = Operation::begin(Endpoint::WorkbenchHd);
+    let tone = ParameterKey::new("BODY", 5).unwrap();
+    let set = |key, value| Action::SetParameter { key, value };
+    let apply =
+        |document: &mut Document, action| document.apply(action, WidgetInput::Other, &operation);
+
+    document.begin_gesture();
+    apply(&mut document, set(tone, Float(0.25))).unwrap();
+    apply(&mut document, set(tone, Float(0.75))).unwrap();
+    document.end_gesture();
+    assert_eq!(
+        apply(&mut document, Action::History(Undo)),
+        Ok(Disposition::Applied)
+    );
+    assert!(!document.can_restore(Undo));
+    assert!(document.can_restore(Redo));
+    assert!(!document.is_dirty());
+
+    let body_asset = ParameterKey::new("BODY", 0).unwrap();
+    let absent = ParameterKey::new("STRG", 0).unwrap();
+    for action in [
+        set(tone, Integer(1)),
+        set(tone, Float(f32::NAN)),
+        set(body_asset, Integer(PICKUP_ID)),
+        set(absent, Float(0.0)),
+    ] {
+        assert!(apply(&mut document, action).is_err());
+    }
+    assert!(ParameterKey::new("PUP2", 5).is_err());
+    assert!(ParameterKey::new("SYST", 0).is_err());
+    assert_eq!(
+        apply(&mut document, set(tone, Float(0.5))),
+        Ok(Disposition::NoOp)
+    );
+    assert_eq!(
+        apply(&mut document, Action::History(Redo)),
+        Ok(Disposition::Applied)
+    );
+    assert_eq!(
+        document.parameter(tone).unwrap().value_bits,
+        0.75_f32.to_bits()
+    );
+
+    apply(&mut document, Action::History(Undo)).unwrap();
+    apply(&mut document, set(tone, Float(0.125))).unwrap();
+    assert_eq!(
+        apply(&mut document, Action::History(Redo)),
+        Ok(Disposition::NoOp)
     );
 }

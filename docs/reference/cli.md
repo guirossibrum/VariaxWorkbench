@@ -145,13 +145,15 @@ variax-workbench workbench-hd open-bundle library.bun
 variax-workbench workbench-hd save-preset-as model.whd copy.whd
 variax-workbench workbench-hd save-bank-as bank.bnk copy.bnk
 variax-workbench workbench-hd save-bundle-as library.bun copy.bun
+variax-workbench workbench-hd edit library.bun --slot 0 1 --set BODY 5 float 0.25 --save-as edited.bun
 ```
 
 The Open commands validate the selected container and list the preset names.
 Save As uses the output path you supply and refuses an existing destination.
 Use `--cancel` in place of the Open path or the Save As output path to cancel.
 On the desktop, each Open action starts a new tab. Save Bundle As suggests
-the open bundle’s filename.
+the open bundle’s filename. Append `--save-as OUTPUT` to `edit` to save the
+retained edits from that invocation.
 
 ### Reload selected Variax items
 

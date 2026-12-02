@@ -97,6 +97,24 @@ pub fn configured_slider<N: egui::emath::Numeric>(
     ValueOutput { response, change }
 }
 
+/// Observe a native numeric field using the same input provenance as the
+/// tuning fields. The caller owns validation and applies the proposed value.
+pub fn drag_value<N: egui::emath::Numeric>(
+    ui: &mut egui::Ui,
+    value: &mut N,
+    configure: impl for<'a> FnOnce(egui::DragValue<'a>) -> egui::DragValue<'a>,
+) -> ValueOutput<N> {
+    let old = *value;
+    let provenance = DragValueInput::capture(ui, ui.next_auto_id());
+    let response = ui.add(configure(egui::DragValue::new(value)));
+    let change = (response.enabled() && response.changed() && old != *value).then(|| ValueChange {
+        old,
+        new: *value,
+        input: provenance.classify(&response),
+    });
+    ValueOutput { response, change }
+}
+
 /// Snapshot before a DragValue can consume its keyboard input.
 pub(super) struct DragValueInput {
     focused: bool,
