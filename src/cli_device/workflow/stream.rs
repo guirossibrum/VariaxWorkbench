@@ -48,15 +48,13 @@ fn choose_unsaved(
 }
 
 fn read_prompt_line(stopping: impl Fn() -> bool) -> Result<String, String> {
-    use std::io::BufRead;
-
     #[cfg(all(unix, feature = "usb"))]
     {
         use std::os::fd::AsRawFd;
         const POLL_INTERVAL: i32 = 50;
         let stdin = std::io::stdin();
         let fd = stdin.as_raw_fd();
-        wait_for_prompt_line(
+        read_cancellable_prompt_line(
             stopping,
             || {
                 let mut descriptor = libc::pollfd {
@@ -76,18 +74,27 @@ fn read_prompt_line(stopping: impl Fn() -> bool) -> Result<String, String> {
                 Ok(ready > 0 && descriptor.revents & (libc::POLLIN | libc::POLLHUP) != 0)
             },
             || {
-                let mut input = String::new();
-                stdin
-                    .lock()
-                    .read_line(&mut input)
-                    .map(|_| input)
-                    .map_err(|error| format!("Cannot read the unsaved-model choice: {error}"))
+                let mut buffer = [0u8; 256];
+                // SAFETY: buffer is writable for its full length and fd is stdin.
+                let read = unsafe { libc::read(fd, buffer.as_mut_ptr().cast(), buffer.len()) };
+                if read < 0 {
+                    let error = std::io::Error::last_os_error();
+                    if error.kind() == std::io::ErrorKind::Interrupted {
+                        return Ok(Some(Vec::new()));
+                    }
+                    return Err(format!("Cannot read the unsaved-model choice: {error}"));
+                }
+                if read == 0 {
+                    return Ok(None);
+                }
+                Ok(Some(buffer[..read as usize].to_vec()))
             },
         )
     }
 
     #[cfg(not(all(unix, feature = "usb")))]
     {
+        use std::io::BufRead;
         if stopping() {
             return Err("Follow cancelled while waiting for the unsaved-model choice.".into());
         }
@@ -100,17 +107,27 @@ fn read_prompt_line(stopping: impl Fn() -> bool) -> Result<String, String> {
     }
 }
 
-fn wait_for_prompt_line(
+fn read_cancellable_prompt_line(
     stopping: impl Fn() -> bool,
-    mut readable: impl FnMut() -> Result<bool, String>,
-    mut read_line: impl FnMut() -> Result<String, String>,
+    mut wait_readable: impl FnMut() -> Result<bool, String>,
+    mut read_available: impl FnMut() -> Result<Option<Vec<u8>>, String>,
 ) -> Result<String, String> {
+    let mut input = Vec::new();
     loop {
         if stopping() {
             return Err("Follow cancelled while waiting for the unsaved-model choice.".into());
         }
-        if readable()? {
-            return read_line();
+        if !wait_readable()? {
+            continue;
+        }
+        let Some(bytes) = read_available()? else {
+            return Ok(String::from_utf8_lossy(&input).into_owned());
+        };
+        for byte in bytes {
+            if byte == b'\n' {
+                return Ok(String::from_utf8_lossy(&input).into_owned());
+            }
+            input.push(byte);
         }
     }
 }

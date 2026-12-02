@@ -1124,6 +1124,8 @@ fn ctrl_c_during_unsaved_prompt_cancels_stream_and_checks_release() {
         ..Fake::default()
     };
     let trace = Trace::begin(Endpoint::Workbench);
+    let mut presets = Vec::new();
+    let supplied_partial = Cell::new(false);
     let result = fake.with_link(
         &(),
         inventory()[0].location.as_ref().unwrap(),
@@ -1135,17 +1137,28 @@ fn ctrl_c_during_unsaved_prompt_cancels_stream_and_checks_release() {
                 &trace,
                 &mut drafts,
                 || fake.stopping(),
-                |_| {},
+                |event| {
+                    if let Event::Preset { bank, slot } = event {
+                        presets.push((bank, slot));
+                    }
+                },
                 || true,
                 || {
-                    let line = wait_for_prompt_line(
+                    let line = read_cancellable_prompt_line(
                         || fake.stopping(),
                         || {
-                            // The timed input poll returns, then SIGINT sets the stop flag.
-                            fake.stop.set(true);
-                            Ok(false)
+                            if supplied_partial.get() {
+                                // The next timed poll observes SIGINT after a partial line.
+                                fake.stop.set(true);
+                                Ok(false)
+                            } else {
+                                Ok(true)
+                            }
                         },
-                        || panic!("cancelled prompt must not read stdin"),
+                        || {
+                            assert!(!supplied_partial.replace(true));
+                            Ok(Some(b"dis".to_vec()))
+                        },
                     )?;
                     Ok(if line == "save" {
                         FollowUnsavedChoice::Save
@@ -1159,6 +1172,10 @@ fn ctrl_c_during_unsaved_prompt_cancels_stream_and_checks_release() {
     let failure = result.unwrap_err();
     assert_eq!(failure.state, State::Cancelled);
     assert!(fake.released.get());
+    assert!(
+        presets.is_empty(),
+        "stopped Follow must not publish the slot"
+    );
     assert!(
         fake.writes_log
             .borrow()
