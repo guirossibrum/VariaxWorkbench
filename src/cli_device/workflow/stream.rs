@@ -20,9 +20,12 @@ use std::{
     time::Instant,
 };
 
-fn choose_unsaved(request: &Request) -> Result<super::FollowUnsavedChoice, String> {
+fn choose_unsaved(
+    request: &Request,
+    stopping: impl Fn() -> bool,
+) -> Result<super::FollowUnsavedChoice, String> {
     use super::FollowUnsavedChoice as Choice;
-    use std::io::{BufRead, IsTerminal, Write};
+    use std::io::{IsTerminal, Write};
     if let Some(choice) = request.follow_unsaved {
         return Ok(choice);
     }
@@ -35,16 +38,80 @@ fn choose_unsaved(request: &Request) -> Result<super::FollowUnsavedChoice, Strin
         write!(terminal, "Standalone Variax model has unsaved changes. Save, discard, or cancel this selection? Follow will continue. [save/discard/cancel] ")
         .and_then(|()| terminal.flush())
         .map_err(|error| format!("Cannot show the unsaved-model prompt: {error}"))?;
-    let mut input = String::new();
-    stdin
-        .lock()
-        .read_line(&mut input)
-        .map_err(|error| format!("Cannot read the unsaved-model choice: {error}"))?;
+    let input = read_prompt_line(stopping)?;
     match input.trim().to_ascii_lowercase().as_str() {
         "save" | "s" => Ok(Choice::Save),
         "discard" | "d" => Ok(Choice::Discard),
         "cancel" | "c" => Ok(Choice::Cancel),
         _ => Err("Choose save, discard, or cancel for the unsaved standalone Variax model.".into()),
+    }
+}
+
+fn read_prompt_line(stopping: impl Fn() -> bool) -> Result<String, String> {
+    use std::io::BufRead;
+
+    #[cfg(all(unix, feature = "usb"))]
+    {
+        use std::os::fd::AsRawFd;
+        const POLL_INTERVAL: i32 = 50;
+        let stdin = std::io::stdin();
+        let fd = stdin.as_raw_fd();
+        wait_for_prompt_line(
+            stopping,
+            || {
+                let mut descriptor = libc::pollfd {
+                    fd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                // SAFETY: descriptor points to one initialized pollfd for this call.
+                let ready = unsafe { libc::poll(&mut descriptor, 1, POLL_INTERVAL) };
+                if ready < 0 {
+                    let error = std::io::Error::last_os_error();
+                    if error.kind() == std::io::ErrorKind::Interrupted {
+                        return Ok(false);
+                    }
+                    return Err(format!("Cannot wait for the unsaved-model choice: {error}"));
+                }
+                Ok(ready > 0 && descriptor.revents & (libc::POLLIN | libc::POLLHUP) != 0)
+            },
+            || {
+                let mut input = String::new();
+                stdin
+                    .lock()
+                    .read_line(&mut input)
+                    .map(|_| input)
+                    .map_err(|error| format!("Cannot read the unsaved-model choice: {error}"))
+            },
+        )
+    }
+
+    #[cfg(not(all(unix, feature = "usb")))]
+    {
+        if stopping() {
+            return Err("Follow cancelled while waiting for the unsaved-model choice.".into());
+        }
+        let mut input = String::new();
+        std::io::stdin()
+            .lock()
+            .read_line(&mut input)
+            .map(|_| input)
+            .map_err(|error| format!("Cannot read the unsaved-model choice: {error}"))
+    }
+}
+
+fn wait_for_prompt_line(
+    stopping: impl Fn() -> bool,
+    mut readable: impl FnMut() -> Result<bool, String>,
+    mut read_line: impl FnMut() -> Result<String, String>,
+) -> Result<String, String> {
+    loop {
+        if stopping() {
+            return Err("Follow cancelled while waiting for the unsaved-model choice.".into());
+        }
+        if readable()? {
+            return read_line();
+        }
     }
 }
 
@@ -512,13 +579,20 @@ impl Stream {
                             match decision {
                                 crate::session_patch::FollowSelectionDecision::AskSave => {
                                     let choice = choose_unsaved()?;
-                                    if let Some(draft) =
-                                        drafts.borrow_mut().resolve_unsaved(choice)?
-                                    {
-                                        replay::send(
-                                            session, trace, preset, previous, &draft, &stopping,
-                                        )?;
+                                    if stopping() {
+                                        return Err(Failure::cancelled().detail);
                                     }
+                                    if choice == super::FollowUnsavedChoice::Cancel {
+                                        replay::cancel_selection(trace, preset, previous);
+                                        let draft = drafts
+                                            .borrow_mut()
+                                            .resolve_unsaved(choice)?
+                                            .expect("Cancel keeps the standalone model for replay");
+                                        drafts.borrow_mut().restore_selection(previous);
+                                        replay::send_buffer(session, trace, &draft, &stopping)?;
+                                        return Ok(());
+                                    }
+                                    drafts.borrow_mut().resolve_unsaved(choice)?;
                                 }
                                 crate::session_patch::FollowSelectionDecision::RestoreLibrary => {
                                     drafts.borrow_mut().close_standalone();
@@ -543,6 +617,8 @@ impl Stream {
                             state: State::CleanupFailed,
                             detail,
                         }
+                    } else if stopping() {
+                        Failure::cancelled()
                     } else {
                         incomplete(detail)
                     }
@@ -713,7 +789,7 @@ pub(in crate::cli_device) fn run_with_offer<B: Backend>(
                                             }
                                             matches!(choice, Ok(None))
                                         },
-                                        || choose_unsaved(request),
+                                        || choose_unsaved(request, stopping),
                                     )
                                 },
                             );

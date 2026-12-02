@@ -44,6 +44,23 @@ impl Drafts {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn from_standalone(document: EditorDocument, preferences: Option<PathBuf>) -> Self {
+        let selected = document.selection();
+        Self {
+            sends: BTreeMap::new(),
+            pending: None,
+            standalone: Some(document),
+            preferences,
+            selected,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn selected_position(&self) -> Option<(usize, usize)> {
+        self.selected
+    }
+
     pub(super) fn needs_baseline_download(&self) -> bool {
         self.pending.is_some()
     }
@@ -65,6 +82,10 @@ impl Drafts {
     pub(super) fn note_selection(&mut self, position: (usize, usize)) -> Option<(usize, usize)> {
         let previous = self.selected.replace(position);
         previous.filter(|previous| *previous != position)
+    }
+
+    pub(super) fn restore_selection(&mut self, position: Option<(usize, usize)>) {
+        self.selected = position;
     }
 
     pub(super) fn is_standalone(&self) -> bool {
@@ -293,13 +314,7 @@ pub(super) fn send<L: Link>(
         input: WidgetInput::Other,
     };
     trace.variax_editor(selection, Disposition::Accepted);
-    let result = run_if_unlocked(Gate::EditBufferWrite, || {
-        session.exchange(&BufferWrite, &mut Quiet, |session| {
-            draft
-                .send_connected(session, None, Some(trace), stopping)
-                .map(|_| ())
-        })
-    });
+    let result = send_buffer(session, trace, draft, stopping);
     trace.variax_editor(
         selection,
         if result.is_ok() {
@@ -309,6 +324,36 @@ pub(super) fn send<L: Link>(
         },
     );
     result
+}
+
+pub(super) fn cancel_selection(
+    trace: &Trace,
+    preset: variax::Preset,
+    previous: Option<(usize, usize)>,
+) {
+    trace.variax_editor(
+        EditorAction::Selection {
+            old: previous.map(Into::into),
+            new: position(preset).into(),
+            input: WidgetInput::Other,
+        },
+        Disposition::Cancelled,
+    );
+}
+
+pub(super) fn send_buffer<L: Link>(
+    session: &mut Session<L>,
+    trace: &Trace,
+    draft: &PreparedSend,
+    stopping: impl Fn() -> bool,
+) -> Result<(), String> {
+    run_if_unlocked(Gate::EditBufferWrite, || {
+        session.exchange(&BufferWrite, &mut Quiet, |session| {
+            draft
+                .send_connected(session, None, Some(trace), stopping)
+                .map(|_| ())
+        })
+    })
 }
 
 #[cfg(test)]

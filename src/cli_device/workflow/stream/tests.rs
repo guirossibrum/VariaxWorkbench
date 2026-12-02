@@ -19,6 +19,7 @@ struct Fake {
     release_failure: bool,
     tuner_off_failure: bool,
     library_follow_preset: Option<variax::Preset>,
+    stop_after_replay: bool,
     writes_log: RefCell<Vec<Vec<u8>>>,
 }
 
@@ -30,6 +31,7 @@ struct Script<'a> {
     writes: usize,
     now: Duration,
     session_ons: usize,
+    replay_started: bool,
 }
 
 impl Link for Script<'_> {
@@ -40,6 +42,12 @@ impl Link for Script<'_> {
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
         if let Some(preset) = self.fake.library_follow_preset {
             self.fake.writes_log.borrow_mut().push(bytes.to_vec());
+            if self.fake.stop_after_replay {
+                self.replay_started |= bytes.get(6) == Some(&0x43);
+                if self.replay_started && bytes.last() == Some(&0xf7) {
+                    self.fake.stop.set(true);
+                }
+            }
             let packets = if bytes == variax::VariaxRequest::Identity.bytes() {
                 vec![guitar_reply()]
             } else if bytes == variax::VariaxRequest::Metadata1.bytes() {
@@ -78,6 +86,10 @@ impl Link for Script<'_> {
                 return Ok(Some(packet));
             }
             self.now += wait;
+            assert!(
+                self.now < Duration::from_secs(120),
+                "fixture failed to stop"
+            );
             return Ok(None);
         }
         self.now += wait;
@@ -153,6 +165,7 @@ impl Backend for Fake {
                 writes: 0,
                 now: Duration::ZERO,
                 session_ons: 0,
+                replay_started: false,
             },
             trace,
             read,
@@ -973,6 +986,236 @@ fn variax_follow_without_backup_downloads_library_before_draft_replay() {
         .rposition(|bytes| bytes.len() == 2 && bytes[0] == 0xc0)
         .unwrap();
     assert!(replay_at > final_library_slot);
+}
+
+#[test]
+fn dirty_standalone_cancel_keeps_selection_replays_buffer_and_logs_cancelled() {
+    use crate::{document::EditorDocument, preset::PresetFile, variax_live_buffer::prepare_send};
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("standalone.vwm");
+    let preferences = folder.path().join("editor-preferences.txt");
+    let mut document = EditorDocument::from_preset(
+        PresetFile::parse(
+            include_bytes!("../../../../tests/fixtures/synthetic-host-preset.vwm").to_vec(),
+        )
+        .unwrap(),
+        path,
+    );
+    document
+        .apply(|model| model.rename("Unsaved model"))
+        .unwrap();
+    let previous = document.selection();
+    let expected = prepare_send(Some(&preferences), document.preset(), None).unwrap();
+    let mut drafts = replay::Drafts::from_standalone(document, Some(preferences));
+    let target = variax::Preset::new(0, 4).unwrap();
+    let fake = Fake {
+        library_follow_preset: Some(target),
+        stop_after_replay: true,
+        ..Fake::default()
+    };
+    let (session_log, guard) = crate::session_log::SessionLog::open_lossless_for_test(
+        Some(folder.path().join("logs")),
+        crate::session_log::Severity::Trace,
+    );
+    let trace = Trace::with_log(&session_log, Endpoint::Workbench);
+    let mut presets = Vec::new();
+    let result = fake
+        .with_link(
+            &(),
+            inventory()[0].location.as_ref().unwrap(),
+            ProductProfile::Variax600,
+            &trace,
+            |link| {
+                Stream::Variax.on_link(
+                    link,
+                    &trace,
+                    &mut drafts,
+                    || fake.stopping(),
+                    |event| {
+                        if let Event::Preset { bank, slot } = event {
+                            presets.push((bank, slot));
+                        }
+                    },
+                    || true,
+                    || Ok(FollowUnsavedChoice::Cancel),
+                )
+            },
+        )
+        .unwrap();
+    assert_eq!(result, "stopped");
+    assert!(fake.released.get());
+    assert!(drafts.is_standalone());
+    assert!(drafts.needs_save());
+    assert_eq!(drafts.selected_position(), previous);
+    assert!(
+        presets
+            .iter()
+            .all(|selection| *selection != (target.bank_name(), target.slot() + 1))
+    );
+
+    let writes = fake.writes_log.borrow();
+    let program = expected.program().unwrap();
+    let mut replay_frame = vec![0xf0, 0, 1, 0x0c, 7, 0, 0x43, 4, 4, 4, 0, 0, 0];
+    for word in program.bytes().as_chunks::<3>().0 {
+        for byte in word.iter().rev() {
+            replay_frame.extend([byte & 0xf, byte >> 4]);
+        }
+    }
+    replay_frame.push(0xf7);
+    let replay_chunks: Vec<_> = replay_frame.chunks(256).collect();
+    assert!(
+        replay_chunks
+            .iter()
+            .all(|chunk| writes.iter().any(|write| write.as_slice() == *chunk))
+    );
+    drop(guard);
+
+    let log_text = std::fs::read_to_string(session_log.status().path.unwrap()).unwrap();
+    let log_rows: Vec<Value> = log_text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|row: &Value| row["category"] == "ui")
+        .collect();
+    let selection_rows: Vec<_> = log_rows
+        .iter()
+        .filter(|row| row["action"]["id"] == "selection")
+        .collect();
+    assert_eq!(selection_rows.len(), 1, "{selection_rows:?}");
+    assert_eq!(selection_rows[0]["disposition"], "cancelled");
+    let expected_old = previous
+        .map(|(bank, slot)| json!({"bank": bank, "slot": slot}))
+        .unwrap_or(Value::Null);
+    assert_eq!(selection_rows[0]["action"]["old"], expected_old);
+    assert_eq!(
+        selection_rows[0]["action"]["new"],
+        json!({"bank": 0, "slot": 4})
+    );
+    assert!(
+        selection_rows
+            .iter()
+            .all(|row| row["disposition"] != "accepted" && row["disposition"] != "applied")
+    );
+}
+
+#[test]
+fn ctrl_c_during_unsaved_prompt_cancels_stream_and_checks_release() {
+    use crate::{document::EditorDocument, preset::PresetFile};
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("standalone.vwm");
+    let mut document = EditorDocument::from_preset(
+        PresetFile::parse(
+            include_bytes!("../../../../tests/fixtures/synthetic-host-preset.vwm").to_vec(),
+        )
+        .unwrap(),
+        path,
+    );
+    document
+        .apply(|model| model.rename("Unsaved model"))
+        .unwrap();
+    let target = variax::Preset::new(0, 4).unwrap();
+    let mut drafts = replay::Drafts::from_standalone(
+        document,
+        Some(folder.path().join("editor-preferences.txt")),
+    );
+    let fake = Fake {
+        library_follow_preset: Some(target),
+        ..Fake::default()
+    };
+    let trace = Trace::begin(Endpoint::Workbench);
+    let result = fake.with_link(
+        &(),
+        inventory()[0].location.as_ref().unwrap(),
+        ProductProfile::Variax600,
+        &trace,
+        |link| {
+            Stream::Variax.on_link(
+                link,
+                &trace,
+                &mut drafts,
+                || fake.stopping(),
+                |_| {},
+                || true,
+                || {
+                    let line = wait_for_prompt_line(
+                        || fake.stopping(),
+                        || {
+                            // The timed input poll returns, then SIGINT sets the stop flag.
+                            fake.stop.set(true);
+                            Ok(false)
+                        },
+                        || panic!("cancelled prompt must not read stdin"),
+                    )?;
+                    Ok(if line == "save" {
+                        FollowUnsavedChoice::Save
+                    } else {
+                        FollowUnsavedChoice::Cancel
+                    })
+                },
+            )
+        },
+    );
+    let failure = result.unwrap_err();
+    assert_eq!(failure.state, State::Cancelled);
+    assert!(fake.released.get());
+    assert!(
+        fake.writes_log
+            .borrow()
+            .iter()
+            .all(|bytes| bytes.get(6) != Some(&0x43))
+    );
+}
+
+#[test]
+fn clean_standalone_follow_restores_library_without_prompt() {
+    use crate::{document::EditorDocument, preset::PresetFile};
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("clean.vwm");
+    let document = EditorDocument::from_preset(
+        PresetFile::parse(
+            include_bytes!("../../../../tests/fixtures/synthetic-host-preset.vwm").to_vec(),
+        )
+        .unwrap(),
+        path,
+    );
+    let target = variax::Preset::new(0, 4).unwrap();
+    let mut drafts = replay::Drafts::from_standalone(document, None);
+    let fake = Fake {
+        library_follow_preset: Some(target),
+        ..Fake::default()
+    };
+    let trace = Trace::begin(Endpoint::Workbench);
+    let mut presets = Vec::new();
+    let result = fake
+        .with_link(
+            &(),
+            inventory()[0].location.as_ref().unwrap(),
+            ProductProfile::Variax600,
+            &trace,
+            |link| {
+                Stream::Variax.on_link(
+                    link,
+                    &trace,
+                    &mut drafts,
+                    || fake.stopping(),
+                    |event| {
+                        if let Event::Preset { bank, slot } = event {
+                            presets.push((bank, slot));
+                            fake.stop.set(true);
+                        }
+                    },
+                    || true,
+                    || panic!("clean standalone model must not prompt"),
+                )
+            },
+        )
+        .unwrap();
+    assert_eq!(result, "stopped");
+    assert!(fake.released.get());
+    assert!(!drafts.is_standalone());
+    assert!(presets.contains(&(target.bank_name(), target.slot() + 1)));
 }
 
 #[test]
