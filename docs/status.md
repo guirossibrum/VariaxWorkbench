@@ -37,6 +37,11 @@ Editors and CLI:
   WB2P, WB2K and WB2B name preview. The adaptive layout replaces the HD500X
   desktop tab and its discovery entry. The HD500X CLI remains available ([#524](https://github.com/guirossibrum/VariaxWorkbench/issues/524)).
 
+- Workbench HD edits WB2P source parameters locally and renders the draft with
+  the #523 writer. Shared History provides Undo, Redo, and undoable Revert.
+  Two synthetic document tests check rendered words and history, and two
+  CLI tests exercise the edit command and redacted action logging
+  ([#525](https://github.com/guirossibrum/VariaxWorkbench/issues/525)).
 - Workbench HD 2.15 WB2K banks and WB2B bundles preserve header and preset
   bytes and save new copies atomically. Six offline tests cover a byte-for-byte
   12-bank, 60-preset synthetic round trip, malformed files and destination

@@ -659,6 +659,10 @@ fn coverage_lists_gui_controls_and_capabilities() {
         "`podxt/BindDriver` · PODxt Live | Catalogue only",
         "`DeviceCheckAuxAction::VariaxFullBackup` | Implemented · `device backup`",
         "`hd500x/EditPodPreset` · POD HD500X | Implemented · `hd500x edit`",
+        "`WorkbenchHdIntent::SetParameter` | Implemented · `workbench-hd edit`",
+        "`WorkbenchHdIntent::Undo` | Implemented · `workbench-hd edit`",
+        "`WorkbenchHdIntent::Redo` | Implemented · `workbench-hd edit`",
+        "`WorkbenchHdIntent::RevertToOriginal` | Implemented · `workbench-hd edit`",
         "PODxt control/drive (staged or live) | Implemented · `device edit`",
         "PODxt control/tempo (staged or live) | Implemented · `device edit`",
         "`PodxtEditScope::Staged` | Implemented · `device stage`",
@@ -707,7 +711,7 @@ fn coverage_reports_the_approved_exemptions_and_tracked_capabilities() {
     assert_eq!(count("Exempt · [#366]"), 13);
     assert_eq!(count("Exempt · [#372]"), 37);
     assert_eq!(count("Exempt · "), 50);
-    assert_eq!(count("Pending · [#372]"), 43);
+    assert_eq!(count("Pending · [#372]"), 42);
     assert!(coverage.contains(&format!(
         "{} rows · {} implemented · {} pending · 50 exempt · {} catalogue only",
         rows.len(),
@@ -785,10 +789,15 @@ fn coverage_reports_the_approved_exemptions_and_tracked_capabilities() {
             &["SelectRecordRoute", "SendControl"],
             "Pending · [#372]",
         ),
+        (&["jtv"], &["OpenGuitarPreset"], "Pending · [#372]"),
+        (
+            &["workbench-hd"],
+            &["OpenGuitarPreset"],
+            "Implemented · `workbench-hd edit`",
+        ),
         (
             &["workbench-hd", "jtv"],
             &[
-                "OpenGuitarPreset",
                 "OpenGuitarBank",
                 "SaveGuitarCopy",
                 "ApplyFamilyMath",

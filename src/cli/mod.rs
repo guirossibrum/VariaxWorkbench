@@ -10,6 +10,7 @@ mod rig_check;
 mod session;
 mod shell;
 mod variax;
+mod workbench_hd;
 
 use std::{ffi::OsString, path::Path};
 use variax_workbench::{
@@ -109,6 +110,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
             match command {
                 W::RigCheckPractice => rig_check::print_practice_help()?,
                 W::VariaxEdit => variax::print_help()?,
+                W::WorkbenchHdEdit => workbench_hd::print_help()?,
                 W::RecordingSession => recording::print_help()?,
                 _ if spec.section == Section::Hd500x => hd500x::print_help()?,
                 W::DeviceVariaxWrite
@@ -301,12 +303,14 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
                 _,
             ) => shell::run(command, values),
             (W::RecordingSession, _) => recording::run(values),
+            (W::WorkbenchHdEdit, [file, edits @ ..]) => workbench_hd::edit(Path::new(file), edits),
             (W::Coverage, _) => Err(CommandError::usage(format!(
                 "Usage: variax-workbench {}",
                 spec.usage()
             ))),
             (
                 W::PresetInspect
+                | W::WorkbenchHdEdit
                 | W::PresetRename
                 | W::DeviceCapabilities
                 | W::RigCheckRun
@@ -336,6 +340,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
                 Section::Preset => preset::print_formats()?,
                 Section::Variax => variax::print_help()?,
                 Section::Hd500x => hd500x::print_help()?,
+                Section::WorkbenchHd => workbench_hd::print_help()?,
                 Section::Podxt => podxt::print_help()?,
                 Section::Recording => recording::print_help()?,
                 Section::Device => {
