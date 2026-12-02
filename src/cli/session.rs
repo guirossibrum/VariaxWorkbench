@@ -907,7 +907,59 @@ fn finish(failures: usize) -> Result<(), String> {
 #[cfg(test)]
 mod download_tests {
     use super::*;
-    use variax_workbench::rig::DeviceFamily;
+    use variax_workbench::{bundle::BundleFile, rig::DeviceFamily};
+
+    #[test]
+    fn offline_history_keeps_the_selected_slot_in_a_downloaded_library() {
+        let library = BundleFile::new_default_bundle().unwrap();
+        let original_name = library.banks()[0].presets()[0].name();
+        let trace = Operation::begin(Endpoint::Workbench);
+
+        // #516: each history snapshot points at a different slot from the
+        // current selection. Mark the selection through a subsequent edit.
+        for (action, history, expected_name) in [
+            ("undo", "variax select 0 2\nundo", original_name),
+            (
+                "redo",
+                "variax select 0 1\nundo\nvariax select 0 2\nredo",
+                "Edited",
+            ),
+            (
+                "revert",
+                "variax select 0 2\nrevert-to-original",
+                original_name,
+            ),
+        ] {
+            let mut session = Session::default();
+            session.captures.insert(
+                1,
+                Download {
+                    edited_tone: None,
+                    family: DeviceFamily::VariaxWorkbench,
+                    bytes: library.as_bytes().to_vec(),
+                    selection: Some((0, 0)),
+                },
+            );
+            let commands = format!(
+                "open-downloaded variax 1\nvariax edit --name Edited\n{history}\nvariax edit --name Selected"
+            );
+            for line in commands.lines() {
+                session
+                    .command(
+                        &shlex::split(line).unwrap(),
+                        &trace,
+                        &mut false,
+                        &mut Vec::new(),
+                    )
+                    .unwrap();
+            }
+            let (_, bytes) = session.active_document().unwrap().recovery();
+            let restored = BundleFile::parse(bytes.to_vec()).unwrap();
+            let presets = restored.banks()[0].presets();
+            assert_eq!(presets[2].name(), "Selected", "{action}");
+            assert_eq!(presets[0].name(), expected_name, "{action}");
+        }
+    }
 
     #[test]
     fn retained_capture_is_a_separate_editable_document_with_save_as() {

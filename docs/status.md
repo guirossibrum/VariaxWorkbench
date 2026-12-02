@@ -62,6 +62,8 @@ Editors and CLI:
 - Undo, Redo and Revert in the Variax and PODxt editors (#448).
 - CLI equivalents of those actions, behind the same switches and
   confirmations.
+- Offline Variax CLI Undo, Redo and Revert keep the selected slot in
+  downloaded or imported libraries, matching the editor (#516).
 
 Connections and startup:
 

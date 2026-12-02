@@ -77,6 +77,7 @@ Ctrl+C requests a stop and checked release.
 pub(super) fn open(path: &Path) -> Result<Box<dyn Document>, String> {
     Ok(Box::new(VariaxDocument {
         document: EditorDocument::open(path)?,
+        has_library_origin: false,
         live_edit: VariaxLiveEdit::default(),
         parked_library: None,
         model_collision: false,
@@ -95,6 +96,7 @@ pub(super) fn downloaded(
         document.select(bank, slot)?;
     }
     Ok(Box::new(VariaxDocument {
+        has_library_origin: document.bundle().is_some(),
         document,
         live_edit: VariaxLiveEdit::default(),
         parked_library: None,
@@ -117,11 +119,17 @@ const INPUT: WidgetInput = WidgetInput::Other;
 
 struct VariaxDocument {
     document: EditorDocument,
+    has_library_origin: bool,
     live_edit: VariaxLiveEdit,
-    parked_library: Option<EditorDocument>,
+    parked_library: Option<ParkedLibrary>,
     model_collision: bool,
     directory: Option<LibraryDirectory>,
     current_patch_buffers: CurrentPatchBuffers,
+}
+
+struct ParkedLibrary {
+    document: EditorDocument,
+    has_library_origin: bool,
 }
 
 impl Document for VariaxDocument {
@@ -172,7 +180,11 @@ impl Document for VariaxDocument {
     ) -> Result<Disposition, String> {
         let result = if let Some(options) = live {
             self.restore_live_history(action, options, operation)
-        } else if self.document.restore(action, false) {
+        } else if self.document.restore(
+            action,
+            self.document
+                .offline_history_preserves_selection(self.has_library_origin),
+        ) {
             Ok(Disposition::Applied)
         } else {
             Ok(Disposition::NoOp)
@@ -954,6 +966,7 @@ fn live_history_restores_disabled_tuning_values_without_a_device_send() {
     original.set_parameter(TUNING, PITCH, 0, 0).unwrap();
     let mut session = VariaxDocument {
         document: EditorDocument::from_preset(original, "model.vwm".into()),
+        has_library_origin: false,
         live_edit: VariaxLiveEdit::default(),
         parked_library: None,
         model_collision: false,

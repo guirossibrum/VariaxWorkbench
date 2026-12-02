@@ -673,6 +673,12 @@ impl EditorDocument {
         self.restore(HistoryAction::Redo, false);
     }
 
+    /// Keep navigation independent of edits for a library opened from a
+    /// download, a backup or the factory presets.
+    pub fn offline_history_preserves_selection(&self, has_library_origin: bool) -> bool {
+        has_library_origin && self.selection().is_some()
+    }
+
     pub fn restore(&mut self, action: HistoryAction, preserve_selection: bool) -> bool {
         let selection = self.selection().filter(|_| preserve_selection);
         if !self
