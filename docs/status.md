@@ -43,6 +43,9 @@ Editors and CLI:
 - Workbench HD 2.15 tuning streams read and write LIST/TUNE, preserving the
   six stored ALTT float bit patterns. Six synthetic offline tests cover
   round-trip, slot mapping and malformed streams ([#522](https://github.com/guirossibrum/VariaxWorkbench/issues/522)).
+- Workbench HD 2.15 model bytes select the Device Info label, eleven editor
+  tuning knob names and twelve editor bank names. Five offline fixture tests
+  cover bytes 0–7, the fallback and dated backup model labels ([#526](https://github.com/guirossibrum/VariaxWorkbench/issues/526)).
 - Rig Check reports and checkpoints and editor documents clean up failed
   atomic saves. The next save removes older app-owned staging files in its
   destination directory, while other active saves keep theirs (#539).
