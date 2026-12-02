@@ -4,15 +4,36 @@ use crate::{
     document::EditorDocument,
     preset::PresetFile,
     session_log::{EditorAction, LiveStage},
-    variax_live_buffer::{BufferWrite, PreparedSend, Previous, send_tone, tone_only_change},
+    variax_live_buffer::{
+        BufferWrite, LibrarianRestoreState, PreparedSend, Previous, librarian_restore_target,
+        send_tone, tone_only_change,
+    },
 };
 use line6_devices::family::variax::procedures::{self, Image};
 
-pub(in crate::cli_device) struct Baseline {
+#[derive(Default)]
+pub(in crate::cli_device) struct Buffers {
+    current: Option<Baseline>,
+    audition: Option<Audition>,
+}
+
+impl Buffers {
+    pub(in crate::cli_device) fn selection_changed(&mut self) {
+        self.current = None;
+    }
+}
+
+struct Audition {
+    location: Location,
+    retained: Option<Baseline>,
+}
+
+struct Baseline {
     location: Location,
     slot: Option<(usize, usize)>,
     model: PresetFile,
     image: Box<Image>,
+    tone_sent: bool,
 }
 
 enum Send {
@@ -24,13 +45,13 @@ enum Send {
 pub(in crate::cli_device) fn run_native(
     request: (Option<&str>, Mode),
     document: &EditorDocument,
-    baseline: &mut Option<Baseline>,
+    buffers: &mut Buffers,
     trace: &Trace,
 ) -> Result<String, String> {
     run(
         request,
         document,
-        baseline,
+        buffers,
         trace,
         system_inventory,
         &super::super::native::Native,
@@ -50,7 +71,7 @@ pub(in crate::cli_device) fn run_native(
 fn run<B: Backend>(
     request: (Option<&str>, Mode),
     document: &EditorDocument,
-    baseline: &mut Option<Baseline>,
+    buffers: &mut Buffers,
     trace: &Trace,
     inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
     backend: &B,
@@ -59,7 +80,16 @@ fn run<B: Backend>(
     let (unit, mode) = request;
     let command = mode.command();
     let slot = document.selection();
-    let prior = baseline.take();
+    let audition = match mode {
+        Mode::Audition { restore } => Some(restore),
+        _ => None,
+    };
+    let restore = audition == Some(true);
+    let prior = if audition.is_some() {
+        None
+    } else {
+        buffers.current.take()
+    };
     let result = (|| {
         for gate in [
             Gate::OsDiscovery,
@@ -71,10 +101,18 @@ fn run<B: Backend>(
             run_if_unlocked(gate, || Ok(())).map_err(Failure::refused)?;
         }
 
-        let model = document
-            .selected_preset()
-            .filter(|model| model.is_legacy_electric())
-            .ok_or_else(|| Failure::refused("Select a legacy electric Variax model first."))?;
+        let selected = if restore {
+            None
+        } else {
+            Some(
+                document
+                    .selected_preset()
+                    .filter(|model| model.is_legacy_electric())
+                    .ok_or_else(|| {
+                        Failure::refused("Select a legacy electric Variax model first.")
+                    })?,
+            )
+        };
         let bridges = discover(trace, inventory).map_err(Failure::refused)?;
         let candidates = list(&bridges).units;
         let index = select_units(Some(DeviceFamily::VariaxWorkbench), unit, &candidates)
@@ -88,6 +126,29 @@ fn run<B: Backend>(
                     .unwrap_or("The device route is unavailable."),
             )
         })?;
+        let retained = if restore {
+            let state = match &buffers.audition {
+                Some(audition) => LibrarianRestoreState::Interrupted {
+                    retained: audition.retained.as_ref(),
+                },
+                None => LibrarianRestoreState::Pending,
+            };
+            Some(
+                librarian_restore_target(state, buffers.current.as_ref(), |baseline| {
+                    baseline.location == *location
+                })
+                .ok_or_else(|| {
+                    Failure::refused("No retained guitar working buffer for this route.")
+                })?,
+            )
+        } else {
+            None
+        };
+        let model = retained
+            .map(|retained| &retained.model)
+            .or(selected)
+            .expect("the selected or retained model was admitted");
+        let slot = retained.map_or(slot, |retained| retained.slot);
         let prior = prior.filter(|prior| {
             matches!(mode, Mode::Automatic) && prior.location == *location && prior.slot == slot
         });
@@ -104,7 +165,7 @@ fn run<B: Backend>(
                     Disposition::NoOp,
                 );
             }
-            *baseline = prior;
+            buffers.current = prior;
             trace.variax_editor(EditorAction::CommandResult { command }, Disposition::NoOp);
             return Ok(None);
         }
@@ -118,7 +179,14 @@ fn run<B: Backend>(
         if stopping() {
             return Err(Failure::cancelled());
         }
-        let program = prepare(model, previous.as_ref(), tone).map_err(Failure::refused)?;
+        let program = match retained {
+            // The CC-only path records the adjusted model separately from its image.
+            Some(retained) if !retained.tone_sent => PreparedSend::retained(model, *retained.image)
+                .map(|program| Send::Program(Box::new(program))),
+            _ => prepare(model, previous.as_ref(), tone),
+        }
+        .map_err(Failure::refused)?;
+        let model = model.clone();
         if stopping() {
             return Err(Failure::cancelled());
         }
@@ -162,6 +230,21 @@ fn run<B: Backend>(
         if stopping() {
             return Err(Failure::cancelled());
         }
+        if audition.is_some()
+            && !buffers
+                .audition
+                .as_ref()
+                .is_some_and(|audition| audition.location == *location)
+        {
+            buffers.audition = Some(Audition {
+                location: location.clone(),
+                retained: buffers
+                    .current
+                    .take()
+                    .filter(|prior| prior.location == *location),
+            });
+        }
+        buffers.current = None;
         let image = trace.observe_device(|| {
             backend.with_link(&lease, location, ProductProfile::Variax600, trace, |link| {
                 let mut log = trace.clone();
@@ -173,15 +256,23 @@ fn run<B: Backend>(
         if stopping() {
             return Err(stopped());
         }
-        *baseline = Some(Baseline {
+        // A completed manual or automatic send establishes a new working
+        // buffer. Keep the old restore target until checked release succeeds.
+        if audition != Some(false) {
+            buffers.audition = None;
+        }
+        buffers.current = Some(Baseline {
             location: location.clone(),
             slot,
-            model: model.clone(),
+            model,
             image: Box::new(image),
+            tone_sent: matches!(program, Send::Tone(_)),
         });
-        Ok(Some(
-            "Sent the guitar working buffer. Document changes still require a save.\n",
-        ))
+        Ok(Some(if restore {
+            "Restored the retained guitar working buffer.\n"
+        } else {
+            "Sent the guitar working buffer. Document changes still require a save.\n"
+        }))
     })();
     let disposition = match &result {
         Ok(None) => return Ok("The guitar working-buffer draft is unchanged.\n".into()),
@@ -192,6 +283,9 @@ fn run<B: Backend>(
         }
         Err(_) => Disposition::Failed,
     };
+    if let Some(restore) = audition {
+        trace.variax_editor(EditorAction::LibrarianAudition { restore }, disposition);
+    }
     trace.variax_editor(EditorAction::CommandResult { command }, disposition);
     result
         .map(|message| message.expect("sent message").into())

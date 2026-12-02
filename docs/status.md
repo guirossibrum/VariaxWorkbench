@@ -58,6 +58,9 @@ Editors and CLI:
 - Variax tuning edits send live only while Alternate Tuning is on (#459).
   CLI live-edit and live history also skip disabled-tuning-only changes.
   Offline tests cover the skip and the full upload when tuning is enabled (#514).
+- CLI librarian Cancel restores the retained Variax working buffer (#518).
+  Fake transport verifies the full upload after successive auditions with a
+  different open document, the typed restore event, and refusal on another route.
 - Follow draft replay: when the guitar selector reaches a slot with session
   edits, the editor and CLI send that edited copy after the settle delay,
   and the editor offers Save, Discard or Cancel (#469). Close and Sync list

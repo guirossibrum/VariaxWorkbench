@@ -19,7 +19,7 @@ struct Fake {
     releases: Cell<usize>,
     cancel_on_upload: bool,
     stopping: Cell<bool>,
-    fail_release: bool,
+    fail_release: Cell<bool>,
     verifying_guitar: Cell<bool>,
 }
 
@@ -123,7 +123,7 @@ impl Backend for Fake {
         checked_link(link, trace, work, |link| {
             assert!(link.steps.is_empty(), "missing requests: {:?}", link.steps);
             link.fake.releases.set(link.fake.releases.get() + 1);
-            if link.fake.fail_release && !pod && !verifying_guitar {
+            if link.fake.fail_release.get() && !pod && !verifying_guitar {
                 Err("Fake checked release failed.".into())
             } else {
                 Ok(())
@@ -223,7 +223,7 @@ fn execute(
     source: &Rendering,
     document: &EditorDocument,
     unit: Option<&str>,
-    baseline: &mut Option<Baseline>,
+    baseline: &mut Buffers,
     paths: &[&str],
 ) -> Result<String, String> {
     run(
@@ -256,13 +256,13 @@ fn full_then_difference_preserves_the_unsaved_draft() {
         script: steps.into(),
         ..Fake::default()
     };
-    let mut baseline = None;
+    let mut baseline = Buffers::default();
 
     let unit = Some("variax:8-2.1");
     let paths = ["8-3", "8-2.1"];
     execute(&rig, &source, &document, unit, &mut baseline, &paths).unwrap();
     assert!(rig.opened.borrow().iter().all(|(path, _)| path == "8-2.1"));
-    assert_eq!(*baseline.as_ref().unwrap().image, image);
+    assert_eq!(*baseline.current.as_ref().unwrap().image, image);
     assert_eq!(rig.releases.get(), 3);
     assert!(document.is_dirty());
 
@@ -276,7 +276,7 @@ fn full_then_difference_preserves_the_unsaved_draft() {
     let pending = document.pending_changes();
 
     execute(&rig, &source, &document, unit, &mut baseline, &paths).unwrap();
-    assert_eq!(*baseline.unwrap().image, updated);
+    assert_eq!(*baseline.current.unwrap().image, updated);
     assert_eq!(rig.releases.get(), 6);
     assert!(!pending.is_empty());
     assert_eq!(document.pending_changes(), pending);
@@ -294,7 +294,7 @@ fn bad_guitar_identity_and_ambiguous_or_wrong_family_targets_never_send() {
         script: vec![identity(reply)].into(),
         ..Fake::default()
     };
-    let mut baseline = None;
+    let mut baseline = Buffers::default();
     let paths = ["8-2.1", "8-3"];
 
     for (unit, expected) in [
@@ -324,7 +324,7 @@ fn bad_guitar_identity_and_ambiguous_or_wrong_family_targets_never_send() {
         ]
     );
     assert_eq!(rig.releases.get(), 3);
-    assert!(baseline.is_none());
+    assert!(baseline.current.is_none());
 }
 
 #[test]
@@ -341,10 +341,10 @@ fn partial_upload_cancellation_ends_sysex_and_checks_release() {
         let rig = Fake {
             script: steps.into(),
             cancel_on_upload: true,
-            fail_release,
+            fail_release: fail_release.into(),
             ..Fake::default()
         };
-        let mut baseline = None;
+        let mut baseline = Buffers::default();
         let error = execute(&rig, &source, &document, None, &mut baseline, &["8-2.1"]).unwrap_err();
         assert!(
             error.contains("active model could not be confirmed"),
@@ -352,7 +352,7 @@ fn partial_upload_cancellation_ends_sysex_and_checks_release() {
         );
         assert_eq!(error.contains("Checked release also failed"), fail_release);
         assert_eq!(rig.releases.get(), 3);
-        assert!(baseline.is_none());
+        assert!(baseline.current.is_none());
     }
 }
 
@@ -373,12 +373,16 @@ fn manual_send_uses_full_upload_even_with_a_same_selection_baseline() {
         script: steps.into(),
         ..Fake::default()
     };
-    let mut baseline = Some(Baseline {
-        location: inventory(&["8-2.1"]).pop().unwrap().location.unwrap(),
-        slot: document.selection(),
-        model: document.preset().clone(),
-        image: Box::new(before),
-    });
+    let mut baseline = Buffers {
+        current: Some(Baseline {
+            location: inventory(&["8-2.1"]).pop().unwrap().location.unwrap(),
+            slot: document.selection(),
+            model: document.preset().clone(),
+            image: Box::new(before),
+            tone_sent: false,
+        }),
+        ..Buffers::default()
+    };
     run(
         (None, Mode::Manual),
         &document,
@@ -394,7 +398,7 @@ fn manual_send_uses_full_upload_even_with_a_same_selection_baseline() {
         },
     )
     .unwrap();
-    assert_eq!(*baseline.unwrap().image, image);
+    assert_eq!(*baseline.current.unwrap().image, image);
     assert!(document.is_dirty());
     assert_eq!(rig.releases.get(), 3);
 }
@@ -408,12 +412,16 @@ fn same_draft_sends_nothing_and_tone_only_change_sends_cc_79() {
         .unwrap();
     let image = render(document.preset(), &source.models, false).unwrap();
     let paths = ["8-2.1"];
-    let mut baseline = Some(Baseline {
-        location: inventory(&paths).pop().unwrap().location.unwrap(),
-        slot: document.selection(),
-        model: document.preset().clone(),
-        image: Box::new(image),
-    });
+    let mut baseline = Buffers {
+        current: Some(Baseline {
+            location: inventory(&paths).pop().unwrap().location.unwrap(),
+            slot: document.selection(),
+            model: document.preset().clone(),
+            image: Box::new(image),
+            tone_sent: false,
+        }),
+        ..Buffers::default()
+    };
     let rig = Fake::default();
     let report = execute(&rig, &source, &document, None, &mut baseline, &paths).unwrap();
     assert!(report.contains("unchanged"));
@@ -429,7 +437,7 @@ fn same_draft_sends_nothing_and_tone_only_change_sends_cc_79() {
     rig.script.replace(steps);
     execute(&rig, &source, &document, None, &mut baseline, &paths).unwrap();
     assert_eq!(rig.releases.get(), 3);
-    let baseline = baseline.unwrap();
+    let baseline = baseline.current.unwrap();
     assert_eq!(*baseline.image, image);
     assert_eq!(baseline.model.as_bytes(), document.preset().as_bytes());
 }
@@ -454,12 +462,16 @@ fn disabled_tuning_edits_skip_transport_and_enable_uploads_staged_values() {
     let before = document.preset().clone();
     let old_image = render(&before, &source.models, false).unwrap();
     let paths = ["8-2.1"];
-    let mut baseline = Some(Baseline {
-        location: inventory(&paths).pop().unwrap().location.unwrap(),
-        slot: document.selection(),
-        model: before.clone(),
-        image: Box::new(old_image),
-    });
+    let mut baseline = Buffers {
+        current: Some(Baseline {
+            location: inventory(&paths).pop().unwrap().location.unwrap(),
+            slot: document.selection(),
+            model: before.clone(),
+            image: Box::new(old_image),
+            tone_sent: false,
+        }),
+        ..Buffers::default()
+    };
     let rig = Fake::default();
     document
         .apply(|preset| preset.set_parameter(TUNING, PITCH, 0, (-5_i32) as u32))
@@ -480,7 +492,7 @@ fn disabled_tuning_edits_skip_transport_and_enable_uploads_staged_values() {
     );
     assert!(rig.opened.borrow().is_empty());
     assert_eq!(rig.releases.get(), 0);
-    let retained = baseline.as_ref().unwrap();
+    let retained = baseline.current.as_ref().unwrap();
     assert_eq!(retained.model.as_bytes(), before.as_bytes());
     assert_eq!(*retained.image, old_image);
     assert_eq!(
@@ -511,7 +523,7 @@ fn disabled_tuning_edits_skip_transport_and_enable_uploads_staged_values() {
     rig.script.replace(steps);
 
     execute(&rig, &source, &document, None, &mut baseline, &paths).unwrap();
-    assert_eq!(*baseline.unwrap().image, full);
+    assert_eq!(*baseline.current.unwrap().image, full);
     assert_eq!(rig.releases.get(), 3);
 }
 
@@ -538,4 +550,223 @@ fn transition_packets(before: &Image, muted: &Image) -> Vec<Step> {
         .chain(payload.chunks(256).map(|chunk| (chunk.to_vec(), None)))
         .chain(std::iter::once((vec![0xf7], None)))
         .collect()
+}
+
+#[test]
+fn audition_cancel_uploads_the_first_retained_buffer_even_after_the_document_changes() {
+    use crate::{
+        cli_device::variax_live::{Request, request},
+        session_log::{SessionLog, Severity},
+    };
+
+    // #518: cancellation must send the retained guitar image, even if the
+    // open document and successive auditions are different from that image.
+    let temp = tempfile::tempdir().unwrap();
+    let source = Rendering::load(&temp.path().join("preferences")).unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(temp.path().join("logs")), Severity::Trace);
+    let trace = Trace::with_log(&log, Endpoint::Variax);
+    let paths = ["8-2.1"];
+    let mut document = fixture();
+    document.apply(|preset| preset.rename("Model1")).unwrap();
+    let mut expected = render(document.preset(), &source.models, false).unwrap();
+    let mut steps = vec![identity(guitar_reply())];
+    start(&mut steps);
+    steps.extend(upload_packets(&expected));
+    finish(&mut steps);
+    let rig = Fake {
+        script: steps.into(),
+        ..Fake::default()
+    };
+    let mut buffers = Buffers::default();
+    execute(&rig, &source, &document, None, &mut buffers, &paths).unwrap();
+
+    document.apply(|preset| preset.rename("Model2")).unwrap();
+    let mut steps = vec![identity(guitar_reply())];
+    expected = render(document.preset(), &source.models, false).unwrap();
+    difference(&mut steps, &expected);
+    rig.script.replace(steps);
+    execute(&rig, &source, &document, None, &mut buffers, &paths).unwrap();
+    assert_ne!(*buffers.current.as_ref().unwrap().image, expected);
+
+    for name in ["Audition1", "Audition2"] {
+        let mut audition = fixture();
+        audition.apply(|preset| preset.rename(name)).unwrap();
+        let image = render(audition.preset(), &source.models, false).unwrap();
+        let mut steps = vec![identity(guitar_reply())];
+        start(&mut steps);
+        steps.extend(upload_packets(&image));
+        finish(&mut steps);
+        rig.script.replace(steps);
+        run(
+            (None, Mode::Audition { restore: false }),
+            &audition,
+            &mut buffers,
+            &trace,
+            || Ok(inventory(&paths)),
+            &rig,
+            |model, previous, tone| {
+                assert!(previous.is_none());
+                assert!(tone.is_none());
+                prepare_rendered(&source, model, previous)
+                    .map(|program| Send::Program(Box::new(program)))
+            },
+        )
+        .unwrap();
+    }
+
+    buffers.selection_changed();
+    document.apply(|preset| preset.rename("Unsent")).unwrap();
+    let draft = document.preset().as_bytes().to_vec();
+    let flags = ["--cancel".into(), "--yes".into(), "--confirm".into()];
+    let Request::Send { unit, mode } = request(&flags, Mode::Audition { restore: false }).unwrap()
+    else {
+        panic!("confirmed cancellation must dispatch a send");
+    };
+    let mut steps = vec![identity(guitar_reply())];
+    start(&mut steps);
+    steps.extend(upload_packets(&expected));
+    finish(&mut steps);
+    rig.script.replace(steps);
+    let message = run(
+        (unit, mode),
+        &document,
+        &mut buffers,
+        &trace,
+        || Ok(inventory(&paths)),
+        &rig,
+        |_, _, _| panic!("restore must use the retained program image"),
+    )
+    .unwrap();
+    assert!(message.contains("Restored"));
+    assert_eq!(rig.releases.get(), 15);
+    assert_eq!(document.preset().as_bytes(), draft);
+    assert!(document.is_dirty());
+    let restored = buffers.current.unwrap();
+    assert_eq!(*restored.image, expected);
+    assert_eq!(restored.model.name(), "Model2");
+    assert!(buffers.audition.is_none());
+
+    drop(guard);
+    let logged = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    assert!(logged.lines().any(|line| {
+        let record: serde_json::Value = serde_json::from_str(line).unwrap();
+        record["action"]["id"] == "librarian_audition"
+            && record["action"]["restore"] == true
+            && record["disposition"] == "applied"
+    }));
+}
+
+#[test]
+fn audition_cancel_without_a_retained_buffer_on_the_selected_route_sends_nothing() {
+    let document = fixture();
+    let paths = ["8-2.1", "8-2.2"];
+    let rig = Fake::default();
+    let mut buffers = Buffers {
+        current: Some(Baseline {
+            location: inventory(&paths)[0].location.clone().unwrap(),
+            slot: None,
+            model: document.preset().clone(),
+            image: Box::new([0; procedures::PROGRAM_BYTES]),
+            tone_sent: false,
+        }),
+        ..Buffers::default()
+    };
+    let error = run(
+        (Some("variax:8-2.2"), Mode::Audition { restore: true }),
+        &document,
+        &mut buffers,
+        &Trace::begin(Endpoint::Variax),
+        || Ok(inventory(&paths)),
+        &rig,
+        |_, _, _| panic!("restore must never send the open document"),
+    )
+    .unwrap_err();
+    assert!(error.contains("No retained guitar working buffer"));
+    assert!(rig.opened.borrow().is_empty());
+    assert_eq!(rig.releases.get(), 0);
+    assert!(buffers.current.is_some());
+}
+
+#[test]
+fn audition_cancel_restores_a_successful_intervening_send() {
+    for mode in [Mode::Manual, Mode::Automatic] {
+        check_intervening_send(mode, false);
+    }
+}
+
+#[test]
+fn audition_cancel_keeps_the_original_snapshot_after_an_unconfirmed_send() {
+    check_intervening_send(Mode::Manual, true);
+}
+
+fn check_intervening_send(intervening: Mode, fail_release: bool) {
+    let temp = tempfile::tempdir().unwrap();
+    let source = Rendering::load(&temp.path().join("preferences")).unwrap();
+    let trace = Trace::begin(Endpoint::Variax);
+    let rig = Fake::default();
+    let mut buffers = Buffers::default();
+    let models = ["Model1", "Model2", "Model3", "Model4"].map(|name| {
+        let mut document = fixture();
+        document.apply(|preset| preset.rename(name)).unwrap();
+        let image = render(document.preset(), &source.models, false).unwrap();
+        (document, image)
+    });
+    let [a, b, c, d] = &models;
+
+    let mut send = |mode, document: &EditorDocument, image: &Image, delta| {
+        let mut steps = vec![identity(guitar_reply())];
+        if delta {
+            difference(&mut steps, image);
+        } else {
+            start(&mut steps);
+            steps.extend(upload_packets(image));
+            finish(&mut steps);
+        }
+        rig.script.replace(steps);
+        run(
+            (None, mode),
+            document,
+            &mut buffers,
+            &trace,
+            || Ok(inventory(&["8-2.1"])),
+            &rig,
+            |model, previous, tone| {
+                assert!(tone.is_none());
+                assert!(
+                    !matches!(mode, Mode::Audition { restore: true }),
+                    "Cancel must use the retained image"
+                );
+                prepare_rendered(&source, model, previous)
+                    .map(|program| Send::Program(Box::new(program)))
+            },
+        )
+    };
+
+    // #518: A send, B audition, C send, D audition, then Cancel.
+    let audition = Mode::Audition { restore: false };
+    send(Mode::Manual, &a.0, &a.1, false).unwrap();
+    send(audition, &b.0, &b.1, false).unwrap();
+    rig.fail_release.set(fail_release);
+    let result = send(
+        intervening,
+        &c.0,
+        &c.1,
+        matches!(intervening, Mode::Automatic),
+    );
+    if fail_release {
+        assert!(result.unwrap_err().contains("Fake checked release failed"));
+    } else {
+        result.unwrap();
+    }
+    rig.fail_release.set(false);
+    send(audition, &d.0, &d.1, false).unwrap();
+
+    let expected = if fail_release { a } else { c };
+    send(Mode::Audition { restore: true }, &d.0, &expected.1, false).unwrap();
+    let restored = buffers.current.unwrap();
+    assert_eq!(*restored.image, expected.1);
+    assert_eq!(restored.model.name(), expected.0.preset().name());
+    assert!(buffers.audition.is_none());
+    assert_eq!(rig.releases.get(), 15);
 }

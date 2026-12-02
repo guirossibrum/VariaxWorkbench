@@ -318,6 +318,9 @@ pub enum EditorAction {
     CommandResult {
         command: Command,
     },
+    LibrarianAudition {
+        restore: bool,
+    },
     LiveDispatch {
         command: Command,
         stage: LiveStage,

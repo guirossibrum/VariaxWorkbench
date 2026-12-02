@@ -69,6 +69,8 @@ library, save or save-as for its file, and close to resolve and close it separat
 
 Use new variax model|bank|collection FILE [--author NAME] to create a document.
 Each tab owns its model, bank, model-swap and bank-swap buffers.
+Confirmed audition Cancel restores the working buffer retained on the same
+guitar route. Send Edit Buffer or live-edit first to establish that baseline.
 Paste accepts any of these buffers. Swap requires a swap buffer.
 Live edit sends the selected draft to the guitar working buffer only.
 Ctrl+C requests a stop and checked release.
@@ -297,7 +299,7 @@ impl Document for VariaxDocument {
                 let (bank, slot) = (index(bank)?, index(slot)?);
                 let old = document.selection().map(Into::into);
                 let result = document.select(bank, slot).map(|()| {
-                    self.live_edit = VariaxLiveEdit::default();
+                    self.live_edit.selection_changed();
                     format!("Selected slot {bank} {slot}.\n")
                 });
                 (

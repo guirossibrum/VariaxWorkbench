@@ -46,6 +46,33 @@ pub const FOLLOW_DRAFT_SETTLE: std::time::Duration = std::time::Duration::from_s
 pub const LIBRARIAN_AUDITION_LOCKED: bool = false;
 pub const LIBRARIAN_AUDITION_LOCK_REASON: &str = "Librarian audition is disabled in this build.";
 
+pub fn librarian_audition_admission() -> Result<(), &'static str> {
+    if LIBRARIAN_AUDITION_LOCKED {
+        Err(LIBRARIAN_AUDITION_LOCK_REASON)
+    } else {
+        Ok(())
+    }
+}
+
+pub enum LibrarianRestoreState<T> {
+    Pending,
+    Interrupted { retained: Option<T> },
+}
+
+/// AskSave may decline before the destination is sent. After an audition
+/// attempts a send, only the pre-audition snapshot can be restored.
+pub fn librarian_restore_target<T>(
+    state: LibrarianRestoreState<T>,
+    current: Option<T>,
+    eligible: impl FnOnce(&T) -> bool,
+) -> Option<T> {
+    match state {
+        LibrarianRestoreState::Pending => current,
+        LibrarianRestoreState::Interrupted { retained } => retained,
+    }
+    .filter(eligible)
+}
+
 // Switch path: Variax Send Edit Buffer
 // #460: L6VariaxPatchManager.SendDeviceEditBuffer sends one full program.
 pub const MANUAL_EDIT_BUFFER_SEND_LOCKED: bool = false;
@@ -219,6 +246,19 @@ pub(crate) fn prepare_rendered(
 }
 
 impl PreparedSend {
+    #[cfg(any(test, all(feature = "usb", target_os = "linux")))]
+    pub(crate) fn retained(model: &PresetFile, mut image: Image) -> Result<Self, String> {
+        // A 0x3b difference leaves the old checksum in the device buffer.
+        // A full 0x43 upload requires the checksum for the retained contents.
+        procedures::set_firmware_checksum(&mut image);
+        Program::new(model.name(), &image)?;
+        Ok(Self {
+            name: model.name().into(),
+            image,
+            transition: None,
+        })
+    }
+
     pub(crate) fn program(&self) -> Result<Program<'_>, String> {
         Program::new(&self.name, &self.image)
     }
@@ -412,4 +452,37 @@ fn bundled_default_and_strict_local_reference() {
             .verify(&[0; line6_devices::family::variax::procedures::PROGRAM_BYTES])
             .is_err()
     );
+}
+
+#[cfg(test)]
+#[test]
+fn librarian_restore_qualifies_the_target_without_falling_back_after_audition() {
+    use LibrarianRestoreState::{Interrupted, Pending};
+
+    let cases = [
+        (Pending, Some("current"), Some("current")),
+        (Pending, None, None),
+        (Pending, Some("ineligible"), None),
+        (
+            Interrupted {
+                retained: Some("retained"),
+            },
+            Some("current"),
+            Some("retained"),
+        ),
+        (Interrupted { retained: None }, Some("current"), None),
+        (
+            Interrupted {
+                retained: Some("ineligible"),
+            },
+            Some("current"),
+            None,
+        ),
+    ];
+    for (state, current, expected) in cases {
+        assert_eq!(
+            librarian_restore_target(state, current, |target| *target != "ineligible"),
+            expected
+        );
+    }
 }
