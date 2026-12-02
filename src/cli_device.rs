@@ -325,8 +325,14 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
                 request.output = Some(root.into());
             }
             "--startup-backup" | "--skip-startup-backup"
-                if matches!(request.action, Action::Status | Action::ReadCurrent)
-                    && request.startup_backup.is_none() =>
+                if matches!(
+                    request.action,
+                    Action::Status
+                        | Action::ReadCurrent
+                        | Action::Follow
+                        | Action::Tuner
+                        | Action::PodxtDiagnostic(_)
+                ) && request.startup_backup.is_none() =>
             {
                 request.startup_backup = Some(if arg == "--skip-startup-backup" {
                     startup_backup::Choice::Skip
@@ -379,7 +385,8 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
         && (request.follow_backup.is_some() && request.follow_draft.is_none()
             || (request.follow_draft.is_some() || request.confirm)
                 && request.family != Some(DeviceFamily::VariaxWorkbench)
-            || request.follow_draft.is_none() && request.confirm)
+            || request.follow_draft.is_none() && request.confirm
+            || request.follow_draft.is_some() && request.startup_backup.is_some())
     {
         return Err(usage());
     }
@@ -1218,11 +1225,13 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
         ))]
         {
             let mut terminal = None;
-            let result = workflow::stream::run(
+            let result = startup_backup::run_stream(
                 &request,
                 &trace,
                 system_inventory,
                 &native::Native,
+                crate::session_log::default_data_root().as_deref(),
+                |unit| startup_backup::choose_at_terminal(unit, request.json),
                 |unit, event| {
                     event.write(
                         unit,

@@ -36,11 +36,13 @@ select a single eligible unit by family. If several units match, add
 `device capabilities` for the offline catalogue and `device status FAMILY
 --yes` for verified information about a connected unit.
 
-On the first verified connection, the terminal offers the same per-family library
+On the first verified connection through one of the commands below, the terminal offers the same per-family library
 backup as the desktop. Enter **y** and a destination to back up, **n** to remember
 Skip, or press Enter to decide later. For scripts and `--json`, the notice goes
-to stderr and requires an explicit decision on `device status` or
-`device read-current`:
+to stderr. Pass a decision with `device status`, `device read-current`,
+`device podxt-diagnostic`, standalone `device download`, `device tuner`, or
+`device follow` without `--draft`. The stream commands report completed or
+partial backup results before streaming begins:
 
 ```sh
 variax-workbench device status podxt --yes --startup-backup /path/to/backups
@@ -310,6 +312,7 @@ disconnect ends the stream with `incomplete`. Tuner pitch readings use
 | `save`, `saved_tone` | Strings `bank` and `slot`. `saved_tone` also has a string `name`. |
 | `current_tone` | String `name`. |
 | `tuner` | String or null `note`, integer or null `cents`, string `pitch_status`. |
+| `backup` | Startup library backup result with string `path`, Boolean `complete` and integer `captured_entries`. |
 | `warning` | String `detail`. |
 | `ended` | String `outcome` of `completed`, `stopped` or `disconnected`. |
 | `error` | String `state` from the device state list and string `detail`. |

@@ -87,6 +87,12 @@ pub(in crate::cli_device) enum Event {
     Warning {
         detail: String,
     },
+    #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+    Backup {
+        path: std::path::PathBuf,
+        complete: bool,
+        captured_entries: usize,
+    },
     Ended {
         outcome: &'static str,
     },
@@ -102,6 +108,10 @@ impl Event {
             Self::Ended { outcome: "stopped" } => Status::Cancelled,
             Self::Ended {
                 outcome: "disconnected",
+            } => Status::Incomplete,
+            #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+            Self::Backup {
+                complete: false, ..
             } => Status::Incomplete,
             Self::Error { state, .. } => state.status(),
             _ => Status::Ok,
@@ -204,6 +214,19 @@ impl fmt::Display for Event {
             Self::Tuner {
                 note: None, status, ..
             } => f.write_str(status),
+            #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+            Self::Backup {
+                path,
+                complete,
+                captured_entries,
+            } => {
+                let outcome = if *complete { "succeeded" } else { "failed" };
+                write!(
+                    f,
+                    "Library backup {outcome}. Entries captured: {captured_entries}. Saved in {}.",
+                    path.display()
+                )
+            }
             Self::Warning { detail } => f.write_str(detail),
             Self::Ended { outcome } => write!(f, "Session ended ({outcome})."),
             Self::Error { detail, .. } => f.write_str(detail),

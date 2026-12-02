@@ -49,6 +49,7 @@ fn one_checked_link_downloads_each_podxt_bank_in_order() {
         .unwrap();
         backend.assert_finished(1);
         assert_eq!(result.count, count);
+        assert_eq!(result.bridge.id, "8-2.1");
         let bytes = result.download.unwrap().bytes;
         assert_eq!(&bytes[8..12], tag);
         let draft = PodBundleLibrary::parse(bytes).unwrap();
@@ -454,4 +455,48 @@ fn edit_buffer_refuses_an_unsupported_open_route_before_guitar_requests() {
     assert!(result.is_err());
     assert_eq!(state, "refused");
     backend.assert_finished(2);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn standalone_download_uses_the_shared_decision_for_the_verified_attachment() {
+    use crate::cli_device::startup_backup;
+
+    let root = tempfile::tempdir().unwrap();
+    let backend = CaptureBackend::new(vec![pod(std::iter::once(pod_identity())
+        .chain(
+            podxt::Location::all(&BankKind::ALL[..1]).map(|slot| stored(slot, Some(tone_reply()))),
+        )
+        .collect())]);
+    let (args, choice) = startup_backup::extract_choice(
+        &["podxt", "--tone-bank", "--yes", "--skip-startup-backup"].map(OsString::from),
+    )
+    .unwrap();
+    let request = Request::parse(&args).unwrap();
+    let trace = Trace::begin(Endpoint::Workbench);
+    let result = crate::cli_device::workflow::downloads::run(
+        &mut Downloads::default(),
+        &request,
+        &trace,
+        || Ok(fixture()),
+        &backend,
+        |_| Ok(()),
+    )
+    .unwrap();
+    backend.assert_finished(1);
+    assert!(!crate::startup_backup_decided(root.path(), "podxt"));
+    let report = startup_backup::after_verified(
+        request.family,
+        &result.bridge,
+        root.path(),
+        &trace,
+        choice.as_ref(),
+        &backend,
+        |_| panic!("the explicit script choice should not prompt"),
+    )
+    .unwrap();
+    assert!(report.is_none());
+    assert!(crate::startup_backup_decided(root.path(), "podxt"));
+    assert!(!crate::startup_backup_decided(root.path(), "variax"));
+    backend.assert_finished(1);
 }

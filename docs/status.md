@@ -80,7 +80,7 @@ Connections and startup:
   unless the user skipped that family. Offline tests cover both families,
   missing or damaged backups, and recorded custom backup folders.
 - [#512](https://github.com/guirossibrum/VariaxWorkbench/issues/512) groups verified Variax and PODxt Live libraries in one first-launch backup dialog. The app remembers the choices, offers a newly verified family later, and shows progress, results and saved folders in the dialog and Device Check. Stores do not require a library backup (#470).
-- [#515](https://github.com/guirossibrum/VariaxWorkbench/issues/515) brings the shared startup backup offer to verified CLI connections, with explicit script options and verified backup receipts shared with the desktop. Fake transports cover both families, deferred and saved decisions, and a complete backup.
+- [#515](https://github.com/guirossibrum/VariaxWorkbench/issues/515) brings the shared startup backup offer to status, current reads, PODxt diagnostics, standalone downloads, tuner and Follow without draft replay. Explicit script options and verified backup receipts are shared with the desktop. Fake transports cover both families, deferred and saved decisions, a complete backup, tuner and standalone download. Guided Device Check and Follow with draft replay are pending.
 - PODxt library before the linked Variax library (#457). Build 778 is one
   macOS session of that order, not acceptance.
 - macOS startup identity reused for paired idle checks (#458). The missing

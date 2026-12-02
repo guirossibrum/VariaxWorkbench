@@ -967,3 +967,83 @@ fn cli_startup_backup_asks_for_each_verified_family_and_never_before_verificatio
     assert!(crate::startup_backup_decided(root, "variax"));
     assert!(crate::startup_backup_decided(root, "podxt"));
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn tuner_offers_startup_backup_after_checked_identity_and_before_streaming() {
+    use crate::cli_device::{startup_backup, workflow::stream::Event};
+    use podxt::{Global, PodxtRequest};
+
+    let request = parse(
+        W::DeviceTuner,
+        &["podxt", "--yes", "--json"].map(OsString::from),
+    )
+    .unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let stream = vec![
+        pod_identity(),
+        (PodxtRequest::TunerMode(true).bytes(), None),
+        (
+            PodxtRequest::QueryGlobal(Global::TunerNote).bytes(),
+            Some(vec![0xb0, 69, 0]),
+        ),
+    ];
+    let mut failed = CaptureBackend::new(vec![pod(vec![pod_identity()])]);
+    failed.state.release_fails = Some(ProductProfile::PodxtLive);
+    assert!(
+        startup_backup::run_stream(
+            &request,
+            &Trace::begin(Endpoint::Workbench),
+            || Ok(fixture()),
+            &failed,
+            Some(root.path()),
+            |_| panic!("a failed release must not offer backup"),
+            |_, _| panic!("a failed release must not start streaming"),
+        )
+        .is_err()
+    );
+    failed.assert_finished(1);
+    assert!(!crate::startup_backup_decided(root.path(), "podxt"));
+
+    let backend = CaptureBackend::new(vec![
+        pod(vec![pod_identity()]),
+        pod(stream.clone()),
+        pod(stream),
+    ]);
+    let mut events = Vec::new();
+    for first in [true, false] {
+        startup_backup::run_stream(
+            &request,
+            &Trace::begin(Endpoint::Workbench),
+            || Ok(fixture()),
+            &backend,
+            Some(root.path()),
+            |unit| {
+                assert!(first);
+                assert_eq!(unit.id, "podxt:8-2.1");
+                assert_eq!(backend.state.closed.get(), 1);
+                Ok(Some(startup_backup::Choice::Skip))
+            },
+            |unit, event| {
+                assert_eq!(unit, "podxt:8-2.1");
+                assert!(crate::startup_backup_decided(root.path(), "podxt"));
+                events.push(event);
+                Ok(())
+            },
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                event,
+                Event::Ended {
+                    outcome: "completed"
+                }
+            ))
+            .count(),
+        2
+    );
+    backend.assert_finished(3);
+}
