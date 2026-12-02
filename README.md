@@ -88,9 +88,10 @@ Earlier captures from floating windows using test presets with device discovery 
   bundle and collection browsers and drag groups between compatible libraries.
   On a supported connection, the Tuner toolbar button or Ctrl/Command+T
   opens the Digital and Analog tuner.
-- **Workbench HD preview.** The desktop tab lists preset names from WB2P
-  presets, WB2K banks and WB2B bundles. Use `preset inspect FILE` for the
-  same read-only preview in the CLI.
+- **Workbench HD preview.** The desktop tab lists names from a local factory
+  bundle or opened WB2P, WB2K and WB2B files. Use `preset inspect FILE` for a
+  read-only file preview in the CLI.
+  See [Workbench HD factory bundle](docs/reference/cli.md#workbench-hd-factory-bundle).
 - **HD500X files (CLI).** The CLI inspects, extracts, edits and saves file copies.
   Only a few settings on nine effect models can be edited.
   The [HD500X CLI session](docs/cli-coverage.md#hd500x-offline-session-adoption)

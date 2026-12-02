@@ -36,6 +36,9 @@ Editors and CLI:
 - The Workbench HD desktop tab and `preset inspect FILE` share the read-only
   WB2P, WB2K and WB2B name preview. The adaptive layout replaces the HD500X
   desktop tab and its discovery entry. The HD500X CLI remains available ([#524](https://github.com/guirossibrum/VariaxWorkbench/issues/524)).
+- Workbench HD loads a local factory bundle for read-only GUI and CLI preview.
+  Two offline tests cover startup and CLI dispatch, with a synthetic 12-bank,
+  60-slot library ([#529](https://github.com/guirossibrum/VariaxWorkbench/issues/529)).
 
 - Workbench HD 2.15 WB2K banks and WB2B bundles preserve header and preset
   bytes and save new copies atomically. Six offline tests cover a byte-for-byte

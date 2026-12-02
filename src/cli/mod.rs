@@ -10,6 +10,7 @@ mod rig_check;
 mod session;
 mod shell;
 mod variax;
+mod workbench_hd;
 
 use std::{ffi::OsString, path::Path};
 use variax_workbench::{
@@ -301,6 +302,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
                 _,
             ) => shell::run(command, values),
             (W::RecordingSession, _) => recording::run(values),
+            (W::Wb2Factory, _) => workbench_hd::factory(values),
             (W::Coverage, _) => Err(CommandError::usage(format!(
                 "Usage: variax-workbench {}",
                 spec.usage()

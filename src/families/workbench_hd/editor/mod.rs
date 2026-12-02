@@ -46,8 +46,14 @@ impl ProductFamily for Family {
 
 /// The layout can show file names using the existing readers. Model data,
 /// editable state and device operations are supplied by later issues.
-struct WorkbenchHdTab {
+pub(super) struct WorkbenchHdTab {
     names: Vec<String>,
+}
+
+impl WorkbenchHdTab {
+    pub(super) fn preview_factory(&mut self, names: &[String]) {
+        self.names = names.to_vec();
+    }
 }
 
 impl FamilyTab for WorkbenchHdTab {

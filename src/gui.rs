@@ -550,6 +550,7 @@ struct Workbench {
     closing_tab: Option<TabId>,
     close_discards: Vec<tabs::DeferredDiscard>,
     recording_close_pending: bool,
+    wb2_factory_names: Option<Vec<String>>,
     #[cfg(test)]
     tab_buttons: HashMap<&'static str, Rect>,
     /// When set, the header uses the macOS traffic-light inset. Production

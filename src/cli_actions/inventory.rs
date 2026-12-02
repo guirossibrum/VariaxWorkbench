@@ -127,6 +127,7 @@ gui_inventory! {
       ];
     }
     ShellAction {
+      workbench(W::Wb2Factory) => [LoadWb2Factory,];
       workbench(W::Session) => [
         OpenInEditor,
         OpenFile,

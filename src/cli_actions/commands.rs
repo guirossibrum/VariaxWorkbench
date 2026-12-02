@@ -11,6 +11,7 @@ pub enum Section {
     File,
     Variax,
     Hd500x,
+    WorkbenchHd,
     Recording,
     LegacyFiles,
     LegacyAnalysis,
@@ -145,6 +146,7 @@ command_specs! { WorkbenchCommand {
     VariaxFolder => ["variax", "folder"], "artwork|body-definitions [--data-dir DIR] [--open | --set FOLDER | --cancel]", "Inspect, open or remember an editor folder", Variax;
     VariaxFactory => ["variax", "factory-reference"], "BANK [--archive FILE | --data-dir DIR] [--json]", "Inspect the Variax 3.10 factory selector positions from a local archive", Variax;
     VariaxFactoryArchive => ["variax", "factory-archive"], "[--data-dir DIR] [--set FILE | --cancel]", "Inspect or remember the factory firmware archive", Variax;
+    Wb2Factory => ["workbench-hd", "factory"], "DATA_DIR", "Load the local Workbench HD factory library", WorkbenchHd;
     VariaxPanel => ["variax", "panel"], "body|pickups|controls FILE [--slot BANK SLOT] [--json]", "Show a Variax editor inspector panel as text or JSON", Variax;
     PodxtPacks => ["podxt", "model-packs"], "", "List the model pack names and masks used by the offline editor", Podxt;
     DiagnosticsStatus => ["diagnostics", "status"], "[--log FILE]", "Show CLI logging status or inspect a selected session log", Diagnostics;
