@@ -433,3 +433,109 @@ fn same_draft_sends_nothing_and_tone_only_change_sends_cc_79() {
     assert_eq!(*baseline.image, image);
     assert_eq!(baseline.model.as_bytes(), document.preset().as_bytes());
 }
+
+#[test]
+fn disabled_tuning_edits_skip_transport_and_enable_uploads_staged_values() {
+    use crate::{
+        edit::TUNING,
+        session_log::{SessionLog, Severity},
+        variax_tuning::PITCH,
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let source = Rendering::load(&temp.path().join("preferences")).unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(temp.path().join("logs")), Severity::Trace);
+    let trace = Trace::with_log(&log, Endpoint::Variax);
+    let mut document = fixture();
+    document
+        .apply(|preset| preset.set_enabled(TUNING, false))
+        .unwrap();
+    let before = document.preset().clone();
+    let old_image = render(&before, &source.models, false).unwrap();
+    let paths = ["8-2.1"];
+    let mut baseline = Some(Baseline {
+        location: inventory(&paths).pop().unwrap().location.unwrap(),
+        slot: document.selection(),
+        model: before.clone(),
+        image: Box::new(old_image),
+    });
+    let rig = Fake::default();
+    document
+        .apply(|preset| preset.set_parameter(TUNING, PITCH, 0, (-5_i32) as u32))
+        .unwrap();
+
+    assert!(
+        run(
+            (None, Mode::Automatic),
+            &document,
+            &mut baseline,
+            &trace,
+            || Ok(inventory(&paths)),
+            &rig,
+            |_, _, _| panic!("a disabled-tuning-only edit must not prepare a send"),
+        )
+        .unwrap()
+        .contains("unchanged")
+    );
+    assert!(rig.opened.borrow().is_empty());
+    assert_eq!(rig.releases.get(), 0);
+    let retained = baseline.as_ref().unwrap();
+    assert_eq!(retained.model.as_bytes(), before.as_bytes());
+    assert_eq!(*retained.image, old_image);
+    assert_eq!(
+        document.preset().parameter(TUNING, PITCH).unwrap().bits as i32,
+        -5
+    );
+
+    drop(guard);
+    let logged = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    assert!(logged.lines().any(|line| {
+        let record: serde_json::Value = serde_json::from_str(line).unwrap();
+        record["action"]["id"] == "live_dispatch"
+            && record["action"]["command"] == "live_edit_update"
+            && record["action"]["stage"] == "admission"
+            && record["disposition"] == "no_op"
+    }));
+
+    document
+        .apply(|preset| preset.set_enabled(TUNING, true))
+        .unwrap();
+    let muted = render(document.preset(), &source.models, true).unwrap();
+    let full = render(document.preset(), &source.models, false).unwrap();
+    let mut steps = vec![identity(guitar_reply())];
+    start(&mut steps);
+    steps.extend(transition_packets(&old_image, &muted));
+    steps.extend(upload_packets(&full));
+    finish(&mut steps);
+    rig.script.replace(steps);
+
+    execute(&rig, &source, &document, None, &mut baseline, &paths).unwrap();
+    assert_eq!(*baseline.unwrap().image, full);
+    assert_eq!(rig.releases.get(), 3);
+}
+
+fn transition_packets(before: &Image, muted: &Image) -> Vec<Step> {
+    let changed: Vec<_> = before
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(muted.as_chunks::<3>().0)
+        .enumerate()
+        .take(before.len() / 3 - 1)
+        .filter_map(|(word, (old, new))| (old != new).then_some((word, new)))
+        .collect();
+    assert!(!changed.is_empty());
+    let mut payload = vec![0x3b];
+    for run in changed.chunk_by(|(first, _), (second, _)| *second == first + 1) {
+        payload.extend(nibbles(&(run.len() as u32).to_be_bytes()[1..]));
+        payload.extend(nibbles(&(run[0].0 as u32).to_be_bytes()[1..]));
+        for (_, word) in run {
+            payload.extend(nibbles(*word));
+        }
+    }
+    std::iter::once((header(0)[..6].to_vec(), None))
+        .chain(payload.chunks(256).map(|chunk| (chunk.to_vec(), None)))
+        .chain(std::iter::once((vec![0xf7], None)))
+        .collect()
+}

@@ -91,10 +91,19 @@ fn run<B: Backend>(
         let prior = prior.filter(|prior| {
             matches!(mode, Mode::Automatic) && prior.location == *location && prior.slot == slot
         });
-        if prior
-            .as_ref()
-            .is_some_and(|prior| prior.model.as_bytes() == model.as_bytes())
+        if let Some(before) = prior.as_ref().map(|prior| &prior.model)
+            && (before.as_bytes() == model.as_bytes()
+                || before.same_except_disabled_tuning_values(model))
         {
+            if before.as_bytes() != model.as_bytes() {
+                trace.variax_editor(
+                    EditorAction::LiveDispatch {
+                        command,
+                        stage: LiveStage::Admission,
+                    },
+                    Disposition::NoOp,
+                );
+            }
             *baseline = prior;
             trace.variax_editor(EditorAction::CommandResult { command }, Disposition::NoOp);
             return Ok(None);

@@ -45,7 +45,9 @@ Editors and CLI:
   link. Scripted checks cover verification, live editing and preset selection
   on that link (#511). Hardware verification is pending.
 - Variax String Volume read, temporary edit and store (#206, #461).
-- Variax tuning edits send live only while Alternate tuning is on (#459).
+- Variax tuning edits send live only while Alternate Tuning is on (#459).
+  CLI live-edit and live history also skip disabled-tuning-only changes.
+  Offline tests cover the skip and the full upload when tuning is enabled (#514).
 - Follow draft replay: when the guitar selector reaches a slot with session
   edits, the editor and CLI send that edited copy after the settle delay,
   and the editor offers Save, Discard or Cancel (#469). Close and Sync list

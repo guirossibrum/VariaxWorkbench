@@ -595,17 +595,17 @@ impl VariaxEditor {
         let Some((position, after)) = document.restore_target(restore, true) else {
             return false;
         };
-        if !after.is_legacy_electric()
-            || before.preset.as_bytes() == after.as_bytes()
-            || (position == before.position
-                && before.preset.same_except_disabled_tuning_values(after))
-        {
+        if !after.is_legacy_electric() || before.preset.as_bytes() == after.as_bytes() {
             return false;
         }
         let action = Action::History {
             restore,
             tone: tone_only_change(&before.preset, after),
         };
+        if position == before.position && before.preset.same_except_disabled_tuning_values(after) {
+            dispatch(trace, action, LiveStage::Admission, Disposition::NoOp);
+            return false;
+        }
         if !self.live_edit.ready(action)
             || !self.edit_buffer_available()
             || self.live_edit.selecting()
@@ -645,8 +645,8 @@ impl VariaxEditor {
                 .document
                 .as_ref()
                 .and_then(|document| document.selected_preset())
-                .and_then(|preset| preset.model(TUNING))
-                .is_some_and(|tuning| !tuning.enabled)
+                .and_then(PresetFile::disabled_alternate_tuning)
+                .is_some()
         {
             dispatch(
                 trace,
