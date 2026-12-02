@@ -402,7 +402,7 @@ fn offline_capability_help_shows_shared_profiles_without_selecting_a_device() {
     assert!(read_help.contains("device read-current variax|podxt [--unit ID]"));
     assert!(read_help.contains("declined by default"));
     let backup_help = success(cli(["device", "backup", "--help"]));
-    assert!(backup_help.contains("device backup variax|podxt --output DIRECTORY"));
+    assert!(backup_help.contains("device backup variax|podxt [--output DIRECTORY]"));
     assert!(backup_help.contains("Variax changes presets while reading"));
     assert!(backup_help.contains("declined by default"));
 

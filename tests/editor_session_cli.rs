@@ -400,7 +400,7 @@ quit --discard --confirm
     assert_eq!(fs::read(fixture.path("library.l6c")).unwrap(), COLLECTION);
     assert_eq!(fixture.path("recovery").read_dir().unwrap().count(), 0);
 
-    let log_dir = fixture.path("app-data/logs");
+    let log_dir = fixture.path("app-data/test-home/Documents/Rig Check/log");
     let entries: Vec<_> = log_dir.read_dir().unwrap().map(Result::unwrap).collect();
     let log = entries
         .iter()
@@ -710,7 +710,7 @@ quit
     );
 
     let log = fixture
-        .path("app-data/logs")
+        .path("app-data/test-home/Documents/Rig Check/log")
         .read_dir()
         .unwrap()
         .map(Result::unwrap)

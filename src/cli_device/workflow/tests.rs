@@ -688,6 +688,13 @@ fn cli_settings_log_records_consent_transport_and_release_without_values() {
 }
 
 #[test]
+fn backup_parser_leaves_the_default_folder_to_the_shared_workflow() {
+    let request = parse(W::DeviceBackup, &["podxt".into(), "--yes".into()]).unwrap();
+    assert!(request.output.is_none());
+    assert_eq!(request.family, Some(DeviceFamily::PodXt));
+}
+
+#[test]
 fn parser_rejects_bad_or_duplicate_selectors_before_workflow() {
     for (command, args) in [
         (W::DeviceList, &["--yes"][..]),
@@ -695,7 +702,7 @@ fn parser_rejects_bad_or_duplicate_selectors_before_workflow() {
         (W::DeviceStatus, &["podxt", "variax"]),
         (W::DeviceStatus, &["--json", "--json"]),
         (W::DeviceReadCurrent, &["hd500x", "--yes"]),
-        (W::DeviceBackup, &["podxt", "--yes"]),
+        (W::DeviceBackup, &["--yes"]),
         (W::DeviceBackup, &["variax", "--output", "--yes"]),
         (W::DeviceStatus, &["--output", "somewhere"]),
         (W::DeviceRecall, &["podxt"]),

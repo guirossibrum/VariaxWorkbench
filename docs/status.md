@@ -110,3 +110,5 @@ fails if any page states a switch wrongly (#462).
 - The Variax-control release, which did not clear the EDIT page.
 - Gate-threshold display scaling, and Wah Position restore from a
   nonzero start.
+
+- [#538](https://github.com/guirossibrum/VariaxWorkbench/issues/538) puts new user output under `Documents/Rig Check/`. Backups use `backup/`, sessions use `log/`, and Rig Check reports and run state use `report/`. Exported logs use `log/export/`, Device Check reports use `report/device-check/`, report copies use `report/copy/`, and other desktop file copies start in `copy/`. A missing or damaged verified library triggers a new startup offer unless the family was skipped.

@@ -203,16 +203,15 @@ pub fn data_root(explicit: Option<&Path>) -> Option<PathBuf> {
     }
 }
 
-pub fn log_folder(root: &Path) -> PathBuf {
+pub fn legacy_log_folder(root: &Path) -> PathBuf {
     root.join("logs")
 }
 
 /// Starts logging for a single application process. File creation is asynchronous.
-pub fn start(data_root: Option<PathBuf>) -> Option<SessionGuard> {
+pub fn start(folder: Option<PathBuf>) -> Option<SessionGuard> {
     if current().is_some() {
         return None;
     }
-    let folder = data_root.as_deref().map(log_folder);
     let (log, guard) = SessionLog::open(folder, DEFAULT_LEVEL);
     CURRENT.set(log).ok()?;
     Some(guard)

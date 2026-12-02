@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use variax_workbench::{cli_output::CommandError, output, outputln, session_log};
 
 // Keep one discoverable marker in every thin Workbench executable. The
@@ -32,7 +31,7 @@ pub(crate) fn launch(arguments: impl IntoIterator<Item = String>) -> Result<(), 
         return outputln!("{}", crate::editor::USAGE);
     }
     let logging = (!cfg!(test))
-        .then(|| session_log::start(log_data_root(&arguments)))
+        .then(|| session_log::start(variax_workbench::output_paths::log()))
         .flatten();
     let result = crate::editor::run(&title, arguments);
     if logging.is_some()
@@ -42,12 +41,4 @@ pub(crate) fn launch(arguments: impl IntoIterator<Item = String>) -> Result<(), 
         log.gui_startup_failed();
     }
     result.map_err(|error| error.to_string().into())
-}
-
-fn log_data_root(arguments: &[String]) -> Option<PathBuf> {
-    let explicit = arguments.windows(2).rev().find_map(|pair| {
-        (pair[0] == "--data-dir" && !pair[1].starts_with("--"))
-            .then(|| std::path::Path::new(&pair[1]))
-    });
-    session_log::data_root(explicit)
 }

@@ -8,20 +8,32 @@ pub enum Dialog {
     OpenIn(PathBuf),
     Folder,
     Save(String),
+    SaveIn { name: String, dir: PathBuf },
 }
 
 impl Dialog {
+    pub fn save_in(name: String, directory: Option<PathBuf>) -> Self {
+        match directory {
+            Some(dir) => Self::SaveIn { name, dir },
+            None => Self::Save(name),
+        }
+    }
+
     pub fn select(self) -> Option<PathBuf> {
-        let (action, argument) = match &self {
-            Self::Open => ("choose file", None),
+        let (action, arguments): (_, &[&OsStr]) = match &self {
+            Self::Open => ("choose file", &[]),
             Self::OpenIn(dir) => (
                 "choose file default location (POSIX file (item 1 of argv) as alias)",
-                Some(dir.as_os_str()),
+                &[dir.as_os_str()],
             ),
-            Self::Folder => ("choose folder", None),
+            Self::Folder => ("choose folder", &[]),
             Self::Save(name) => (
                 "choose file name default name (item 1 of argv)",
-                Some(OsStr::new(name)),
+                &[OsStr::new(name)],
+            ),
+            Self::SaveIn { name, dir } => (
+                "choose file name default name (item 1 of argv) default location (POSIX file (item 2 of argv) as alias)",
+                &[OsStr::new(name), dir.as_os_str()],
             ),
         };
         let script = format!(
@@ -29,7 +41,7 @@ impl Dialog {
         );
         let output = std::process::Command::new("/usr/bin/osascript")
             .args(["-e", &script, "--"])
-            .args(argument)
+            .args(arguments)
             .output()
             .ok()?;
         if !output.status.success() {

@@ -3,6 +3,7 @@ use variax_workbench::cli_output::CommandError;
 use variax_workbench::outputln;
 use variax_workbench::{
     cli_actions::WorkbenchCommand,
+    output_paths,
     session_log::{self, SelectedLogStatus, SinkState},
 };
 
@@ -19,9 +20,7 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
         (W::Version, []) => outputln!("{}", variax_workbench::app_title())?,
         (W::LogDefaultLevel, []) => outputln!("{}", session_log::DEFAULT_LEVEL.label())?,
         (W::DiagnosticsStatus, []) => {
-            let folder = session_log::data_root(None)
-                .as_deref()
-                .map(session_log::log_folder);
+            let folder = output_paths::log();
             outputln!("{}", session_log::status_message(None))?;
             outputln!(
                 "Build default level: {}",
@@ -54,8 +53,13 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
                 }
                 _ => return Err(usage()),
             };
-            let root = session_log::data_root(root).ok_or("Log folder unavailable.")?;
-            let folder = session_log::log_folder(&root);
+            let folder = match root {
+                Some(path) => session_log::data_root(Some(path))
+                    .as_deref()
+                    .map(session_log::legacy_log_folder),
+                None => output_paths::log(),
+            }
+            .ok_or("Log folder unavailable.")?;
             if open {
                 session_log::open_folder(&folder)
                     .map_err(|error| format!("Could not open log folder: {error}"))?;
@@ -63,16 +67,22 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
             if command == W::LogFolder {
                 outputln!("{}", folder.display())?;
             } else {
-                match session_log::session_files(&folder) {
-                    Ok(files) => {
-                        for file in files {
-                            outputln!("{}", file.display())?;
-                        }
-                    }
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                    Err(error) => {
-                        return Err(format!("Could not list session logs: {error}").into());
-                    }
+                let mut files = listed_logs(&folder)?;
+                if root.is_none()
+                    && let Some(legacy) = session_log::default_data_root()
+                        .as_deref()
+                        .map(session_log::legacy_log_folder)
+                    && legacy != folder
+                {
+                    files.extend(listed_logs(&legacy)?);
+                }
+                files.sort_by(|left, right| {
+                    left.file_name()
+                        .cmp(&right.file_name())
+                        .then(left.cmp(right))
+                });
+                for file in files {
+                    outputln!("{}", file.display())?;
                 }
             }
         }
@@ -102,6 +112,14 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
         _ => return Err(usage()),
     }
     Ok(())
+}
+
+fn listed_logs(folder: &Path) -> Result<Vec<std::path::PathBuf>, CommandError> {
+    match session_log::session_files(folder) {
+        Ok(files) => Ok(files),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(format!("Could not list session logs: {error}").into()),
+    }
 }
 
 fn path_arg(value: &OsString) -> bool {

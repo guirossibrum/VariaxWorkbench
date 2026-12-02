@@ -371,7 +371,6 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
             request.family,
             Some(DeviceFamily::VariaxWorkbench | DeviceFamily::PodXt)
         )
-        || request.action.is_backup() && request.output.is_none()
         || request.action == Action::FullBackup
             && request.family != Some(DeviceFamily::VariaxWorkbench)
         || request.action == Action::Tuner && request.family != Some(DeviceFamily::PodXt)
@@ -1118,7 +1117,7 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
         return string_volume::run(args);
     }
     if command == W::DeviceTryCurrentTone {
-        let _guard = crate::session_log::start(crate::session_log::default_data_root());
+        let _guard = crate::session_log::start(crate::output_paths::log());
         let trace = crate::session_log::Operation::begin(crate::session_log::Endpoint::Workbench);
         outputln!("{}", try_tone::run(args, &trace)?)?;
         return Ok(());
@@ -1138,7 +1137,7 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
         };
         let root = crate::session_log::default_data_root()
             .ok_or_else(|| CommandError::refused("No local application data directory."))?;
-        let _guard = crate::session_log::start(Some(root.clone()));
+        let _guard = crate::session_log::start(crate::output_paths::log());
         let trace = crate::session_log::Operation::begin(action.endpoint());
         let saved = crate::remember_startup_backup(&root, family.to_str().unwrap(), false);
         trace.device_check_aux(
@@ -1159,7 +1158,7 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
         return require_native_devices();
         #[cfg(not(test))]
         {
-            let _guard = crate::session_log::start(crate::session_log::default_data_root());
+            let _guard = crate::session_log::start(crate::output_paths::log());
             let trace =
                 crate::session_log::Operation::begin(crate::session_log::Endpoint::Workbench);
             return check::run(args, &trace);
@@ -1176,7 +1175,7 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
     {
         require_native_devices()?;
     }
-    let _guard = crate::session_log::start(crate::session_log::default_data_root());
+    let _guard = crate::session_log::start(crate::output_paths::log());
     let trace = crate::session_log::Operation::begin(crate::session_log::Endpoint::Workbench);
     if let Action::CancelPodxt(action) = request.action {
         return output(
@@ -1226,6 +1225,11 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
             STREAM_CONSENT
         }));
     }
+    let pending_backup_choice = request
+        .family
+        .filter(|_| request.action.is_backup())
+        .and_then(|family| crate::session_log::default_data_root().map(|root| (family, root)))
+        .filter(|(family, root)| !crate::startup_backup_decided(root, family_id(*family)));
     let report = match &request.action {
         Action::PodxtEdit(edit) => podxt_edit::run(&request, *edit, &trace),
         Action::List => discover(&trace, system_inventory).map_or_else(
@@ -1309,30 +1313,25 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
             }
         }
     };
-    if request.action.is_backup()
-        && report.error.is_none()
-        && let Some(root) = crate::session_log::default_data_root()
-        && let Some(family) = request.family
+    if report.error.is_none()
+        && let Some((family, root)) = pending_backup_choice
     {
         use crate::session_log::{DeviceCheckAuxAction, DeviceCheckAuxEvent, Disposition};
-        let family_name = family_id(family);
-        if !crate::startup_backup_decided(&root, family_name) {
-            let action = if family == DeviceFamily::VariaxWorkbench {
-                DeviceCheckAuxAction::VariaxBackup
+        let action = if family == DeviceFamily::VariaxWorkbench {
+            DeviceCheckAuxAction::VariaxBackup
+        } else {
+            DeviceCheckAuxAction::PodxtBackup
+        };
+        let remembered = crate::remember_startup_backup(&root, family_id(family), true);
+        trace.child(action.endpoint()).device_check_aux(
+            action,
+            DeviceCheckAuxEvent::StartupChoice { accepted: true },
+            if remembered.is_ok() {
+                Disposition::Accepted
             } else {
-                DeviceCheckAuxAction::PodxtBackup
-            };
-            let remembered = crate::remember_startup_backup(&root, family_name, true);
-            trace.child(action.endpoint()).device_check_aux(
-                action,
-                DeviceCheckAuxEvent::StartupChoice { accepted: true },
-                if remembered.is_ok() {
-                    Disposition::Accepted
-                } else {
-                    Disposition::Failed
-                },
-            );
-        }
+                Disposition::Failed
+            },
+        );
     }
     output(report, request.json)
 }

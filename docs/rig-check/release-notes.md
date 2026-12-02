@@ -39,7 +39,11 @@ The macOS app uses direct USB without a Line 6 MIDI driver.
   manifest and reference models. If the selected model data is missing,
   0.3, 4.3–4.5 and 5.3 skip as not applicable. Other checks and saves
   remain available when their own requirements are met.
-- The report is local and redacted. It records which steps passed on the rig.
+- The report is local and redacted. New reports, run state and run evidence
+  go to `Documents/Rig Check/report/`. A report copy picker starts in
+  `report/copy/`. Session logs go to `log/rig-check/`. Open earlier reports
+  from the launch screen and keep their checkpoints and evidence in place
+  when continuing them.
 
 ## Building
 
@@ -53,8 +57,7 @@ The macOS app uses direct USB without a Line 6 MIDI driver.
 - **Windows and macOS:** not built yet. They follow #209: unsigned builds
   with guided OS approval (Windows SmartScreen "More info, Run anyway";
   macOS right-click Open, or System Settings > Privacy & Security > Open
-  Anyway), one portable folder per platform with the same launcher rules
-  (reports beside the program). The device connection on these systems goes
+  Anyway), one portable folder per platform with the same launcher rules. The device connection on these systems goes
   through the Line 6 driver's MIDI ports; see
   [transport-research.md](../research/rig-check/transport-research.md) (#262) for the adapter that
   must exist first. `cargo check --target x86_64-pc-windows-gnu

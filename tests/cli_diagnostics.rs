@@ -101,7 +101,7 @@ fn reports_version_build_and_registry_help_in_core_and_gui_profiles() {
 #[test]
 fn resolves_the_log_folder_and_lists_only_generated_session_files() {
     let data = tempfile::tempdir().unwrap();
-    let folder = data.path().join("logs");
+    let folder = data.path().join("test-home/Documents/Rig Check/log");
     let output = success(&mut diagnostics(data.path(), "status"));
     assert!(output.contains("Session logging is inactive."));
     assert!(output.contains(&format!(
@@ -119,6 +119,17 @@ fn resolves_the_log_folder_and_lists_only_generated_session_files() {
     failure(
         diagnostics(data.path(), "log-folder").arg("--open"),
         "Could not open log folder",
+    );
+    assert!(!folder.exists());
+
+    // Default listing still finds a closed log in the pre-move app-data folder.
+    let old = data.path().join("logs");
+    let (old_log, guard) = writer(&old, Severity::Trace);
+    drop(guard);
+    let old_path = old_log.status().path.unwrap();
+    assert_eq!(
+        success(&mut diagnostics(data.path(), "logs")).trim_end(),
+        old_path.to_str().unwrap()
     );
     assert!(!folder.exists());
 

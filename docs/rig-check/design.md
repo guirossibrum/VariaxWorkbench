@@ -4,6 +4,11 @@ The wizard and terminal share a background runner. Each card describes the actio
 
 Real mode shows the start, save and unverified Variax evidence notices. Saves require all applicable earlier checks to pass and exact typed confirmation. Failure makes the rest of the run read-only. See the [generated switch state](../switch-state.md) for path availability.
 
+Reports, run state and evidence for each Rig Check run are kept together
+under `Documents/Rig Check/report/`. The launch screen can read earlier
+reports in their original locations. A continuation saves into the new
+report folder. Session logs use `Documents/Rig Check/log/rig-check/`.
+
 ## Screen index
 
 Mockups use generated Practice data and render offline. See [Owner review gaps](#owner-review-gaps).

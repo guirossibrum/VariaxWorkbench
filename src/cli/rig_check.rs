@@ -46,9 +46,8 @@ pub(super) fn real(source: Option<&Path>) -> Result<(), CommandError> {
         ));
     }
     let (out, legacy) = report::locations(None);
-    let _session = variax_workbench::session_log::start(
-        variax_workbench::session_log::default_data_root().map(|root| root.join("rig-check")),
-    );
+    let _session =
+        variax_workbench::session_log::start(variax_workbench::output_paths::rig_check_log());
     let scope = RigScope::default();
     let mut terminal = Terminal::from_real_stdin(io::stdout());
     let run = terminal.run_checkpointed_record(&mut RealPort::new(&scope), &out, legacy, plan);

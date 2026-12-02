@@ -11,6 +11,10 @@ definitions, captures, firmware, drivers or updater services. This historical re
 Installing does not authorize contact
 with equipment.
 
+New backups, logs and reports use `~/Documents/Rig Check/` with separate
+`backup/`, `log/` and `report/` folders. The [session log guide](../session-log.md)
+describes how to open earlier logs.
+
 ## Build
 
 Use a clean committed Linux checkout, Rust 1.99.1, Python 3.11+ and normal GUI

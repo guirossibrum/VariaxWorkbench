@@ -605,7 +605,10 @@ variax-workbench diagnostics export-log --log SESSION.jsonl --output NEW-COPY.js
 variax-workbench diagnostics export-log --cancel
 ```
 
-`log-folder` prints a path for scripts. Add `--open` to use the same file-manager
+`log-folder` prints the path to `Documents/Rig Check/log/`. The default
+`logs` command also lists Workbench sessions in the old app-data folder.
+Use `--data-dir` to select only that folder's `logs/` subfolder. Add `--open`
+to use the same file-manager
 action as the GUI. `status` reports that logging is inactive for the standalone
 CLI and shows its compiled default level. With `--log`, it reports whether the
 session is in use, records a shutdown, or has a size-limit record. Open any
@@ -770,6 +773,9 @@ fresh. The first physical CLI check is pending.
 [#350](https://github.com/guirossibrum/VariaxWorkbench/issues/350)
 
 ### Device reads
+
+Device library backups default to `Documents/Rig Check/backup/`. Use
+`--output BACKUP_ROOT` for a different parent folder.
 
 Use the [CLI test card](test-cards/cli-owner-test-card.md) for the first
 physical CLI run on the Linux and macOS owner builds.

@@ -170,7 +170,17 @@ fn report_candidates(
 /// Find the newest compatible run across both Mac locations. Keep the newest
 /// candidate available for its preview diagnostic if none can be continued.
 pub fn last_mac_report(dir: &Path, legacy: &Path, mode: Option<Mode>) -> Option<PathBuf> {
-    let mut candidates: Vec<_> = mac_report_candidates(dir, legacy).collect();
+    last_report_across([dir, legacy], mode)
+}
+
+pub(super) fn last_report_across<'a>(
+    directories: impl IntoIterator<Item = &'a Path>,
+    mode: Option<Mode>,
+) -> Option<PathBuf> {
+    let mut candidates: Vec<_> = directories
+        .into_iter()
+        .flat_map(|dir| report_candidates(dir, true))
+        .collect();
     candidates.sort_unstable_by(|a, b| b.cmp(a));
     candidates
         .iter()
@@ -180,15 +190,8 @@ pub fn last_mac_report(dir: &Path, legacy: &Path, mode: Option<Mode>) -> Option<
 }
 
 #[cfg(feature = "gui")]
-pub(super) fn has_mac_reports(dir: &Path, legacy: &Path) -> bool {
-    mac_report_candidates(dir, legacy).next().is_some()
-}
-
-fn mac_report_candidates(
-    dir: &Path,
-    legacy: &Path,
-) -> impl Iterator<Item = (Option<std::time::SystemTime>, PathBuf)> {
-    report_candidates(dir, true).chain(report_candidates(legacy, true))
+pub(super) fn has_reports(dir: &Path) -> bool {
+    report_candidates(dir, true).next().is_some()
 }
 
 #[derive(Clone, Debug)]

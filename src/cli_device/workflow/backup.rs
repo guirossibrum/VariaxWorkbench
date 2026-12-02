@@ -35,7 +35,16 @@ pub(super) fn run<B: Backend>(
     request: &Request,
     row: &mut UnitReport,
 ) -> Result<(), Failure> {
-    let root = request.output.as_deref().expect("parsed backup output");
+    let default;
+    let root = match request.output.as_deref() {
+        Some(root) => root,
+        None => {
+            default = crate::output_paths::backup().ok_or_else(|| {
+                Failure::refused("Default backup folder unavailable. Provide --output DIRECTORY.")
+            })?;
+            &default
+        }
+    };
     let full = request.action == Action::FullBackup;
     let which = which(Some(profile.family()));
     let stopping = || backend.stopping();
@@ -178,6 +187,17 @@ pub(super) fn run<B: Backend>(
         .verify(&path, location)
         .map_err(incomplete)?;
     row.backup.as_mut().unwrap().complete = true;
+    #[cfg(not(test))]
+    let summary = if let Some(root) = crate::session_log::default_data_root()
+        && let Err(error) = crate::library_preferences::record_verified_backup_path(
+            &root,
+            family_id(profile.family()),
+            &path,
+        ) {
+        format!("{summary} Could not remember this backup path: {error}")
+    } else {
+        summary
+    };
     row.detail = Some(summary);
     Ok(())
 }
