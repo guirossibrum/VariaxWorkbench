@@ -207,17 +207,22 @@ impl VariaxDocument {
         {
             self.resolve_dirty(resolution, operation)?;
         }
-        self.adopt(candidate);
+        self.adopt(candidate, false);
         Ok(format!("Opened {path:?} in the active tab.\n"))
     }
 
-    fn adopt(&mut self, candidate: EditorDocument) {
+    fn adopt(&mut self, candidate: EditorDocument, has_library_origin: bool) {
         let is_library = candidate.banks().is_some();
         let previous = std::mem::replace(&mut self.document, candidate);
+        let previous_has_library_origin =
+            std::mem::replace(&mut self.has_library_origin, has_library_origin);
         if is_library {
             self.parked_library = None;
         } else if previous.banks().is_some() {
-            self.parked_library = Some(previous);
+            self.parked_library = Some(ParkedLibrary {
+                document: previous,
+                has_library_origin: previous_has_library_origin,
+            });
         }
         self.live_edit = VariaxLiveEdit::default();
         self.model_collision = false;
@@ -291,7 +296,7 @@ impl VariaxDocument {
         if matches!(resolution, Resolution::Discard) {
             self.resolve_dirty(resolution, operation)?;
         }
-        self.adopt(candidate);
+        self.adopt(candidate, false);
         Ok(format!("Created model {path:?} in the active tab.\n"))
     }
 
@@ -330,7 +335,7 @@ impl VariaxDocument {
             let candidate = EditorDocument::from_bundle(backup.into_bundle(), destination.clone())?;
             save_new(&destination, candidate.as_bytes())?;
             if matches!(choice, Decision::ReplaceDocument) {
-                self.adopt(candidate);
+                self.adopt(candidate, true);
             }
             Ok(format!(
                 "Imported the captured library to {destination:?}.\n"
@@ -363,7 +368,9 @@ impl VariaxDocument {
             )
         } else {
             let result = self.resolve_dirty(resolution, operation).map(|()| {
-                self.document = self.parked_library.take().expect("parked library");
+                let library = self.parked_library.take().expect("parked library");
+                self.document = library.document;
+                self.has_library_origin = library.has_library_origin;
                 self.live_edit = VariaxLiveEdit::default();
                 self.model_collision = false;
                 format!("Returned to library {:?}.\n", self.document.source)

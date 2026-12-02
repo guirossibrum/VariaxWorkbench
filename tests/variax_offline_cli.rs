@@ -1132,6 +1132,45 @@ fn session_import_keep_and_replace_resolve_only_after_verified_publication() {
 }
 
 #[test]
+fn parked_backup_keeps_library_selection_but_reopened_file_uses_history_selection() {
+    let fixture = Fixture::new();
+    let bank_names: Vec<_> = line6_devices::family::variax::BANKS
+        .into_iter()
+        .enumerate()
+        .collect();
+    synthetic_backup::make_backup_with_names(fixture.0.path(), "captured", 60, 4, &bank_names);
+    fixture.put("source.vwm", MODEL);
+    fixture.put(
+        "script.txt",
+        b"open variax source.vwm\n\
+          variax open-backup captured imported.vwb --replace --confirm\n\
+          variax edit --name Edited\n\
+          variax select 0 1\n\
+          save-as parked.vwb\n\
+          variax open source.vwm\n\
+          variax return-library\n\
+          undo\n\
+          variax edit --name Selected\n\
+          save-as parked-result.vwb\n\
+          variax open imported.vwb\n\
+          variax edit --name Edited\n\
+          variax select 0 1\n\
+          undo\n\
+          variax edit --name Selected\n\
+          save-as file-result.vwb\n\
+          quit\n",
+    );
+    fixture.success(&["session", "script.txt"]);
+
+    // #516: the import has a library origin, even after parking. Opening
+    // the exported file as a regular document uses ordinary file history.
+    let parked = BundleFile::parse(fixture.read("parked-result.vwb")).unwrap();
+    let file = BundleFile::parse(fixture.read("file-result.vwb")).unwrap();
+    assert_eq!(parked.banks()[0].presets()[1].name(), "Selected");
+    assert_eq!(file.banks()[0].presets()[0].name(), "Selected");
+}
+
+#[test]
 fn variax_selector_views_use_editor_choices_and_file_positions() {
     let fixture = Fixture::new();
     fixture.success(&["variax", "new", "bank", "bank.vwb"]);

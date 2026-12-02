@@ -172,6 +172,7 @@ fn variax_session_restores_the_opened_file_and_keeps_history_after_live_cancel()
          undo\n\
          save-as first.vwm\n\
          redo\n\
+         save-as second.vwm\n\
          revert-to-original\n\
          save-as restored.vwm\n\
          quit\n",
@@ -179,6 +180,7 @@ fn variax_session_restores_the_opened_file_and_keeps_history_after_live_cancel()
     assert!(output.contains("History restore cancelled."));
     assert!(output.contains("Reverted to original."));
     assert_eq!(model(&fixture.path("first.vwm")).name(), "First edit");
+    assert_eq!(model(&fixture.path("second.vwm")).name(), "Second edit");
     assert_eq!(fs::read(fixture.path("restored.vwm")).unwrap(), MODEL);
 }
 

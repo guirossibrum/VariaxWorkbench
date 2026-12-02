@@ -532,12 +532,14 @@ impl VariaxEditor {
             return;
         }
 
+        let preserve_selection =
+            document.offline_history_preserves_selection(self.library_origin.is_some());
         #[cfg(feature = "usb")]
         if self.restore_live_history(action, trace) {
             return;
         }
 
-        self.apply_history(action, self.library_origin.is_some(), trace);
+        self.apply_history(action, preserve_selection, trace);
     }
 
     fn apply_history(
