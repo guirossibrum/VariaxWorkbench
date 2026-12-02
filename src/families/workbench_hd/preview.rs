@@ -9,7 +9,7 @@ use super::{
 pub const FILE_BYTES_CEILING: u64 = 16 * 1024 * 1024;
 
 /// Identify the FORM type before handing the complete file to its reader.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileKind {
     Preset,
     Bank,
@@ -23,6 +23,22 @@ impl FileKind {
             (Some(b"FORM"), Some(b"WB2K")) => Some(Self::Bank),
             (Some(b"FORM"), Some(b"WB2B")) => Some(Self::Bundle),
             _ => None,
+        }
+    }
+
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Preset => "whd",
+            Self::Bank => "bnk",
+            Self::Bundle => "bun",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Preset => "Workbench HD preset",
+            Self::Bank => "Workbench HD bank",
+            Self::Bundle => "Workbench HD bundle",
         }
     }
 

@@ -87,6 +87,12 @@ unavailable. Window records contain no titles, PIDs, native window addresses,
 workspace IDs, monitor names or raw compositor messages.
 [Hyprland IPC](https://wiki.hypr.land/ipc/)
 
+Workbench HD records `open_wb2_preset`, `open_wb2_bank`, `open_wb2_bundle`,
+`save_wb2_preset_as`, `save_wb2_bank_as`, and `save_wb2_bundle_as` as shell
+commands. Picker admission and completion share an operation ID. File errors
+also emit an ERROR `operation_finished` event. These events omit file paths
+and preset names.
+
 ## Coverage matrix
 
 | Surface and records | Diagnosis available | Evidence still needed |

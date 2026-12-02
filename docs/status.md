@@ -37,6 +37,11 @@ Editors and CLI:
   WB2P, WB2K and WB2B name preview. The adaptive layout replaces the HD500X
   desktop tab and its discovery entry. The HD500X CLI remains available ([#524](https://github.com/guirossibrum/VariaxWorkbench/issues/524)).
 
+- Workbench HD opens and saves presets, banks and bundles offline through the
+  shared picker and matching CLI commands. Save As preserves the source and
+  publishes a new file atomically. Synthetic tests cover lossless parameter
+  patches, retry after failed publication, typed action logs and the dated
+  bundle filename ([#527](https://github.com/guirossibrum/VariaxWorkbench/issues/527)).
 - Workbench HD 2.15 WB2K banks and WB2B bundles preserve header and preset
   bytes and save new copies atomically. Six offline tests cover a byte-for-byte
   12-bank, 60-preset synthetic round trip, malformed files and destination

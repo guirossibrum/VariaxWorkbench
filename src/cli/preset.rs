@@ -80,15 +80,7 @@ pub(super) fn inspect(path: &Path) -> Result<(), CommandError> {
         let names = kind
             .read_names(&bytes)
             .map_err(|detail| with_path(path, &detail))?;
-        let tag = kind.tag();
-        let count = names.len();
-        outputln!("family\tWorkbench HD\nformat\tFORM/{tag}\npresets\t{count}")?;
-        for (index, name) in names.iter().enumerate() {
-            let bank = index / PRESETS_PER_BANK + 1;
-            let slot = index % PRESETS_PER_BANK + 1;
-            outputln!("preset\t{bank}\t{slot}\t{name:?}")?;
-        }
-        return Ok(());
+        return print_wb2_names(kind, &names);
     }
     if bytes.len() as u64 > TONE_BYTES_CEILING {
         return Err(with_path(path, LEGACY_SIZE_ERROR).into());
@@ -136,4 +128,16 @@ pub(super) fn rename(input: &Path, output: &Path, name: &str) -> Result<(), Stri
             tone.save_copy(output).map_err(|error| error.detail())
         }
     }
+}
+
+pub(super) fn print_wb2_names(kind: FileKind, names: &[String]) -> Result<(), CommandError> {
+    let tag = kind.tag();
+    let count = names.len();
+    outputln!("family\tWorkbench HD\nformat\tFORM/{tag}\npresets\t{count}")?;
+    for (index, name) in names.iter().enumerate() {
+        let bank = index / PRESETS_PER_BANK + 1;
+        let slot = index % PRESETS_PER_BANK + 1;
+        outputln!("preset\t{bank}\t{slot}\t{name:?}")?;
+    }
+    Ok(())
 }

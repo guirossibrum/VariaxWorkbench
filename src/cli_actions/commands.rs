@@ -11,6 +11,7 @@ pub enum Section {
     File,
     Variax,
     Hd500x,
+    WorkbenchHd,
     Recording,
     LegacyFiles,
     LegacyAnalysis,
@@ -81,6 +82,12 @@ command_specs! { WorkbenchCommand {
     VariaxImportBackup => ["variax", "import-backup"], "BACKUP_DIR (OUTPUT.vwb | --cancel)", "Import a complete verified Variax backup to a new editor bank", Variax;
     VariaxConvertBackup => ["variax", "convert-backup"], "BACKUP_DIR (OUTPUT.vwb | --cancel)", "Convert a verified 60-slot settings backup, allowing missing bank names", Variax;
     VariaxExportHtml => ["variax", "export-html"], "INPUT (OUTPUT.html | --cancel)", "Export a Variax model, bank or collection as an HTML model list", Variax;
+    Wb2OpenPreset => ["workbench-hd", "open-preset"], "FILE | --cancel", "Open a Workbench HD preset and list its model name", WorkbenchHd;
+    Wb2OpenBank => ["workbench-hd", "open-bank"], "FILE | --cancel", "Open a Workbench HD bank and list its model names", WorkbenchHd;
+    Wb2OpenBundle => ["workbench-hd", "open-bundle"], "FILE | --cancel", "Open a Workbench HD bundle and list its model names", WorkbenchHd;
+    Wb2SavePresetAs => ["workbench-hd", "save-preset-as"], "INPUT (OUTPUT | --cancel)", "Save a Workbench HD preset to a new file", WorkbenchHd;
+    Wb2SaveBankAs => ["workbench-hd", "save-bank-as"], "INPUT (OUTPUT | --cancel)", "Save a Workbench HD bank to a new file", WorkbenchHd;
+    Wb2SaveBundleAs => ["workbench-hd", "save-bundle-as"], "INPUT (OUTPUT | --cancel)", "Save a Workbench HD bundle to a new file", WorkbenchHd;
     PodxtInspect => ["podxt", "inspect"], "INPUT [BANK:TONE]", "Inspect a tone, bank, collection or selected entry", Podxt;
     PodxtControls => ["podxt", "controls"], "INPUT [BANK:TONE] [--packs MASK] [--block BLOCK]", "List available edit keys, values, ranges and choices", Podxt;
     PodxtChannelActions => ["podxt", "channel-actions"], "BACKUP_DIR BANK:TONE", "Show the channel menu for a captured channel", Podxt;

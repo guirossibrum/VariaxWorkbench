@@ -64,6 +64,8 @@ The Workbench HD branch of the shared Open File action uses the same parser
 as `preset inspect FILE`. It prints the format and names from WB2P presets,
 WB2K banks and WB2B bundles, with one-based bank and slot positions
 ([#524](https://github.com/guirossibrum/VariaxWorkbench/issues/524)).
+The Workbench HD toolbar's preset, bank and bundle Open and Save As actions
+map to the six typed commands in `workbench-hd --help` (#527).
 Broader Workbench HD CLI and session-log coverage is tracked in
 [#535](https://github.com/guirossibrum/VariaxWorkbench/issues/535).
 

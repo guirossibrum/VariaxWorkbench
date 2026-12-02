@@ -46,7 +46,7 @@ None.
 | H16 | Alternate-tuning dialog. Send `0x3D`, request `0x1B`. Which button calls which builder is unverified. | #459 gates 1.75 tuning sends. It does not describe `0x3D`. | Use the two-list dialog. Keep unverified buttons off the transcript. | Open |
 | H17 | Pitch, cents, and mix columns. The opcode bytes are unverified. | None. | Show the columns. Send nothing until the opcodes are known. | Open |
 | H18 | Six offsets, displayed range −12..+12, stored as `LIST/TUNE`. The unit is unverified. | #459 is 1.75 semitones. | Show the range on the tuning card. Do not send 1.75 tuning messages. | Open |
-| H19 | Open, Save As, bank, bundle, recent files, and the preset folder. File IO sends nothing. | #241 atomic save. #401 keeps the draft when a write fails. | Apply both. Containers are `WB2P`, `WB2K`, and `WB2B`. | Open |
+| H19 | Open, Save As, bank, bundle, recent files, and the preset folder. File IO sends nothing. | #241 atomic save. #401 keeps the draft when a write fails. | Apply both. Containers are `WB2P`, `WB2K`, and `WB2B`. | Open. Offline Open and Save As for all three containers are implemented in #527. Recent files and the preset folder remain pending. |
 | H20 | Copy, paste, revert, undo, redo, and select all. Whether paste sends `0x43` is unverified. | #448 adds Undo, Redo, and Revert. | Apply #448. Paste stays local. Select All is the list. | Open |
 | H21 | Local Help opens the bundled PDF. Online Help's URL was not recovered. About shows the 2013 credit. | #403 is our own help text. #404 omits Monkey and online services. | Apply both. Do not ship the vendor PDF or an unrecovered URL. | Open |
 | H22 | `OnPrefs` returns immediately. Stored keys are `DontAsk`, `AltTuning`, `WindowPos`, `MRU`, and `LastDir`. | #410 drops startup Help. It does not define these keys. | No dialog. Window position stays in the shell. | Open |
@@ -54,7 +54,7 @@ None.
 | H24 | Invalid body or pickup, and a failed string-level read, use `EMDB`, `EMDP`, and `ESLG`. The producers were not opened. | None. | Session-log them only after a producer is traced. | Open |
 | H25 | Extract all models is command 3. No English menu title was recovered. | None. | Leave it out. | Open |
 | H26 | Startup names `FactoryPresets.bun`, `LastGuitarPresets.bun`, and `AltTunings.dat`. Read versus write is only partly traced. | None. #470 is a different backup offer. | Read the factory bundle locally. Ask before writing the other two on exit. | Open |
-| H27 | A dated `.bun` name, labelled with the model or with `User`. The name sends no SysEx. | #241: a new copy does not replace an existing file. | Apply #241. Use HD's name for the H13 file. | Open |
+| H27 | A dated `.bun` name, labelled with the model or with `User`. The name sends no SysEx. | #241: a new copy does not replace an existing file. | Apply #241. Use HD's name for the H13 file. | Open. Offline Save Bundle As uses the H27 name in #527. H13 integration remains pending. |
 
 Changed model names are red with an asterisk in the Pilot's Guide. That
 marker is not its own action row. Question 3 asks which wording to use.

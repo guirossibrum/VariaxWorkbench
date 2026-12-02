@@ -194,6 +194,7 @@ type TabPickerResult =
 
 enum PickerAction {
     OpenFile,
+    OpenWorkbenchHd(variax_workbench::workbench_hd_preview::FileKind),
     ExportSessionLog,
     LibraryHome,
     Backup {

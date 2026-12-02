@@ -127,6 +127,12 @@ gui_inventory! {
       ];
     }
     ShellAction {
+      workbench(W::Wb2OpenPreset) => [OpenWb2Preset,];
+      workbench(W::Wb2OpenBank) => [OpenWb2Bank,];
+      workbench(W::Wb2OpenBundle) => [OpenWb2Bundle,];
+      workbench(W::Wb2SavePresetAs) => [SaveWb2PresetAs,];
+      workbench(W::Wb2SaveBankAs) => [SaveWb2BankAs,];
+      workbench(W::Wb2SaveBundleAs) => [SaveWb2BundleAs,];
       workbench(W::Session) => [
         OpenInEditor,
         OpenFile,

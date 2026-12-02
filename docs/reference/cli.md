@@ -136,6 +136,23 @@ Variax editor bank and slot indices start at zero. PODxt file positions use
 one-based `BANK:TONE` values. Stored Variax recall uses a named bank and
 one-based selector position.
 
+### Open and copy Workbench HD files
+
+```sh
+variax-workbench workbench-hd open-preset model.whd
+variax-workbench workbench-hd open-bank bank.bnk
+variax-workbench workbench-hd open-bundle library.bun
+variax-workbench workbench-hd save-preset-as model.whd copy.whd
+variax-workbench workbench-hd save-bank-as bank.bnk copy.bnk
+variax-workbench workbench-hd save-bundle-as library.bun copy.bun
+```
+
+The Open commands validate the selected container and list the preset names.
+Save As uses the output path you supply and refuses an existing destination.
+Use `--cancel` in place of the Open path or the Save As output path to cancel.
+On the desktop, each Open action starts a new tab. Save Bundle As suggests
+a dated `User Backup` filename using UTC.
+
 ### Reload selected Variax items
 
 For Variax Sync and Read unmodified, repeat `--slot BANK SLOT` and `--bank BANK`

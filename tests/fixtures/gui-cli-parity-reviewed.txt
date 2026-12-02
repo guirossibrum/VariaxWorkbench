@@ -211,6 +211,7 @@ src/families/variax/editor/tuning_presets.rs VariaxEditor::tuning_button Button:
 src/families/variax/editor/tuning_presets.rs VariaxEditor::tuning_presets_dialog changed key_pressed text_edit_singleline
 src/families/variax/editor/twelve_string.rs VariaxEditor::twelve_string_knob DragValue::new
 src/families/variax/editor/twelve_string.rs VariaxEditor::twelve_string_panel Button::new button_input
+src/families/workbench_hd/editor/mod.rs WorkbenchHdTab::actions clicked*2
 src/rig_check/gui/mod.rs App::update close_requested
 src/rig_check/gui/mod.rs Launch::show clicked*6
 src/rig_check/gui/mod.rs Wizard::action_time clicked

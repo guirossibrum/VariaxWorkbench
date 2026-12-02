@@ -10,6 +10,7 @@ mod rig_check;
 mod session;
 mod shell;
 mod variax;
+mod workbench_hd_files;
 
 use std::{ffi::OsString, path::Path};
 use variax_workbench::{
@@ -177,6 +178,15 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
             (W::FileCopy, [_, output]) if output == "--cancel" => files::cancelled(),
             (W::FileCopy, [input, output]) => Ok(files::copy(Path::new(input), Path::new(output))?),
             (W::FileCopy, _) => Err(invalid_usage(spec.section)),
+            (
+                W::Wb2OpenPreset
+                | W::Wb2OpenBank
+                | W::Wb2OpenBundle
+                | W::Wb2SavePresetAs
+                | W::Wb2SaveBankAs
+                | W::Wb2SaveBundleAs,
+                _,
+            ) => workbench_hd_files::run(command, values),
             (
                 W::VariaxInspect
                 | W::VariaxExtract

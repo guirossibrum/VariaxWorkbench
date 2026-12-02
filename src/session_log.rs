@@ -276,6 +276,12 @@ enum DeviceCheckStatusName {
 pub enum ShellAction {
     OpenInEditor,
     OpenFile,
+    OpenWb2Preset,
+    OpenWb2Bank,
+    OpenWb2Bundle,
+    SaveWb2PresetAs,
+    SaveWb2BankAs,
+    SaveWb2BundleAs,
     Save,
     SaveAs,
     SaveCopy,

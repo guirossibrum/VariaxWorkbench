@@ -85,8 +85,8 @@ fn synthetic_preset_bank_and_bundle_open_with_names_in_file_order() {
         let expected: Vec<_> = (1..=count)
             .map(|index| format!("Fixture {index}"))
             .collect();
-        assert_eq!(preview.names, expected);
+        assert_eq!(preview.file.as_ref().unwrap().names(), expected);
         assert!(!editor.dirty());
-        assert!(!editor.can_save());
+        assert!(editor.can_save());
     }
 }
