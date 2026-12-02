@@ -168,7 +168,8 @@ impl Workbench {
         let mut admitted = false;
         if enabled {
             self.with_active(|entry, services| {
-                if services.picker.is_open()
+                if !entry.editor.can_save()
+                    || services.picker.is_open()
                     || entry.editor.menu_busy()
                     || entry.editor.blocking_prompt()
                 {

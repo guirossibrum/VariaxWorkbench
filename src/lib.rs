@@ -183,6 +183,7 @@ pub mod workbench_asset;
 pub use families::workbench_hd::bank_bundle as workbench_hd_bank_bundle;
 pub use families::workbench_hd::model as workbench_hd_model;
 pub use families::workbench_hd::preset as workbench_hd_preset;
+pub use families::workbench_hd::preview as workbench_hd_preview;
 pub use families::workbench_hd::program as workbench_hd_program;
 pub use families::workbench_hd::tuning as workbench_hd_tuning;
 

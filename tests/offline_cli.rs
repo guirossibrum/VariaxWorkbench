@@ -136,6 +136,9 @@ fn structured_help_describes_offline_commands_and_build_capabilities() {
     assert!(presets.contains("Variax 600                inspect, rename"));
     assert!(presets.contains("PODxt Live                inspect, rename"));
     assert!(presets.contains("POD HD500X                unavailable"));
+    assert!(presets.contains("Workbench HD              inspect"));
+    let inspect_help = success(cli(["preset", "inspect", "--help"]));
+    assert!(inspect_help.contains("WB2P/WB2K/WB2B"));
     failure(cli(["preset", "inspect"]), "preset inspect FILE");
 }
 
@@ -273,6 +276,81 @@ fn conflicting_target_metadata_and_patch_containers_are_rejected() {
         failure(rename(&input, &output, "Renamed"), message);
         assert!(!output.exists());
     }
+}
+
+#[test]
+fn preset_inspect_previews_workbench_hd_presets_banks_and_bundles() {
+    use variax_workbench::workbench_hd_bank_bundle::{
+        BANKS_PER_BUNDLE, PRESETS_PER_BANK, Wb2Bank, Wb2Bundle, Wb2PresetRecord,
+    };
+
+    let names: Vec<_> = (1..=BANKS_PER_BUNDLE * PRESETS_PER_BANK)
+        .map(|number| format!("Model {number}"))
+        .collect();
+    let presets: Vec<_> = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let mut form = b"WB2P".to_vec();
+            form.extend(chunk(b"PINF", &[0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0]));
+            form.extend(chunk(b"LIST", b"PRST"));
+            let mut meta = b"META".to_vec();
+            if index != 1 {
+                meta.extend(chunk(b"INAM", format!("{name}\0").as_bytes()));
+            }
+            form.extend(chunk(b"LIST", &meta));
+            if index == 0 {
+                // The desktop accepts WB2 files beyond the legacy preset limit.
+                form.extend(chunk(b"JUNK", &vec![0; 1024 * 1024]));
+            }
+            chunk(b"FORM", &form)
+        })
+        .collect();
+    let bank_records = std::array::from_fn(|bank| {
+        Wb2Bank::new(
+            &[0; 12],
+            std::array::from_fn(|slot| {
+                Wb2PresetRecord::parse(&presets[bank * PRESETS_PER_BANK + slot]).unwrap()
+            }),
+        )
+        .unwrap()
+    });
+    let bank = bank_records[0].to_bytes().unwrap();
+    let bundle = Wb2Bundle::new(&[0; 12], bank_records)
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    for (filename, tag, count, bytes) in [
+        ("preset.whd", "WB2P", 1, &presets[0]),
+        ("bank.bnk", "WB2K", 5, &bank),
+        ("bundle.unrelated", "WB2B", 60, &bundle),
+    ] {
+        let path = dir.path().join(filename);
+        fs::write(&path, bytes).unwrap();
+        let preview = success(inspect(&path));
+        let mut lines = preview.lines();
+        assert_eq!(lines.next(), Some("family\tWorkbench HD"));
+        assert_eq!(lines.next(), Some(format!("format\tFORM/{tag}").as_str()));
+        assert_eq!(lines.next(), Some(format!("presets\t{count}").as_str()));
+        let expected: Vec<_> = names[..count]
+            .iter()
+            .enumerate()
+            .map(|(index, name)| {
+                let bank = index / PRESETS_PER_BANK + 1;
+                let slot = index % PRESETS_PER_BANK + 1;
+                let name = if index == 1 { "Unnamed preset" } else { name };
+                format!("preset\t{bank}\t{slot}\t{name:?}")
+            })
+            .collect();
+        assert_eq!(lines.collect::<Vec<_>>(), expected);
+    }
+    let broken = dir.path().join("broken.whd");
+    fs::write(&broken, b"FORM\0\0\0\x04WB2P").unwrap();
+    failure(inspect(&broken), "missing WB2P PINF");
+    fs::write(&broken, b"H5EP").unwrap();
+    failure(inspect(&broken), "expected an individual FORM tone");
 }
 
 #[test]
@@ -629,7 +707,7 @@ fn coverage_reports_the_approved_exemptions_and_tracked_capabilities() {
     assert_eq!(count("Exempt · [#366]"), 13);
     assert_eq!(count("Exempt · [#372]"), 37);
     assert_eq!(count("Exempt · "), 50);
-    assert_eq!(count("Pending · [#372]"), 44);
+    assert_eq!(count("Pending · [#372]"), 43);
     assert!(coverage.contains(&format!(
         "{} rows · {} implemented · {} pending · 50 exempt · {} catalogue only",
         rows.len(),
@@ -738,11 +816,14 @@ fn coverage_reports_the_approved_exemptions_and_tracked_capabilities() {
         }
     }
 
-    for family in ["workbench-hd", "jtv"] {
-        let prefix = format!("Family `{family}` · ");
-        assert!(rows.iter().any(|(row, entry)| {
-            row.starts_with(&prefix) && entry.starts_with("Pending · [#372]")
-        }));
+    assert!(rows.iter().any(|(row, entry)| {
+        row.starts_with("Family `jtv` · ") && entry.starts_with("Pending · [#372]")
+    }));
+    for row in [
+        "`ShellAction::OpenFile · Workbench HD preview`",
+        "Family `workbench-hd` · Workbench HD",
+    ] {
+        assert!(rows.contains(&(row, "Implemented · `preset inspect` |")));
     }
 }
 

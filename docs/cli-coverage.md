@@ -60,6 +60,13 @@ prerequisites, and typed session logging. Destructive commands must require
 explicit confirmation flags. Use fake transports in tests and leave real runs
 to the owner.
 
+The Workbench HD branch of the shared Open File action uses the same parser
+as `preset inspect FILE`. It prints the format and names from WB2P presets,
+WB2K banks and WB2B bundles, with one-based bank and slot positions
+([#524](https://github.com/guirossibrum/VariaxWorkbench/issues/524)).
+Broader Workbench HD CLI and session-log coverage is tracked in
+[#535](https://github.com/guirossibrum/VariaxWorkbench/issues/535).
+
 ## GUI source guard
 
 `cargo test --offline --no-default-features --test gui_cli_parity` parses the
@@ -520,10 +527,11 @@ Live Tone Locker and working-buffer drafts are tracked under [Live edits](#live-
 
 ### HD500X offline session adoption
 
-[#357](https://github.com/guirossibrum/VariaxWorkbench/issues/357) adds
-HD500X tabs using the desktop editor's offline library and pending-change
-evidence. `open hd500x FILE` accepts H5EP, H5ES and H5EB. `hd500x extract
-SETLIST PRESET` adds a standalone child entry and selects it. Use
+The CLI session from [#357](https://github.com/guirossibrum/VariaxWorkbench/issues/357)
+uses the shared HD500X offline library and pending-change rules. The desktop
+HD500X tab is deferred under [#477](https://github.com/guirossibrum/VariaxWorkbench/issues/477).
+`open hd500x FILE` accepts H5EP, H5ES and H5EB.
+`hd500x extract SETLIST PRESET` adds a standalone child entry and selects it. Use
 `hd500x entry INDEX` and `hd500x slot SLOT` to select an entry and effect
 slot. All HD500X indices are zero-based. `hd500x inspect` lists entries,
 dirty markers, staged choices, and the active menu and reverb defaults panel.
@@ -667,7 +675,7 @@ variax-workbench gui --preset MODEL.vwm --tab pickups --screenshot NEW.png
   checks their declared product and version. The HD500X selector inspects
   FORM/L6FF structure with physical applicability unknown. The HD500X
   descriptor command accepts a single complete offline Windows driver device
-  descriptor. Workbench HD and JTV-69 remain catalogue-only. The recording
+  descriptor. Workbench HD and JTV-69 firmware inspection remain catalogue-only. The recording
   session's `route` command already selects the offline PODxt record route.
 - To open an offline editor from the terminal, choose `session` and use
   `new` or `open` with the relevant family.

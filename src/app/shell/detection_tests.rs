@@ -331,7 +331,7 @@ fn confirmed_inventory_supersedes_an_old_snapshot_and_periodic_failure_retries()
     confirmed.unwrap().send(Ok((devices.clone(), 10))).unwrap();
     drive_inventory(&ctx, &mut app, |app| !app.inventory_refresh.busy());
     assert_eq!(entries(&app)[0].2.device.key.attachment, original);
-    assert!(entries(&app).iter().any(|entry| entry.0 == "hd500x"));
+    assert_eq!(entries(&app).len(), 1);
 
     tick(&ctx, &mut app);
     receive()
@@ -598,7 +598,7 @@ fn verified_identity_opens_variax_without_duplicate_or_stealing_focus() {
 }
 
 #[test]
-fn detect_defaults_to_no_and_scans_for_hd500x_only_after_confirmation() {
+fn detect_defaults_to_no_and_keeps_hd500x_out_after_confirmation() {
     let (ctx, mut app, source) = fixture();
     source.usb(true, true);
     tick(&ctx, &mut app);
@@ -638,34 +638,22 @@ fn detect_defaults_to_no_and_scans_for_hd500x_only_after_confirmation() {
     let tabs = entries(&app);
     assert_eq!(
         tabs.iter().map(|tab| tab.0).collect::<Vec<_>>(),
-        ["podxt", "variax", "hd500x"]
+        ["podxt", "variax"]
     );
-    assert_eq!(tabs[2].2.status(), "Live connection not supported yet");
     assert_eq!(app.tabs.active, Some(tabs[0].1));
 }
 
 #[test]
-fn hd500x_replug_requires_a_new_confirmed_scan() {
+fn hd500x_only_inventory_does_not_open_a_tab_after_confirmation() {
     let (ctx, mut app, source) = fixture();
     source.usb(false, true);
     tick(&ctx, &mut app);
     assert!(app.tabs.entries.is_empty());
     detection_button(&ctx, &mut app, "start-detect");
     detection_button(&ctx, &mut app, "yes");
-    let id = entries(&app)[0].1;
-    tick(&ctx, &mut app);
-    assert_eq!(entries(&app)[0].1, id);
-    source.usb(false, false);
-    tick(&ctx, &mut app);
-    assert_eq!(entries(&app)[0].2.connection, Connection::Disconnected);
-    app.close_tab(id, &ctx);
     assert!(app.tabs.entries.is_empty());
-    source.usb(false, true);
-    tick(&ctx, &mut app);
-    assert!(app.tabs.entries.is_empty());
-    detection_button(&ctx, &mut app, "start-detect");
-    detection_button(&ctx, &mut app, "yes");
-    assert_ne!(entries(&app)[0].1, id);
+    let output = frame(&ctx, &mut app, vec![]);
+    assert!(!has_label(&output.shapes, "POD HD500X Connected"));
 }
 
 #[test]
@@ -2190,8 +2178,7 @@ fn connection_window_updates_after_startup_and_keeps_the_open_editor() {
     let waiting = frame(&ctx, &mut app, vec![]);
     assert!(has_label(&waiting.shapes, "PODxt Live"));
     assert!(has_label(&waiting.shapes, "Checking connection…"));
-    assert!(has_label(&waiting.shapes, "POD HD500X Connected"));
-    assert!(has_label(&waiting.shapes, "Live connection not supported"));
+    assert!(!has_label(&waiting.shapes, "POD HD500X Connected"));
     assert!(!has_label(
         &waiting.shapes,
         "No supported device is connected"
@@ -2249,7 +2236,7 @@ fn connection_window_scopes_disconnect_and_reconnect_to_the_current_generation()
     assert!(has_label(&guitar_lost.shapes, "Disconnected"));
     assert!(!has_label(&guitar_lost.shapes, "Variax 300/600 Connected"));
     assert!(has_label(&guitar_lost.shapes, "PODxt Live Connected"));
-    assert!(has_label(&guitar_lost.shapes, "POD HD500X Connected"));
+    assert!(!has_label(&guitar_lost.shapes, "POD HD500X Connected"));
 
     source.notice(&relay, SimulatedNotice::Connected);
     tick(&ctx, &mut app);
@@ -2275,7 +2262,7 @@ fn connection_window_scopes_disconnect_and_reconnect_to_the_current_generation()
     assert!(!has_label(&relay_lost.shapes, "PODxt Live Connected"));
     assert!(!has_label(&relay_lost.shapes, "Variax 300/600 Connected"));
     assert_eq!(entries(&app)[1].2.connection, Connection::Disconnected);
-    assert!(has_label(&relay_lost.shapes, "POD HD500X Connected"));
+    assert!(!has_label(&relay_lost.shapes, "POD HD500X Connected"));
 
     source.usb(true, true);
     tick(&ctx, &mut app);

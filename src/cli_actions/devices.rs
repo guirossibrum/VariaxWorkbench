@@ -21,9 +21,11 @@ pub const fn family_id(family: DeviceFamily) -> &'static str {
 
 pub(super) const fn profile_coverage(profile: ProductProfile) -> Coverage {
     match profile {
-        ProductProfile::Variax600 | ProductProfile::PodxtLive => workbench(W::PresetInspect),
+        ProductProfile::Variax600 | ProductProfile::PodxtLive | ProductProfile::WorkbenchHd => {
+            workbench(W::PresetInspect)
+        }
         ProductProfile::PodHd500x => workbench(W::HdInspect),
-        ProductProfile::WorkbenchHd | ProductProfile::Jtv69 => Split::CatalogueOnly.pending(),
+        ProductProfile::Jtv69 => Split::CatalogueOnly.pending(),
     }
 }
 

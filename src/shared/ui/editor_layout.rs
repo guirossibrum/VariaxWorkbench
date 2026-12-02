@@ -207,7 +207,8 @@ fn stack_regions(workspace: Rect, art: Vec2, twelve_string: bool) -> EditorRegio
     }
 }
 
-fn body_and_inspector(top: Rect, art: Vec2, art_limit: Vec2) -> (Rect, Rect) {
+/// Fit the body within the row and reserve the remaining width for the inspector.
+pub fn body_and_inspector(top: Rect, art: Vec2, art_limit: Vec2) -> (Rect, Rect) {
     let width = top.width();
     let gap = COLUMN_GAP.min(width * 0.25);
     let inspector_budget = INSPECTOR_MIN_WIDTH.min(width * 0.46);

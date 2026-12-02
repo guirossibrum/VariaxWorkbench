@@ -8,6 +8,8 @@ use variax_workbench::{
     pod_preset::{PodTone, TONE_BYTES_CEILING, ToneError},
     preset::PresetFile,
     rig::ProductProfile,
+    workbench_hd_bank_bundle::PRESETS_PER_BANK,
+    workbench_hd_preview::{FILE_BYTES_CEILING, FileKind},
 };
 
 enum OfflinePreset {
@@ -16,23 +18,6 @@ enum OfflinePreset {
 }
 
 impl OfflinePreset {
-    fn read(path: &Path) -> Result<Self, String> {
-        let with_path = |detail: &str| format!("{}: {detail}", path.display());
-        let bytes = open_candidate(path, TONE_BYTES_CEILING).map_err(|error| {
-            // Keep the CLI diagnostics for the shared picker's validation failures.
-            match error.as_str() {
-                "Choose a regular preset, bank, or collection file." => {
-                    with_path("input must be a regular file")
-                }
-                "File exceeds the offline open size limit." => {
-                    with_path("preset exceeds the 1 MiB offline file limit")
-                }
-                _ => error,
-            }
-        })?;
-        Self::parse(bytes).map_err(|detail| with_path(&detail))
-    }
-
     fn parse(bytes: Vec<u8>) -> Result<Self, String> {
         // The containers are shared. PodTone validates the framing and unique
         // PINF before reporting the target; only known Variax IDs allow fallback.
@@ -49,19 +34,36 @@ impl OfflinePreset {
     }
 }
 
+const LEGACY_SIZE_ERROR: &str = "preset exceeds the 1 MiB offline file limit";
+
+fn with_path(path: &Path, detail: &str) -> String {
+    format!("{}: {detail}", path.display())
+}
+
+fn read_input(path: &Path, ceiling: u64, size_error: &str) -> Result<Vec<u8>, String> {
+    open_candidate(path, ceiling).map_err(|error| match error.as_str() {
+        "Choose a regular preset, bank, or collection file." => {
+            with_path(path, "input must be a regular file")
+        }
+        "File exceeds the offline open size limit." => with_path(path, size_error),
+        _ => error,
+    })
+}
+
 pub(super) fn print_formats() -> Result<(), CommandError> {
     outputln!(
-        "\nSupported files use FORM/L6PA, FORM/L6FS or FORM/L6AS with a validated preset target.\n\
-         Inputs must be regular files, up to 1 MiB. Rename writes to a new path.\n\n\
+        "\nLegacy preset files use FORM/L6PA, FORM/L6FS or FORM/L6AS with a validated preset target.\n\
+         Inputs must be regular files. The legacy preset limit is 1 MiB. Rename writes to a new path.\n\
+         Workbench HD inspect lists names from FORM/WB2P, FORM/WB2K or FORM/WB2B\n\
+         files up to 16 MiB, with banks and slots numbered from one.\n\n\
          Offline preset commands by product:"
     )?;
     for profile in ProductProfile::ALL {
         let support = match profile {
             ProductProfile::Variax600 => "inspect, rename (also Variax 300/500/700)",
             ProductProfile::PodxtLive => "inspect, rename",
-            ProductProfile::WorkbenchHd | ProductProfile::Jtv69 | ProductProfile::PodHd500x => {
-                "unavailable for this product"
-            }
+            ProductProfile::WorkbenchHd => "inspect (read-only preset, bank and bundle names)",
+            ProductProfile::Jtv69 | ProductProfile::PodHd500x => "unavailable for this product",
         };
         outputln!("  {:<25} {support}", profile.label())?;
     }
@@ -69,7 +71,29 @@ pub(super) fn print_formats() -> Result<(), CommandError> {
 }
 
 pub(super) fn inspect(path: &Path) -> Result<(), CommandError> {
-    let preset = OfflinePreset::read(path)?;
+    let bytes = read_input(
+        path,
+        FILE_BYTES_CEILING,
+        "file exceeds the 16 MiB offline inspection limit",
+    )?;
+    if let Some(kind) = FileKind::identify(&bytes) {
+        let names = kind
+            .read_names(&bytes)
+            .map_err(|detail| with_path(path, &detail))?;
+        let tag = kind.tag();
+        let count = names.len();
+        outputln!("family\tWorkbench HD\nformat\tFORM/{tag}\npresets\t{count}")?;
+        for (index, name) in names.iter().enumerate() {
+            let bank = index / PRESETS_PER_BANK + 1;
+            let slot = index % PRESETS_PER_BANK + 1;
+            outputln!("preset\t{bank}\t{slot}\t{name:?}")?;
+        }
+        return Ok(());
+    }
+    if bytes.len() as u64 > TONE_BYTES_CEILING {
+        return Err(with_path(path, LEGACY_SIZE_ERROR).into());
+    }
+    let preset = OfflinePreset::parse(bytes).map_err(|detail| with_path(path, &detail))?;
     let (family, name, container, device, version, models) = match &preset {
         OfflinePreset::Variax(preset) => {
             let bytes = preset.as_bytes();
@@ -99,7 +123,8 @@ pub(super) fn inspect(path: &Path) -> Result<(), CommandError> {
 }
 
 pub(super) fn rename(input: &Path, output: &Path, name: &str) -> Result<(), String> {
-    match OfflinePreset::read(input)? {
+    let bytes = read_input(input, TONE_BYTES_CEILING, LEGACY_SIZE_ERROR)?;
+    match OfflinePreset::parse(bytes).map_err(|detail| with_path(input, &detail))? {
         OfflinePreset::Variax(mut preset) => {
             preset.rename(name)?;
             save_new(output, preset.as_bytes())
