@@ -33,7 +33,7 @@ mod startup_backup;
 mod string_volume;
 pub use string_volume::print_help as print_string_volume_help;
 pub mod locker;
-pub use download::{Download, Downloads, print_download_help};
+pub use download::{Download, DownloadOutcome, DownloadTerminal, Downloads, print_download_help};
 mod podxt_edit;
 mod podxt_session;
 mod try_tone;

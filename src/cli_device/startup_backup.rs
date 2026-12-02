@@ -257,23 +257,10 @@ pub(super) fn after_verified<B: super::workflow::Backend>(
     )
 }
 
-#[cfg(all(
-    not(test),
-    feature = "usb",
-    any(target_os = "linux", target_os = "macos")
-))]
-pub(super) fn publish_alternate(report: Option<Report>) -> Result<(), CommandError> {
-    write_alternate(report, &mut std::io::stderr().lock())
-}
-
-#[cfg(all(
-    not(test),
-    feature = "usb",
-    any(target_os = "linux", target_os = "macos")
-))]
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
 pub(super) fn write_alternate(
     report: Option<Report>,
-    terminal: &mut impl std::io::Write,
+    terminal: &mut dyn std::io::Write,
 ) -> Result<(), CommandError> {
     if let Some(report) = report {
         writeln!(terminal, "{}", report.render(false)?).map_err(|error| error.to_string())?;
@@ -309,8 +296,8 @@ pub(super) fn choose_at_terminal(
 #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
 pub(super) fn prompt(
     unit: &UnitReport,
-    input: Option<&mut impl std::io::BufRead>,
-    output: &mut impl std::io::Write,
+    input: Option<&mut (impl std::io::BufRead + ?Sized)>,
+    output: &mut (impl std::io::Write + ?Sized),
     stopping: impl Fn() -> bool,
 ) -> Result<Option<Choice>, CommandError> {
     let io_error = |error: std::io::Error| {
@@ -359,7 +346,7 @@ pub(super) fn prompt(
 
 #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
 fn read_answer(
-    input: &mut impl std::io::BufRead,
+    input: &mut (impl std::io::BufRead + ?Sized),
     stopping: impl Fn() -> bool,
 ) -> std::io::Result<String> {
     use std::io::{Error, ErrorKind};

@@ -38,7 +38,8 @@ select a single eligible unit by family. If several units match, add
 
 The terminal offers the shared per-family library backup on the first
 verified connection through `device status`, `device read-current`,
-`device podxt-diagnostic`, standalone `device download`, guided `device check`,
+`device podxt-diagnostic`, `device download` standalone or inside `session`,
+guided `device check`,
 `device tuner`, and `device follow` with or without a draft. Enter **y** to
 back up, **n** to remember Skip, or press Enter to decide later. After **y**,
 press Enter to save under `Documents/Rig Check/backup/` or enter a custom
@@ -51,6 +52,11 @@ or partial backup before sending normal stream events.
 variax-workbench device status podxt --yes --startup-backup
 variax-workbench device status variax --yes --skip-startup-backup
 ```
+
+Inside `session`, put the startup choice on the `device download` line. A
+script keeps reading session commands after the offer, and a failed backup
+leaves the completed download available to `open-downloaded`. Backup prompts
+and results use stderr, including when download progress uses `--json`.
 
 A verified backup is available to the desktop through the shared library
 preferences. To back up on demand after a decision, use `device backup`.

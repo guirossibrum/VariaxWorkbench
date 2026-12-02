@@ -432,7 +432,41 @@ fn edit_buffer_matches_on_linux_and_macos_after_both_metadata_spans_and_release(
         )
         .unwrap();
         backend.assert_finished(2);
-        crate::preset::PresetFile::parse(result.download.unwrap().bytes).unwrap()
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let capture = {
+            use crate::cli_device::download::{DownloadTerminal, finish_completed};
+            let root = tempfile::tempdir().unwrap();
+            let request =
+                Request::parse(&["variax", "--edit-buffer", "--yes"].map(OsString::from)).unwrap();
+            let mut input = b"n\nquit\n".as_slice();
+            let mut errors = Vec::new();
+            let completed = finish_completed(
+                &request,
+                result,
+                &Trace::begin(Endpoint::Workbench),
+                None,
+                Some(root.path()),
+                &backend,
+                DownloadTerminal {
+                    input: Some(&mut input),
+                    errors: &mut errors,
+                },
+            );
+            completed.startup.unwrap();
+            assert_eq!(input, b"quit\n");
+            assert!(
+                String::from_utf8(errors)
+                    .unwrap()
+                    .contains("Back up the Variax")
+            );
+            assert!(crate::startup_backup_decided(root.path(), "variax"));
+            assert!(!crate::startup_backup_decided(root.path(), "podxt"));
+            backend.assert_finished(2);
+            completed.capture
+        };
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let capture = result.download;
+        crate::preset::PresetFile::parse(capture.unwrap().bytes).unwrap()
     };
     let linux = read_on(RouteClass::LinuxVariaxViaPodxtUsb);
     let macos = read_on(RouteClass::MacVariaxViaPodxtUsb);
@@ -499,4 +533,120 @@ fn standalone_download_uses_the_shared_decision_for_the_verified_attachment() {
     assert!(crate::startup_backup_decided(root.path(), "podxt"));
     assert!(!crate::startup_backup_decided(root.path(), "variax"));
     backend.assert_finished(1);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn session_download_resolves_script_choices_without_consuming_input_or_losing_capture() {
+    use crate::cli_device::{
+        download::{DownloadTerminal, finish_completed},
+        startup_backup,
+    };
+
+    for (flag, save_backup) in [
+        (None, false),
+        (Some("--skip-startup-backup"), false),
+        (Some("--startup-backup"), false),
+        (Some("--startup-backup"), true),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let blocked = root.path().join("not-a-directory");
+        std::fs::write(&blocked, b"keep").unwrap();
+        let folder = root.path().join("backup");
+        let mut args = ["podxt", "--tone-bank", "--yes", "--json"]
+            .map(OsString::from)
+            .to_vec();
+        if let Some(flag) = flag {
+            args.push(flag.into());
+            if flag == "--startup-backup" {
+                let destination = if save_backup { &folder } else { &blocked };
+                args.push(destination.as_os_str().into());
+            }
+        }
+        let (args, decision) = startup_backup::extract_choice(&args).unwrap();
+        let request = Request::parse(&args).unwrap();
+        let trace = Trace::begin(Endpoint::Workbench);
+        let mut scripts = vec![pod(std::iter::once(pod_identity())
+            .chain(
+                podxt::Location::all(&BankKind::ALL[..1])
+                    .map(|slot| stored(slot, Some(tone_reply()))),
+            )
+            .collect())];
+        if save_backup {
+            let mut backup = pod_start();
+            backup.extend(
+                podxt::Location::all(&BankKind::ALL).map(|slot| stored(slot, Some(tone_reply()))),
+            );
+            backup.push(tone());
+            scripts.push(pod(backup));
+        }
+        let mut backend = CaptureBackend::new(scripts);
+        backend.preferences = Some(root.path().join("editor-preferences.txt"));
+        let mut json = Vec::new();
+        let complete = crate::cli_device::workflow::downloads::run(
+            &mut Downloads::default(),
+            &request,
+            &trace,
+            || Ok(fixture()),
+            &backend,
+            |progress| progress.write(request.family, true, &mut json),
+        )
+        .unwrap();
+        assert_eq!(backend.state.closed.get(), 1);
+        let mut input = b"open-downloaded podxt 1\n".as_slice();
+        let mut errors = Vec::new();
+        let result = finish_completed(
+            &request,
+            complete,
+            &trace,
+            decision.as_ref(),
+            Some(root.path()),
+            &backend,
+            DownloadTerminal {
+                input: Some(&mut input),
+                errors: &mut errors,
+            },
+        );
+        backend.assert_finished(if save_backup { 2 } else { 1 });
+        assert!(
+            backend
+                .state
+                .opened
+                .borrow()
+                .iter()
+                .all(|(path, _)| path == "8-2.1")
+        );
+        assert_eq!(input, b"open-downloaded podxt 1\n");
+        assert!(result.capture.is_some());
+        let stdout = String::from_utf8(json).unwrap();
+        assert!(!stdout.is_empty());
+        assert!(
+            stdout
+                .lines()
+                .all(|line| serde_json::from_str::<serde_json::Value>(line).is_ok())
+        );
+        let stderr = String::from_utf8(errors).unwrap();
+        if save_backup {
+            result.startup.unwrap();
+            let receipt = backend
+                .backup_preferences()
+                .unwrap()
+                .latest_podxt_library()
+                .unwrap();
+            assert!(verified_manifest_entries(receipt.folder()).is_ok());
+            assert!(folder.read_dir().unwrap().next().is_some());
+            assert!(!stderr.contains("First connection"));
+        } else if flag == Some("--startup-backup") {
+            assert!(result.startup.is_err());
+            assert!(!stderr.is_empty());
+            assert_eq!(std::fs::read(&blocked).unwrap(), b"keep");
+        } else {
+            result.startup.unwrap();
+            assert_eq!(stderr.contains("First connection"), flag.is_none());
+        }
+        assert_eq!(
+            crate::startup_backup_decided(root.path(), "podxt"),
+            save_backup || flag == Some("--skip-startup-backup")
+        );
+    }
 }
