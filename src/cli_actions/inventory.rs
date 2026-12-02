@@ -37,13 +37,17 @@ macro_rules! gui_inventory {
     };
 }
 
-// Actions without a dedicated session-log control ID.
+// Desktop metadata and family-specific coverage for shared actions.
 const DESKTOP_METADATA: &[(&str, Coverage)] = &[
     (
         "PODxt Live channel recall · linked Variax model",
         workbench(W::DeviceRecallLinked),
     ),
     ("Atomic file copy", workbench(W::FileCopy)),
+    (
+        "ShellAction::OpenFile · Workbench HD preview",
+        workbench(W::PresetInspect),
+    ),
     ("Desktop launcher help", workbench(W::Help)),
     ("PODxt General preferences", workbench(W::PodxtPreferences)),
     (

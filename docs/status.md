@@ -33,9 +33,9 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 Editors and CLI:
 
-- The Workbench HD desktop tab routes WB2P, WB2K and WB2B files to a read-only
-  preview with an adaptive layout. It replaces the HD500X desktop tab and its
-  discovery entry. The HD500X CLI remains available ([#524](https://github.com/guirossibrum/VariaxWorkbench/issues/524)).
+- The Workbench HD desktop tab and `preset inspect FILE` share the read-only
+  WB2P, WB2K and WB2B name preview. The adaptive layout replaces the HD500X
+  desktop tab and its discovery entry. The HD500X CLI remains available ([#524](https://github.com/guirossibrum/VariaxWorkbench/issues/524)).
 
 - Workbench HD 2.15 WB2K banks and WB2B bundles preserve header and preset
   bytes and save new copies atomically. Six offline tests cover a byte-for-byte

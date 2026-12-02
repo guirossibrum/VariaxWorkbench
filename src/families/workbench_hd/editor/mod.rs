@@ -3,8 +3,7 @@ use super::{
 };
 use variax_workbench::{
     HistoryAction,
-    workbench_hd_bank_bundle::{Wb2Bank, Wb2Bundle},
-    workbench_hd_preset::Wb2Preset,
+    workbench_hd_preview::{FILE_BYTES_CEILING, FileKind},
 };
 
 mod layout;
@@ -15,55 +14,13 @@ pub(super) struct Family;
 
 pub(super) const FAMILY: Family = Family;
 
-#[derive(Clone, Copy)]
-enum FileKind {
-    Preset,
-    Bank,
-    Bundle,
-}
-
-impl FileKind {
-    fn identify(bytes: &[u8]) -> Option<Self> {
-        match (bytes.get(..4), bytes.get(8..12)) {
-            (Some(b"FORM"), Some(b"WB2P")) => Some(Self::Preset),
-            (Some(b"FORM"), Some(b"WB2K")) => Some(Self::Bank),
-            (Some(b"FORM"), Some(b"WB2B")) => Some(Self::Bundle),
-            _ => None,
-        }
-    }
-
-    fn read_names(self, bytes: &[u8]) -> Result<Vec<String>, String> {
-        fn preset_name(preset: &Wb2Preset<'_>) -> String {
-            match preset.name {
-                Some(name) if !name.is_empty() => String::from_utf8_lossy(name).into_owned(),
-                _ => "Unnamed preset".into(),
-            }
-        }
-
-        Ok(match self {
-            Self::Preset => vec![preset_name(&Wb2Preset::parse(bytes)?)],
-            Self::Bank => Wb2Bank::parse(bytes)?
-                .presets()
-                .iter()
-                .map(|record| preset_name(record.preset()))
-                .collect(),
-            Self::Bundle => Wb2Bundle::parse(bytes)?
-                .banks()
-                .iter()
-                .flat_map(|bank| bank.presets())
-                .map(|record| preset_name(record.preset()))
-                .collect(),
-        })
-    }
-}
-
 impl ProductFamily for Family {
     fn info(&self) -> FamilyInfo {
         FamilyInfo {
             id: "workbench-hd",
             title: "Workbench HD",
             new_label: "Workbench HD",
-            ceiling: variax_workbench::document::FILE_BYTES_CEILING,
+            ceiling: FILE_BYTES_CEILING,
             extensions: &["whd", "bnk", "bun"],
         }
     }

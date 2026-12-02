@@ -60,10 +60,12 @@ prerequisites, and typed session logging. Destructive commands must require
 explicit confirmation flags. Use fake transports in tests and leave real runs
 to the owner.
 
-The Workbench HD desktop shell ([#524](https://github.com/guirossibrum/VariaxWorkbench/issues/524))
-uses the shared Open and New Offline Tab actions. WB2 file preview coverage
-in the CLI is tracked in [#537](https://github.com/guirossibrum/VariaxWorkbench/issues/537);
-the Workbench HD layout's editor and device controls are unavailable.
+The Workbench HD branch of the shared Open File action uses the same parser
+as `preset inspect FILE`. It prints the format and names from WB2P presets,
+WB2K banks and WB2B bundles, with one-based bank and slot positions
+([#524](https://github.com/guirossibrum/VariaxWorkbench/issues/524)).
+Broader Workbench HD CLI and session-log coverage is tracked in
+[#535](https://github.com/guirossibrum/VariaxWorkbench/issues/535).
 
 ## GUI source guard
 
@@ -673,7 +675,7 @@ variax-workbench gui --preset MODEL.vwm --tab pickups --screenshot NEW.png
   checks their declared product and version. The HD500X selector inspects
   FORM/L6FF structure with physical applicability unknown. The HD500X
   descriptor command accepts a single complete offline Windows driver device
-  descriptor. Workbench HD and JTV-69 remain catalogue-only. The recording
+  descriptor. Workbench HD and JTV-69 firmware inspection remain catalogue-only. The recording
   session's `route` command already selects the offline PODxt record route.
 - To open an offline editor from the terminal, choose `session` and use
   `new` or `open` with the relevant family.

@@ -2,7 +2,7 @@ use super::*;
 use crate::editor::tabs::Tabs;
 use std::path::PathBuf;
 use variax_workbench::workbench_hd_bank_bundle::{
-    BANKS_PER_BUNDLE, PRESETS_PER_BANK, Wb2PresetRecord,
+    BANKS_PER_BUNDLE, PRESETS_PER_BANK, Wb2Bank, Wb2Bundle, Wb2PresetRecord,
 };
 
 pub(in crate::editor) const EMPTY_PRESET: &[u8] =
