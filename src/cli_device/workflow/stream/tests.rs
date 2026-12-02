@@ -19,6 +19,7 @@ struct Fake {
     release_failure: bool,
     tuner_off_failure: bool,
     library_follow_preset: Option<variax::Preset>,
+    library_follow_tone_position: bool,
     stop_after_replay: bool,
     writes_log: RefCell<Vec<Vec<u8>>>,
 }
@@ -59,7 +60,12 @@ impl Link for Script<'_> {
             } else if bytes == variax::VariaxRequest::SessionOn.bytes() {
                 self.session_ons += 1;
                 if self.session_ons == 1 {
-                    vec![vec![0xc0, preset.program_number()]]
+                    let mut updates = Vec::new();
+                    if self.fake.library_follow_tone_position {
+                        updates.push(vec![0xb0, 79, 30]);
+                    }
+                    updates.push(vec![0xc0, preset.program_number()]);
+                    updates
                 } else {
                     Vec::new()
                 }
@@ -822,8 +828,10 @@ fn variax_follow_replays_only_the_settled_draft_before_publishing_the_slot() {
                             }
                         }
                     },
-                    || true,
-                    || Err("unexpected unsaved prompt".into()),
+                    FollowDecisions {
+                        proceed: || true,
+                        choose_unsaved: || Err("unexpected unsaved prompt".into()),
+                    },
                 )
             },
         )
@@ -921,13 +929,18 @@ fn variax_follow_without_backup_downloads_library_before_draft_replay() {
                             fake.stop.set(true);
                         }
                     },
-                    || {
-                        let writes = fake.writes_log.borrow();
-                        assert_eq!(writes.as_slice(), [variax::VariaxRequest::Identity.bytes()]);
-                        assert!(!fake.released.get());
-                        true
+                    FollowDecisions {
+                        proceed: || {
+                            let writes = fake.writes_log.borrow();
+                            assert_eq!(
+                                writes.as_slice(),
+                                [variax::VariaxRequest::Identity.bytes()]
+                            );
+                            assert!(!fake.released.get());
+                            true
+                        },
+                        choose_unsaved: || Err("unexpected unsaved prompt".into()),
                     },
-                    || Err("unexpected unsaved prompt".into()),
                 )
             },
         )
@@ -1037,8 +1050,10 @@ fn dirty_standalone_cancel_keeps_selection_replays_buffer_and_logs_cancelled() {
                             presets.push((bank, slot));
                         }
                     },
-                    || true,
-                    || Ok(FollowUnsavedChoice::Cancel),
+                    FollowDecisions {
+                        proceed: || true,
+                        choose_unsaved: || Ok(FollowUnsavedChoice::Cancel),
+                    },
                 )
             },
         )
@@ -1142,29 +1157,31 @@ fn ctrl_c_during_unsaved_prompt_cancels_stream_and_checks_release() {
                         presets.push((bank, slot));
                     }
                 },
-                || true,
-                || {
-                    let line = read_cancellable_prompt_line(
-                        || fake.stopping(),
-                        || {
-                            if supplied_partial.get() {
-                                // The next timed poll observes SIGINT after a partial line.
-                                fake.stop.set(true);
-                                Ok(false)
-                            } else {
-                                Ok(true)
-                            }
-                        },
-                        || {
-                            assert!(!supplied_partial.replace(true));
-                            Ok(Some(b"dis".to_vec()))
-                        },
-                    )?;
-                    Ok(if line == "save" {
-                        FollowUnsavedChoice::Save
-                    } else {
-                        FollowUnsavedChoice::Cancel
-                    })
+                FollowDecisions {
+                    proceed: || true,
+                    choose_unsaved: || {
+                        let line = read_cancellable_prompt_line(
+                            || fake.stopping(),
+                            || {
+                                if supplied_partial.get() {
+                                    // The next timed poll observes SIGINT after a partial line.
+                                    fake.stop.set(true);
+                                    Ok(false)
+                                } else {
+                                    Ok(true)
+                                }
+                            },
+                            || {
+                                assert!(!supplied_partial.replace(true));
+                                Ok(Some(b"dis".to_vec()))
+                            },
+                        )?;
+                        Ok(if line == "save" {
+                            FollowUnsavedChoice::Save
+                        } else {
+                            FollowUnsavedChoice::Cancel
+                        })
+                    },
                 },
             )
         },
@@ -1182,6 +1199,74 @@ fn ctrl_c_during_unsaved_prompt_cancels_stream_and_checks_release() {
             .iter()
             .all(|bytes| bytes.get(6) != Some(&0x43))
     );
+}
+
+#[test]
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+fn follow_startup_skip_and_unsaved_choice_run_together() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("standalone.vwm");
+    std::fs::write(
+        &path,
+        include_bytes!("../../../../tests/fixtures/synthetic-host-preset.vwm"),
+    )
+    .unwrap();
+    let target = variax::Preset::new(0, 4).unwrap();
+    let fake = Fake {
+        library_follow_preset: Some(target),
+        library_follow_tone_position: true,
+        stop_after_replay: true,
+        ..Fake::default()
+    };
+    let request = request(
+        WorkbenchCommand::DeviceFollow,
+        &[
+            "variax",
+            "--yes",
+            "--unit",
+            "variax:8-2.1",
+            "--draft",
+            path.to_str().unwrap(),
+            "--confirm",
+            "--if-unsaved",
+            "cancel",
+            "--skip-startup-backup",
+        ],
+    )
+    .unwrap();
+    assert_eq!(request.unit.as_deref(), Some("variax:8-2.1"));
+    assert_eq!(request.family, Some(DeviceFamily::VariaxWorkbench));
+    let trace = Trace::begin(Endpoint::Workbench);
+    let mut selected = Vec::new();
+    crate::cli_device::startup_backup::run_stream(
+        &request,
+        &trace,
+        || Ok(inventory()),
+        &fake,
+        Some(folder.path()),
+        |_| panic!("the explicit startup-backup skip must not ask again"),
+        |_, event| {
+            if let Event::Preset { bank, slot } = event {
+                selected.push((bank, slot));
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+
+    assert!(crate::startup_backup_decided(folder.path(), "variax"));
+    assert!(fake.released.get(), "the checked link must be released");
+    assert!(
+        selected
+            .iter()
+            .all(|selection| *selection != (target.bank_name(), target.slot() + 1)),
+        "Cancel retains the standalone selection while Follow continues"
+    );
+    assert!(fake.writes_log.borrow().iter().any(|bytes| {
+        bytes
+            .windows(7)
+            .any(|window| window == [0xf0, 0, 1, 0x0c, 7, 0, 0x43])
+    }));
 }
 
 #[test]
@@ -1223,8 +1308,10 @@ fn clean_standalone_follow_restores_library_without_prompt() {
                             fake.stop.set(true);
                         }
                     },
-                    || true,
-                    || panic!("clean standalone model must not prompt"),
+                    FollowDecisions {
+                        proceed: || true,
+                        choose_unsaved: || panic!("clean standalone model must not prompt"),
+                    },
                 )
             },
         )

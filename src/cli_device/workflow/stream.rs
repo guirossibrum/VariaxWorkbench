@@ -35,7 +35,7 @@ fn choose_unsaved(
         return Err("The standalone Variax model has unsaved changes. Use --if-unsaved save, --if-unsaved discard, or --if-unsaved cancel.".into());
     }
     let mut terminal = stderr.lock();
-        write!(terminal, "Standalone Variax model has unsaved changes. Save, discard, or cancel this selection? Follow will continue. [save/discard/cancel] ")
+    write!(terminal, "Standalone Variax model has unsaved changes. Save, discard, or cancel this selection? Follow will continue. [save/discard/cancel] ")
         .and_then(|()| terminal.flush())
         .map_err(|error| format!("Cannot show the unsaved-model prompt: {error}"))?;
     let input = read_prompt_line(stopping)?;
@@ -421,6 +421,11 @@ enum Stream {
     Podxt(ReadCommand),
 }
 
+struct FollowDecisions<Proceed, ChooseUnsaved> {
+    proceed: Proceed,
+    choose_unsaved: ChooseUnsaved,
+}
+
 impl Stream {
     fn profile(self) -> ProductProfile {
         match self {
@@ -458,9 +463,15 @@ impl Stream {
         drafts: &mut replay::Drafts,
         stopping: impl Fn() -> bool,
         mut publish: impl FnMut(Event),
-        proceed: impl FnOnce() -> bool,
-        mut choose_unsaved: impl FnMut() -> Result<super::FollowUnsavedChoice, String>,
+        decisions: FollowDecisions<
+            impl FnOnce() -> bool,
+            impl FnMut() -> Result<super::FollowUnsavedChoice, String>,
+        >,
     ) -> Result<&'static str, Failure> {
+        let FollowDecisions {
+            proceed,
+            mut choose_unsaved,
+        } = decisions;
         let mut log = Quiet;
         match self {
             Self::Variax => {
@@ -800,13 +811,15 @@ pub(in crate::cli_device) fn run_with_offer<B: Backend>(
                                                 output_failed.set(true);
                                             }
                                         },
-                                        || {
-                                            if let Some(resolve) = resolve.take() {
-                                                choice = resolve(&selected);
-                                            }
-                                            matches!(choice, Ok(None))
+                                        FollowDecisions {
+                                            proceed: || {
+                                                if let Some(resolve) = resolve.take() {
+                                                    choice = resolve(&selected);
+                                                }
+                                                matches!(choice, Ok(None))
+                                            },
+                                            choose_unsaved: || choose_unsaved(request, stopping),
                                         },
-                                        || choose_unsaved(request, stopping),
                                     )
                                 },
                             );
