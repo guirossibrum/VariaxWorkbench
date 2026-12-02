@@ -293,6 +293,23 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
             | Action::Follow
     ) || action.is_variax_recall();
     let mut request = Request::new(action, family);
+    let extracted;
+    let args = if matches!(
+        request.action,
+        Action::Status
+            | Action::ReadCurrent
+            | Action::Follow
+            | Action::Tuner
+            | Action::PodxtDiagnostic(_)
+    ) {
+        let (remaining, choice) =
+            startup_backup::extract_choice(args).map_err(|error| error.detail)?;
+        extracted = remaining;
+        request.startup_backup = choice;
+        &extracted
+    } else {
+        args
+    };
     let mut args = args.iter().map(|arg| {
         arg.to_str()
             .ok_or("Device arguments must be valid Unicode.")
@@ -323,27 +340,6 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
                     .filter(|root| !root.is_empty() && !root.starts_with('-'))
                     .ok_or_else(usage)?;
                 request.output = Some(root.into());
-            }
-            "--startup-backup" | "--skip-startup-backup"
-                if matches!(
-                    request.action,
-                    Action::Status
-                        | Action::ReadCurrent
-                        | Action::Follow
-                        | Action::Tuner
-                        | Action::PodxtDiagnostic(_)
-                ) && request.startup_backup.is_none() =>
-            {
-                request.startup_backup = Some(if arg == "--skip-startup-backup" {
-                    startup_backup::Choice::Skip
-                } else {
-                    let root = args
-                        .next()
-                        .transpose()?
-                        .filter(|root| !root.is_empty() && !root.starts_with('-'))
-                        .ok_or_else(usage)?;
-                    startup_backup::Choice::Backup(root.into())
-                });
             }
             "--draft" | "--backup" if request.action == Action::Follow => {
                 let path = args
@@ -385,8 +381,7 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
         && (request.follow_backup.is_some() && request.follow_draft.is_none()
             || (request.follow_draft.is_some() || request.confirm)
                 && request.family != Some(DeviceFamily::VariaxWorkbench)
-            || request.follow_draft.is_none() && request.confirm
-            || request.follow_draft.is_some() && request.startup_backup.is_some())
+            || request.follow_draft.is_none() && request.confirm)
     {
         return Err(usage());
     }
@@ -1081,7 +1076,7 @@ pub fn print_backup_help() -> Result<(), CommandError> {
 pub fn print_startup_backup_help() -> Result<(), CommandError> {
     print_help_notes()?;
     outputln!(
-        "The first verified connection can offer a library backup. Use --startup-backup DIRECTORY or --skip-startup-backup to choose without a prompt. Variax backups change presets and attempt to switch back."
+        "The first verified connection can offer a library backup. Use --startup-backup [DIRECTORY] or --skip-startup-backup to choose without a prompt. Variax backups change presets and attempt to switch back."
     )?;
     Ok(())
 }

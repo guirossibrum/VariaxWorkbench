@@ -9,6 +9,10 @@ pub(in crate::device_probe) struct Connection {
     #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
     pub(in crate::device_probe) standalone:
         Option<line6_devices::transport::usb::variax_interface::Attachment>,
+    #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
+    paired: Option<(String, u8)>,
+    #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
+    exact: bool,
     lock_recognition: bool,
 }
 
@@ -20,6 +24,28 @@ impl Connection {
                 .capabilities()
                 .kernel_driver_recovery;
         }
+    }
+
+    #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
+    pub(in crate::device_probe) fn require_attachment(&mut self) {
+        self.exact = true;
+    }
+
+    #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
+    pub(in crate::device_probe) fn check_attachment(
+        &self,
+    ) -> Option<super::super::CheckAttachment> {
+        let (path, address, standalone_variax) = if let Some(direct) = &self.standalone {
+            (&direct.path, direct.address, true)
+        } else {
+            let (path, address) = self.paired.as_ref()?;
+            (path, *address, false)
+        };
+        Some(super::super::CheckAttachment {
+            path: path.clone(),
+            address,
+            standalone_variax,
+        })
     }
 
     pub(in crate::device_probe) fn enabled(&self) -> bool {
@@ -34,6 +60,7 @@ impl Connection {
         #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
         {
             self.standalone = None;
+            self.paired = None;
         }
         // Follow has to give interface 1 back before checking its binding.
         let _rig = self
@@ -68,6 +95,14 @@ impl Connection {
             }
             return Ok(direct);
         }
+        #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
+        if self.exact
+            && let Recognition::Recognised { device, .. } = &paired
+        {
+            self.paired = reader
+                .usb_address(&device.sysfs_name)
+                .map(|address| (device.sysfs_name.clone(), address));
+        }
         Ok(paired)
     }
 
@@ -75,6 +110,10 @@ impl Connection {
         #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
         if (device.vendor_id, device.product_id) == super::super::VARIAX_USB_INTERFACE {
             return self.standalone.is_some();
+        }
+        #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
+        if self.exact && self.paired.is_none() {
+            return false;
         }
         expected_driver_binding(device)
     }
@@ -88,6 +127,13 @@ impl Connection {
         if let Some(direct) = &self.standalone {
             return super::super::identify_standalone_for_check(direct, cancelled);
         }
+        #[cfg(all(target_os = "linux", not(test)))]
+        if self.exact {
+            let (path, address) = self.paired.as_ref().ok_or_else(|| {
+                crate::usb::open_stopped(super::super::IdentityFailure::OpenFailed)
+            })?;
+            return crate::usb::read_identity_at(cancelled, path, *address);
+        }
         crate::usb::read_identity(cancelled)
     }
 
@@ -100,6 +146,14 @@ impl Connection {
         &self,
         stopping: impl Fn() -> bool,
     ) -> Result<crate::live_families::BothReads, String> {
+        #[cfg(all(target_os = "linux", not(test)))]
+        if self.exact {
+            let (path, address) = self
+                .paired
+                .as_ref()
+                .ok_or_else(super::super::host_refusal)?;
+            return crate::live_families::read_both_at(path, *address, stopping);
+        }
         crate::live_families::read_both(stopping)
     }
 }

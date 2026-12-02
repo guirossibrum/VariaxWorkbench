@@ -36,16 +36,19 @@ select a single eligible unit by family. If several units match, add
 `device capabilities` for the offline catalogue and `device status FAMILY
 --yes` for verified information about a connected unit.
 
-On the first verified connection through one of the commands below, the terminal offers the same per-family library
-backup as the desktop. Enter **y** and a destination to back up, **n** to remember
-Skip, or press Enter to decide later. For scripts and `--json`, the notice goes
-to stderr. Pass a decision with `device status`, `device read-current`,
-`device podxt-diagnostic`, standalone `device download`, `device tuner`, or
-`device follow` without `--draft`. The stream commands report completed or
-partial backup results before streaming begins:
+The terminal offers the shared per-family library backup on the first
+verified connection through `device status`, `device read-current`,
+`device podxt-diagnostic`, standalone `device download`, guided `device check`,
+`device tuner`, and `device follow` with or without a draft. Enter **y** to
+back up, **n** to remember Skip, or press Enter to decide later. After **y**,
+press Enter to save under `Documents/Rig Check/backup/` or enter a custom
+directory. Scripts can pass `--startup-backup [DIRECTORY]` or
+`--skip-startup-backup`. A non-interactive command without either option
+prints an advisory to stderr and defers the choice. Streams report a completed
+or partial backup before sending normal stream events.
 
 ```sh
-variax-workbench device status podxt --yes --startup-backup /path/to/backups
+variax-workbench device status podxt --yes --startup-backup
 variax-workbench device status variax --yes --skip-startup-backup
 ```
 

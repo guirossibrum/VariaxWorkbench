@@ -11,12 +11,13 @@ use crate::{
 };
 use std::io::{BufRead, Write};
 
-pub(super) fn guide<B: ProbeBackend>(
+pub(super) fn guide<B: ProbeBackend, R: BufRead, W: Write>(
     session: &mut ProbeSession<B>,
     trace: &Trace,
-    input: &mut impl BufRead,
-    terminal: &mut impl Write,
+    input: &mut R,
+    terminal: &mut W,
     stopping: impl Fn() -> bool,
+    mut after_stage: impl FnMut(&B, Stage, &mut R, &mut W) -> Result<(), super::CommandError>,
 ) -> Result<(), super::CommandError> {
     use super::{CommandError, Status};
     if session.awaiting().is_none() {
@@ -80,6 +81,7 @@ pub(super) fn guide<B: ProbeBackend>(
                 format!("Device Check stopped at step {}.", stage.number()),
             ));
         }
+        after_stage(session.backend(), stage, input, terminal)?;
     }
     Ok(())
 }
@@ -155,6 +157,7 @@ pub(super) fn run(args: &[std::ffi::OsString], trace: &Trace) -> Result<(), supe
     let mut simulation = None;
     let mut print_report = false;
     let mut save_report = None;
+    let (args, startup_choice) = super::startup_backup::extract_choice(args)?;
     let mut values = args.iter();
     let usage = || {
         CommandError::usage(format!(
@@ -188,9 +191,19 @@ pub(super) fn run(args: &[std::ffi::OsString], trace: &Trace) -> Result<(), supe
     }
 
     if let Some(scenario) = simulation {
+        if startup_choice.is_some() {
+            return Err(usage());
+        }
         eprintln!("Device Check simulation. The settings and any change are synthetic.");
         let mut session = ProbeSession::new(crate::device_probe::SimulatedRig::new(scenario));
-        return run_session(&mut session, trace, print_report, save_report, || false);
+        return run_session(
+            &mut session,
+            trace,
+            print_report,
+            save_report,
+            || false,
+            |_, _, _, _| Ok(()),
+        );
     }
 
     super::require_native_devices()?;
@@ -203,6 +216,8 @@ pub(super) fn run(args: &[std::ffi::OsString], trace: &Trace) -> Result<(), supe
     let rig = rig
         .with_cancellation(&super::native::STOP)
         .with_native_editor_route();
+    #[cfg(all(feature = "usb", target_os = "linux"))]
+    let rig = rig.with_exact_attachment();
     let mut session = ProbeSession::new(rig);
     let stopping = || {
         #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
@@ -210,16 +225,72 @@ pub(super) fn run(args: &[std::ffi::OsString], trace: &Trace) -> Result<(), supe
         #[cfg(not(all(feature = "usb", any(target_os = "linux", target_os = "macos"))))]
         false
     };
-    run_session(&mut session, trace, print_report, save_report, stopping)
+    run_session(
+        &mut session,
+        trace,
+        print_report,
+        save_report,
+        stopping,
+        |rig, stage, input, terminal| {
+            #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+            if let Some(root) = crate::session_log::default_data_root()
+                && let Some(attachment) = rig.check_attachment()
+                && let Some(family) = verified_family(stage, attachment.standalone_variax)
+            {
+                use super::{Bridge, Location, startup_backup};
+                use std::io::IsTerminal;
+                let bridge = Bridge {
+                    id: attachment.path.clone(),
+                    standalone_variax: attachment.standalone_variax,
+                    location: Some(Location {
+                        path: attachment.path,
+                        address: attachment.address,
+                        standalone_variax: attachment.standalone_variax,
+                        #[cfg(target_os = "macos")]
+                        registry_id: attachment.registry_id,
+                    }),
+                    detail: None,
+                    #[cfg(target_os = "macos")]
+                    passive_usb_details: String::new(),
+                };
+                let interactive = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+                let result = startup_backup::after_verified(
+                    family,
+                    &bridge,
+                    &root,
+                    trace,
+                    startup_choice.as_ref(),
+                    &super::native::Native,
+                    |unit| {
+                        startup_backup::prompt(
+                            unit,
+                            interactive.then_some(&mut *input),
+                            terminal,
+                            stopping,
+                        )
+                    },
+                )?;
+                return startup_backup::write_alternate(result, terminal);
+            }
+            let _ = (rig, stage, input, terminal);
+            Ok(())
+        },
+    )
 }
 
 #[cfg(not(test))]
-fn run_session(
-    session: &mut ProbeSession<impl ProbeBackend>,
+fn run_session<B: ProbeBackend>(
+    session: &mut ProbeSession<B>,
     trace: &Trace,
     print_report: bool,
     save_report: Option<&std::ffi::OsString>,
     stopping: impl Fn() -> bool,
+    after_stage: impl FnMut(
+        &B,
+        Stage,
+        &mut std::io::StdinLock<'_>,
+        &mut std::io::StderrLock<'_>,
+    ) -> Result<(), super::CommandError>,
 ) -> Result<(), super::CommandError> {
     use std::io;
     let outcome = guide(
@@ -228,6 +299,7 @@ fn run_session(
         &mut io::stdin().lock(),
         &mut io::stderr().lock(),
         stopping,
+        after_stage,
     );
     let displayed = if print_report {
         trace.device_check(DeviceCheckIntent::CopyReport, Disposition::Applied);
@@ -255,6 +327,15 @@ fn run_session(
     }
     displayed?;
     outcome
+}
+
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+fn verified_family(stage: Stage, standalone: bool) -> Option<super::DeviceFamily> {
+    match stage {
+        Stage::Identification => Some(super::DeviceFamily::VariaxWorkbench),
+        Stage::SettingsRead if !standalone => Some(super::DeviceFamily::PodXt),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

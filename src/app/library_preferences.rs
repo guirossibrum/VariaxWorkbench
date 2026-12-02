@@ -95,20 +95,6 @@ fn backup_sources(root: &Path, family: &str) -> LibraryStore {
     }
 }
 
-/// Called only after a completed library passes the family manifest check.
-#[cfg(all(
-    not(test),
-    feature = "usb",
-    any(target_os = "linux", target_os = "macos")
-))]
-pub(crate) fn record_verified_backup_path(
-    root: &Path,
-    family: &str,
-    path: &Path,
-) -> Result<(), String> {
-    backup_sources(root, family).remember_source(path)
-}
-
 pub fn remember_startup_backup(root: &Path, family: &str, accepted: bool) -> Result<(), String> {
     std::fs::create_dir_all(root).map_err(|error| error.to_string())?;
     let path = root.join(format!("first-backup-{family}.txt"));

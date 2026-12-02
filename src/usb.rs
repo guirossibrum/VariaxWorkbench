@@ -679,6 +679,22 @@ impl<L: line6_devices::session::Link> IdentityTransport for MacIdentity<L> {
 pub fn read_identity(
     cancel: &AtomicBool,
 ) -> Result<identity_stage::IdentityPair, identity_stage::IdentifyError> {
+    read_identity_for(cancel, None)
+}
+
+#[cfg(all(not(test), target_os = "linux"))]
+pub(crate) fn read_identity_at(
+    cancel: &AtomicBool,
+    path: &str,
+    address: u8,
+) -> Result<identity_stage::IdentityPair, identity_stage::IdentifyError> {
+    read_identity_for(cancel, Some((path, address)))
+}
+
+fn read_identity_for(
+    cancel: &AtomicBool,
+    attachment: Option<(&str, u8)>,
+) -> Result<identity_stage::IdentityPair, identity_stage::IdentifyError> {
     // Gate G2 is the first check. Nothing below runs while it is locked.
     if hardware_gates::is_locked(Gate::IdentityRequest)
         || hardware_gates::is_locked(Gate::OsDiscovery)
@@ -689,7 +705,7 @@ pub fn read_identity(
     // The normal app may open USB only when the user runs step 2.
     #[cfg(test)]
     {
-        let _ = cancel;
+        let _ = (cancel, attachment);
         Err(identity_stage::IdentifyError::Locked)
     }
     #[cfg(not(test))]
@@ -697,7 +713,7 @@ pub fn read_identity(
         if cancel.load(Ordering::Relaxed) {
             return Err(open_stopped(IdentityFailure::Cancelled));
         }
-        let _rig = line6_devices::device_lock::DeviceLock::acquire().map_err(|error| {
+        let rig = line6_devices::device_lock::DeviceLock::acquire().map_err(|error| {
             open_stopped(match error {
                 line6_devices::device_lock::LockError::Busy
                 | line6_devices::device_lock::LockError::BusyHere => IdentityFailure::RigBusy,
@@ -709,7 +725,7 @@ pub fn read_identity(
         identity_on(
             || {
                 observe_boundary(legacy::VARIAX_ROUTE, Stage::Open, || {
-                    Session::open_handle(None)
+                    Session::open_handle(attachment.map(|(path, address)| (&rig, path, address)))
                 })
             },
             cancel,

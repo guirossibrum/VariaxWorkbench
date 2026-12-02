@@ -87,7 +87,6 @@ pub(in crate::cli_device) enum Event {
     Warning {
         detail: String,
     },
-    #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
     Backup {
         path: std::path::PathBuf,
         complete: bool,
@@ -109,7 +108,6 @@ impl Event {
             Self::Ended {
                 outcome: "disconnected",
             } => Status::Incomplete,
-            #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
             Self::Backup {
                 complete: false, ..
             } => Status::Incomplete,
@@ -214,7 +212,6 @@ impl fmt::Display for Event {
             Self::Tuner {
                 note: None, status, ..
             } => f.write_str(status),
-            #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
             Self::Backup {
                 path,
                 complete,
@@ -342,6 +339,7 @@ impl Stream {
         drafts: &mut replay::Drafts,
         stopping: impl Fn() -> bool,
         mut publish: impl FnMut(Event),
+        proceed: impl FnOnce() -> bool,
     ) -> Result<&'static str, Failure> {
         let mut log = Quiet;
         match self {
@@ -358,7 +356,7 @@ impl Stream {
                 let latest = Cell::new(None);
                 let pending = Cell::new(None);
                 let drafts = RefCell::new(drafts);
-                let result = variax::follow_on_link_serviced(
+                let result = variax::follow_after_identity(
                     &mut session,
                     &stopping,
                     |update| {
@@ -443,6 +441,7 @@ impl Stream {
                         }
                         Ok(())
                     },
+                    proceed,
                 );
                 result.map_err(|detail| {
                     if cleanup_failed.get() {
@@ -465,7 +464,7 @@ impl Stream {
                 let mut session = Session::new(link, &policy, &mut log);
                 session.log_packets = false;
                 let mut outstanding = false;
-                let result = podxt::read_live_tracking_reply(
+                let result = podxt::read_live_after_identity(
                     &mut session,
                     command,
                     &stopping,
@@ -475,6 +474,7 @@ impl Stream {
                             publish(event);
                         }
                     },
+                    proceed,
                 );
                 match result {
                     Ok(()) => Ok(if stopping() { "stopped" } else { "completed" }),
@@ -499,12 +499,24 @@ impl Stream {
     }
 }
 
+#[cfg(test)]
 pub(in crate::cli_device) fn run<B: Backend>(
     request: &Request,
     trace: &Trace,
     inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
     backend: &B,
+    emit: impl FnMut(&str, Event) -> Result<(), CommandError>,
+) -> Result<(), CommandError> {
+    run_with_offer(request, trace, inventory, backend, emit, |_| Ok(None))
+}
+
+pub(in crate::cli_device) fn run_with_offer<B: Backend>(
+    request: &Request,
+    trace: &Trace,
+    inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
+    backend: &B,
     mut emit: impl FnMut(&str, Event) -> Result<(), CommandError>,
+    resolve: impl FnOnce(&UnitReport) -> Result<Option<Request>, CommandError>,
 ) -> Result<(), CommandError> {
     let stream = match (request.family, &request.action) {
         (Some(DeviceFamily::VariaxWorkbench), Action::Follow) => Stream::Variax,
@@ -557,9 +569,10 @@ pub(in crate::cli_device) fn run<B: Backend>(
                             .map(|root| root.join("editor-preferences.txt"));
                         let mut drafts = replay::prepare(request, preferences.as_deref())?;
                         let bridges = discover(&trace, inventory)?;
-                        let candidates = list(&bridges).units;
+                        let mut candidates = list(&bridges).units;
                         let index = select(request, &candidates)?[0];
-                        let unit = &candidates[index].id;
+                        let mut selected = candidates.swap_remove(index);
+                        let unit = &selected.id;
                         let bridge = crate::cli_device::bridge_for(&bridges, index);
                         let location = bridge.location.as_ref().ok_or_else(|| {
                             bridge
@@ -567,31 +580,95 @@ pub(in crate::cli_device) fn run<B: Backend>(
                                 .as_deref()
                                 .unwrap_or("The device route is unavailable.")
                         })?;
-                        let lease = backend.begin().map_err(|error| error.detail)?;
-                        let output_failed = Cell::new(false);
-                        let mut output_error = None;
-                        let stopping = || backend.stopping() || output_failed.get();
-                        trace.connection(
-                            ConnectionRoute::Unspecified,
-                            ConnectionStage::Follow,
-                            Outcome::Started,
-                        );
-                        let result =
-                            backend.with_link(&lease, location, stream.profile(), &trace, |link| {
-                                stream.on_link(link, &trace, &mut drafts, stopping, |event| {
-                                    if !stopping()
-                                        && let Err(error) = emit(unit, event)
+                        let mut resolve = Some(resolve);
+                        selected.state = State::Verified;
+                        loop {
+                            let lease = backend.begin().map_err(|error| error.detail)?;
+                            let output_failed = Cell::new(false);
+                            let mut output_error = None;
+                            let stopping = || backend.stopping() || output_failed.get();
+                            trace.connection(
+                                ConnectionRoute::Unspecified,
+                                ConnectionStage::Follow,
+                                Outcome::Started,
+                            );
+                            let mut choice = Ok(None);
+                            let result = backend.with_link(
+                                &lease,
+                                location,
+                                stream.profile(),
+                                &trace,
+                                |link| {
+                                    stream.on_link(
+                                        link,
+                                        &trace,
+                                        &mut drafts,
+                                        stopping,
+                                        |event| {
+                                            if !stopping()
+                                                && let Err(error) = emit(unit, event)
+                                            {
+                                                output_error = Some(error);
+                                                output_failed.set(true);
+                                            }
+                                        },
+                                        || {
+                                            if let Some(resolve) = resolve.take() {
+                                                choice = resolve(&selected);
+                                            }
+                                            matches!(choice, Ok(None))
+                                        },
+                                    )
+                                },
+                            );
+                            let stopped = stopping();
+                            if stopped {
+                                stream.record(&trace, Disposition::Cancelled, false);
+                            }
+                            drop(lease);
+                            if result.is_err() || stopped {
+                                return Ok(finish(unit, &trace, result, output_error, &mut emit));
+                            }
+                            match choice {
+                                Ok(Some(backup)) => {
+                                    let report = super::run(
+                                        &backup,
+                                        &trace,
+                                        || Ok(vec![bridge.clone()]),
+                                        backend,
+                                    );
+                                    let status = report.status();
+                                    let published =
+                                        report.units.first().and_then(|unit| unit.backup.as_ref());
+                                    if let Some(backup) = published
+                                        && let Err(error) = emit(
+                                            unit,
+                                            Event::Backup {
+                                                path: backup.path.clone(),
+                                                complete: backup.complete,
+                                                captured_entries: backup.captured_entries,
+                                            },
+                                        )
                                     {
-                                        output_error = Some(error);
-                                        output_failed.set(true);
+                                        return Ok(Err(error));
                                     }
-                                })
-                            });
-                        if stopping() {
-                            stream.record(&trace, Disposition::Cancelled, false);
+                                    if let Some(mut error) = report.error {
+                                        error.status = status;
+                                        return Ok(Err(error));
+                                    }
+                                }
+                                Ok(None) => {
+                                    return Ok(finish(
+                                        unit,
+                                        &trace,
+                                        result,
+                                        output_error,
+                                        &mut emit,
+                                    ));
+                                }
+                                Err(error) => return Ok(Err(error)),
+                            }
                         }
-                        drop(lease);
-                        Ok(finish(unit, &trace, result, output_error, &mut emit))
                     })
                 };
                 match stream {

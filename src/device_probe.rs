@@ -1159,6 +1159,36 @@ impl<S: OsMetadataSource> HostRig<S> {
     }
 }
 
+#[cfg(all(
+    not(test),
+    feature = "usb",
+    any(target_os = "linux", target_os = "macos")
+))]
+pub(crate) struct CheckAttachment {
+    pub path: String,
+    pub address: u8,
+    pub standalone_variax: bool,
+    #[cfg(target_os = "macos")]
+    pub registry_id: u64,
+}
+
+#[cfg(all(
+    not(test),
+    feature = "usb",
+    any(target_os = "linux", target_os = "macos")
+))]
+impl<S: OsMetadataSource> HostRig<S> {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn with_exact_attachment(mut self) -> Self {
+        self.connection.require_attachment();
+        self
+    }
+
+    pub(crate) fn check_attachment(&self) -> Option<CheckAttachment> {
+        self.connection.check_attachment()
+    }
+}
+
 fn host_refusal() -> String {
     format!(
         "this step is locked in this build ({}); nothing was sent",

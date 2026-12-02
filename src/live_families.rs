@@ -25,7 +25,7 @@ use line6_devices::gate::{GatePolicy, Operation};
 use line6_devices::session::Quiet;
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 use line6_devices::session::{Link, Session};
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(not(test), target_os = "linux"))]
 use line6_devices::transport::usb::UsbInterfaceLink;
 
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
@@ -254,14 +254,82 @@ fn read_both_live(
     })
 }
 
+#[cfg(all(target_os = "linux", not(test)))]
+pub(crate) fn read_both_at(
+    path: &str,
+    address: u8,
+    stopping: impl Fn() -> bool,
+) -> Result<BothReads, String> {
+    use line6_devices::transport::rawmidi::{RawMidiAttachment, ScopedRawMidiLink};
+    hardware_gates::run_if_unlocked(Gate::DeviceCheckCurrentSettingsRead, || {
+        hardware_gates::run_if_unlocked(Gate::IdentityRequest, || {
+            hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
+                let rig = line6_devices::device_lock::DeviceLock::acquire()
+                    .map_err(|error| error.to_string())?;
+                read_both_live(
+                    &stopping,
+                    || {
+                        let operation = settings_operation(Endpoint::Variax);
+                        operation.observe_device(|| {
+                            let mut link =
+                                UsbInterfaceLink::open_variax_attachment_borrowed_checked(
+                                    path,
+                                    address,
+                                    &rig,
+                                    || {
+                                        if stopping() {
+                                            Err("Device Check cancelled.".into())
+                                        } else {
+                                            Ok(())
+                                        }
+                                    },
+                                )?;
+                            read_variax_checked(
+                                &mut link,
+                                UsbInterfaceLink::finish,
+                                operation.clone(),
+                            )
+                        })
+                    },
+                    || {
+                        let operation = settings_operation(Endpoint::Podxt);
+                        operation.observe_device(|| {
+                            let selected =
+                                RawMidiAttachment::select_podxt_live(&rig, path, address)?;
+                            let mut link = ScopedRawMidiLink::open_attachment_borrowed(
+                                &selected, &rig, &stopping,
+                            )
+                            .map_err(|error| error.to_string())?;
+                            let result = read_podxt_on(&mut link);
+                            after_release(result, link.finish().map_err(|error| error.to_string()))
+                        })
+                    },
+                )
+            })
+        })
+    })
+}
+
 #[cfg(all(target_os = "macos", not(test)))]
 pub(crate) fn read_both_on(
     path: &str,
     address: u8,
+    registry_id: u64,
     rig: &line6_devices::device_lock::DeviceLock,
     stopping: impl Fn() -> bool,
 ) -> Result<BothReads, String> {
-    use line6_devices::transport::usb::macos::PODXT_MIDI;
+    use line6_devices::transport::usb::macos::{Attachment, PODXT_MIDI, open_ready_attachment};
+    let attachment = Attachment {
+        path: path.to_owned(),
+        address,
+    };
+    let check_stop = || {
+        if stopping() {
+            Err("Device Check cancelled.".into())
+        } else {
+            Ok(())
+        }
+    };
 
     if !crate::macos_usb_available() {
         return Err("This build does not open a device for step 3; nothing was sent.".into());
@@ -270,15 +338,16 @@ pub(crate) fn read_both_on(
         hardware_gates::run_if_unlocked(Gate::IdentityRequest, || {
             hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
                 read_both_live(
-                    stopping,
+                    &stopping,
                     || {
                         let operation = settings_operation(Endpoint::Variax);
                         operation.observe_device(|| {
-                            let mut link = UsbInterfaceLink::open_attachment_borrowed(
-                                VARIAX_VIA_PODXT_LIVE,
-                                path,
-                                address,
+                            let mut link = open_ready_attachment(
                                 rig,
+                                VARIAX_VIA_PODXT_LIVE,
+                                registry_id,
+                                &attachment,
+                                check_stop,
                             )?;
                             read_variax_checked(
                                 &mut link,
@@ -290,8 +359,12 @@ pub(crate) fn read_both_on(
                     || {
                         let operation = settings_operation(Endpoint::Podxt);
                         operation.observe_device(|| {
-                            let mut link = UsbInterfaceLink::open_attachment_borrowed(
-                                PODXT_MIDI, path, address, rig,
+                            let mut link = open_ready_attachment(
+                                rig,
+                                PODXT_MIDI,
+                                registry_id,
+                                &attachment,
+                                check_stop,
                             )?;
                             let result = read_podxt_on(&mut link);
                             after_release(result, link.finish())

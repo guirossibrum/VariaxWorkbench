@@ -309,8 +309,22 @@ pub fn read_live_tracking_reply<L: Link>(
     command: ReadCommand,
     cancelled: impl Fn() -> bool,
     outstanding: &mut bool,
-    mut publish: impl FnMut(ReadUpdate),
+    publish: impl FnMut(ReadUpdate),
 ) -> Result<(), String> {
+    read_live_after_identity(session, command, cancelled, outstanding, publish, || true)
+}
+
+/// Ask whether to continue before sending any operation after identity.
+pub fn read_live_after_identity<L: Link>(
+    session: &mut Session<L>,
+    command: ReadCommand,
+    cancelled: impl Fn() -> bool,
+    outstanding: &mut bool,
+    mut publish: impl FnMut(ReadUpdate),
+    proceed: impl FnOnce() -> bool,
+) -> Result<(), String> {
+    let mut proceed = Some(proceed);
+    let mut proceed = || proceed.take().expect("identity callback runs once")();
     read_live_on(
         session,
         command,
@@ -318,7 +332,10 @@ pub fn read_live_tracking_reply<L: Link>(
         true,
         cancelled,
         outstanding,
-        Updates::new(&mut publish, command == ReadCommand::Follow),
+        Updates {
+            proceed: Some(&mut proceed),
+            ..Updates::new(&mut publish, command == ReadCommand::Follow)
+        },
     )
 }
 
@@ -553,6 +570,14 @@ fn read_live_on<L: Link>(
     };
     if verify {
         reader.identify(command == ReadCommand::Tuner)?;
+        if reader
+            .updates
+            .proceed
+            .take()
+            .is_some_and(|proceed| !proceed())
+        {
+            return Ok(());
+        }
     }
     match command {
         ReadCommand::Current => reader.current(None),
@@ -579,6 +604,7 @@ struct Updates<'a> {
     follow: bool,
     notices: VecDeque<(Duration, FollowNotice)>,
     notify: Option<&'a mut dyn FnMut(FollowNotice)>,
+    proceed: Option<&'a mut dyn FnMut() -> bool>,
 }
 
 impl<L: Link> Reader<'_, '_, '_, L> {
@@ -1125,6 +1151,7 @@ impl Updates<'_> {
             follow,
             notices: VecDeque::new(),
             notify: None,
+            proceed: None,
         }
     }
 

@@ -805,6 +805,7 @@ fn variax_follow_replays_only_the_settled_draft_before_publishing_the_slot() {
                             }
                         }
                     },
+                    || true,
                 )
             },
         )
@@ -862,6 +863,7 @@ fn variax_follow_without_backup_downloads_library_before_draft_replay() {
             "--draft",
             draft_path.to_str().unwrap(),
             "--confirm",
+            "--skip-startup-backup",
         ],
     )
     .unwrap();
@@ -890,6 +892,12 @@ fn variax_follow_without_backup_downloads_library_before_draft_replay() {
                         {
                             fake.stop.set(true);
                         }
+                    },
+                    || {
+                        let writes = fake.writes_log.borrow();
+                        assert_eq!(writes.as_slice(), [variax::VariaxRequest::Identity.bytes()]);
+                        assert!(!fake.released.get());
+                        true
                     },
                 )
             },

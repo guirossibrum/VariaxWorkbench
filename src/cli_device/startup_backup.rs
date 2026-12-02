@@ -6,7 +6,7 @@ use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Choice {
-    Backup(PathBuf),
+    Backup(Option<PathBuf>),
     Skip,
 }
 
@@ -16,18 +16,15 @@ pub(super) fn extract_choice(
 ) -> Result<(Vec<OsString>, Option<Choice>), CommandError> {
     let mut rest = Vec::new();
     let mut choice = None;
-    let mut args = args.iter();
+    let mut args = args.iter().peekable();
     while let Some(arg) = args.next() {
         let selection = match arg.to_str() {
             Some("--skip-startup-backup") => Choice::Skip,
             Some("--startup-backup") => {
-                let folder = args
-                    .next()
-                    .filter(|value| {
-                        !value.is_empty() && !value.as_encoded_bytes().starts_with(b"-")
-                    })
-                    .ok_or_else(|| CommandError::usage("Use --startup-backup DIRECTORY."))?;
-                Choice::Backup(folder.into())
+                let has_folder = args.peek().is_some_and(|value| {
+                    !value.is_empty() && !value.as_encoded_bytes().starts_with(b"-")
+                });
+                Choice::Backup(has_folder.then(|| args.next().expect("peeked folder").into()))
             }
             _ => {
                 rest.push(arg.clone());
@@ -36,7 +33,7 @@ pub(super) fn extract_choice(
         };
         if choice.replace(selection).is_some() {
             return Err(CommandError::usage(
-                "Choose either --startup-backup DIRECTORY or --skip-startup-backup once.",
+                "Choose either --startup-backup [DIRECTORY] or --skip-startup-backup once.",
             ));
         }
     }
@@ -137,43 +134,10 @@ fn offer(
         if unit.state != State::Verified {
             continue;
         }
-        let family = match unit.family {
-            "variax" => DeviceFamily::VariaxWorkbench,
-            "podxt" => DeviceFamily::PodXt,
-            _ => continue,
-        };
-        if !super::workflow::backup::offered(Some(family), false)
-            || crate::startup_backup_decided(root, unit.family)
-        {
-            continue;
-        }
-        let action = family_action(unit.family);
-        let trace = trace.child(action.endpoint());
-        trace.device_check_aux(
-            action,
-            DeviceCheckAuxEvent::StartupOffer,
-            Disposition::Accepted,
-        );
-        let choice = match decision {
-            Some(choice) => Some(choice.clone()),
-            None => choose(unit)?,
-        };
-        let Some(choice) = choice else {
+        let Some(request) = resolve(unit, decision, root, trace, &mut choose)? else {
             continue;
         };
-        remember(
-            root,
-            unit.family,
-            matches!(choice, Choice::Backup(_)),
-            &trace,
-        )?;
-        let Choice::Backup(destination) = choice else {
-            continue;
-        };
-        let mut request = Request::new(Action::Backup, Some(family));
-        request.unit = Some(unit.id.clone());
-        request.output = Some(destination);
-        request.yes = true;
+        let trace = trace.child(family_action(unit.family).endpoint());
         let result = backup(&request, &trace);
         let status = result.status();
         if let Some(backup_unit) = result.units.into_iter().next() {
@@ -194,61 +158,74 @@ fn offer(
 }
 
 #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+fn resolve(
+    unit: &UnitReport,
+    decision: Option<&Choice>,
+    root: &Path,
+    trace: &Operation,
+    choose: &mut impl FnMut(&UnitReport) -> Result<Option<Choice>, CommandError>,
+) -> Result<Option<Request>, CommandError> {
+    let family = match unit.family {
+        "variax" => DeviceFamily::VariaxWorkbench,
+        "podxt" => DeviceFamily::PodXt,
+        _ => return Ok(None),
+    };
+    if !super::workflow::backup::offered(Some(family), false)
+        || crate::startup_backup_decided(root, unit.family)
+    {
+        return Ok(None);
+    }
+    let action = family_action(unit.family);
+    let trace = trace.child(action.endpoint());
+    trace.device_check_aux(
+        action,
+        DeviceCheckAuxEvent::StartupOffer,
+        Disposition::Accepted,
+    );
+    let Some(choice) = (match decision {
+        Some(choice) => Some(choice.clone()),
+        None => choose(unit)?,
+    }) else {
+        return Ok(None);
+    };
+    remember(
+        root,
+        unit.family,
+        matches!(choice, Choice::Backup(_)),
+        &trace,
+    )?;
+    let Choice::Backup(destination) = choice else {
+        return Ok(None);
+    };
+    let mut request = Request::new(Action::Backup, Some(family));
+    request.unit = Some(unit.id.clone());
+    request.output = destination;
+    request.yes = true;
+    Ok(Some(request))
+}
+
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
 pub(super) fn run_stream<B: super::workflow::Backend>(
     request: &Request,
     trace: &Operation,
     inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
     backend: &B,
     root: Option<&Path>,
-    choose: impl FnMut(&UnitReport) -> Result<Option<Choice>, CommandError>,
-    mut emit: impl FnMut(&str, super::workflow::stream::Event) -> Result<(), CommandError>,
+    mut choose: impl FnMut(&UnitReport) -> Result<Option<Choice>, CommandError>,
+    emit: impl FnMut(&str, super::workflow::stream::Event) -> Result<(), CommandError>,
 ) -> Result<(), CommandError> {
-    if let Some((root, family)) = root.zip(request.family)
-        && request.yes
-        && request.follow_draft.is_none()
-        && super::workflow::backup::offered(Some(family), false)
-        && !crate::startup_backup_decided(root, family_id(family))
-    {
-        // A backup uses its own checked connection and may change the playing
-        // preset. Resolve the choice before the streaming link is opened.
-        let mut verification = Request::new(Action::Status, Some(family));
-        verification.unit = request.unit.clone();
-        verification.yes = true;
-        verification.startup_backup = request.startup_backup.clone();
-        let mut observed = Vec::new();
-        let report = run(
-            &verification,
-            trace,
-            || {
-                observed = inventory()?;
-                Ok(observed.clone())
-            },
-            backend,
-            Some(root),
-            choose,
-        )?;
-        if let Some((id, backup)) = report.units.iter().find_map(|unit| {
-            unit.backup
-                .as_ref()
-                .map(|backup| (unit.id.as_str(), backup))
-        }) {
-            emit(
-                id,
-                super::workflow::stream::Event::Backup {
-                    path: backup.path.clone(),
-                    complete: backup.complete,
-                    captured_entries: backup.captured_entries,
-                },
-            )?;
+    super::workflow::stream::run_with_offer(request, trace, inventory, backend, emit, |unit| {
+        match root {
+            Some(root) => resolve(
+                unit,
+                request.startup_backup.as_ref(),
+                root,
+                trace,
+                &mut choose,
+            ),
+            None => Ok(None),
         }
-        let status = report.status();
-        if let Some(mut error) = report.error {
-            error.status = status;
-            return Err(error);
-        }
-        return super::workflow::stream::run(request, trace, || Ok(observed), backend, emit);
-    }
-    super::workflow::stream::run(request, trace, inventory, backend, emit)
+    })
 }
 
 #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
@@ -287,8 +264,20 @@ pub(super) fn after_verified<B: super::workflow::Backend>(
     any(target_os = "linux", target_os = "macos")
 ))]
 pub(super) fn publish_alternate(report: Option<Report>) -> Result<(), CommandError> {
+    write_alternate(report, &mut std::io::stderr().lock())
+}
+
+#[cfg(all(
+    not(test),
+    feature = "usb",
+    any(target_os = "linux", target_os = "macos")
+))]
+pub(super) fn write_alternate(
+    report: Option<Report>,
+    terminal: &mut impl std::io::Write,
+) -> Result<(), CommandError> {
     if let Some(report) = report {
-        eprintln!("{}", report.render(false)?);
+        writeln!(terminal, "{}", report.render(false)?).map_err(|error| error.to_string())?;
         let status = report.status();
         if let Some(mut error) = report.error {
             error.status = status;
@@ -310,11 +299,12 @@ pub(super) fn choose_at_terminal(
     use std::io::{self, IsTerminal};
 
     let interactive = !json && io::stdin().is_terminal() && io::stderr().is_terminal();
+    let stopping = || super::native::STOP.load(std::sync::atomic::Ordering::Relaxed);
     let mut errors = io::stderr().lock();
     if !interactive {
-        return prompt(unit, None::<&mut io::StdinLock<'_>>, &mut errors);
+        return prompt(unit, None::<&mut io::StdinLock<'_>>, &mut errors, stopping);
     }
-    prompt(unit, Some(&mut io::stdin().lock()), &mut errors)
+    prompt(unit, Some(&mut io::stdin().lock()), &mut errors, stopping)
 }
 
 #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
@@ -322,12 +312,19 @@ pub(super) fn prompt(
     unit: &UnitReport,
     input: Option<&mut impl std::io::BufRead>,
     output: &mut impl std::io::Write,
+    stopping: impl Fn() -> bool,
 ) -> Result<Option<Choice>, CommandError> {
-    let io_error = |error: std::io::Error| format!("Startup backup prompt: {error}");
+    let io_error = |error: std::io::Error| {
+        if error.kind() == std::io::ErrorKind::Interrupted && stopping() {
+            CommandError::cancelled("Startup backup choice cancelled.")
+        } else {
+            format!("Startup backup prompt: {error}").into()
+        }
+    };
     let Some(input) = input else {
         writeln!(
             output,
-            "First connection to {} ({}). To back up or skip, run device status --unit {} --yes with --startup-backup DIRECTORY or --skip-startup-backup.",
+            "First connection to {} ({}). To back up or skip, run device status --unit {} --yes with --startup-backup [DIRECTORY] or --skip-startup-backup.",
             unit.model, unit.id, unit.id,
         )
         .map_err(io_error)?;
@@ -340,8 +337,7 @@ pub(super) fn prompt(
     )
     .and_then(|()| output.flush())
     .map_err(io_error)?;
-    let mut answer = String::new();
-    input.read_line(&mut answer).map_err(io_error)?;
+    let answer = read_answer(input, &stopping).map_err(io_error)?;
     match answer.trim().to_ascii_lowercase().as_str() {
         "n" | "no" => Ok(Some(Choice::Skip)),
         "y" | "yes" => {
@@ -349,17 +345,47 @@ pub(super) fn prompt(
                 writeln!(output, "The guitar changes presets while it is backed up.")
                     .map_err(io_error)?;
             }
-            write!(
-                output,
-                "Backup destination folder [Enter to decide later]: "
-            )
-            .and_then(|()| output.flush())
-            .map_err(io_error)?;
-            answer.clear();
-            input.read_line(&mut answer).map_err(io_error)?;
+            write!(output, "Backup destination folder [Enter for default]: ")
+                .and_then(|()| output.flush())
+                .map_err(io_error)?;
+            let answer = read_answer(input, &stopping).map_err(io_error)?;
             let path = answer.trim();
-            Ok((!path.is_empty()).then(|| Choice::Backup(path.into())))
+            Ok(Some(Choice::Backup(
+                (!path.is_empty()).then(|| path.into()),
+            )))
         }
         _ => Ok(None),
     }
+}
+
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+fn read_answer(
+    input: &mut impl std::io::BufRead,
+    stopping: impl Fn() -> bool,
+) -> std::io::Result<String> {
+    use std::io::{Error, ErrorKind};
+    let mut answer = Vec::new();
+    loop {
+        if stopping() {
+            return Err(Error::new(
+                ErrorKind::Interrupted,
+                "Backup choice cancelled.",
+            ));
+        }
+        match input.fill_buf() {
+            Ok([]) => break,
+            Ok(bytes) => {
+                let newline = bytes.iter().position(|byte| *byte == b'\n');
+                let used = newline.map_or(bytes.len(), |index| index + 1);
+                answer.extend_from_slice(&bytes[..used]);
+                input.consume(used);
+                if newline.is_some() {
+                    break;
+                }
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    String::from_utf8(answer).map_err(|error| Error::new(ErrorKind::InvalidData, error))
 }
