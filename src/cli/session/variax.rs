@@ -10,8 +10,8 @@ use variax_workbench::{
     host::ModelLibrary,
     rig::{RoleKind, Session},
     session_log::{
-        Command, Decision, Dialog, Disposition, EditorAction, Operation, PickerStage, TextField,
-        Transfer, WidgetInput,
+        Command, Decision, Dialog, Disposition, EditorAction, LiveStage, Operation, PickerStage,
+        TextField, Transfer, WidgetInput,
     },
 };
 
@@ -531,13 +531,23 @@ impl VariaxDocument {
         if !restored.restore(action, true) {
             return Ok(Disposition::NoOp);
         }
-        if restored.selected_preset().map(|preset| preset.as_bytes())
-            != self
-                .document
-                .selected_preset()
-                .map(|preset| preset.as_bytes())
-        {
-            self.live_edit.send(&restored, options, operation)?;
+        let before = self.document.selected_preset();
+        let after = restored.selected_preset();
+        if before.map(|preset| preset.as_bytes()) != after.map(|preset| preset.as_bytes()) {
+            if self.document.selection() == restored.selection()
+                && let (Some(before), Some(after)) = (before, after)
+                && before.same_except_disabled_tuning_values(after)
+            {
+                operation.variax_editor(
+                    EditorAction::LiveDispatch {
+                        command: action.into(),
+                        stage: LiveStage::Admission,
+                    },
+                    Disposition::NoOp,
+                );
+            } else {
+                self.live_edit.send(&restored, options, operation)?;
+            }
         }
         self.document = restored;
         Ok(Disposition::Applied)
@@ -926,6 +936,73 @@ fn buffer(name: &str) -> Result<SlotBuffer, String> {
         "bank-swap" => Ok(SlotBuffer::BankSwap),
         _ => Err("Choose model, bank, model-swap or bank-swap.".into()),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn live_history_restores_disabled_tuning_values_without_a_device_send() {
+    use variax_workbench::{
+        edit::TUNING,
+        preset::PresetFile,
+        session_log::{Endpoint, SessionLog, Severity},
+        variax_tuning::PITCH,
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut original = PresetFile::default_legacy_model().unwrap();
+    original.set_enabled(TUNING, false).unwrap();
+    original.set_parameter(TUNING, PITCH, 0, 0).unwrap();
+    let mut session = VariaxDocument {
+        document: EditorDocument::from_preset(original, "model.vwm".into()),
+        live_edit: VariaxLiveEdit::default(),
+        parked_library: None,
+        model_collision: false,
+        directory: None,
+        current_patch_buffers: CurrentPatchBuffers::default(),
+    };
+    session
+        .document
+        .apply(|preset| preset.set_parameter(TUNING, PITCH, 0, 2))
+        .unwrap();
+
+    let (log, guard) = SessionLog::open(Some(directory.path().into()), Severity::Trace);
+    let trace = Operation::with_log(&log, Endpoint::Variax);
+    let options = ["--yes".into(), "--confirm".into()];
+    let cases = [
+        (HistoryAction::Undo, 0, "undo"),
+        (HistoryAction::Redo, 2, "redo"),
+        (HistoryAction::RevertToOriginal, 0, "revert_to_original"),
+    ];
+    for (action, shift, _) in cases {
+        assert_eq!(
+            session
+                .restore_history(action, Some(&options), &trace)
+                .unwrap(),
+            Disposition::Applied
+        );
+        assert_eq!(
+            session
+                .document
+                .preset()
+                .parameter(TUNING, PITCH)
+                .unwrap()
+                .bits,
+            shift
+        );
+    }
+    drop(guard);
+    let logged = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let admissions: Vec<_> = logged
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|record| record["action"]["id"] == "live_dispatch")
+        .map(|record| {
+            assert_eq!(record["action"]["stage"], "admission");
+            assert_eq!(record["disposition"], "no_op");
+            record["action"]["command"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    assert_eq!(admissions, cases.map(|(_, _, command)| command));
 }
 
 #[cfg(test)]

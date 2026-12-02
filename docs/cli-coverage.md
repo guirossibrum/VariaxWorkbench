@@ -1087,7 +1087,10 @@ hear the intermediate results. The first send after opening or explicitly select
 upload. A same-slot update on the same attachment uses a
 difference, or CC 79 when only the tone position changed. A tuning enable
 change uses the muted difference and final full upload. An unchanged draft
-produces no send. The editor command has no debounce, difference ACK wait
+produces no send. On the same attachment and slot, an edit that changes only
+tuning values while Alternate Tuning is disabled sends nothing. Live Undo,
+Redo and Revert to Original likewise apply these changes locally (#514).
+The editor command has no debounce, difference ACK wait
 or program read-back. To audition a draft after a physical selection, select
 its destination with `variax select BANK SLOT` and submit `variax live-edit`.
 

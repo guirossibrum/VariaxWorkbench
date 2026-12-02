@@ -669,19 +669,23 @@ impl PresetFile {
         Ok(())
     }
 
-    /// Compare history snapshots while preserving unknown bytes and imported values.
-    #[cfg(all(feature = "gui", feature = "usb"))]
+    #[doc(hidden)]
+    pub fn disabled_alternate_tuning(&self) -> Option<&Model> {
+        self.model(crate::edit::TUNING)
+            .filter(|tuning| !tuning.enabled)
+    }
+
+    /// Compare drafts while preserving unknown bytes and imported values.
     #[doc(hidden)]
     pub fn same_except_disabled_tuning_values(&self, other: &Self) -> bool {
-        use crate::edit::TUNING;
-        let (Some(before), Some(after)) = (self.model(TUNING), other.model(TUNING)) else {
+        let Some(tuning) = self.disabled_alternate_tuning() else {
             return false;
         };
-        if before.enabled || after.enabled || self.bytes.len() != other.bytes.len() {
+        if other.disabled_alternate_tuning().is_none() || self.bytes.len() != other.bytes.len() {
             return false;
         }
         let mut comparable = self.bytes.clone();
-        for parameter in &before.parameters {
+        for parameter in &tuning.parameters {
             let value = parameter.value_offset..parameter.value_offset + 4;
             comparable[value.clone()].copy_from_slice(&other.bytes[value]);
         }
