@@ -10,8 +10,14 @@ driver stays in
 [the JTV and USB Interface wire note](../reference/jtv-wire-transactions.md).
 
 Labels: **static** (source, disassembly, or host code), **measured** (an owner
-run already on record), **inferred** (arithmetic or a reading that fits those
-records and is not proven). A static finding is not a device measurement.
+run already on record), **emulated** (an offline firmware run, not a guitar),
+**inferred** (arithmetic or a reading that fits those records and is not
+proven). A static or emulated finding is not a device measurement.
+
+James Tyler Variax, Variax Standard, and Shuriken are one MIDI product,
+`0x70005`. The model byte from opcode `0x18` selects the name. It does not
+select another preset length. The host table below is the same for all of
+them.
 
 ## The quiet window
 
@@ -196,6 +202,96 @@ It is a candidate substitute for the 35-chunk image, because it removes the
 program change and the extra round trips. Both substitutions are deviations
 from Workbench 1.75 wherever 1.75 switches presets.
 
+## James Tyler reads through every VDI host
+
+Owner decision 2026-12-01, recorded on #540: James Tyler Variax, Variax
+Standard, and Shuriken should connect through any VDI host, not only the
+USB Interface. Workbench HD 2.15 is the editor that speaks to product
+`0x70005`. Its guitar floor is `0x01990070` (1.99p). Firmware 2.23 with no
+build or suffix packs to `0x02230000`, above that floor and above the
+`0x0200006A` (2.00j) read split. **Static** from `L6Version::SetVersionNum`
+and the 2.23 identity digits `0223`.
+
+### What 2.23 can send in a small reply
+
+**Static and emulated.** At or above `0x0200006A`, Workbench HD reads a
+program as four opcode `0x21` windows. Each window is an inclusive byte
+range. The four ranges are 0–818, 819–1637, 1638–2456, and 2457–3275.
+`P:0x3329` clamps each endpoint to 3,275 and packs seven payload bytes into
+eight MIDI bytes. An 819-byte window is 963 MIDI bytes: 936 packed bytes
+plus 27 bytes of frame (header, opcode, slot, start, end, extent `0xCCC`,
+and `F7`). The handler reads `(end - start) + 1` flash bytes at
+`0x040000 + (slot << 12) + start`. Selector `0x7F` is flash slot `0x7F` on
+this path, not the working buffer. The [#506 emulation](jtv-handler-emulation.md)
+returned those windows, a 7-byte probe of 35 MIDI bytes, and the 3-byte
+checksum range `0xCC9`–`0xCCB` as eight packed data bytes.
+
+**Static.** There is no separate small-read opcode. The host chooses the
+range. The 819-byte window is Workbench HD's choice. The same handler
+already serves the 3-byte checksum read. Opcode `0x44` has no comparison
+in 2.23; the emulation sent `F0 00 01 0C 07 05 44 7F F7` and the transmit
+ring stayed empty. Opcode `0x3C` still reads a counted window of the
+working buffer. A 32-word `0x3C` is the same 200-byte shape as on firmware
+3.10 (`1,092 × 6 + 8` = 6,560 for a full buffer). HD's read builders do
+not send `0x3C`. A stored slot still reaches that buffer only through a
+program change.
+
+**Inferred.** A window that must fit in 200 MIDI bytes can carry 147
+payload bytes (21 groups of 7, 195 bytes on the wire). The next group
+makes 203. Fitting "about 256" allows 196 payload bytes (251 on the wire).
+A 3,276-byte program is then 23 windows at the measured 200-byte ceiling,
+or 17 at 256. The four 963-byte windows HD sends are above both. The extra
+cost of 23 windows against four is framing and round trips: the payload
+packing is the same 3,744 MIDI data bytes when each window is a multiple
+of 7. At the MIDI-rate floor that is about 10 s more reply bytes across
+60 presets, plus 19 extra requests per preset. It is the shape that can
+use the PODxt route. It is not what HD sends today.
+
+### Per-host table
+
+No owner run in this repository has put a Tyler, Standard, or Shuriken
+behind any of these boxes. "Relays JTV" is what the host editor, the
+manual, or a firmware audit shows. The largest guitar reply is unknown
+everywhere except the PODxt measurements, and those measurements are
+Variax 300/600 replies.
+
+| Host | Relays JTV traffic | Framing, status, chunking | Largest guitar reply |
+| --- | --- | --- | --- |
+| Variax USB Interface | **Static** host path. Neither `POD HD` nor `Helix` is in the port name, so HD sends one SysEx per call. **Inferred** that this product's name misses both substrings. **Unmeasured** on a guitar. | `F0 00 01 0C 07 <id> ... F7`. Success path id `05`. Program change `C0`. Incoming voice `B0`/`C0`, any channel. No VDI header. L6SM submits 32-byte transfers and adds no message ceiling. | **Unknown.** HD expects the 963-byte `0x21` window and the 6,572-byte `0x43` in one send. |
+| PODxt Live | **Measured** for Variax 3.10 family `07` member `00`: 200-byte replies arrive; 392-byte and 6,561-byte replies do not. **Unmeasured** for member `05`. HD registers USB PID `0x4650` and does not set the POD HD or Helix flag for a PODxt name. The Workbench HD Pilot's Guide does not name PODxt Live. | Workbench 1.75 mode 1 sends `03 23` and chunks its own sends at 256. That chunk is host-to-guitar. HD would one-shot the guitar SysEx. Guitar header stays family `07`. | **Measured** ceiling for this box, on the 300/600 route: 200 bytes. **Inferred** that a 963-byte `0x21` window falls on the same guitar-to-host side as the missing 392-byte reply. A 147-byte `0x21` window is 195 bytes and fits that ceiling. |
+| POD HD500, HD500X, HD Pro, HD Pro X | **Static** one flag for PIDs `0x414D`, `0x4157`, `0x4159`, `0x415A`, when the port name contains `POD HD`. The name hit is **inferred** per product. The HD500X Advanced Guide describes JTV and first-generation Variax controls over VDI. The Pilot's Guide names HD Pro and HD 500, not HD500X. No device relay was opened. | Outbound SysEx of 513 bytes or more is sliced at 512, then 5 ms. Program change `C0`. Incoming voice `B0`/`C0`, any channel. The app builds no VDI frame. Guitar version must be at least 2.00j or detection stores status 4. Firmware 2.23 passes that compare. Framing inside the POD HD firmware was not in the HD executable. | **Unknown.** The 512-byte slice is a host send split. It is not a measured reply cap. A 963-byte reply is one SysEx, larger than one slice and smaller than the 6,572-byte upload HD already slices. |
+| Helix, Helix LT, Helix Rack | **Static** host flag when the port name contains `Helix`, case-insensitive. LT and Rack have no separate id. Whether those port names contain `Helix` is unverified. No device image was read. | Same 512-byte outbound slice. Program change `CF`. Incoming voice must be the bytes `BF` and `CF`. No extra version floor from this flag. The `0x21` versus `0x44` split still follows the guitar version, so 2.23 still uses `0x21`. No VDI header in the app. | **Unknown.** Same limit as the POD HD row: no reply cap was found in the host. |
+| POD X3 Live | **Manual claim**, not a capture. The Pilot's Guide names it as a VDI computer interface. HD registers USB PID `0x414B` as `kDevName_TNGLive`. The X3 firmware audit found the type `L6XTVariaxMIDISvcImpl` and no VDI opcode bytes. The image has no `F0 00 01 0C`. | HD's name tests miss "POD X3", so the host would one-shot guitar SysEx and use `C0`. **Inferred** from those tests. The MIDI controller book says POD X3 Live does not use USB for MIDI. The relay bytes inside the box were not recovered. | **Unknown.** |
+| Vetta II | **Manual claim** in the same Pilot's Guide sentence. Combo and Head are not separate there. No Vetta firmware image and no Vetta USB PID were in the HD watch list that was read. | Workbench 1.75's Vetta pair is `03 0F` / `03 10`, for the 300/600 editor, on a port that is not Line 6 hardware. HD has no Vetta flag and no JTV framing for this box. | **Unknown.** |
+
+### How the route capability uses the table
+
+`max_guitar_reply_bytes` is a property of the box. Both guitar families
+read it. The opcode stays with the family.
+
+- Variax 300/600 keeps the section 5 rule: 32-word `0x3C` while the ceiling
+  is 200, and `0x44` only when that route's stored-slot flag is `Available`
+  and the ceiling admits 6,561.
+- Tyler 2.23 always uses `0x21` for a stored-slot or edit-buffer image.
+  The route ceiling chooses the window. A ceiling that admits 963 uses
+  HD's four 819-byte windows. A ceiling of 200 uses 147-byte windows. The
+  3-byte checksum read already fits every ceiling in this table. `0x44` is
+  not offered to 2.23. `0x3C` stays off this read unless a later decision
+  asks for the working buffer.
+- POD HD and Helix need the route classes already named in the Workbench HD
+  design (`PodHdVdi`, `HelixVdi`). PODxt Live is the existing via-PODxt
+  class. X3 Live and Vetta II get a class only when a later issue has
+  bytes to declare. Until then they declare no ceiling that enables a
+  larger read than the USB Interface row, and the family does not invent
+  one.
+
+Declaring 200 bytes on the PODxt classes for a Tyler read is **inferred**
+from the 300/600 measurements. The first owner run with product `0x70005`
+on that relay can raise or keep it. The other hosts stay `Untested`, and
+on those the family keeps HD's four windows, labelled untested on hardware.
+A smaller window where HD already uses four is a split of the same opcode.
+It still ships untested until that host has a run.
+
 ## 5. Design proposal
 
 `RouteCaps` (`crates/line6-devices/src/session/route_caps.rs`) names workflow
@@ -234,20 +330,21 @@ approval, and ships labelled untested on hardware.
 | `LinuxPodxtRawMidi`, `MacUsbInterrupt`, `MacPodxtInterrupt` | None. These arms do not carry the Variax library read. | None |
 | `Unspecified`, `LinuxUsbInterrupt`, `LinuxVariaxViaPodxtRawMidi`, `MacVariaxViaPodxtInterrupt`, `WindowsWinMm` | None. `UNSUPPORTED` today. | None |
 
-PODxt routes stay on the reads they use now. After a passing USB Interface
-run, only those two route arms would be able to select `0x44`, and only for
-the full-image read unless the owner also approves it for the library
-refresh.
+PODxt routes stay on the 300/600 reads they use now. After a passing USB
+Interface run, only those two route arms would be able to select `0x44`,
+and only for the full-image read unless the owner also approves it for the
+library refresh. Tyler 2.23 does not use that opcode. Its window size is
+the same ceiling, as the host table above.
 
 ## Recommendation
 
 Approve the capability, and leave the reads unchanged until a USB Interface
 measurement exists.
 
-1. Keep the library read identical to Workbench 1.75 on the PODxt and on the
-   USB Interface: program change, two 32-word `0x3C` reads, DSP bypass around
-   the sweep. The quiet window is that procedure. The PODxt relay is why
-   `0x44` cannot replace it on the PODxt route today.
+1. Keep the 300/600 library read identical to Workbench 1.75 on the PODxt
+   and on the USB Interface: program change, two 32-word `0x3C` reads, DSP
+   bypass around the sweep. The quiet window is that procedure. The PODxt
+   relay is why `0x44` cannot replace it on the PODxt route today.
 2. In a later implementation issue, add the two `RouteCaps` fields and
    declare them as the table above. Family code reads the route. It does not
    grow an OS or box branch.
@@ -261,7 +358,16 @@ measurement exists.
    read moves about 6.5 KB to obtain the 64 metadata words and takes longer
    than the measured 16.8 s sweep. The full-image backup is the read that
    benefits.
+5. For Tyler 2.23, size the `0x21` window from that same ceiling. Keep HD's
+   four 819-byte windows on the USB Interface, POD HD, and Helix while their
+   reply cap is untested. On the PODxt classes, request 147-byte windows so
+   each reply is 195 bytes. That split is the same opcode HD already sends.
+   It is untested on hardware, and the 200-byte ceiling is inferred for
+   product `0x70005`. Do not send `0x44` to firmware 2.23. Leave X3 Live and
+   Vetta II without a ceiling until a later issue has relay bytes.
 
 Reject sending `0x44` on the USB Interface now because the slicer has no
 256-byte ceiling. No reply has been measured on that route, Workbench 1.75
 never sends the opcode, and the flash-busy pin is set during the walk.
+Reject hard-coding HD's four 963-byte windows for every host. On the PODxt
+route those replies sit above the only measured guitar-to-host ceiling.

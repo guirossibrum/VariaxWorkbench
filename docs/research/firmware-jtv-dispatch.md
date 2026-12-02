@@ -626,7 +626,10 @@ positions 6 through 0. It pads the final group if needed. Each
 819-byte response has 936 data bytes and 27 framing/metadata bytes.
 `SysExCallback` (`0x100013676`) unpacks from frame offset 26
 and appends each recovered byte low nibble first to the `0x1998`
-program buffer.
+program buffer. A route whose ceiling is below 963 bytes can request a
+shorter range of the same opcode. The per-host table is in
+[the reply-route note](variax-reply-route.md)
+([#540](https://github.com/guirossibrum/VariaxWorkbench/issues/540)).
 
 For the edit-buffer request the host hardcodes program `0x7F`.
 `P:0x399D` uses the same flash helper `P:0x2914` for this selector,
