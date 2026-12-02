@@ -168,7 +168,9 @@ source.
 
 ## Full-buffer 0x3C read
 
-This section is the firmware side of an in-bounds `0x3C` that starts at word 0 and counts up to 1,092, sent after a preset has been selected. It is the same handler as the two metadata reads. It does not add a host sender. The [hardware test card](../test-cards/reso5-full-read-test-card.md) covers the chunked read. Opcode `0x44` is a different command.
+This section is the firmware side of an in-bounds `0x3C` that starts at word 0 and counts up to 1,092, sent after a preset has been selected. It is the same handler as the two metadata reads. It does not add a host sender. The [hardware test card](../test-cards/reso5-full-read-test-card.md) covers the chunked read. Opcode `0x44` is a different command. Whether a route can carry its `0x45`
+reply is in [the reply-route note](variax-reply-route.md)
+([#540](https://github.com/guirossibrum/VariaxWorkbench/issues/540)).
 
 ### What the load leaves in the buffer
 

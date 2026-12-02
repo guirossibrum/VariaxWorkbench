@@ -7,6 +7,10 @@ and the region-5 measurements. Findings are static. The archived image and the
 disassembly listing stay private. Firmware was not executed, and no device was
 opened. The Variax relay questions moved from this issue are in
 [the PODxt Live Variax relay note](../reference/podxt-variax-relay.md).
+[#540](https://github.com/guirossibrum/VariaxWorkbench/issues/540) asks where
+a guitar-reply size limit would live.
+[The reply-route note](variax-reply-route.md) records that no such limit was
+found in this SHARC image.
 
 Instruction text comes from the pinned MAME SHARC disassembler recorded in the
 [firmware map](firmware-map.md). The tool is a private research build. It is
