@@ -36,6 +36,21 @@ select a single eligible unit by family. If several units match, add
 `device capabilities` for the offline catalogue and `device status FAMILY
 --yes` for verified information about a connected unit.
 
+On the first verified connection, the terminal offers the same per-family library
+backup as the desktop. Enter **y** and a destination to back up, **n** to remember
+Skip, or press Enter to decide later. For scripts and `--json`, the notice goes
+to stderr and requires an explicit decision on `device status` or
+`device read-current`:
+
+```sh
+variax-workbench device status podxt --yes --startup-backup /path/to/backups
+variax-workbench device status variax --yes --skip-startup-backup
+```
+
+A verified backup is available to the desktop through the shared library
+preferences. To back up on demand after a decision, use `device backup`.
+
+
 Device access defaults to No. Give `--yes` for access where the command's help
 offers it. Give `--confirm` when asked to confirm the named change, such as
 recalling a channel, applying a working-buffer edit, or storing a preset.

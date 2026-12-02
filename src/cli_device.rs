@@ -29,6 +29,7 @@ mod workflow;
 
 mod check;
 mod download;
+mod startup_backup;
 mod string_volume;
 pub use string_volume::print_help as print_string_volume_help;
 pub mod locker;
@@ -108,6 +109,7 @@ struct Request {
     output: Option<std::path::PathBuf>,
     follow_draft: Option<std::path::PathBuf>,
     follow_backup: Option<std::path::PathBuf>,
+    startup_backup: Option<startup_backup::Choice>,
 }
 
 impl Request {
@@ -124,6 +126,7 @@ impl Request {
             output: None,
             follow_draft: None,
             follow_backup: None,
+            startup_backup: None,
         }
     }
 }
@@ -320,6 +323,21 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
                     .filter(|root| !root.is_empty() && !root.starts_with('-'))
                     .ok_or_else(usage)?;
                 request.output = Some(root.into());
+            }
+            "--startup-backup" | "--skip-startup-backup"
+                if matches!(request.action, Action::Status | Action::ReadCurrent)
+                    && request.startup_backup.is_none() =>
+            {
+                request.startup_backup = Some(if arg == "--skip-startup-backup" {
+                    startup_backup::Choice::Skip
+                } else {
+                    let root = args
+                        .next()
+                        .transpose()?
+                        .filter(|root| !root.is_empty() && !root.starts_with('-'))
+                        .ok_or_else(usage)?;
+                    startup_backup::Choice::Backup(root.into())
+                });
             }
             "--draft" | "--backup" if request.action == Action::Follow => {
                 let path = args
@@ -576,9 +594,17 @@ impl Report {
         let Some(error) = &self.error else {
             return Status::Ok;
         };
-        self.units
-            .last()
-            .map_or(error.status, |unit| unit.state.status())
+        let Some(unit) = self.units.last() else {
+            return error.status;
+        };
+        #[cfg(any(
+            test,
+            all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+        ))]
+        if unit.state == State::Verified {
+            return error.status;
+        }
+        unit.state.status()
     }
 
     fn render(&self, json: bool) -> Result<String, CommandError> {
@@ -716,7 +742,7 @@ impl Report {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Bridge {
     standalone_variax: bool,
     id: String,
@@ -1045,6 +1071,14 @@ pub fn print_backup_help() -> Result<(), CommandError> {
     Ok(())
 }
 
+pub fn print_startup_backup_help() -> Result<(), CommandError> {
+    print_help_notes()?;
+    outputln!(
+        "The first verified connection can offer a library backup. Use --startup-backup DIRECTORY or --skip-startup-backup to choose without a prompt. Variax backups change presets and attempt to switch back."
+    )?;
+    Ok(())
+}
+
 pub fn print_help_notes() -> Result<(), CommandError> {
     outputln!(
         "{CONSENT}\nUse 'device list' and --unit ID to select a PODxt Live or standalone Variax USB Interface route. The standalone route is hardware untested.\nPress Ctrl+C to stop and allow checked release."
@@ -1130,26 +1164,19 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
         && let [family, skip] = args
         && skip == "--skip"
     {
-        let action = match family.to_str() {
-            Some("variax") => crate::session_log::DeviceCheckAuxAction::VariaxBackup,
-            Some("podxt") => crate::session_log::DeviceCheckAuxAction::PodxtBackup,
-            _ => return Err(CommandError::usage("Choose variax or podxt.")),
-        };
+        let family = family
+            .to_str()
+            .filter(|family| matches!(*family, "variax" | "podxt"))
+            .ok_or_else(|| CommandError::usage("Choose variax or podxt."))?;
         let root = crate::session_log::default_data_root()
             .ok_or_else(|| CommandError::refused("No local application data directory."))?;
         let _guard = crate::session_log::start(crate::output_paths::log());
-        let trace = crate::session_log::Operation::begin(action.endpoint());
-        let saved = crate::remember_startup_backup(&root, family.to_str().unwrap(), false);
-        trace.device_check_aux(
-            action,
-            crate::session_log::DeviceCheckAuxEvent::StartupChoice { accepted: false },
-            if saved.is_ok() {
-                crate::session_log::Disposition::Cancelled
-            } else {
-                crate::session_log::Disposition::Failed
-            },
-        );
-        saved.map_err(CommandError::refused)?;
+        if !crate::startup_backup_decided(&root, family) {
+            let trace = crate::session_log::Operation::begin(
+                startup_backup::family_action(family).endpoint(),
+            );
+            startup_backup::remember(&root, family, false, &trace)?;
+        }
         outputln!("Startup backup offer skipped.")?;
         return Ok(());
     }
@@ -1225,11 +1252,6 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
             STREAM_CONSENT
         }));
     }
-    let pending_backup_choice = request
-        .family
-        .filter(|_| request.action.is_backup())
-        .and_then(|family| crate::session_log::default_data_root().map(|root| (family, root)))
-        .filter(|(family, root)| !crate::startup_backup_decided(root, family_id(*family)));
     let report = match &request.action {
         Action::PodxtEdit(edit) => podxt_edit::run(&request, *edit, &trace),
         Action::List => discover(&trace, system_inventory).map_or_else(
@@ -1243,7 +1265,14 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
                 any(target_os = "linux", target_os = "macos")
             ))]
             {
-                workflow::run(&request, &trace, system_inventory, &native::Native)
+                startup_backup::run(
+                    &request,
+                    &trace,
+                    system_inventory,
+                    &native::Native,
+                    crate::session_log::default_data_root().as_deref(),
+                    |unit| startup_backup::choose_at_terminal(unit, request.json),
+                )?
             }
             #[cfg(not(all(
                 not(test),
@@ -1313,26 +1342,6 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
             }
         }
     };
-    if report.error.is_none()
-        && let Some((family, root)) = pending_backup_choice
-    {
-        use crate::session_log::{DeviceCheckAuxAction, DeviceCheckAuxEvent, Disposition};
-        let action = if family == DeviceFamily::VariaxWorkbench {
-            DeviceCheckAuxAction::VariaxBackup
-        } else {
-            DeviceCheckAuxAction::PodxtBackup
-        };
-        let remembered = crate::remember_startup_backup(&root, family_id(family), true);
-        trace.child(action.endpoint()).device_check_aux(
-            action,
-            DeviceCheckAuxEvent::StartupChoice { accepted: true },
-            if remembered.is_ok() {
-                Disposition::Accepted
-            } else {
-                Disposition::Failed
-            },
-        );
-    }
     output(report, request.json)
 }
 

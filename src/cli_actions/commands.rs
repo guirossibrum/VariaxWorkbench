@@ -105,7 +105,7 @@ command_specs! { WorkbenchCommand {
     PodxtBackupList => ["podxt", "backup-list"], "DIRECTORY [BANK:TONE | --bank BANK]", "Verify and list a complete saved PODxt library backup", Podxt;
     PodxtBackupExtract => ["podxt", "backup-extract"], "DIRECTORY OUTPUT BANK:TONE", "Save a tone or setup from a verified library backup", Podxt;
     DeviceList => ["device", "list"], "[--json]", "List OS-observed units and possible bridge routes", Device;
-    DeviceStatus => ["device", "status"], "[FAMILY] [--unit ID] [--json] [--yes]", "Verify a connected unit's identity and available operations", Device;
+    DeviceStatus => ["device", "status"], "[FAMILY] [--unit ID] [--json] [--yes] [--startup-backup DIRECTORY | --skip-startup-backup]", "Verify a connected unit's identity and available operations", Device;
     DeviceRecall => ["device", "recall"], "podxt CHANNEL --yes --confirm [--discard-playing-edits] [--unit ID] [--json] | --cancel [--json]", "Recall a saved PODxt Live channel and verify the playing tone", Device;
     DeviceStore => ["device", "store"], "podxt SLOT [BACKUP_DIR] --yes --confirm [--unit ID] [--json]", "Store a PODxt Live slot's saved tone and check read-back", Device;
     DeviceReviewLockerChannel => ["device", "review-locker-channel"], "podxt CHANNEL --yes --confirm [--unit ID] [--json] | --cancel [--json]", "Review a Tone Locker channel and its linked-guitar warning", Device;
@@ -117,7 +117,7 @@ command_specs! { WorkbenchCommand {
     DeviceSelectVariax => ["device", "select", "variax"], "BANK SLOT [--unit ID] [--json] [--yes] [--confirm]", "Select a Variax preset with one Program Change", Device;
     DeviceRecallVariax => ["device", "recall", "variax"], "BANK SLOT [--unit ID] [--json] [--yes] [--confirm]", "Recall a verified stored Variax preset", Device;
     DeviceRecallLinked => ["device", "recall", "variax-linked"], "CHANNEL [--unit ID] [--json] [--yes] [--confirm]", "Recall a stored PODxt Live channel and verify its linked Variax model", Device;
-    DeviceReadCurrent => ["device", "read-current"], "variax|podxt [--unit ID] [--json] [--yes]", "Read verified Variax settings or the PODxt Live current tone", Device;
+    DeviceReadCurrent => ["device", "read-current"], "variax|podxt [--unit ID] [--json] [--yes] [--startup-backup DIRECTORY | --skip-startup-backup]", "Read verified Variax settings or the PODxt Live current tone", Device;
     DevicePodxtDiagnostic => ["device", "podxt-diagnostic"], "globals|packs|tone [--unit ID] [--json] [--yes] | --cancel [--json]", "Read a verified PODxt Live diagnostic snapshot", Device;
     DeviceStringVolume => ["device", "string-volume"], "preview|store (--current | LOW_E A D G B HIGH_E) [--unit ID] [--yes] [--confirm] | test preview|store BACKUP_DIR LOW_E A D G B HIGH_E [--unit ID] [--yes] [--confirm] | --cancel", "Preview or request storage of Variax global string levels", Device;
     DeviceCheck => ["device", "check"], "[--simulation changed|unchanged] [--report] [--save-report FILE]", "Run the guided Device Check with separate consent for each step", Device;

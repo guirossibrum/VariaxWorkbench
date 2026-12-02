@@ -13,6 +13,7 @@ struct CaptureBackend {
     variax_route: Option<RouteClass>,
     detach_after_release: Option<usize>,
     progress: RefCell<Vec<String>>,
+    preferences: Option<std::path::PathBuf>,
 }
 
 impl CaptureBackend {
@@ -34,6 +35,12 @@ impl Backend for CaptureBackend {
 
     fn begin(&self) -> Result<(), Failure> {
         Ok(())
+    }
+
+    fn backup_preferences(&self) -> Option<crate::variax_library::LibraryPreferences> {
+        self.preferences
+            .as_deref()
+            .map(crate::variax_library::LibraryPreferences::new)
     }
 
     fn backup_progress(&self, line: &str) {
@@ -778,3 +785,185 @@ fn full_variax_backup_requires_its_settings_gate_and_a_supported_family() {
 }
 
 mod downloads;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn cli_offers_once_a_family_verifies_and_only_remembers_an_explicit_choice() {
+    use crate::cli_device::startup_backup;
+    use crate::session_log::{SessionLog, Severity};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let (log, guard) = SessionLog::open_lossless_for_test(Some(root.join("logs")), Severity::Trace);
+    let trace = Trace::with_log(&log, Endpoint::Workbench);
+    let backend = CaptureBackend::new(vec![pod(vec![pod_identity()]); 3]);
+    let request = |flags: &[&str]| {
+        let args: Vec<_> = ["podxt", "--json", "--yes"]
+            .into_iter()
+            .chain(flags.iter().copied())
+            .map(OsString::from)
+            .collect();
+        parse(W::DeviceStatus, &args).unwrap()
+    };
+
+    let mut hint = Vec::new();
+    let report = startup_backup::run(
+        &request(&[]),
+        &trace,
+        || Ok(fixture()),
+        &backend,
+        Some(root),
+        |unit| startup_backup::prompt(unit, None::<&mut &[u8]>, &mut hint),
+    )
+    .unwrap();
+    assert!(report.error.is_none());
+    assert!(
+        String::from_utf8(hint)
+            .unwrap()
+            .contains("--skip-startup-backup")
+    );
+    assert!(!crate::startup_backup_decided(root, "podxt"));
+    assert!(serde_json::from_str::<serde_json::Value>(&report.render(true).unwrap()).is_ok());
+
+    startup_backup::run(
+        &request(&["--skip-startup-backup"]),
+        &trace,
+        || Ok(fixture()),
+        &backend,
+        Some(root),
+        |_| panic!("explicit skip must not read stdin"),
+    )
+    .unwrap();
+    assert!(crate::startup_backup_decided(root, "podxt"));
+    assert!(!crate::startup_backup_decided(root, "variax"));
+
+    startup_backup::run(
+        &request(&[]),
+        &trace,
+        || Ok(fixture()),
+        &backend,
+        Some(root),
+        |_| panic!("a later command must stay quiet"),
+    )
+    .unwrap();
+    backend.assert_finished(3);
+    drop(guard);
+    let rows = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    assert_eq!(rows.matches(r#""phase":"startup_offer""#).count(), 2);
+    assert_eq!(
+        rows.matches(r#""phase":"startup_selection","selected":false"#)
+            .count(),
+        1
+    );
+    assert_eq!(
+        rows.matches(r#""phase":"startup_choice","accepted":false"#)
+            .count(),
+        1
+    );
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn cli_startup_backup_saves_a_verified_receipt_after_checked_identity_and_release() {
+    use crate::cli_device::startup_backup;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let destination = root.join("backup");
+    let prefs = root.join("editor-preferences.txt");
+    let mut steps = pod_start();
+    steps.extend(podxt::Location::all(&podxt::BankKind::ALL).map(|entry| {
+        (
+            podxt::PodxtRequest::Stored(entry).bytes(),
+            Some(tone_reply()),
+        )
+    }));
+    steps.push(tone());
+    let mut backend = CaptureBackend::new(vec![pod(vec![pod_identity()]), pod(steps)]);
+    backend.preferences = Some(prefs.clone());
+    let args = [
+        "podxt",
+        "--yes",
+        "--json",
+        "--startup-backup",
+        destination.to_str().unwrap(),
+    ]
+    .map(OsString::from);
+    let scans = Cell::new(0);
+    let report = startup_backup::run(
+        &parse(W::DeviceStatus, &args).unwrap(),
+        &Trace::begin(Endpoint::Workbench),
+        || {
+            scans.set(scans.get() + 1);
+            Ok(fixture())
+        },
+        &backend,
+        Some(root),
+        |_| panic!("explicit backup must not read stdin"),
+    )
+    .unwrap();
+    assert_eq!(scans.get(), 1);
+    backend.assert_finished(2);
+    assert!(report.error.is_none(), "{report:?}");
+    assert!(crate::startup_backup_decided(root, "podxt"));
+    let capture = report.units[0].backup.as_ref().unwrap();
+    assert_eq!(capture.captured_entries, 299);
+    let receipt = crate::variax_library::LibraryPreferences::new(&prefs)
+        .latest_podxt_library()
+        .expect("other entry points can find this verified backup");
+    assert_eq!(
+        verified_manifest_entries(receipt.folder()).unwrap(),
+        verified_manifest_entries(&capture.path).unwrap(),
+    );
+    assert_eq!(
+        std::fs::read(receipt.folder().join("identity.syx")).unwrap(),
+        std::fs::read(capture.path.join("identity.syx")).unwrap(),
+    );
+    assert!(capture.path.starts_with(destination));
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn cli_startup_backup_asks_for_each_verified_family_and_never_before_verification() {
+    use crate::cli_device::startup_backup;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let trace = Trace::begin(Endpoint::Workbench);
+    let offline = CaptureBackend::default();
+    startup_backup::run(
+        &parse(W::DeviceStatus, &[]).unwrap(),
+        &trace,
+        || panic!("no consent must refuse before discovery"),
+        &offline,
+        Some(root),
+        |_| panic!("no verified units"),
+    )
+    .unwrap();
+    let backend = CaptureBackend::new(vec![
+        pod(vec![pod_identity()]),
+        guitar(vec![(
+            VariaxRequest::Identity.bytes(),
+            Some(crate::identity_stage::guitar_reply()),
+        )]),
+    ]);
+    let args = ["--yes"].map(OsString::from);
+    let mut asked = Vec::new();
+    let report = startup_backup::run(
+        &parse(W::DeviceStatus, &args).unwrap(),
+        &trace,
+        || Ok(fixture()),
+        &backend,
+        Some(root),
+        |unit| {
+            asked.push(unit.family);
+            startup_backup::prompt(unit, Some(&mut &b"n\n"[..]), &mut Vec::new())
+        },
+    )
+    .unwrap();
+    assert!(report.error.is_none(), "{report:?}");
+    backend.assert_finished(2);
+    assert_eq!(asked, ["podxt", "variax"]);
+    assert!(crate::startup_backup_decided(root, "variax"));
+    assert!(crate::startup_backup_decided(root, "podxt"));
+}

@@ -36,7 +36,7 @@ use line6_devices::{
 };
 
 #[cfg(feature = "usb")]
-mod backup;
+pub(super) mod backup;
 mod variax_recall;
 mod variax_select;
 
@@ -119,6 +119,11 @@ pub(super) trait Backend {
 
     #[cfg(feature = "usb")]
     fn backup_progress(&self, _line: &str) {}
+
+    #[cfg(feature = "usb")]
+    fn backup_preferences(&self) -> Option<crate::variax_library::LibraryPreferences> {
+        None
+    }
     fn with_link<T>(
         &self,
         lease: &Self::Lease,

@@ -843,6 +843,8 @@ variax-workbench device check
 variax-workbench device check --report --save-report device-check.txt
 variax-workbench device backup variax --full --output BACKUP_ROOT --json --yes
 variax-workbench device backup variax --skip
+variax-workbench device status variax --yes --skip-startup-backup
+variax-workbench device status podxt --yes --startup-backup BACKUP_ROOT
 ```
 
 - Device Check prompts for the USB list, one bounded Variax identity request,
