@@ -31,6 +31,7 @@ use std::{
 pub(in crate::cli_device) struct Completed {
     pub(in crate::cli_device) download: Option<Download>,
     pub(in crate::cli_device) count: usize,
+    pub(in crate::cli_device) bridge: Bridge,
 }
 
 impl Kind {
@@ -277,11 +278,12 @@ pub(in crate::cli_device) fn run<B: Backend>(
             transfer,
         }
         .read(downloads)
+        .map(|download| (download, bridge.clone()))
     })();
 
     let count = progress.count.get();
     match capture {
-        Ok(download) => {
+        Ok((download, bridge)) => {
             let outcome = match kind {
                 Kind::VariaxLibrary
                 | Kind::PodxtLibrary
@@ -291,7 +293,11 @@ pub(in crate::cli_device) fn run<B: Backend>(
             };
             trace.connection(route, ConnectionStage::Publication, outcome);
             kind.record(trace, Disposition::Applied);
-            Ok(Completed { download, count })
+            Ok(Completed {
+                download,
+                count,
+                bridge,
+            })
         }
         Err(failure) => {
             let was_detached = failure.detail.starts_with(DETACHED);

@@ -356,3 +356,55 @@ fn backup_verification_logs_a_typed_result_with_checked_release() {
     assert_eq!(released["success"], true);
     assert_eq!(released["operation_id"], action["operation_id"]);
 }
+
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+#[test]
+fn verified_review_and_recall_leave_startup_backup_quiet() {
+    use crate::{
+        cli_device::startup_backup,
+        session_log::{SessionLog, Severity},
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let (log, guard) = SessionLog::open_lossless_for_test(Some(root.join("logs")), Severity::Trace);
+    let trace = Trace::with_log(&log, Endpoint::Workbench);
+    for (command, args, backend) in [
+        (
+            W::DeviceReviewCurrentStore,
+            REVIEW,
+            fake(snapshot(tone(b"Playing", 10))),
+        ),
+        (
+            W::DeviceRecall,
+            LOCKER,
+            Fake {
+                recall: Some(recall::Scenario::Clean),
+                ..Fake::default()
+            },
+        ),
+    ] {
+        let args: Vec<_> = args.iter().map(OsString::from).collect();
+        for flags in [&["--skip-startup-backup"][..], &["--startup-backup"]] {
+            let mut with_choice = args.clone();
+            with_choice.extend(flags.iter().map(OsString::from));
+            assert!(parse(command, &with_choice).is_err());
+        }
+        let report = startup_backup::run(
+            &parse(command, &args).unwrap(),
+            &trace,
+            || Ok(fixture()),
+            &backend,
+            Some(root),
+            |_| panic!("this verified operation is outside the startup backup scope"),
+        )
+        .unwrap();
+        assert!(report.error.is_none(), "{report:?}");
+        assert_eq!(report.units[0].state, State::Verified);
+        assert_eq!(backend.closed.get(), 1);
+        assert!(!crate::startup_backup_decided(root, "podxt"));
+    }
+    drop(guard);
+    let rows = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    assert!(!rows.contains(r#""phase":"startup_offer""#));
+}

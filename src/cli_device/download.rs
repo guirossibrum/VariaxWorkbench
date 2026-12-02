@@ -310,7 +310,14 @@ pub fn print_download_help() -> Result<(), CommandError> {
 pub(super) fn standalone(args: &[OsString]) -> Result<(), CommandError> {
     let _log = crate::session_log::start(crate::output_paths::log());
     let root = Operation::begin(Endpoint::Workbench);
-    let result = Downloads::default().execute(args, &root, &mut io::stdout().lock(), true);
+    let (args, startup_choice) = super::startup_backup::extract_choice(args)?;
+    let result = Downloads::default().execute(
+        &args,
+        &root,
+        &mut io::stdout().lock(),
+        true,
+        startup_choice.as_ref(),
+    );
     root.finished(result.is_ok());
     result.map(|_| ())
 }
@@ -323,7 +330,7 @@ impl Downloads {
         output: &mut impl Write,
     ) -> Result<Option<Download>, CommandError> {
         let args = args.iter().map(OsString::from).collect::<Vec<_>>();
-        self.execute(&args, root, output, false)
+        self.execute(&args, root, output, false, None)
     }
 
     fn execute(
@@ -332,13 +339,14 @@ impl Downloads {
         root: &Operation,
         output: &mut impl Write,
         standalone: bool,
+        startup_choice: Option<&super::startup_backup::Choice>,
     ) -> Result<Option<Download>, CommandError> {
         let request = Request::parse(args).map_err(CommandError::usage)?;
         let trace = root.child(match request.family {
             DeviceFamily::PodXt => Endpoint::Podxt,
             _ => Endpoint::Variax,
         });
-        let result = self.execute_request(&request, &trace, output, standalone);
+        let result = self.execute_request(&request, &trace, output, standalone, startup_choice);
         trace.finished(result.is_ok());
         result
     }
@@ -349,6 +357,7 @@ impl Downloads {
         trace: &Operation,
         output: &mut impl Write,
         standalone: bool,
+        startup_choice: Option<&super::startup_backup::Choice>,
     ) -> Result<Option<Download>, CommandError> {
         let emit = |progress: Progress<'_>, output: &mut _| {
             progress.write(request.family, request.json, output)
@@ -468,6 +477,17 @@ impl Downloads {
                 Progress::new("complete", result.count, result.count, detail.as_deref()),
                 output,
             )?;
+            if standalone && let Some(root) = crate::session_log::default_data_root() {
+                super::startup_backup::publish_alternate(super::startup_backup::after_verified(
+                    request.family,
+                    &result.bridge,
+                    &root,
+                    trace,
+                    startup_choice,
+                    &super::native::Native,
+                    |unit| super::startup_backup::choose_at_terminal(unit, request.json),
+                )?)?;
+            }
             Ok(result.download)
         }
         #[cfg(not(all(
@@ -476,6 +496,7 @@ impl Downloads {
             any(target_os = "linux", target_os = "macos")
         )))]
         {
+            let _ = startup_choice;
             let error = "Connected editor reads require a supported USB build.";
             emit(
                 Progress::new("unavailable", 0, 0, Some(error)).with_outcome(Status::Refused),

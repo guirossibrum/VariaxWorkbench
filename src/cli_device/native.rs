@@ -68,6 +68,12 @@ pub(super) struct NativeLease {
 impl Backend for Native {
     type Lease = NativeLease;
 
+    fn backup_preferences(&self) -> Option<crate::variax_library::LibraryPreferences> {
+        crate::session_log::default_data_root().map(|root| {
+            crate::variax_library::LibraryPreferences::new(&root.join("editor-preferences.txt"))
+        })
+    }
+
     fn backup_progress(&self, line: &str) {
         use std::io::Write as _;
         // Keep stdout available for either the final text report or the JSON envelope.

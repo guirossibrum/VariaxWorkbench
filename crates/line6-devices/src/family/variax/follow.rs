@@ -119,7 +119,31 @@ pub fn follow_on_link_serviced<L: Link>(
     identity_missed: impl Fn(FollowIdentityMiss),
     service: impl FnMut(&mut Session<L>) -> Result<(), String>,
 ) -> Result<(), String> {
+    follow_after_identity(
+        session,
+        cancelled,
+        publish,
+        cleanup_failed,
+        identity_missed,
+        service,
+        || true,
+    )
+}
+
+/// Ask whether to start listening on the already identity-checked link.
+pub fn follow_after_identity<L: Link>(
+    session: &mut Session<L>,
+    cancelled: impl Fn() -> bool,
+    publish: impl FnMut(FollowUpdate),
+    cleanup_failed: impl Fn(),
+    identity_missed: impl Fn(FollowIdentityMiss),
+    service: impl FnMut(&mut Session<L>) -> Result<(), String>,
+    proceed: impl FnOnce() -> bool,
+) -> Result<(), String> {
     if !verify_follow_link(session, &cancelled, identity_missed)? {
+        return Ok(());
+    }
+    if !proceed() {
         return Ok(());
     }
     listen_updates(

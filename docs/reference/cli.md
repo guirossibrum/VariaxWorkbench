@@ -36,6 +36,26 @@ select a single eligible unit by family. If several units match, add
 `device capabilities` for the offline catalogue and `device status FAMILY
 --yes` for verified information about a connected unit.
 
+The terminal offers the shared per-family library backup on the first
+verified connection through `device status`, `device read-current`,
+`device podxt-diagnostic`, standalone `device download`, guided `device check`,
+`device tuner`, and `device follow` with or without a draft. Enter **y** to
+back up, **n** to remember Skip, or press Enter to decide later. After **y**,
+press Enter to save under `Documents/Rig Check/backup/` or enter a custom
+directory. Scripts can pass `--startup-backup [DIRECTORY]` or
+`--skip-startup-backup`. A non-interactive command without either option
+prints an advisory to stderr and defers the choice. Streams report a completed
+or partial backup before sending normal stream events.
+
+```sh
+variax-workbench device status podxt --yes --startup-backup
+variax-workbench device status variax --yes --skip-startup-backup
+```
+
+A verified backup is available to the desktop through the shared library
+preferences. To back up on demand after a decision, use `device backup`.
+
+
 Device access defaults to No. Give `--yes` for access where the command's help
 offers it. Give `--confirm` when asked to confirm the named change, such as
 recalling a channel, applying a working-buffer edit, or storing a preset.
@@ -295,6 +315,7 @@ disconnect ends the stream with `incomplete`. Tuner pitch readings use
 | `save`, `saved_tone` | Strings `bank` and `slot`. `saved_tone` also has a string `name`. |
 | `current_tone` | String `name`. |
 | `tuner` | String or null `note`, integer or null `cents`, string `pitch_status`. |
+| `backup` | Startup library backup result with string `path`, Boolean `complete` and integer `captured_entries`. |
 | `warning` | String `detail`. |
 | `ended` | String `outcome` of `completed`, `stopped` or `disconnected`. |
 | `error` | String `state` from the device state list and string `detail`. |

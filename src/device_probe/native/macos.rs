@@ -85,6 +85,34 @@ impl Connection {
         })
     }
 
+    pub(in crate::device_probe) fn check_attachment(
+        &self,
+    ) -> Option<super::super::CheckAttachment> {
+        let (path, address, registry_id, standalone_variax) = if let Some(direct) = &self.standalone
+        {
+            (
+                direct.path.as_str(),
+                direct.address,
+                direct.registry_id?,
+                true,
+            )
+        } else {
+            let observed = self.mac_observation.as_ref()?;
+            (
+                observed.route()?,
+                observed.address?,
+                observed.registry_id,
+                false,
+            )
+        };
+        Some(super::super::CheckAttachment {
+            path: path.into(),
+            address,
+            registry_id,
+            standalone_variax,
+        })
+    }
+
     pub(in crate::device_probe) fn identification_ready(&self, device: &UsbDevice) -> bool {
         if (device.vendor_id, device.product_id) == super::super::VARIAX_USB_INTERFACE {
             return self.standalone.is_some();
@@ -133,6 +161,6 @@ impl Connection {
             .ok_or_else(host_refusal)?;
         let rig =
             line6_devices::device_lock::DeviceLock::acquire().map_err(|error| error.to_string())?;
-        crate::live_families::read_both_on(path, address, &rig, stopping)
+        crate::live_families::read_both_on(path, address, observed.registry_id, &rig, stopping)
     }
 }

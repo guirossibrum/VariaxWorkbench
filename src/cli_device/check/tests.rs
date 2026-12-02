@@ -79,9 +79,14 @@ fn replay(
     });
     let mut terminal = Vec::new();
     let mut input = answers;
-    let result = guide(&mut session, trace, &mut input, &mut terminal, || {
-        stopped.get()
-    });
+    let result = guide(
+        &mut session,
+        trace,
+        &mut input,
+        &mut terminal,
+        || stopped.get(),
+        |_, _, _, _| Ok(()),
+    );
     (result, String::from_utf8(terminal).unwrap(), session)
 }
 
@@ -198,6 +203,7 @@ fn simulated_change_check_compares_the_second_read_after_separate_consent() {
             &mut input.as_bytes(),
             &mut terminal,
             || false,
+            |_, _, _, _| Ok(()),
         );
         if reads == 2 {
             result.unwrap();
@@ -214,4 +220,49 @@ fn simulated_change_check_compares_the_second_read_after_separate_consent() {
         );
         assert!(session.sanitized_report().contains("mode=simulation"));
     }
+}
+
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+#[test]
+fn guided_check_offers_each_family_only_after_its_verified_stage() {
+    for (refuse, expected) in [
+        (
+            None,
+            vec![
+                super::super::DeviceFamily::VariaxWorkbench,
+                super::super::DeviceFamily::PodXt,
+            ],
+        ),
+        (Some(Stage::Identification), vec![]),
+        (
+            Some(Stage::SettingsRead),
+            vec![super::super::DeviceFamily::VariaxWorkbench],
+        ),
+    ] {
+        let mut session = ProbeSession::new(FakeRig {
+            rig: SimulatedRig::new(Scenario::Connected),
+            refuse,
+            cancelled: None,
+            stop: Default::default(),
+        });
+        let trace = Trace::begin(Endpoint::Workbench);
+        let mut offered = Vec::new();
+        let result = guide(
+            &mut session,
+            &trace,
+            &mut b"yes\nyes\nyes\n".as_slice(),
+            &mut Vec::new(),
+            || false,
+            |rig, stage, _, _| {
+                if let Some(family) = verified_family(stage, false) {
+                    assert_eq!(rig.rig.calls().identity_requests, 1);
+                    offered.push(family);
+                }
+                Ok(())
+            },
+        );
+        assert_eq!(result.is_ok(), refuse.is_none());
+        assert_eq!(offered, expected);
+    }
+    assert!(verified_family(Stage::SettingsRead, true).is_none());
 }

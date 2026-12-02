@@ -13,6 +13,7 @@ struct CaptureBackend {
     variax_route: Option<RouteClass>,
     detach_after_release: Option<usize>,
     progress: RefCell<Vec<String>>,
+    preferences: Option<std::path::PathBuf>,
 }
 
 impl CaptureBackend {
@@ -34,6 +35,12 @@ impl Backend for CaptureBackend {
 
     fn begin(&self) -> Result<(), Failure> {
         Ok(())
+    }
+
+    fn backup_preferences(&self) -> Option<crate::variax_library::LibraryPreferences> {
+        self.preferences
+            .as_deref()
+            .map(crate::variax_library::LibraryPreferences::new)
     }
 
     fn backup_progress(&self, line: &str) {
@@ -778,3 +785,399 @@ fn full_variax_backup_requires_its_settings_gate_and_a_supported_family() {
 }
 
 mod downloads;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn cli_offers_once_a_family_verifies_and_only_remembers_an_explicit_choice() {
+    use crate::cli_device::startup_backup;
+    use crate::session_log::{SessionLog, Severity};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let (log, guard) = SessionLog::open_lossless_for_test(Some(root.join("logs")), Severity::Trace);
+    let trace = Trace::with_log(&log, Endpoint::Workbench);
+    let backend = CaptureBackend::new(vec![pod(vec![pod_identity()]); 3]);
+    let request = |flags: &[&str]| {
+        let args: Vec<_> = ["podxt", "--json", "--yes"]
+            .into_iter()
+            .chain(flags.iter().copied())
+            .map(OsString::from)
+            .collect();
+        parse(W::DeviceStatus, &args).unwrap()
+    };
+
+    let mut hint = Vec::new();
+    let report = startup_backup::run(
+        &request(&[]),
+        &trace,
+        || Ok(fixture()),
+        &backend,
+        Some(root),
+        |unit| startup_backup::prompt(unit, None::<&mut &[u8]>, &mut hint, || false),
+    )
+    .unwrap();
+    assert!(report.error.is_none());
+    assert!(
+        String::from_utf8(hint)
+            .unwrap()
+            .contains("--skip-startup-backup")
+    );
+    assert!(!crate::startup_backup_decided(root, "podxt"));
+    assert!(serde_json::from_str::<serde_json::Value>(&report.render(true).unwrap()).is_ok());
+
+    startup_backup::run(
+        &request(&["--skip-startup-backup"]),
+        &trace,
+        || Ok(fixture()),
+        &backend,
+        Some(root),
+        |_| panic!("explicit skip must not read stdin"),
+    )
+    .unwrap();
+    assert!(crate::startup_backup_decided(root, "podxt"));
+    assert!(!crate::startup_backup_decided(root, "variax"));
+
+    startup_backup::run(
+        &request(&[]),
+        &trace,
+        || Ok(fixture()),
+        &backend,
+        Some(root),
+        |_| panic!("a later command must stay quiet"),
+    )
+    .unwrap();
+    backend.assert_finished(3);
+    drop(guard);
+    let rows = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    assert_eq!(rows.matches(r#""phase":"startup_offer""#).count(), 2);
+    assert_eq!(
+        rows.matches(r#""phase":"startup_selection","selected":false"#)
+            .count(),
+        1
+    );
+    assert_eq!(
+        rows.matches(r#""phase":"startup_choice","accepted":false"#)
+            .count(),
+        1
+    );
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn cli_startup_backup_saves_a_verified_receipt_after_checked_identity_and_release() {
+    use crate::cli_device::startup_backup;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let destination = root.join("backup");
+    let prefs = root.join("editor-preferences.txt");
+    let mut steps = pod_start();
+    steps.extend(podxt::Location::all(&podxt::BankKind::ALL).map(|entry| {
+        (
+            podxt::PodxtRequest::Stored(entry).bytes(),
+            Some(tone_reply()),
+        )
+    }));
+    steps.push(tone());
+    let mut backend = CaptureBackend::new(vec![pod(vec![pod_identity()]), pod(steps)]);
+    backend.preferences = Some(prefs.clone());
+    let args = [
+        "podxt",
+        "--yes",
+        "--json",
+        "--startup-backup",
+        destination.to_str().unwrap(),
+    ]
+    .map(OsString::from);
+    let scans = Cell::new(0);
+    let report = startup_backup::run(
+        &parse(W::DeviceStatus, &args).unwrap(),
+        &Trace::begin(Endpoint::Workbench),
+        || {
+            scans.set(scans.get() + 1);
+            Ok(fixture())
+        },
+        &backend,
+        Some(root),
+        |_| panic!("explicit backup must not read stdin"),
+    )
+    .unwrap();
+    assert_eq!(scans.get(), 1);
+    backend.assert_finished(2);
+    assert!(report.error.is_none(), "{report:?}");
+    assert!(crate::startup_backup_decided(root, "podxt"));
+    let capture = report.units[0].backup.as_ref().unwrap();
+    assert_eq!(capture.captured_entries, 299);
+    let receipt = crate::variax_library::LibraryPreferences::new(&prefs)
+        .latest_podxt_library()
+        .expect("other entry points can find this verified backup");
+    assert_eq!(
+        verified_manifest_entries(receipt.folder()).unwrap(),
+        verified_manifest_entries(&capture.path).unwrap(),
+    );
+    assert_eq!(
+        std::fs::read(receipt.folder().join("identity.syx")).unwrap(),
+        std::fs::read(capture.path.join("identity.syx")).unwrap(),
+    );
+    assert!(capture.path.starts_with(destination));
+    let sources = std::fs::read_dir(root.join("podxt-library-preferences"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("source-"))
+        .count();
+    assert_eq!(sources, 1);
+    std::fs::remove_dir_all(&capture.path).unwrap();
+    assert!(!crate::startup_backup_decided(root, "podxt"));
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn cli_startup_backup_asks_for_each_verified_family_and_never_before_verification() {
+    use crate::cli_device::startup_backup;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let trace = Trace::begin(Endpoint::Workbench);
+    let offline = CaptureBackend::default();
+    startup_backup::run(
+        &parse(W::DeviceStatus, &[]).unwrap(),
+        &trace,
+        || panic!("no consent must refuse before discovery"),
+        &offline,
+        Some(root),
+        |_| panic!("no verified units"),
+    )
+    .unwrap();
+    let backend = CaptureBackend::new(vec![
+        pod(vec![pod_identity()]),
+        guitar(vec![(
+            VariaxRequest::Identity.bytes(),
+            Some(crate::identity_stage::guitar_reply()),
+        )]),
+    ]);
+    let args = ["--yes"].map(OsString::from);
+    let mut asked = Vec::new();
+    let report = startup_backup::run(
+        &parse(W::DeviceStatus, &args).unwrap(),
+        &trace,
+        || Ok(fixture()),
+        &backend,
+        Some(root),
+        |unit| {
+            asked.push(unit.family);
+            startup_backup::prompt(unit, Some(&mut &b"n\n"[..]), &mut Vec::new(), || false)
+        },
+    )
+    .unwrap();
+    assert!(report.error.is_none(), "{report:?}");
+    backend.assert_finished(2);
+    assert_eq!(asked, ["podxt", "variax"]);
+    assert!(crate::startup_backup_decided(root, "variax"));
+    assert!(crate::startup_backup_decided(root, "podxt"));
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn tuner_resolves_skip_or_defer_on_its_only_verified_link() {
+    use crate::cli_device::{startup_backup, workflow::stream::Event};
+    use podxt::{Global, PodxtRequest};
+
+    let request = parse(
+        W::DeviceTuner,
+        &["podxt", "--yes", "--json"].map(OsString::from),
+    )
+    .unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let stream = vec![
+        pod_identity(),
+        (PodxtRequest::TunerMode(true).bytes(), None),
+        (
+            PodxtRequest::QueryGlobal(Global::TunerNote).bytes(),
+            Some(vec![0xb0, 69, 0]),
+        ),
+    ];
+    let mut failed = CaptureBackend::new(vec![pod(vec![pod_identity()])]);
+    failed.state.release_fails = Some(ProductProfile::PodxtLive);
+    assert!(
+        startup_backup::run_stream(
+            &request,
+            &Trace::begin(Endpoint::Workbench),
+            || Ok(fixture()),
+            &failed,
+            Some(root.path()),
+            |_| Ok(Some(startup_backup::Choice::Backup(None))),
+            |_, event| {
+                assert!(matches!(
+                    event,
+                    Event::Error {
+                        state: State::CleanupFailed,
+                        ..
+                    }
+                ));
+                Ok(())
+            },
+        )
+        .is_err()
+    );
+    failed.assert_finished(1);
+    assert!(!crate::startup_backup_decided(root.path(), "podxt"));
+
+    let backend = CaptureBackend::new(vec![pod(stream.clone()), pod(stream.clone()), pod(stream)]);
+    let mut events = Vec::new();
+    for index in 0..3 {
+        startup_backup::run_stream(
+            &request,
+            &Trace::begin(Endpoint::Workbench),
+            || Ok(fixture()),
+            &backend,
+            Some(root.path()),
+            |unit| {
+                assert!(index < 2);
+                assert_eq!(unit.id, "podxt:8-2.1");
+                assert_eq!(backend.state.closed.get(), index);
+                Ok((index == 1).then_some(startup_backup::Choice::Skip))
+            },
+            |unit, event| {
+                assert_eq!(unit, "podxt:8-2.1");
+                assert_eq!(
+                    crate::startup_backup_decided(root.path(), "podxt"),
+                    index > 0
+                );
+                events.push(event);
+                Ok(())
+            },
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                event,
+                Event::Ended {
+                    outcome: "completed"
+                }
+            ))
+            .count(),
+        3
+    );
+    backend.assert_finished(3);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn tuner_starts_accepted_backup_after_release_and_resumes_the_original_attachment() {
+    use crate::cli_device::{startup_backup, workflow::stream::Event};
+    use podxt::{Global, PodxtRequest};
+
+    let root = tempfile::tempdir().unwrap();
+    let destination = root.path().join("custom");
+    let request = parse(
+        W::DeviceTuner,
+        &[
+            "podxt",
+            "--yes",
+            "--startup-backup",
+            destination.to_str().unwrap(),
+        ]
+        .map(OsString::from),
+    )
+    .unwrap();
+    let mut backup = pod_start();
+    backup.extend(
+        podxt::Location::all(&podxt::BankKind::ALL)
+            .map(|entry| (PodxtRequest::Stored(entry).bytes(), Some(tone_reply()))),
+    );
+    backup.push(tone());
+    let mut backend = CaptureBackend::new(vec![
+        pod(vec![pod_identity()]),
+        pod(backup),
+        pod(vec![
+            pod_identity(),
+            (PodxtRequest::TunerMode(true).bytes(), None),
+            (
+                PodxtRequest::QueryGlobal(Global::TunerNote).bytes(),
+                Some(vec![0xb0, 69, 0]),
+            ),
+        ]),
+    ]);
+    backend.preferences = Some(root.path().join("editor-preferences.txt"));
+    let scans = Cell::new(0);
+    let mut events = Vec::new();
+    startup_backup::run_stream(
+        &request,
+        &Trace::begin(Endpoint::Workbench),
+        || {
+            scans.set(scans.get() + 1);
+            Ok(fixture())
+        },
+        &backend,
+        Some(root.path()),
+        |_| panic!("the script already chose its backup folder"),
+        |_, event| {
+            if let Event::Backup { ref path, .. } = event {
+                assert!(path.starts_with(&destination));
+                assert_eq!(backend.state.closed.get(), 2);
+                assert!(crate::startup_backup_decided(root.path(), "podxt"));
+            }
+            events.push(event);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(scans.get(), 1);
+    assert!(matches!(
+        events.as_slice(),
+        [
+            Event::Backup {
+                complete: true,
+                captured_entries: 299,
+                ..
+            },
+            Event::TunerMode { active: false },
+            Event::Ended {
+                outcome: "completed"
+            },
+        ]
+    ));
+    backend.assert_finished(3);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn unverified_status_leaves_an_explicit_startup_skip_unrecorded() {
+    use crate::{
+        cli_device::startup_backup,
+        session_log::{SessionLog, Severity},
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let (log, guard) = SessionLog::open_lossless_for_test(Some(root.join("logs")), Severity::Trace);
+    let trace = Trace::with_log(&log, Endpoint::Workbench);
+    let request = parse(
+        W::DeviceStatus,
+        &["podxt", "--yes", "--skip-startup-backup"].map(OsString::from),
+    )
+    .unwrap();
+    let backend = Fake {
+        unverified_pod: true,
+        ..Fake::default()
+    };
+    let report = startup_backup::run(
+        &request,
+        &trace,
+        || Ok(fixture()),
+        &backend,
+        Some(root),
+        |_| panic!("unsupported firmware may not prompt"),
+    )
+    .unwrap();
+    assert_eq!(report.units[0].state, State::Unverified);
+    assert_eq!(backend.closed.get(), 1);
+    assert!(!crate::startup_backup_decided(root, "podxt"));
+    drop(guard);
+    let rows = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    assert!(!rows.contains(r#""phase":"startup_offer""#));
+    assert!(!rows.contains(r#""phase":"startup_choice""#));
+}

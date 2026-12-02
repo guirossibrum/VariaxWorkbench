@@ -10,7 +10,7 @@ use std::{
     path::Path,
 };
 
-pub(super) fn offered(family: Option<DeviceFamily>, full: bool) -> bool {
+pub(in crate::cli_device) fn offered(family: Option<DeviceFamily>, full: bool) -> bool {
     if full {
         library_backup::full_variax_offered()
     } else {
@@ -182,22 +182,16 @@ pub(super) fn run<B: Backend>(
             .to_owned();
         return Err(error);
     }
-    captured
+    let preference_error = captured
         .expect("a completed backup has a capture")
-        .verify(&path, location)
+        .verify_and_remember(&path, location, backend.backup_preferences().as_ref())
         .map_err(incomplete)?;
+    if let Some(error) = preference_error {
+        summary.push_str(&format!(
+            " Could not remember this library for startup: {error}"
+        ));
+    }
     row.backup.as_mut().unwrap().complete = true;
-    #[cfg(not(test))]
-    let summary = if let Some(root) = crate::session_log::default_data_root()
-        && let Err(error) = crate::library_preferences::record_verified_backup_path(
-            &root,
-            family_id(profile.family()),
-            &path,
-        ) {
-        format!("{summary} Could not remember this backup path: {error}")
-    } else {
-        summary
-    };
     row.detail = Some(summary);
     Ok(())
 }
@@ -265,26 +259,34 @@ impl Capture {
         }
     }
 
-    fn verify(&self, path: &Path, location: &Location) -> Result<(), String> {
+    fn verify_and_remember(
+        &self,
+        path: &Path,
+        location: &Location,
+        preferences: Option<&crate::variax_library::LibraryPreferences>,
+    ) -> Result<Option<String>, String> {
         let now = std::time::SystemTime::now();
-        match self {
-            Self::Variax(library) => CompletedVariaxBackup::verify(
+        let remember_variax = |library: &variax::Library, source| {
+            let receipt = CompletedVariaxBackup::verify(
                 path.to_owned(),
-                BackupSource::DeviceCheck,
+                source,
                 now,
                 library_backup::backup_identity(library, location.path.clone()),
-            )
-            .map(|_| ()),
-            Self::FullVariax(library) => CompletedVariaxBackup::verify(
-                path.to_owned(),
-                BackupSource::FullBackup,
-                now,
-                library_backup::backup_identity(&library.settings, location.path.clone()),
-            )
-            .map(|_| ()),
+            )?;
+            Ok(preferences.and_then(|prefs| prefs.remember_backup(&receipt).err()))
+        };
+        match self {
+            Self::Variax(library) => remember_variax(library, BackupSource::DeviceCheck),
+            Self::FullVariax(library) => {
+                remember_variax(&library.settings, BackupSource::FullBackup)
+            }
             Self::Podxt(_, _) => {
-                CompletedPodxtBackup::verify(path.to_owned(), now, location.path.clone().into())
-                    .map(|_| ())
+                let receipt = CompletedPodxtBackup::verify(
+                    path.to_owned(),
+                    now,
+                    location.path.clone().into(),
+                )?;
+                Ok(preferences.and_then(|prefs| prefs.remember_podxt_backup(&receipt).err()))
             }
         }
     }
