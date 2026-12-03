@@ -9,6 +9,22 @@ Offline alpha packages are available to build for Windows and macOS. The
 Windows hardware connection is untested. One macOS owner session completed
 library sync; broader macOS acceptance is still open. [Product vision](docs/product-vision.md)
 
+## License
+
+The project's original source code and documentation are available under the
+[MIT License](LICENSE) to the extent the project can grant those rights.
+You may cite, quote, or paraphrase the project's public original documentation.
+Include the copyright and MIT permission notices with copies or substantial
+portions of the licensed material.
+
+Third-party material retains its own rights and license terms. The project
+grant excludes upstream code, Line 6 artwork and logos, vendor firmware and
+extracted files, and protected third-party content in repackaged model data,
+tables, screenshots, captures, presets, or fixtures. Preserve existing
+third-party notices. See the source records for [USB dependencies](third_party/usb/SOURCES.md),
+[UI artwork](assets/ui/SOURCES.md), [Workbench HD artwork](assets/ui/workbench-hd/SOURCES.md),
+and the [Variax model library](assets/variax-models/SOURCES.md).
+
 ## Screenshots
 
 Earlier captures from floating windows using test presets with device discovery disabled.
