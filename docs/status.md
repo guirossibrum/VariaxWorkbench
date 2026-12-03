@@ -90,6 +90,10 @@ Editors and CLI:
   edits, the editor and CLI send that edited copy after the settle delay,
   and the editor offers Save, Discard or Cancel (#469). Close and Sync list
   modified positions from shared per-slot session copies (#453, #469).
+- CLI Variax Follow reports baseline download progress and offers the shared
+  Save, Discard or Cancel choice for a dirty standalone model. An offline
+  rapid-selection test verifies that Cancel retains the last applied slot
+  and logs it alongside the rejected destination ([#519](https://github.com/guirossibrum/VariaxWorkbench/issues/519)).
 - PODxt editor: current tone, channel recall, edit buffer, targeted sends,
   Amp Setup save, tone and replacement stores, Locker Sync, Tone Locker and
   per-channel draft replay with the single-frame `03 74` path (#450, #452).

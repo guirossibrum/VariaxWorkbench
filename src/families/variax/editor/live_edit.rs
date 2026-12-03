@@ -762,12 +762,19 @@ impl VariaxEditor {
     ) -> Result<(), String> {
         // Workbench's OnMIDIPatchChange enters SetCurrentPatch and asks
         // about the active standalone patch before adopting a device slot.
-        if self.parked_follow_library().is_some() && !FOLLOW_DRAFT_REPLAY_LOCKED {
-            if self.ask_save_needed() {
+        match variax_workbench::session_patch::follow_physical_selection_decision(
+            self.parked_follow_library().is_some(),
+            self.ask_save_needed(),
+            FOLLOW_DRAFT_REPLAY_LOCKED,
+        ) {
+            variax_workbench::session_patch::FollowSelectionDecision::AskSave => {
                 self.pend(super::GuitarPending::Follow(position));
                 return Ok(());
             }
-            self.restore_parked_library();
+            variax_workbench::session_patch::FollowSelectionDecision::RestoreLibrary => {
+                self.restore_parked_library();
+            }
+            variax_workbench::session_patch::FollowSelectionDecision::Resume => {}
         }
         self.resume_follow_selection(position)
     }

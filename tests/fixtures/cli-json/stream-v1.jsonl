@@ -13,6 +13,7 @@
 {"active":true,"error":null,"event":"tuner_mode","schema":1,"status":"ok","unit":"fixture:8-2"}
 {"bank":"tones","error":null,"event":"save","schema":1,"slot":"1B","status":"ok","unit":"fixture:8-2"}
 {"bank":"tones","error":null,"event":"saved_tone","name":"Test tone","schema":1,"slot":"1B","status":"ok","unit":"fixture:8-2"}
+{"error":null,"event":"baseline_progress","read":12,"schema":1,"status":"ok","total":60,"unit":"fixture:8-2"}
 {"error":null,"event":"current_tone","name":"Test tone","schema":1,"status":"ok","unit":"fixture:8-2"}
 {"cents":-3,"error":null,"event":"tuner","note":"E","pitch_status":"In tune","schema":1,"status":"ok","unit":"fixture:8-2"}
 {"cents":null,"error":null,"event":"tuner","note":null,"pitch_status":"No signal","schema":1,"status":"ok","unit":"fixture:8-2"}

@@ -6,7 +6,7 @@
 
 // Compile CLI and desktop unit tests with the library so their test-only sinks and
 // library producers share the same types and session state.
-#[cfg(test)]
+#[cfg(any(test, feature = "gui"))]
 extern crate self as variax_workbench;
 #[cfg(all(test, feature = "gui"))]
 #[path = "gui.rs"]

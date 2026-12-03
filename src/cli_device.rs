@@ -121,6 +121,14 @@ struct Request {
     follow_draft: Option<std::path::PathBuf>,
     follow_backup: Option<std::path::PathBuf>,
     startup_backup: Option<startup_backup::Choice>,
+    follow_unsaved: Option<FollowUnsavedChoice>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FollowUnsavedChoice {
+    Save,
+    Discard,
+    Cancel,
 }
 
 impl Request {
@@ -138,6 +146,7 @@ impl Request {
             follow_draft: None,
             follow_backup: None,
             startup_backup: None,
+            follow_unsaved: None,
         }
     }
 }
@@ -360,6 +369,17 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
                     return Err(usage());
                 }
             }
+            "--if-unsaved"
+                if request.action == Action::Follow && request.follow_unsaved.is_none() =>
+            {
+                let choice = args.next().transpose()?;
+                request.follow_unsaved = Some(match choice {
+                    Some("save") => FollowUnsavedChoice::Save,
+                    Some("discard") => FollowUnsavedChoice::Discard,
+                    Some("cancel") => FollowUnsavedChoice::Cancel,
+                    _ => return Err(usage()),
+                });
+            }
             "--unit" if request.action != Action::List && request.unit.is_none() => {
                 let id = args
                     .next()
@@ -386,6 +406,11 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
             || (request.follow_draft.is_some() || request.confirm)
                 && request.family != Some(DeviceFamily::VariaxWorkbench)
             || request.follow_draft.is_none() && request.confirm)
+    {
+        return Err(usage());
+    }
+    if request.follow_unsaved.is_some()
+        && (request.follow_draft.is_none() || request.family != Some(DeviceFamily::VariaxWorkbench))
     {
         return Err(usage());
     }
@@ -1104,7 +1129,7 @@ pub fn print_stream_help(command: WorkbenchCommand) -> Result<(), CommandError> 
         )?;
     } else {
         outputln!(
-            "For Variax draft replay, provide --draft FILE.vwb --confirm. Follow downloads the guitar library as the baseline; optionally use --backup DIR to supply a verified backup instead."
+            "For Variax draft replay, provide --draft FILE.vwb or --draft FILE.vwm with --confirm. Modified .vwb slots replay without a prompt. A dirty standalone .vwm asks Save, Discard or Cancel; non-interactive use must supply --if-unsaved save|discard|cancel. Follow downloads the guitar library as the baseline; optionally use --backup DIR to supply a verified backup instead."
         )?;
     }
     Ok(())

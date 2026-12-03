@@ -712,11 +712,12 @@ impl VariaxEditor {
     }
 
     fn ask_save_needed(&self) -> bool {
-        self.dirty()
-            && self
-                .document
+        variax_workbench::session_patch::follow_standalone_needs_save(
+            self.dirty(),
+            self.document
                 .as_ref()
-                .is_some_and(|doc| doc.banks().is_none())
+                .is_none_or(|document| document.banks().is_some()),
+        )
     }
 
     fn choose_open_file(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>) {
