@@ -103,6 +103,20 @@ impl Action {
                 | Self::PodxtDiagnostic(_)
                 | Self::Follow
                 | Self::Tuner
+        ) || self.admits_podxt_one_shot_backup()
+    }
+
+    const fn admits_podxt_one_shot_backup(&self) -> bool {
+        matches!(
+            self,
+            Self::SelectPodxt(_)
+                | Self::Recall(_)
+                | Self::PodxtReview(
+                    PodxtReview::Locker(_)
+                        | PodxtReview::CurrentStore
+                        | PodxtReview::CurrentBackup(_)
+                        | PodxtReview::WholeToneBackup(_)
+                )
         )
     }
 }
@@ -607,7 +621,7 @@ impl Report {
             test,
             all(feature = "usb", any(target_os = "linux", target_os = "macos"))
         ))]
-        if unit.state == State::Verified {
+        if matches!(unit.state, State::Verified | State::Sent) {
             return error.status;
         }
         unit.state.status()

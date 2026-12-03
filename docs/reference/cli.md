@@ -40,8 +40,12 @@ The terminal offers the shared per-family library backup on the first
 verified connection through `device status`, `device read-current`,
 `device podxt-diagnostic`, `device download` standalone or inside `session`,
 guided `device check`,
-`device tuner`, and `device follow` with or without a draft. Enter **y** to
-back up, **n** to remember Skip, or press Enter to decide later. After **y**,
+`device tuner`, and `device follow` with or without a draft. The offer also
+follows checked release for successful standalone PODxt Live operations.
+These include `device select podxt`, `device recall podxt`,
+`device review-locker-channel`, `device review-current-store`,
+`device verify-current-store-backup`, and `device verify-whole-tone-backup`.
+Enter **y** to back up, **n** to remember Skip, or press Enter to decide later. After **y**,
 press Enter to save under `Documents/Rig Check/backup/` or enter a custom
 directory. Scripts can pass `--startup-backup [DIRECTORY]` or
 `--skip-startup-backup`. A non-interactive command without either option
