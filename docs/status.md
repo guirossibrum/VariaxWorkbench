@@ -54,6 +54,11 @@ Editors and CLI:
   Four offline tests cover the profile data and fake admission, with PODxt Live
   3.01 still the only verified editor identity
   ([#482](https://github.com/guirossibrum/VariaxWorkbench/issues/482)).
+- Shared Guitar XT current and addressed reads match the selected member.
+  Five offline tests cover desktop PODxt and Pro fake transcripts, the 299
+  valid addresses and out-of-range requests, zero-based Program Change,
+  pack-mask parsing and preserved Live firmware admission
+  ([#484](https://github.com/guirossibrum/VariaxWorkbench/issues/484)).
 - PODxt, PODxt Pro and PODxt Live individual IFF files retain their target,
   version and opaque bytes through offline saves. Five synthetic offline
   tests cover tone and setup round trips, GuitarPort compatibility, invalid

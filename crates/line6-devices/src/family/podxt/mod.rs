@@ -15,6 +15,7 @@ pub mod diagnostic;
 pub mod recall_diagnostic;
 pub use current_read::{ToneReadEvent, read_verified_current_tone};
 pub mod firmware_read;
+pub mod guitar_xt;
 pub mod linked_variax;
 pub mod models;
 mod procedures;
@@ -70,7 +71,7 @@ use crate::identity::{self, Identity};
 use crate::midi::ControllerTally;
 use crate::session::{Link, Outcome, Path, Request, Session, Wait};
 use diagnostic::{Observation as Fact, Read};
-use profile::PODXT_LIVE_PROFILE;
+use profile::{PODXT_LIVE_PROFILE, SharcProfile};
 use std::time::Duration;
 
 pub const IDENTITY_FAMILY: u16 = 0x0003;
@@ -1464,20 +1465,24 @@ pub fn read_packs_checked<L: Link>(
     check_identity: impl FnOnce(&Identity) -> Result<(), String>,
 ) -> Result<(Vec<u8>, Packs), String> {
     let (identity_reply, _) = identify_podxt_checked(session, &check_stop, check_identity)?;
-    Ok((identity_reply, query_packs_checked(session, check_stop)?))
+    Ok((
+        identity_reply,
+        query_packs_checked(session, WINDOW, check_stop)?,
+    ))
 }
 
 fn query_packs<L: Link>(session: &mut Session<L>) -> Result<Packs, String> {
-    query_packs_checked(session, || Ok(()))
+    query_packs_checked(session, WINDOW, || Ok(()))
 }
 
 fn query_packs_checked<L: Link>(
     session: &mut Session<L>,
+    window: Duration,
     check: impl Fn() -> Result<(), String>,
 ) -> Result<Packs, String> {
     check()?;
     session.send(PodxtRequest::InstalledPacks)?;
-    match session.wait_for_checked(WINDOW, is_packs_reply, false, check)? {
+    match session.wait_for_checked(window, is_packs_reply, false, check)? {
         Wait::Found(reply) => Ok(Packs(reply[7])),
         _ => Err("No installed-pack reply arrived.".into()),
     }
@@ -1527,7 +1532,11 @@ pub struct Location {
 
 impl Location {
     pub fn new(kind: BankKind, index: u16) -> Option<Self> {
-        (index < kind.size()).then_some(Self { kind, index })
+        Self::for_profile(&PODXT_LIVE_PROFILE, kind, index)
+    }
+
+    fn for_profile(profile: &SharcProfile, kind: BankKind, index: u16) -> Option<Self> {
+        (index < profile.banks.size(kind)?).then_some(Self { kind, index })
     }
 
     pub fn all(kinds: &[BankKind]) -> impl Iterator<Item = Location> + '_ {
@@ -1546,12 +1555,14 @@ impl Location {
 
     /// Line 6 Edit `L6SharcTonePatchManager.TranslateAddr`.
     pub fn address(self) -> u16 {
-        let (low_base, high_base) = match self.kind {
-            BankKind::Tones => (0, 128),
-            BankKind::AmpSetups => (64, 192),
-            BankKind::FxSetups => (128, 256),
+        let base = match self.kind {
+            BankKind::Tones if self.index < 64 => 0,
+            BankKind::Tones => 128,
+            BankKind::AmpSetups if self.index < 64 => 64,
+            BankKind::AmpSetups => 192,
+            BankKind::FxSetups => 128,
         };
-        self.index + if self.index < 64 { low_base } else { high_base }
+        self.index + base
     }
 
     /// An unambiguous name for confirmations across the device's three banks.

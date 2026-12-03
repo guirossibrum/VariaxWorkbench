@@ -2,6 +2,7 @@
 //! The caller owns the rig lock and supplies the session's gate policy.
 
 use super::diagnostic::{Observation as Fact, Read, RetryReason, StoredFailure, Verification};
+use super::profile::SharcProfile;
 use super::{
     BankKind, CC_GAP, CurrentTone, EditBuffer, IDENTITY_FAMILY, LiveControl, Location,
     PODXT_LIVE_PROFILE, PODXT_LIVE_TONE_MEMBER, PodxtRequest, STORED_GAP, STORED_READ_END,
@@ -292,7 +293,7 @@ pub fn read_editor_slots<L: Link>(
             return Err("PODxt Live operation cancelled.".into());
         }
         *outstanding = true;
-        let tone = request_editor_slot(session, slot)?;
+        let tone = request_editor_tone(session, &PODXT_LIVE_PROFILE, Some(slot))?;
         *outstanding = false;
         publish(StoredTone {
             location: slot,
@@ -305,16 +306,23 @@ pub fn read_editor_slots<L: Link>(
     Ok(())
 }
 
-fn request_editor_slot<L: Link>(
+/// Guitar XT RequestPatch. Only addressed requests wait for a block end.
+/// As in Line 6 Edit, a matching dump is usable after the original waits
+/// expire even if the block end never arrives.
+pub(super) fn request_editor_tone<L: Link>(
     session: &mut Session<L>,
-    slot: Location,
+    profile: &SharcProfile,
+    slot: Option<Location>,
 ) -> Result<EditBuffer, String> {
     const WAIT: Duration = Duration::from_secs(1);
+    let (request, read) = slot.map_or((PodxtRequest::EditBuffer, Read::CurrentTone), |slot| {
+        (PodxtRequest::Stored(slot), Read::StoredTone)
+    });
     let mut tone = None;
-    let mut marker = false;
+    let mut marker = slot.is_none();
     for attempt in 1..=3 {
-        observe_attempt(session, Read::StoredTone, attempt, 3);
-        session.send(PodxtRequest::Stored(slot))?;
+        observe_attempt(session, read, attempt, 3);
+        session.send(request)?;
         let mut deadline = session.link.elapsed() + WAIT;
         while let Some(left) = deadline
             .checked_sub(session.link.elapsed())
@@ -328,7 +336,7 @@ fn request_editor_slot<L: Link>(
                 }
                 if frame == STORED_READ_END {
                     marker = true;
-                } else if is_edit_buffer(&frame) && frame[6] == PODXT_LIVE_TONE_MEMBER {
+                } else if profile.matches_tone_dump(&frame) {
                     tone = Some(EditBuffer::parse(frame)?);
                 }
                 if marker && let Some(tone) = tone.take() {
@@ -337,7 +345,10 @@ fn request_editor_slot<L: Link>(
             }
         }
     }
-    tone.ok_or_else(|| format!("No stored reply for {}.", slot.slot_name()))
+    tone.ok_or_else(|| match slot {
+        Some(slot) => format!("No stored reply for {}.", slot.slot_name()),
+        None => "No 168-byte edit-buffer dump arrived.".into(),
+    })
 }
 
 /// Read one addressed tone on the caller's established session.

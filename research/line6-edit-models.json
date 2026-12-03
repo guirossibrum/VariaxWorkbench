@@ -2534,7 +2534,7 @@
       "refusals": [
         "Dump member 0x05 while the profile is PODxt (0x02): Workbench refuses, even though RequestPatch would accept it.",
         "Address past the bank size is not sent.",
-        "FX slot 64 uses address 256 and is in range for guitar XT only."
+        "FX Setup index 64 is out of range (64 entries, indices 0–63). Address 256 is Guitar XT Amp Setup index 64."
       ],
       "reuse": "crates/line6-devices/src/family/podxt/{mod,transfer,store,procedures,current_read}.rs as the Live baseline to parameterize",
       "fixtures": [
