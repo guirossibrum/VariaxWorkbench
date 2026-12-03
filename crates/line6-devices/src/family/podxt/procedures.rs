@@ -4,7 +4,7 @@
 use super::diagnostic::{Observation as Fact, Read, RetryReason, StoredFailure, Verification};
 use super::{
     BankKind, CC_GAP, CurrentTone, EditBuffer, IDENTITY_FAMILY, LiveControl, Location,
-    PODXT_LIVE_MEMBER, PODXT_LIVE_VERSION, PodxtRequest, STORED_GAP, STORED_READ_END,
+    PODXT_LIVE_PROFILE, PODXT_LIVE_TONE_MEMBER, PodxtRequest, STORED_GAP, STORED_READ_END,
     STORED_WINDOW, StoredTone, WINDOW, is_edit_buffer, is_unsolicited_notification, read_current,
 };
 use crate::{
@@ -97,11 +97,7 @@ pub fn identify_podxt_live<L: Link>(session: &mut Session<L>) -> Result<Vec<u8>,
 }
 
 pub fn check_live_identity(identity: &Identity) -> Result<(), String> {
-    if identity.is_line6()
-        && identity.family == IDENTITY_FAMILY
-        && identity.member == PODXT_LIVE_MEMBER
-        && identity.version == PODXT_LIVE_VERSION
-    {
+    if PODXT_LIVE_PROFILE.matches_verified_identity(identity) {
         Ok(())
     } else {
         Err(format!(
@@ -332,7 +328,7 @@ fn request_editor_slot<L: Link>(
                 }
                 if frame == STORED_READ_END {
                     marker = true;
-                } else if is_edit_buffer(&frame) && frame[6] == PODXT_LIVE_MEMBER as u8 {
+                } else if is_edit_buffer(&frame) && frame[6] == PODXT_LIVE_TONE_MEMBER {
                     tone = Some(EditBuffer::parse(frame)?);
                 }
                 if marker && let Some(tone) = tone.take() {
@@ -413,7 +409,7 @@ fn read_stored_tone_with_notices<L: Link>(
         |_, _| (),
     )
     .and_then(|tone| match tone {
-        Some(tone) if tone.raw[6] == PODXT_LIVE_MEMBER as u8 => {
+        Some(tone) if tone.raw[6] == PODXT_LIVE_TONE_MEMBER => {
             *outstanding = false;
             Ok(Some(super::StoredTone { location, tone }))
         }

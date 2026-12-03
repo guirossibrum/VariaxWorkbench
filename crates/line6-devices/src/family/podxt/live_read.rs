@@ -278,7 +278,7 @@ fn read_follow_on<L: Link>(
                 },
             )?
             .ok_or("No addressed PODxt save reply arrived.")?;
-            if tone.raw[6] != PODXT_LIVE_MEMBER as u8 {
+            if tone.raw[6] != PODXT_LIVE_TONE_MEMBER {
                 return Err("The stored reply is from an unexpected PODxt family member.".into());
             }
             *outstanding = false;
@@ -838,7 +838,7 @@ impl<L: Link> Reader<'_, '_, '_, L> {
                 location.label()
             )
         })?;
-        if tone.raw[6] != PODXT_LIVE_MEMBER as u8 {
+        if tone.raw[6] != PODXT_LIVE_TONE_MEMBER {
             observe_stored_failure(self.session, StoredFailure::WrongMember);
             return Err("The stored reply is from an unexpected PODxt family member.".into());
         }

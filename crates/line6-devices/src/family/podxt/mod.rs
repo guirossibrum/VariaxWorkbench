@@ -18,6 +18,7 @@ pub mod firmware_read;
 pub mod linked_variax;
 pub mod models;
 mod procedures;
+pub mod profile;
 mod store;
 mod store_backup;
 mod transfer;
@@ -69,10 +70,12 @@ use crate::identity::{self, Identity};
 use crate::midi::ControllerTally;
 use crate::session::{Link, Outcome, Path, Request, Session, Wait};
 use diagnostic::{Observation as Fact, Read};
+use profile::PODXT_LIVE_PROFILE;
 use std::time::Duration;
 
 pub const IDENTITY_FAMILY: u16 = 0x0003;
-pub const PODXT_LIVE_MEMBER: u16 = 0x000a;
+pub const PODXT_LIVE_MEMBER: u16 = PODXT_LIVE_PROFILE.identity_member;
+const PODXT_LIVE_TONE_MEMBER: u8 = PODXT_LIVE_PROFILE.tone_member;
 pub const PODXT_LIVE_VERSION: [u8; 4] = [0, 3, 0, 1];
 /// Line 6 Edit waits 1 s for the edit buffer; this allows a little more.
 const WINDOW: Duration = Duration::from_secs(2);
@@ -81,7 +84,7 @@ pub const LISTEN_MAX: Duration = Duration::from_secs(30);
 
 pub fn member_name(member: u16) -> &'static str {
     match member {
-        PODXT_LIVE_MEMBER => "PODxt Live",
+        PODXT_LIVE_MEMBER => PODXT_LIVE_PROFILE.name,
         _ => "PODxt family (unverified member)",
     }
 }
@@ -1492,11 +1495,10 @@ impl BankKind {
     pub const ALL: [BankKind; 3] = [BankKind::Tones, BankKind::AmpSetups, BankKind::FxSetups];
 
     pub fn size(self) -> u16 {
-        match self {
-            BankKind::Tones => 128,
-            BankKind::AmpSetups => 107,
-            BankKind::FxSetups => 64,
-        }
+        PODXT_LIVE_PROFILE
+            .banks
+            .size(self)
+            .expect("Live has all three banks")
     }
 
     pub fn name(self) -> &'static str {

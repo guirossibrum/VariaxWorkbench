@@ -722,9 +722,7 @@ pub(super) fn editor_tone<L: Link>(session: &mut Session<L>) -> Result<EditBuffe
 }
 
 fn validate_editor_tone(tone: &EditBuffer) -> Result<(), String> {
-    if !is_edit_buffer(&tone.raw)
-        || tone.raw[6] != PODXT_LIVE_MEMBER as u8
-        || tone.raw[EDIT_BUFFER_LEN - 1] != 0xf7
+    if !PODXT_LIVE_PROFILE.matches_tone_dump(&tone.raw)
         || tone.raw[7..EDIT_BUFFER_LEN - 1]
             .iter()
             .any(|byte| *byte > 127)

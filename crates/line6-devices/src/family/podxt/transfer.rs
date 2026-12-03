@@ -4,7 +4,7 @@ use super::*;
 
 const TONE_BYTES: usize = 160;
 const FAMILY: [u8; 5] = [0xf0, 0x00, 0x01, 0x0c, 0x03];
-const DEVICE: u8 = PODXT_LIVE_MEMBER as u8;
+const DEVICE: u8 = PODXT_LIVE_TONE_MEMBER;
 
 /// The 160 payload bytes, including tone name, link fields and reserved bytes.
 /// Construct from a PODxt Live dump or a complete, seven-bit tone payload.
