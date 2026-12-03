@@ -1,0 +1,42 @@
+name: Implementation or investigation task
+description: Define a scoped change or an investigation and how to verify it.
+body:
+  - type: textarea
+    id: objective
+    attributes:
+      label: Objective
+      description: Describe the change or question and the outcome that would address it.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope and dependencies
+      description: List known code, GUI or CLI entry points, related issues, and dependencies that affect the task.
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence and provenance
+      description: Identify the source and version. Distinguish original-app observations, captures, offline fixtures, and inference. Summarize private material instead of attaching it.
+  - type: textarea
+    id: decisions
+    attributes:
+      label: Decisions and open questions
+      description: Point to accepted choices and identify questions that must be settled before proceeding.
+  - type: textarea
+    id: plan
+    attributes:
+      label: Plan and stopping point
+      description: Outline the steps and say when to stop for missing evidence, an owner decision, or a separately scoped follow-up.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Number each criterion and name the evidence that verifies it. Include CLI parity for applicable user actions and distinguish offline verification from any required hardware acceptance.
+      placeholder: |
+        1. Outcome and evidence that verifies it.
+        2. Any applicable CLI, offline, or hardware acceptance.
+    validations:
+      required: true

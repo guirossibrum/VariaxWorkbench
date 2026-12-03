@@ -1,0 +1,61 @@
+name: Bug report
+description: Report something that went wrong in Variax Workbench.
+body:
+  - type: markdown
+    attributes:
+      value: Search existing issues first. If you find the same problem, add your details there.
+  - type: input
+    id: build
+    attributes:
+      label: Variax Workbench build
+      description: Enter the build number from the bottom-right corner of the app, or the CLI version.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: macOS 15.7 on Apple silicon
+    validations:
+      required: true
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Devices, firmware, and connection route
+      description: Include the guitar, host or interface, firmware versions if known, and how they connect. For an offline issue, say that no device was involved.
+      placeholder: Variax 600 through PODxt Live over VDI, then USB to the computer
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Give the shortest sequence you already observed. Include the command if it happened in the CLI.
+      placeholder: |
+        1. Open the app or run the command.
+        2. Describe the action that triggers the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include any visible error and say whether it happened once or repeatedly.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Redacted logs or screenshots (optional)
+      description: Check for private information before attaching anything. See the [session log guide](https://github.com/guirossibrum/VariaxWorkbench/blob/master/docs/session-log.md).
+  - type: textarea
+    id: original_app
+    attributes:
+      label: Original Line 6 app comparison (optional)
+      description: If you already checked the same steps in the original app, name its version and describe the result.

@@ -32,14 +32,17 @@ regression test rules that every pull request must follow.
 ## Report a bug or suggest a change
 
 1. Search the open issues first. If one matches, add to it.
-2. Open an issue that says what you did, what happened, and what you
-   expected. Include:
-   - the build number (bottom right of the app window) and your operating
-     system;
-   - the devices and their firmware versions;
-   - the session log (Help → Help → Diagnostics, export a copy; see
-     [log locations](docs/session-log.md)) and screenshots. Check the log
-     for anything private before posting it.
+2. Choose the relevant form in the [issue template chooser](https://github.com/guirossibrum/VariaxWorkbench/issues/new/choose).
+   For a bug, describe the steps, what happened, and what you expected.
+   Include the build, operating system, and device context. Say which
+   details you could not verify.
+
+   - The build number (bottom right of the app window) and your operating
+     system.
+   - The devices, their firmware versions, and how they connect. For an
+     offline issue, say that no device was involved.
+   - Any useful screenshots or a redacted session log, if available
+     (Help → Help → Diagnostics, export a copy; see [log locations](docs/session-log.md)).
 3. If you know what the original Line 6 app does in the same situation, say
    so.
 4. Ideas that change the original behaviour are welcome. They are labelled
@@ -75,8 +78,8 @@ maintainer team pushes to this repository.
 8. **Merge.** When the review is clean, a maintainer merges the pull request
    onto current `master` and runs the full checks, including a native macOS
    build check. On a clean pass the change lands on `master` with your
-   commits kept. The issue stays open until the change is confirmed on real
-   hardware.
+   commits kept. The issue stays open while required hardware or other
+   acceptance checks are pending.
 
 ### Keep pull requests reviewable
 
