@@ -136,32 +136,16 @@ impl ResultRow {
 const EDIT_CONSENT: &str =
     "PODxt Live access declined. Specify both --yes and --confirm, or use --cancel.";
 
-pub(super) fn run(request: &super::Request, edit: Request, trace: &Operation) -> Report {
-    run_with(request, edit, trace, |target, staged, trace| {
-        #[cfg(all(
-            not(test),
-            feature = "usb",
-            any(target_os = "linux", target_os = "macos")
-        ))]
-        return super::workflow::podxt_edit::run(
-            request,
-            target,
-            staged,
-            trace,
-            super::system_inventory,
-            &super::native::Native,
-        );
-        #[cfg(not(all(
-            not(test),
-            feature = "usb",
-            any(target_os = "linux", target_os = "macos")
-        )))]
-        {
-            let _ = (target, staged, trace);
-            Report::failed(CommandError::refused(
-                "PODxt Live edits and previews require a supported USB build.",
-            ))
-        }
+#[cfg(not(all(
+    not(test),
+    feature = "usb",
+    any(target_os = "linux", target_os = "macos")
+)))]
+pub(super) fn unsupported(request: &super::Request, edit: Request, trace: &Operation) -> Report {
+    run_with(request, edit, trace, |_, _, _| {
+        Report::failed(CommandError::refused(
+            "PODxt Live edits and previews require a supported USB build.",
+        ))
     })
 }
 

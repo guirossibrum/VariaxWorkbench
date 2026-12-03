@@ -1368,6 +1368,243 @@ fn one_shot_commands_withhold_offer_on_failed_release_and_variax_selection() {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
+fn edit_stage_and_stores_offer_only_after_proven_success() {
+    use crate::cli_device::startup_backup;
+
+    for (command, positionals, script, expected) in [
+        (
+            W::DevicePodxtEdit,
+            &["podxt", "drive", "64"][..],
+            super::podxt_edits::write_script(64),
+            State::Verified,
+        ),
+        (
+            W::DevicePodxtStage,
+            &["podxt", "drive", "64"],
+            super::podxt_edits::snapshot(0),
+            State::Staged,
+        ),
+        (
+            W::DeviceStore,
+            &["podxt", "17B"],
+            super::store::Scenario::Verified.steps(crate::identity_stage::bridge_reply()),
+            State::Verified,
+        ),
+        (
+            W::DeviceStoreCurrent,
+            &["podxt", "17B"],
+            super::podxt_review::current_store_script(super::recall::tone(b"Playing", 10)),
+            State::Verified,
+        ),
+    ] {
+        exercise_edit_backup(
+            command,
+            positionals,
+            script,
+            |args, case, backend, root, choose| {
+                let report = startup_backup::run(
+                    &parse(command, args).unwrap(),
+                    &Trace::begin(Endpoint::Workbench),
+                    || edit_backup_inventory(case),
+                    backend,
+                    Some(root),
+                    choose,
+                )
+                .unwrap();
+                if case.action_succeeds() {
+                    assert!(report.error.is_none(), "{command:?}: {report:?}");
+                    let unit = &report.units[0];
+                    assert_eq!(unit.id, "podxt:8-2.1");
+                    assert_eq!(unit.state, expected);
+                    if matches!(command, W::DeviceStore | W::DeviceStoreCurrent) {
+                        assert_eq!(unit.stored_slot.as_deref(), Some("17B"));
+                    } else {
+                        let edit = unit.edit.as_ref().unwrap();
+                        assert_eq!(edit.observed, (command == W::DevicePodxtEdit).then_some(64));
+                    }
+                    if case == EditBackupCase::Accept {
+                        let capture = unit.backup.as_ref().unwrap();
+                        assert!(capture.complete);
+                        assert_eq!(capture.captured_entries, 299);
+                    } else {
+                        assert!(unit.backup.is_none());
+                    }
+                } else {
+                    assert!(report.error.is_some(), "{command:?}: {report:?}");
+                    assert!(report.units.iter().all(|unit| unit.backup.is_none()));
+                    if case == EditBackupCase::FailedRelease {
+                        assert_eq!(report.units[0].state, State::CleanupFailed);
+                    }
+                }
+            },
+        );
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn try_tone_offers_only_after_verified_restore_and_release() {
+    use crate::cli_device::try_tone;
+
+    exercise_edit_backup(
+        W::DeviceTryCurrentTone,
+        &[],
+        super::try_tone::transcript(),
+        |args, case, backend, root, choose| {
+            let mut terminal = Vec::new();
+            let result = try_tone::run_attached(
+                args,
+                &Trace::begin(Endpoint::Workbench),
+                || edit_backup_inventory(case),
+                backend,
+                Some(root),
+                choose,
+                &mut terminal,
+            );
+            let output = String::from_utf8(terminal).unwrap();
+            if case.action_succeeds() {
+                assert!(result.is_ok(), "{result:?}");
+                assert!(output.contains("accepted and then put back"));
+                assert_eq!(
+                    output.contains("Backup succeeded. Entries captured: 299."),
+                    case == EditBackupCase::Accept,
+                );
+            } else {
+                assert!(result.is_err());
+                assert!(output.is_empty());
+            }
+        },
+    );
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EditBackupCase {
+    Accept,
+    Skip,
+    Defer,
+    FailedRelease,
+    WrongIdentity,
+    MissingConsent,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl EditBackupCase {
+    fn action_succeeds(self) -> bool {
+        matches!(self, Self::Accept | Self::Skip | Self::Defer)
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn edit_backup_inventory(case: EditBackupCase) -> Result<Vec<Bridge>, String> {
+    assert_ne!(
+        case,
+        EditBackupCase::MissingConsent,
+        "discovery before consent"
+    );
+    let mut bridges = fixture();
+    let mut decoy = bridges[0].clone();
+    decoy.id = "8-3".into();
+    decoy.location.as_mut().unwrap().path = "8-3".into();
+    bridges.insert(0, decoy);
+    Ok(bridges)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn exercise_edit_backup(
+    command: W,
+    positionals: &[&str],
+    script: Vec<Step>,
+    execute: impl Fn(
+        &[OsString],
+        EditBackupCase,
+        &CaptureBackend,
+        &FilePath,
+        &mut dyn FnMut(
+            &UnitReport,
+        ) -> Result<
+            Option<crate::cli_device::startup_backup::Choice>,
+            crate::cli_output::CommandError,
+        >,
+    ),
+) {
+    for case in [
+        EditBackupCase::Accept,
+        EditBackupCase::Skip,
+        EditBackupCase::Defer,
+        EditBackupCase::FailedRelease,
+        EditBackupCase::WrongIdentity,
+        EditBackupCase::MissingConsent,
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let output = root.path().join("backup");
+        let mut args: Vec<_> = positionals
+            .iter()
+            .copied()
+            .chain(["--yes", "--unit", "podxt:8-2.1"])
+            .map(OsString::from)
+            .collect();
+        if case != EditBackupCase::MissingConsent {
+            args.push("--confirm".into());
+        }
+        match case {
+            EditBackupCase::Skip => args.push("--skip-startup-backup".into()),
+            EditBackupCase::Defer => {}
+            _ => args.extend(["--startup-backup".into(), output.as_os_str().into()]),
+        }
+
+        let links = match case {
+            EditBackupCase::Accept => {
+                let mut sweep = pod_start();
+                sweep.extend(podxt::Location::all(&podxt::BankKind::ALL).map(|slot| {
+                    (
+                        podxt::PodxtRequest::Stored(slot).bytes(),
+                        Some(tone_reply()),
+                    )
+                }));
+                sweep.push(tone());
+                vec![pod(script.clone()), pod(sweep)]
+            }
+            EditBackupCase::WrongIdentity => {
+                let mut wrong = pod_identity();
+                wrong.1.as_mut().unwrap()[15] = 2;
+                vec![pod(vec![wrong])]
+            }
+            EditBackupCase::MissingConsent => vec![],
+            _ => vec![pod(script.clone())],
+        };
+        let releases = links.len();
+        let mut backend = CaptureBackend::new(links);
+        backend.preferences = Some(root.path().join("editor-preferences.txt"));
+        if case == EditBackupCase::FailedRelease {
+            backend.state.release_fails = Some(ProductProfile::PodxtLive);
+        }
+        let mut prompts = 0;
+        execute(&args, case, &backend, root.path(), &mut |unit| {
+            assert_eq!(case, EditBackupCase::Defer, "{command:?}");
+            assert_eq!(backend.state.closed.get(), 1);
+            assert_eq!(unit.id, "podxt:8-2.1");
+            prompts += 1;
+            Ok(None)
+        });
+        assert_eq!(prompts, usize::from(case == EditBackupCase::Defer));
+        backend.assert_finished(releases);
+        assert!(
+            backend.state.opened.borrow().iter().all(|(path, profile)| {
+                path == "8-2.1" && *profile == ProductProfile::PodxtLive
+            }),
+            "{command:?} {case:?}"
+        );
+        assert_eq!(output.exists(), case == EditBackupCase::Accept);
+        assert_eq!(
+            crate::startup_backup_decided(root.path(), "podxt"),
+            matches!(case, EditBackupCase::Accept | EditBackupCase::Skip),
+        );
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
 fn explicit_selection_backup_preserves_the_sent_result_and_exact_attachment() {
     use crate::cli_device::startup_backup;
 

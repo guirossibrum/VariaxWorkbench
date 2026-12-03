@@ -1,5 +1,4 @@
 use super::*;
-use crate::cli_device::podxt_edit as command;
 use crate::hardware_gates::PodxtEditorRead;
 use podxt::{Control, Global, LiveTarget, PodxtRequest, Target, Value};
 
@@ -17,12 +16,7 @@ fn attempt(
         &args.iter().map(OsString::from).collect::<Vec<_>>(),
     )
     .unwrap();
-    let Action::PodxtEdit(edit) = request.action else {
-        panic!("expected PODxt edit command");
-    };
-    command::run_with(&request, edit, trace, |target, staged, trace| {
-        podxt_edit::run(&request, target, staged, trace, || Ok(inventory()), fake)
-    })
+    run(&request, trace, || Ok(inventory()), fake)
 }
 
 fn invoke_edit(command_id: W, args: &[&str], fake: &Fake) -> Report {
@@ -79,7 +73,7 @@ pub(super) fn snapshot(delay_note: u8) -> Vec<Exchange> {
     ]
 }
 
-fn write_script(readback: u8) -> Vec<Exchange> {
+pub(super) fn write_script(readback: u8) -> Vec<Exchange> {
     let mut script = snapshot(0);
     script.extend([
         identity(),

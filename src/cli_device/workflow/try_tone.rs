@@ -5,7 +5,7 @@ pub(in crate::cli_device) fn run<B: Backend>(
     trace: &Trace,
     inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
     backend: &B,
-) -> Result<String, (Disposition, String)> {
+) -> Result<(String, Bridge), (Disposition, String)> {
     use crate::podxt_live;
     const ACTION: DeviceCheckAuxAction = DeviceCheckAuxAction::TryCurrentTone;
 
@@ -66,6 +66,8 @@ pub(in crate::cli_device) fn run<B: Backend>(
         Ok(summary) if disposition == Disposition::Cancelled => {
             Err((disposition, format!("Stop requested. {summary}")))
         }
-        _ => result.map_err(|failure| (disposition, failure.detail)),
+        _ => result
+            .map(|summary| (summary, bridge.clone()))
+            .map_err(|failure| (disposition, failure.detail)),
     }
 }

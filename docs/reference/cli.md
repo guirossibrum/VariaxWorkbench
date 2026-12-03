@@ -45,6 +45,9 @@ follows checked release for successful standalone PODxt Live operations.
 These include `device select podxt`, `device recall podxt`,
 `device review-locker-channel`, `device review-current-store`,
 `device verify-current-store-backup`, and `device verify-whole-tone-backup`.
+It also follows successful `device edit podxt`, `device stage podxt`,
+`device try-current-tone`, `device store podxt`, and `device store-current podxt`.
+Stores reach the offer after the addressed read-back and checked release.
 Enter **y** to back up, **n** to remember Skip, or press Enter to decide later. After **y**,
 press Enter to save under `Documents/Rig Check/backup/` or enter a custom
 directory. Scripts can pass `--startup-backup [DIRECTORY]` or
