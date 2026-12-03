@@ -133,9 +133,8 @@ impl Drafts {
                 .is_some_and(|parameter| parameter.value_type == 1)
         {
             let position = f32::from(value) / 127.0;
-            document.apply_with_outcome(|preset| {
-                preset.set_parameter(wiring, 0x200004, 1, position.to_bits())
-            })?;
+            document
+                .apply(|preset| preset.set_parameter(wiring, 0x200004, 1, position.to_bits()))?;
         }
         Ok(())
     }
