@@ -1,9 +1,12 @@
 //! Local edits to the source parameters used by Workbench HD's program writer.
 
 mod drafts;
-pub use drafts::{Drafts, PresetSlot};
+pub use drafts::{Drafts, LibrarianAction, PresetSlot};
+
+use std::{borrow::Cow, sync::Arc};
 
 use super::{
+    bank_bundle::Wb2PresetRecord,
     preset::{PresetInfo, PresetParameter, Wb2Preset},
     program::{DEFAULT_EQ_WORDS, PROGRAM_WORDS, render_program},
 };
@@ -39,34 +42,108 @@ pub enum Action {
     History(HistoryAction),
 }
 
-/// Owns the loaded parameter records. History captures the source settings,
-/// including float bits and ordering, so restores can be rendered with the
-/// same caller-supplied assets as the original.
-pub struct Document {
+struct PresetSource {
     info: PresetInfo,
     name: Option<Vec<u8>>,
-    parameters: Vec<PresetParameter>,
-    history: History<Vec<PresetParameter>>,
-    saved: Option<Vec<PresetParameter>>,
+    display_name: String,
+    bytes: Option<Box<[u8]>>,
+}
+
+/// History and clipboard snapshots share the source record and parameter
+/// words. Editing a parameter takes a private copy of those words.
+#[derive(Clone)]
+struct Revision {
+    source: Arc<PresetSource>,
+    parameters: Arc<Vec<PresetParameter>>,
+}
+
+impl Revision {
+    fn encoded(&self) -> Result<Cow<'_, [u8]>, String> {
+        let bytes = self
+            .source
+            .bytes
+            .as_deref()
+            .ok_or("Missing source WB2P record.")?;
+        Wb2PresetRecord::parse(bytes)?.with_parameters(&self.parameters)
+    }
+
+    fn same_as(&self, other: &Self) -> bool {
+        if self.parameters != other.parameters {
+            return false;
+        }
+        if Arc::ptr_eq(&self.source, &other.source) {
+            return true;
+        }
+        if self.source.info != other.source.info || self.source.name != other.source.name {
+            return false;
+        }
+        match (&self.source.bytes, &other.source.bytes) {
+            (Some(_), Some(_)) => {
+                matches!((self.encoded(), other.encoded()), (Ok(left), Ok(right)) if left == right)
+            }
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+/// Keeps the loaded original, file checkpoint and history for one slot.
+pub struct Document {
+    current: Revision,
+    history: History<Revision>,
+    saved: Option<Revision>,
 }
 
 impl Document {
     pub fn parse(bytes: &[u8]) -> Result<Self, String> {
-        Ok(Self::new(Wb2Preset::parse(bytes)?))
+        Ok(Self::from_record(&Wb2PresetRecord::parse(bytes)?))
     }
 
     pub fn new(preset: Wb2Preset<'_>) -> Self {
+        Self::from_preset(preset, None)
+    }
+
+    fn from_record(record: &Wb2PresetRecord<'_>) -> Self {
+        Self::from_preset(record.preset().clone(), Some(record.as_bytes().into()))
+    }
+
+    fn from_preset(preset: Wb2Preset<'_>, bytes: Option<Box<[u8]>>) -> Self {
+        let current = Revision {
+            source: Arc::new(PresetSource {
+                info: preset.info,
+                name: preset.name.map(<[u8]>::to_vec),
+                display_name: super::preview::preset_name(preset.name).into_owned(),
+                bytes,
+            }),
+            parameters: Arc::new(preset.parameters),
+        };
         Self {
-            info: preset.info,
-            name: preset.name.map(<[u8]>::to_vec),
-            history: History::new(preset.parameters.clone()),
-            parameters: preset.parameters,
+            history: History::new(current.clone()),
+            current,
             saved: None,
         }
     }
 
+    fn name(&self) -> &str {
+        &self.current.source.display_name
+    }
+
+    fn is_modified(&self) -> bool {
+        !self.current.same_as(self.history.original())
+    }
+
+    fn replace(&mut self, replacement: &Revision) -> bool {
+        self.end_gesture();
+        if self.current.same_as(replacement) {
+            return false;
+        }
+        self.history
+            .record(std::mem::replace(&mut self.current, replacement.clone()));
+        true
+    }
+
     pub fn parameter(&self, key: ParameterKey) -> Option<&PresetParameter> {
-        self.parameters.iter().rfind(|p| key.matches(p))
+        self.current.parameters.iter().rfind(|p| key.matches(p))
     }
 
     pub fn value(&self, key: ParameterKey) -> Option<ParameterValue> {
@@ -82,36 +159,36 @@ impl Document {
     }
 
     pub fn parameters(&self) -> &[PresetParameter] {
-        &self.parameters
+        &self.current.parameters
     }
 
     pub fn is_dirty(&self) -> bool {
-        &self.parameters
-            != self
-                .saved
+        !self.current.same_as(
+            self.saved
                 .as_ref()
-                .unwrap_or_else(|| self.history.original())
+                .unwrap_or_else(|| self.history.original()),
+        )
     }
 
     pub(super) fn mark_saved(&mut self) {
         self.end_gesture();
-        self.saved = (&self.parameters != self.history.original()).then(|| self.parameters.clone());
+        self.saved = self.is_modified().then(|| self.current.clone());
     }
 
     pub fn can_restore(&self, action: HistoryAction) -> bool {
         self.history
-            .target(action, &self.parameters, Vec::eq)
+            .target(action, &self.current, Revision::same_as)
             .is_some()
     }
 
     /// Bracket a single continuous editor control gesture. CLI edits are
     /// discrete actions and use the same dispatch without a gesture.
     pub fn begin_gesture(&mut self) {
-        self.history.begin_gesture(&self.parameters);
+        self.history.begin_gesture(&self.current);
     }
 
     pub fn end_gesture(&mut self) {
-        self.history.end_gesture(&self.parameters, Vec::eq);
+        self.history.end_gesture(&self.current, Revision::same_as);
     }
 
     /// Shared dispatch for desktop controls and offline CLI actions.
@@ -132,7 +209,9 @@ impl Document {
                     HistoryAction::Redo => WorkbenchHdIntent::Redo,
                     HistoryAction::RevertToOriginal => WorkbenchHdIntent::RevertToOriginal,
                 },
-                Ok(self.history.apply(action, &mut self.parameters, Vec::eq)),
+                Ok(self
+                    .history
+                    .apply(action, &mut self.current, Revision::same_as)),
             ),
         };
         let result = result.map(|changed| {
@@ -157,9 +236,9 @@ impl Document {
     ) -> Result<[u32; PROGRAM_WORDS], String> {
         render_program(
             &Wb2Preset {
-                info: self.info,
-                name: self.name.as_deref(),
-                parameters: self.parameters.clone(),
+                info: self.current.source.info,
+                name: self.current.source.name.as_deref(),
+                parameters: self.parameters().to_vec(),
             },
             models,
             default_eq,
@@ -169,11 +248,12 @@ impl Document {
     fn set_parameter(&mut self, key: ParameterKey, value: ParameterValue) -> Result<bool, String> {
         // The program writer uses the last PARM when an address occurs twice.
         let index = self
+            .current
             .parameters
             .iter()
             .rposition(|p| key.matches(p))
             .ok_or_else(|| key.missing())?;
-        let current = self.parameters[index];
+        let current = self.current.parameters[index];
         let (type_tag, value_bits) = value.encoded();
         let replacement = PresetParameter {
             type_tag,
@@ -187,8 +267,8 @@ impl Document {
         if current == replacement {
             return Ok(false);
         }
-        self.history.record(self.parameters.clone());
-        self.parameters[index] = replacement;
+        self.history.record(self.current.clone());
+        Arc::make_mut(&mut self.current.parameters)[index] = replacement;
         Ok(true)
     }
 }

@@ -12,7 +12,9 @@ use variax_workbench::{
         self, Control, Disposition, Endpoint, Operation, ShellInput, UiAction, WidgetInput,
     },
     workbench_hd_bank_bundle::{BANKS_PER_BUNDLE, PRESETS_PER_BANK},
-    workbench_hd_editor::{Action, Drafts, ParameterKey, ParameterValue, PresetSlot},
+    workbench_hd_editor::{
+        Action, Drafts, LibrarianAction, ParameterKey, ParameterValue, PresetSlot,
+    },
     workbench_hd_factory,
     workbench_hd_file::Document,
     workbench_hd_preview::FILE_BYTES_CEILING,
@@ -50,7 +52,10 @@ pub(super) fn print_help() -> Result<(), CommandError> {
     outputln!(
         "\nEdits and history run in order on the active preset in a WB2P, WB2K or WB2B file.\n\
          Use --slot BANK SLOT to select a zero-based bank and slot. The first preset is active on open.\n\
-         Output is tab-separated: group, zero-based index, type tag, raw value bits.\n\
+         Use --select-all to select all loaded rows and --copy to copy the selection in list order.\n\
+         Use --paste to replace drafts starting at the active slot if every copy fits.\n\
+         Append --list to show all 60 positions and their selection, active, modified and unsaved states.\n\
+         The default output is tab-separated: group, zero-based index, type tag, raw value bits.\n\
          Use decimal or 0x-prefixed hexadecimal for uint, and a finite decimal for float.\n\
          Example: workbench-hd edit preset.whd --set BODY 5 float 0.25 --undo --redo\n\
          Append --save-as OUTPUT to publish the current drafts to a new file.\n\
@@ -99,20 +104,29 @@ fn edit_document(
                     &child,
                 );
             }
-            Some("--slot") => {
-                let [bank, slot, rest @ ..] = tail else {
-                    return Err(CommandError::usage("Use --slot BANK SLOT."));
+            Some("--list") if tail.is_empty() => return print_librarian(&drafts),
+            Some("--slot" | "--select-all" | "--copy" | "--paste") => {
+                let (action, rest) = match first.to_str() {
+                    Some("--slot") => {
+                        let [bank, slot, rest @ ..] = tail else {
+                            return Err(CommandError::usage("Use --slot BANK SLOT."));
+                        };
+                        let index = |arg: &OsString| {
+                            arg.to_str()
+                                .and_then(|value| value.parse().ok())
+                                .ok_or("Use a zero-based bank and slot.")
+                        };
+                        (
+                            LibrarianAction::Select(PresetSlot::new(index(bank)?, index(slot)?)?),
+                            rest,
+                        )
+                    }
+                    Some("--select-all") => (LibrarianAction::SelectAll, tail),
+                    Some("--copy") => (LibrarianAction::Copy, tail),
+                    Some("--paste") => (LibrarianAction::Paste, tail),
+                    _ => unreachable!("matched librarian flag"),
                 };
-                let index = |arg: &OsString| {
-                    arg.to_str()
-                        .and_then(|value| value.parse().ok())
-                        .ok_or("Use a zero-based bank and slot.")
-                };
-                drafts.select(
-                    PresetSlot::new(index(bank)?, index(slot)?)?,
-                    WidgetInput::Other,
-                    &child,
-                )?;
+                drafts.librarian(action, WidgetInput::Other, &child)?;
                 edits = rest;
                 continue;
             }
@@ -144,7 +158,7 @@ fn edit_document(
             }
             _ => {
                 return Err(CommandError::usage(
-                    "Use --slot, --set, --undo, --redo, --revert-to-original or --save-as.",
+                    "Use --slot, --select-all, --copy, --paste, --set, --undo, --redo, --revert-to-original, or finish with --list or --save-as.",
                 ));
             }
         };
@@ -166,6 +180,23 @@ fn edit_document(
             parameter.type_tag,
             parameter.value_bits,
         )?;
+    }
+    Ok(())
+}
+
+fn print_librarian(drafts: &Drafts) -> Result<(), CommandError> {
+    outputln!("bank\tslot\tselected\tactive\tmodified\tunsaved\tname")?;
+    for bank in 0..BANKS_PER_BUNDLE {
+        for slot in 0..PRESETS_PER_BANK {
+            let key = PresetSlot::new(bank, slot).expect("visible WB2 slot");
+            let (name, unsaved) = drafts.entry(key).unwrap_or(("", false));
+            outputln!(
+                "{bank}\t{slot}\t{}\t{}\t{}\t{unsaved}\t{name:?}",
+                drafts.is_selected(key),
+                drafts.selected() == Some(key),
+                drafts.is_modified(key),
+            )?;
+        }
     }
     Ok(())
 }

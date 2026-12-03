@@ -83,7 +83,7 @@ const SHELL_LOG_WRAPPER: Coverage = Coverage::Exempt {
 
 gui_inventory! {
     WorkbenchHdIntent {
-      workbench(W::WorkbenchHdEdit) => [SelectPreset, SetParameter, Undo, Redo, RevertToOriginal,];
+      workbench(W::WorkbenchHdEdit) => [SelectPreset, SelectAll, CopyPresets, PastePresets, SetParameter, Undo, Redo, RevertToOriginal,];
     }
     Control {
       workbench(W::WorkbenchHdEdit) => [WorkbenchHdEditor,];

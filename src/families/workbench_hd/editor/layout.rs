@@ -14,7 +14,7 @@ use variax_workbench::{
         interaction::{button_input, configured_slider, drag_value},
     },
     workbench_hd_bank_bundle::{BANKS_PER_BUNDLE, PRESETS_PER_BANK},
-    workbench_hd_editor::{ParameterKey, ParameterValue, PresetSlot},
+    workbench_hd_editor::{LibrarianAction, ParameterKey, ParameterValue, PresetSlot},
 };
 
 const LIBRARY_WIDTH: f32 = 232.0;
@@ -100,12 +100,45 @@ fn library(ui: &mut Ui, editor: &mut WorkbenchHdTab, height: f32) {
                 disabled_button(ui, label);
             }
         });
+        let actions_top = ui.cursor().top();
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().button_padding.x = 6.0;
+            let has_presets = editor.drafts.selected().is_some();
+            for (label, action, enabled, reason) in [
+                (
+                    "Select All",
+                    LibrarianAction::SelectAll,
+                    has_presets,
+                    "Open a preset, bank, or bundle first.",
+                ),
+                (
+                    "Copy",
+                    LibrarianAction::Copy,
+                    has_presets,
+                    "Select a preset first.",
+                ),
+                (
+                    "Paste",
+                    LibrarianAction::Paste,
+                    editor.drafts.can_paste(),
+                    "Copy a preset first.",
+                ),
+            ] {
+                let response = chrome::toolbar_button(ui, label, enabled, reason);
+                if let Some(input) = button_input(&response) {
+                    editor.librarian(action, input);
+                }
+            }
+        });
+        // Keep the controls within the existing librarian height so selecting
+        // a row or restoring history cannot scroll the top bar off-screen.
+        let list_height = (height - (ui.cursor().top() - actions_top)).max(72.0);
         ScrollArea::vertical()
             .id_salt("workbench-hd-models")
             // This list is nested in the scrolling workspace. Reserve its
             // viewport so the enclosing column cannot collapse it.
-            .min_scrolled_height(height)
-            .max_height(height)
+            .min_scrolled_height(list_height)
+            .max_height(list_height)
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 for bank in 0..BANKS_PER_BUNDLE {
@@ -113,16 +146,19 @@ fn library(ui: &mut Ui, editor: &mut WorkbenchHdTab, height: f32) {
                     for slot in 0..PRESETS_PER_BANK {
                         let key = PresetSlot::new(bank, slot).expect("visible WB2 slot");
                         if let Some((name, dirty)) = editor.drafts.entry(key) {
-                            let label =
-                                format!("{}  {name}{}", slot + 1, if dirty { " *" } else { "" });
                             let row = egui::Button::selectable(
-                                editor.drafts.selected() == Some(key),
-                                label,
+                                editor.drafts.is_selected(key),
+                                format!("{}  {name}", slot + 1),
                             )
                             .truncate();
                             if let Some(input) = button_input(&ui.add(row)) {
-                                editor.select(key, input);
+                                editor.librarian(LibrarianAction::Select(key), input);
                             }
+                            chrome::DocumentStatus {
+                                unsaved: dirty,
+                                differs_from_device_slot: editor.drafts.is_modified(key),
+                            }
+                            .show(ui);
                         } else {
                             let name = editor.factory_name(bank, slot).unwrap_or("—");
                             ui.add(egui::Label::new(format!("{}  {name}", slot + 1)).truncate());
