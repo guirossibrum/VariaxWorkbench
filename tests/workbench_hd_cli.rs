@@ -292,12 +292,9 @@ fn bank_selection_retains_each_presets_draft_and_history() {
     assert!(String::from_utf8_lossy(&missing.stderr).contains("outside the loaded file"));
 }
 
-#[test]
-fn cli_save_as_publishes_retained_edits_and_preserves_other_bundle_bytes() {
+fn synthetic_bundle() -> (Vec<u8>, [[Vec<u8>; 5]; 12]) {
     use variax_workbench::workbench_hd_bank_bundle::{Wb2Bank, Wb2Bundle, Wb2PresetRecord};
 
-    let dir = tempfile::tempdir().unwrap();
-    let dir = dir.path();
     let named = |name: &str| {
         container(
             b"FORM",
@@ -333,6 +330,14 @@ fn cli_save_as_publishes_retained_edits_and_preserves_other_bundle_bytes() {
         .unwrap()
     });
     let bundle = Wb2Bundle::new(&head, banks).unwrap().to_bytes().unwrap();
+    (bundle, presets)
+}
+
+#[test]
+fn cli_save_as_publishes_retained_edits_and_preserves_other_bundle_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let (bundle, presets) = synthetic_bundle();
     fs::write(dir.join("private.bun"), &bundle).unwrap();
     let args = [
         "edit",
@@ -397,4 +402,285 @@ fn cli_save_as_publishes_retained_edits_and_preserves_other_bundle_bytes() {
                 && row["severity"] == "ERROR"
                 && row["success"] == false)
     );
+}
+
+#[test]
+fn librarian_cli_keeps_selection_clipboard_history_and_lossless_draft_saves() {
+    use variax_workbench::workbench_hd_bank_bundle::Wb2Bundle;
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let (bundle, presets) = synthetic_bundle();
+    fs::write(dir.join("private.bun"), &bundle).unwrap();
+
+    let help = success(cli(dir, &["edit", "--help"]));
+    for flag in [
+        "--slot BANK SLOT",
+        "--select-all",
+        "--copy",
+        "--paste",
+        "--list",
+    ] {
+        assert!(help.contains(flag), "{help}");
+    }
+
+    let selected = success(cli(
+        dir,
+        &[
+            "edit",
+            "private.bun",
+            "--slot",
+            "11",
+            "4",
+            "--select-all",
+            "--list",
+        ],
+    ));
+    let rows: Vec<_> = selected.lines().skip(1).collect();
+    assert_eq!(rows.len(), 60);
+    for (index, row) in rows.iter().enumerate() {
+        let bank = index / 5;
+        let slot = index % 5;
+        assert_eq!(
+            *row,
+            format!(
+                "{bank}\t{slot}\ttrue\t{}\tfalse\tfalse\t\"{bank}:{slot}\"",
+                index == 59
+            )
+        );
+    }
+
+    let mut paste = vec![
+        "edit",
+        "private.bun",
+        "--slot",
+        "11",
+        "4",
+        "--set",
+        "BODY",
+        "5",
+        "float",
+        "0.25",
+        "--copy",
+        "--set",
+        "BODY",
+        "5",
+        "float",
+        "0.75",
+        "--slot",
+        "0",
+        "1",
+        "--set",
+        "BODY",
+        "5",
+        "float",
+        "1.25",
+        "--paste",
+    ];
+    let print = |suffix: &[&str]| {
+        let mut command = paste.clone();
+        command.extend_from_slice(suffix);
+        success(cli(dir, &command))
+    };
+    assert!(print(&[]).contains("BODY\t5\t1\t0x3e800000"));
+    assert!(print(&["--undo"]).contains("BODY\t5\t1\t0x3fa00000"));
+    assert!(print(&["--undo", "--redo"]).contains("BODY\t5\t1\t0x3e800000"));
+    assert!(print(&["--revert-to-original"]).contains("BODY\t5\t1\t0x3f000000"));
+    assert!(print(&["--list"]).contains("0\t1\ttrue\ttrue\ttrue\ttrue\t\"11:4\""));
+    paste.extend(["--save-as", "pasted.bun"]);
+    success(cli(dir, &paste));
+    let saved = fs::read(dir.join("pasted.bun")).unwrap();
+    let saved = Wb2Bundle::parse(&saved).unwrap();
+    let mut expected_copy = presets[11][4].clone();
+    let value = expected_copy
+        .windows(4)
+        .position(|bytes| bytes == 0.5_f32.to_be_bytes())
+        .unwrap();
+    expected_copy[value..value + 4].copy_from_slice(&0.25_f32.to_be_bytes());
+    let mut expected_source = expected_copy.clone();
+    expected_source[value..value + 4].copy_from_slice(&0.75_f32.to_be_bytes());
+    for (bank, presets) in presets.iter().enumerate() {
+        for (slot, original) in presets.iter().enumerate() {
+            let expected = match (bank, slot) {
+                (0, 1) => &expected_copy,
+                (11, 4) => &expected_source,
+                _ => original,
+            };
+            assert_eq!(saved.banks()[bank].presets()[slot].as_bytes(), expected);
+        }
+    }
+    assert_eq!(fs::read(dir.join("private.bun")).unwrap(), bundle);
+    let log = session_logs(dir).join("");
+    assert!(!log.contains("private.bun") && !log.contains("pasted.bun") && !log.contains("11:4"));
+    let rows: Vec<Value> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert!(rows.iter().all(|row| row["category"] != "transport"));
+    if DEFAULT_LEVEL == Severity::Trace {
+        let has_applied = |intent, check: fn(&Value) -> bool| {
+            rows.iter().any(|row| {
+                row["action"]["intent"] == intent
+                    && row["disposition"] == "applied"
+                    && check(&row["action"])
+            })
+        };
+        assert!(has_applied("select_all", |_| true));
+        assert!(has_applied("copy_presets", |action| action["count"] == 1));
+        assert!(has_applied("paste_presets", |action| {
+            action["count"] == 1
+                && action["start"]["bank_index"] == 0
+                && action["start"]["slot_index"] == 1
+        }));
+    }
+}
+
+#[test]
+fn librarian_requires_a_copy_and_a_complete_destination_range() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let (bundle, _) = synthetic_bundle();
+    fs::write(dir.join("fixture.bun"), &bundle).unwrap();
+
+    let missing = cli(dir, &["edit", "fixture.bun", "--paste"]);
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("before pasting"));
+    let overflow = cli(
+        dir,
+        &[
+            "edit",
+            "fixture.bun",
+            "--select-all",
+            "--copy",
+            "--slot",
+            "0",
+            "1",
+            "--paste",
+            "--save-as",
+            "overflow.bun",
+        ],
+    );
+    assert!(!overflow.status.success());
+    assert!(String::from_utf8_lossy(&overflow.stderr).contains("do not fit"));
+    assert!(!dir.join("overflow.bun").exists());
+
+    let no_op = success(cli(
+        dir,
+        &[
+            "edit",
+            "fixture.bun",
+            "--select-all",
+            "--copy",
+            "--paste",
+            "--list",
+        ],
+    ));
+    for row in no_op.lines().skip(1) {
+        let fields: Vec<_> = row.split('\t').collect();
+        assert_eq!(fields[2], "true");
+        assert_eq!(&fields[4..6], &["false", "false"]);
+    }
+
+    let restored = success(cli(
+        dir,
+        &[
+            "edit",
+            "fixture.bun",
+            "--slot",
+            "11",
+            "4",
+            "--set",
+            "BODY",
+            "5",
+            "float",
+            "0.25",
+            "--select-all",
+            "--copy",
+            "--revert-to-original",
+            "--slot",
+            "0",
+            "0",
+            "--paste",
+            "--slot",
+            "11",
+            "4",
+        ],
+    ));
+    assert!(restored.contains("BODY\t5\t1\t0x3e800000"));
+    assert_eq!(fs::read(dir.join("fixture.bun")).unwrap(), bundle);
+    let logs = session_logs(dir);
+    assert!(
+        logs.iter()
+            .flat_map(|log| log.lines())
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .all(|row| row["category"] != "transport")
+    );
+    if DEFAULT_LEVEL <= Severity::Warn {
+        let count = logs
+            .iter()
+            .flat_map(|log| log.lines())
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|row| {
+                row["action"]["intent"] == "paste_presets"
+                    && row["severity"] == "WARN"
+                    && row["disposition"] == "failed"
+            })
+            .count();
+        assert_eq!(count, 2);
+    }
+}
+
+#[test]
+fn librarian_save_refuses_a_copy_larger_than_the_open_limit() {
+    use variax_workbench::workbench_hd_bank_bundle::{Wb2Bank, Wb2PresetRecord};
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let (_, presets) = synthetic_bundle();
+    let large = container(
+        b"FORM",
+        b"WB2P",
+        &[
+            chunk(b"PINF", &[0, 0, 0, 4, 1, 2, 3, 4, 5, 6, 7, 8]),
+            container(b"LIST", b"PRST", &[]),
+            chunk(b"JUNK", &vec![0; 4 * 1024 * 1024]),
+        ],
+    );
+    let bank = Wb2Bank::new(
+        &[0; 12],
+        std::array::from_fn(|slot| {
+            Wb2PresetRecord::parse(if slot == 0 { &large } else { &presets[0][slot] }).unwrap()
+        }),
+    )
+    .unwrap()
+    .to_bytes()
+    .unwrap();
+    fs::write(dir.join("fixture.bnk"), &bank).unwrap();
+
+    let output = cli(
+        dir,
+        &[
+            "edit",
+            "fixture.bnk",
+            "--copy",
+            "--slot",
+            "0",
+            "1",
+            "--paste",
+            "--slot",
+            "0",
+            "2",
+            "--paste",
+            "--slot",
+            "0",
+            "3",
+            "--paste",
+            "--save-as",
+            "too-large.bnk",
+        ],
+    );
+    assert!(!output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("offline file size limit"));
+    assert!(!dir.join("too-large.bnk").exists());
+    assert_eq!(fs::read(dir.join("fixture.bnk")).unwrap(), bank);
 }

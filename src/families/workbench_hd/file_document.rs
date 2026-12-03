@@ -1,6 +1,9 @@
 //! Shared Workbench HD open and non-overwriting save operations.
 
-use std::path::{Path, PathBuf};
+use std::{
+    borrow::Cow,
+    path::{Path, PathBuf},
+};
 
 use super::{
     bank_bundle::{BANKS_PER_BUNDLE, PRESETS_PER_BANK, Wb2Bank, Wb2Bundle, Wb2PresetRecord},
@@ -23,7 +26,22 @@ pub struct PresetEdits<'a> {
     pub parameters: &'a [PresetParameter],
 }
 
-type BankEdits<'a> = [Option<&'a [PresetParameter]>; PRESETS_PER_BANK];
+#[derive(Clone, Copy)]
+pub(super) enum RecordEdit<'a> {
+    Parameters(&'a [PresetParameter]),
+    Replacement(&'a [u8]),
+}
+
+impl<'a> RecordEdit<'a> {
+    fn encode(self, record: &Wb2PresetRecord<'a>) -> Result<Cow<'a, [u8]>, String> {
+        match self {
+            Self::Parameters(parameters) => record.with_parameters(parameters),
+            Self::Replacement(bytes) => Ok(Cow::Borrowed(bytes)),
+        }
+    }
+}
+
+type BankEdits<'a> = [Option<RecordEdit<'a>>; PRESETS_PER_BANK];
 
 impl Document {
     pub fn open(source: PathBuf, expected: FileKind) -> Result<Self, String> {
@@ -96,18 +114,44 @@ impl Document {
         destination: PathBuf,
         edits: &[PresetEdits<'_>],
     ) -> Result<(), String> {
-        let updated = (!edits.is_empty())
-            .then(|| self.encode_edits(edits))
-            .transpose()?;
-        document::save_new(&destination, updated.as_deref().unwrap_or(&self.bytes))?;
-        if let Some(updated) = updated {
-            self.bytes = updated;
+        self.publish(
+            destination,
+            edits.iter().map(|edit| {
+                (
+                    edit.bank_index,
+                    edit.slot_index,
+                    RecordEdit::Parameters(edit.parameters),
+                )
+            }),
+        )
+    }
+
+    pub(super) fn publish<'a>(
+        &mut self,
+        destination: PathBuf,
+        edits: impl IntoIterator<Item = (usize, usize, RecordEdit<'a>)>,
+    ) -> Result<(), String> {
+        let mut edits = edits.into_iter().peekable();
+        if edits.peek().is_some() {
+            let bytes = self.encode_edits(edits)?;
+            if bytes.len() as u64 > FILE_BYTES_CEILING {
+                return Err("Workbench HD drafts exceed the offline file size limit.".into());
+            }
+            let names = self.kind.read_names(&bytes)?;
+            document::save_new(&destination, &bytes)?;
+            self.bytes = bytes;
+            self.names = names;
+        } else {
+            document::save_new(&destination, &self.bytes)?;
         }
         self.source = destination;
         Ok(())
     }
 
-    fn encode_edits(&self, edits: &[PresetEdits<'_>]) -> Result<Vec<u8>, String> {
+    fn encode_edits<'a>(
+        &self,
+        edits: impl IntoIterator<Item = (usize, usize, RecordEdit<'a>)>,
+    ) -> Result<Vec<u8>, String> {
         let bank_count = if self.kind == FileKind::Bundle {
             BANKS_PER_BUNDLE
         } else {
@@ -119,12 +163,12 @@ impl Document {
             PRESETS_PER_BANK
         };
         let mut revisions = [[None; PRESETS_PER_BANK]; BANKS_PER_BUNDLE];
-        for edit in edits {
-            if edit.bank_index >= bank_count || edit.slot_index >= slot_count {
+        for (bank, slot, edit) in edits {
+            if bank >= bank_count || slot >= slot_count {
                 return Err("Workbench HD preset position is outside the open file.".into());
             }
-            let slot = &mut revisions[edit.bank_index][edit.slot_index];
-            if slot.replace(edit.parameters).is_some() {
+            let slot = &mut revisions[bank][slot];
+            if slot.replace(edit).is_some() {
                 return Err(
                     "More than one revision was supplied for a Workbench HD preset.".into(),
                 );
@@ -132,8 +176,9 @@ impl Document {
         }
 
         match self.kind {
-            FileKind::Preset => Ok(Wb2PresetRecord::parse(&self.bytes)?
-                .with_parameters(revisions[0][0].expect("one standalone revision"))?
+            FileKind::Preset => Ok(revisions[0][0]
+                .expect("one standalone revision")
+                .encode(&Wb2PresetRecord::parse(&self.bytes)?)?
                 .into_owned()),
             FileKind::Bank => encode_bank(&Wb2Bank::parse(&self.bytes)?, revisions[0]),
             FileKind::Bundle => {
@@ -156,8 +201,8 @@ fn encode_bank(bank: &Wb2Bank<'_>, edits: BankEdits<'_>) -> Result<Vec<u8>, Stri
         .iter()
         .zip(edits)
         .map(|(record, parameters)| match parameters {
-            Some(parameters) => record.with_parameters(parameters),
-            None => Ok(std::borrow::Cow::Borrowed(record.as_bytes())),
+            Some(edit) => edit.encode(record),
+            None => Ok(Cow::Borrowed(record.as_bytes())),
         })
         .collect::<Result<Vec<_>, _>>()?;
     bank.encode_presets(presets)

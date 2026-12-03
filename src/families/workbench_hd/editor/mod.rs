@@ -15,7 +15,7 @@ use variax_workbench::{
         interaction::{ValueOutput, button_input},
     },
     workbench_hd_bank_bundle::PRESETS_PER_BANK,
-    workbench_hd_editor::{Action, Drafts, ParameterKey, ParameterValue, PresetSlot},
+    workbench_hd_editor::{Action, Drafts, LibrarianAction, ParameterKey, ParameterValue},
     workbench_hd_file::Document,
     workbench_hd_preview::{FILE_BYTES_CEILING, FileKind},
 };
@@ -182,11 +182,11 @@ impl WorkbenchHdTab {
         }
     }
 
-    fn select(&mut self, slot: PresetSlot, input: WidgetInput) {
+    fn librarian(&mut self, action: LibrarianAction, input: WidgetInput) {
         self.finish_gesture();
         self.error = self
             .drafts
-            .select(slot, input, &Operation::begin(Endpoint::WorkbenchHd))
+            .librarian(action, input, &Operation::begin(Endpoint::WorkbenchHd))
             .err();
     }
 

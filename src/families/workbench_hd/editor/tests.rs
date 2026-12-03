@@ -1,8 +1,11 @@
 use super::*;
 use crate::editor::{Workbench, parse_options, tabs::Tabs};
 use std::{fs, path::PathBuf};
-use variax_workbench::workbench_hd_bank_bundle::{
-    BANKS_PER_BUNDLE, PRESETS_PER_BANK, Wb2Bank, Wb2Bundle, Wb2PresetRecord,
+use variax_workbench::{
+    workbench_hd_bank_bundle::{
+        BANKS_PER_BUNDLE, PRESETS_PER_BANK, Wb2Bank, Wb2Bundle, Wb2PresetRecord,
+    },
+    workbench_hd_editor::PresetSlot,
 };
 
 pub(in crate::editor) const EMPTY_PRESET: &[u8] =
@@ -249,4 +252,117 @@ fn save_notification_tracks_the_published_state_and_keeps_original_and_history()
         drafts.active().unwrap().value(key),
         Some(ParameterValue::Float(-10.0))
     );
+}
+
+#[test]
+fn librarian_buttons_copy_a_retained_draft_and_paint_the_shared_status() {
+    let presets = [
+        editable_preset("Source"),
+        editable_preset("Destination"),
+        preset_with_parameters("Other", &[]),
+    ];
+    let bank = Wb2Bank::new(
+        &[0; 12],
+        std::array::from_fn(|index| Wb2PresetRecord::parse(&presets[index.min(2)]).unwrap()),
+    )
+    .unwrap()
+    .to_bytes()
+    .unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let original = temp.path().join("original.bnk");
+    std::fs::write(&original, &bank).unwrap();
+    let mut editor = WorkbenchHdTab {
+        drafts: Drafts::parse(&bank).unwrap(),
+        file: Some(Document::parse(original.clone(), bank.clone(), None).unwrap()),
+        factory_names: Vec::new(),
+        gesture: None,
+        error: None,
+        volume_rect: None,
+    };
+    let ctx = egui::Context::default();
+    let draw = |editor: &mut WorkbenchHdTab, events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1024.0, 680.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| layout::show(ui, editor));
+            },
+        )
+        .shapes
+    };
+    fn label(shapes: &[egui::epaint::ClippedShape], text: &str) -> Option<egui::Pos2> {
+        shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(placed) if placed.galley.text() == text => {
+                let pos = placed.galley.rect.center() + placed.pos.to_vec2();
+                shape.clip_rect.contains(pos).then_some(pos)
+            }
+            _ => None,
+        })
+    }
+    let click = |editor: &mut WorkbenchHdTab, text| {
+        let pos = label(&draw(editor, vec![]), text).unwrap_or_else(|| panic!("missing {text}"));
+        let pointer = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        draw(editor, vec![egui::Event::PointerMoved(pos), pointer(true)]);
+        draw(editor, vec![pointer(false)]);
+    };
+
+    click(&mut editor, "Select All");
+    for slot in 0..PRESETS_PER_BANK {
+        assert!(editor.drafts.is_selected(PresetSlot::new(0, slot).unwrap()));
+    }
+    click(&mut editor, "1  Source");
+    assert!(!editor.drafts.is_selected(PresetSlot::new(0, 1).unwrap()));
+    click(&mut editor, "Copy");
+    click(&mut editor, "2  Destination");
+    click(&mut editor, "Paste");
+    let destination = PresetSlot::new(0, 1).unwrap();
+    assert_eq!(editor.drafts.selected(), Some(destination));
+    assert_eq!(editor.drafts.entry(destination), Some(("Source", true)));
+    assert!(
+        label(
+            &draw(&mut editor, vec![]),
+            "Modified · not stored on device"
+        )
+        .is_some()
+    );
+    click(&mut editor, "Undo");
+    assert_eq!(
+        editor.drafts.entry(destination),
+        Some(("Destination", false))
+    );
+    assert!(
+        label(
+            &draw(&mut editor, vec![]),
+            "Modified · not stored on device"
+        )
+        .is_none()
+    );
+    click(&mut editor, "Redo");
+    assert_eq!(editor.drafts.entry(destination), Some(("Source", true)));
+
+    let saved = temp.path().join("saved.bnk");
+    assert_eq!(editor.finish_save_as(saved), Disposition::Applied);
+    assert!(!editor.dirty());
+    assert_eq!(editor.file.as_ref().unwrap().names()[1], "Source");
+    assert_eq!(std::fs::read(original).unwrap(), bank);
+    assert!(editor.drafts.is_modified(destination));
+    click(&mut editor, "Undo");
+    assert_eq!(
+        editor.drafts.entry(destination),
+        Some(("Destination", true))
+    );
+    assert!(!editor.drafts.is_modified(destination));
+    click(&mut editor, "Redo");
+    assert_eq!(editor.drafts.entry(destination), Some(("Source", false)));
 }

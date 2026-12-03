@@ -1,9 +1,6 @@
 //! Read-only Workbench HD file previews for the desktop and CLI.
 
-use super::{
-    bank_bundle::{Wb2Bank, Wb2Bundle},
-    preset::Wb2Preset,
-};
+use super::bank_bundle::{Wb2Bank, Wb2Bundle, Wb2PresetRecord};
 
 /// Input bound for all three Workbench HD preview formats.
 pub const FILE_BYTES_CEILING: u64 = 16 * 1024 * 1024;
@@ -52,34 +49,34 @@ impl FileKind {
 
     /// Validate the file and return display names in bank and slot order.
     pub fn read_names(self, bytes: &[u8]) -> Result<Vec<String>, String> {
-        self.map_presets(bytes, preset_name)
+        self.map_presets(bytes, |record| preset_name(record.preset().name).into())
     }
 
     pub(super) fn map_presets<T>(
         self,
         bytes: &[u8],
-        mut map: impl FnMut(&Wb2Preset<'_>) -> T,
+        mut map: impl FnMut(&Wb2PresetRecord<'_>) -> T,
     ) -> Result<Vec<T>, String> {
         Ok(match self {
-            Self::Preset => vec![map(&Wb2Preset::parse(bytes)?)],
+            Self::Preset => vec![map(&Wb2PresetRecord::parse(bytes)?)],
             Self::Bank => Wb2Bank::parse(bytes)?
                 .presets()
                 .iter()
-                .map(|record| map(record.preset()))
+                .map(&mut map)
                 .collect(),
             Self::Bundle => Wb2Bundle::parse(bytes)?
                 .banks()
                 .iter()
                 .flat_map(|bank| bank.presets())
-                .map(|record| map(record.preset()))
+                .map(&mut map)
                 .collect(),
         })
     }
 }
 
-pub(super) fn preset_name(preset: &Wb2Preset<'_>) -> String {
-    match preset.name {
-        Some(name) if !name.is_empty() => String::from_utf8_lossy(name).into_owned(),
+pub(super) fn preset_name(name: Option<&[u8]>) -> std::borrow::Cow<'_, str> {
+    match name {
+        Some(name) if !name.is_empty() => String::from_utf8_lossy(name),
         _ => "Unnamed preset".into(),
     }
 }

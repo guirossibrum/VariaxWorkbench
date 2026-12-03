@@ -101,6 +101,14 @@ pub enum WorkbenchHdIntent {
         #[serde(flatten)]
         slot: PresetSlot,
     },
+    SelectAll,
+    CopyPresets {
+        count: usize,
+    },
+    PastePresets {
+        start: Option<PresetSlot>,
+        count: usize,
+    },
     SetParameter {
         #[serde(flatten)]
         key: ParameterKey,

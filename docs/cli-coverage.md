@@ -203,16 +203,21 @@ PODxt [#345](https://github.com/guirossibrum/VariaxWorkbench/issues/345) and
 HD500X [#346](https://github.com/guirossibrum/VariaxWorkbench/issues/346)
 track their respective family file workflows.
 
-#### Workbench HD offline editing (#525)
+#### Workbench HD offline editing and librarian (#525, #528)
 
-`workbench-hd edit FILE [--slot BANK SLOT | --set GROUP INDEX uint|float VALUE |
---undo | --redo | --revert-to-original]...` uses the same offline drafts as
-the Workbench HD desktop tab. The first preset is active when opening a WB2P,
-WB2K or WB2B file. Select a different preset by its zero-based bank and slot.
-Each preset keeps its own history. Edits use the stored group code and
-zero-based parameter index. Revert restores the loaded records and is one undo
-step. The CLI prints the active preset's parameter records. File saving is
-tracked in #527.
+`workbench-hd edit FILE` uses the same offline drafts as the desktop tab.
+The first preset is active on open. Use `--slot BANK SLOT` to select a
+zero-based position, `--select-all` to select populated rows while keeping the
+active position, and `--copy` to snapshot the selection in list order.
+`--paste` replaces consecutive drafts starting at the active position when
+the full selection fits. Each changed slot adds its own undo step. Copy
+includes the preset name, parameter values and opaque WB2 data.
+
+Use `--set GROUP INDEX uint|float VALUE`, `--undo`, `--redo`, or
+`--revert-to-original` on the active preset. The CLI prints its parameter
+records by default. Finish with `--list` to inspect the 60 list positions
+and their status, or `--save-as OUTPUT` to publish a new copy of the file
+with its current drafts. All these actions run offline.
 
 #### Remaining offline editor actions (#369)
 

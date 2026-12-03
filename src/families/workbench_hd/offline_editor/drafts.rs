@@ -1,13 +1,13 @@
 use serde::Serialize;
 use std::path::PathBuf;
 
-use super::Document;
+use super::{Document, Revision};
 use crate::{
     families::workbench_hd::{
         bank_bundle::{BANKS_PER_BUNDLE, PRESETS_PER_BANK},
-        file_document::{Document as FileDocument, PresetEdits},
+        file_document::{Document as FileDocument, RecordEdit},
         preset::PresetParameter,
-        preview::{FileKind, preset_name},
+        preview::{FILE_BYTES_CEILING, FileKind},
     },
     session_log::{Disposition, Operation, WidgetInput, WorkbenchHdIntent},
 };
@@ -42,30 +42,31 @@ impl PresetSlot {
     }
 }
 
-struct Entry {
-    name: String,
-    document: Document,
+#[derive(Clone, Copy)]
+pub enum LibrarianAction {
+    Select(PresetSlot),
+    SelectAll,
+    Copy,
+    Paste,
 }
 
-/// The editable presets from one source file. Each preset retains its own
-/// parameters and history when selection moves elsewhere in the file.
+/// The editable presets from one source file. The active preset supplies the
+/// editor and the paste start. Select All only changes the list selection.
 #[derive(Default)]
 pub struct Drafts {
-    entries: Vec<Entry>,
+    entries: Vec<Document>,
     selected: usize,
+    all_selected: bool,
+    clipboard: Vec<Revision>,
 }
 
 impl Drafts {
     pub fn parse(bytes: &[u8]) -> Result<Self, String> {
         let kind =
             FileKind::identify(bytes).ok_or("Expected a Workbench HD preset, bank, or bundle.")?;
-        let entries = kind.map_presets(bytes, |preset| Entry {
-            name: preset_name(preset),
-            document: Document::new(preset.clone()),
-        })?;
         Ok(Self {
-            entries,
-            selected: 0,
+            entries: kind.map_presets(bytes, Document::from_record)?,
+            ..Self::default()
         })
     }
 
@@ -74,50 +75,59 @@ impl Drafts {
     }
 
     pub fn active(&self) -> Option<&Document> {
-        self.entries.get(self.selected).map(|entry| &entry.document)
+        self.entries.get(self.selected)
     }
 
     pub fn active_mut(&mut self) -> Option<&mut Document> {
-        self.entries
-            .get_mut(self.selected)
-            .map(|entry| &mut entry.document)
+        self.entries.get_mut(self.selected)
     }
 
     pub fn entry(&self, slot: PresetSlot) -> Option<(&str, bool)> {
         self.entries
             .get(slot.index())
-            .map(|entry| (entry.name.as_str(), entry.document.is_dirty()))
+            .map(|entry| (entry.name(), entry.is_dirty()))
     }
 
     pub fn dirty_entries(&self) -> impl Iterator<Item = &str> {
         self.entries
             .iter()
-            .filter(|entry| entry.document.is_dirty())
-            .map(|entry| entry.name.as_str())
+            .filter(|entry| entry.is_dirty())
+            .map(|entry| entry.name())
     }
 
-    /// Supply full ordered known-group records for each changed preset to a
-    /// lossless file writer. Clean presets need no patch.
+    pub fn is_selected(&self, slot: PresetSlot) -> bool {
+        slot.index() < self.entries.len() && (self.all_selected || self.selected == slot.index())
+    }
+
+    pub fn is_modified(&self, slot: PresetSlot) -> bool {
+        self.entries
+            .get(slot.index())
+            .is_some_and(Document::is_modified)
+    }
+
+    pub fn can_paste(&self) -> bool {
+        !self.clipboard.is_empty() && self.active().is_some()
+    }
+
+    /// Ordered known-group values of dirty presets, for inspection.
     pub fn parameter_edits(&self) -> impl Iterator<Item = (usize, usize, &[PresetParameter])> {
+        self.changed_entries()
+            .map(|(slot, entry)| (slot.bank_index, slot.slot_index, entry.parameters()))
+    }
+
+    fn changed_entries(&self) -> impl Iterator<Item = (PresetSlot, &Document)> {
         self.entries
             .iter()
             .enumerate()
-            .filter(|(_, entry)| entry.document.is_dirty())
-            .map(|(index, entry)| {
-                let slot = PresetSlot::from_index(index);
-                (
-                    slot.bank_index,
-                    slot.slot_index,
-                    entry.document.parameters(),
-                )
-            })
+            .filter(|(_, entry)| entry.is_dirty())
+            .map(|(index, entry)| (PresetSlot::from_index(index), entry))
     }
 
-    /// Adopt all current parameter values as saved after publication succeeds.
+    /// Adopt all current preset revisions as saved after publication succeeds.
     /// The loaded original and undo/redo steps remain available.
     pub fn mark_saved(&mut self) {
         for entry in &mut self.entries {
-            entry.document.mark_saved();
+            entry.mark_saved();
         }
     }
 
@@ -128,15 +138,31 @@ impl Drafts {
         source: &mut FileDocument,
         destination: PathBuf,
     ) -> Result<(), String> {
-        let edits: Vec<_> = self
-            .parameter_edits()
-            .map(|(bank_index, slot_index, parameters)| PresetEdits {
-                bank_index,
-                slot_index,
-                parameters,
-            })
-            .collect();
-        source.save_as_with_edits(destination, &edits)?;
+        // Clipboard copies can increase the bundle size. Bound the record
+        // bytes before encoding them, then check the exact container size.
+        let record_bytes: usize = self
+            .entries
+            .iter()
+            .filter_map(|entry| entry.current.source.bytes.as_ref())
+            .map(|record| record.len())
+            .sum();
+        if record_bytes as u64 > FILE_BYTES_CEILING {
+            return Err("Workbench HD drafts exceed the offline file size limit.".into());
+        }
+        let records = self
+            .changed_entries()
+            .map(|(slot, entry)| Ok((slot, entry.current.encoded()?)))
+            .collect::<Result<Vec<_>, String>>()?;
+        source.publish(
+            destination,
+            records.iter().map(|(slot, bytes)| {
+                (
+                    slot.bank_index,
+                    slot.slot_index,
+                    RecordEdit::Replacement(bytes.as_ref()),
+                )
+            }),
+        )?;
         self.mark_saved();
         Ok(())
     }
@@ -147,22 +173,97 @@ impl Drafts {
         input: WidgetInput,
         operation: &Operation,
     ) -> Result<(), String> {
-        let disposition = if slot.index() >= self.entries.len() {
-            Disposition::Failed
-        } else if slot.index() == self.selected {
-            Disposition::NoOp
-        } else {
-            if let Some(document) = self.active_mut() {
-                document.end_gesture();
+        self.librarian(LibrarianAction::Select(slot), input, operation)
+            .map(|_| ())
+    }
+
+    /// Both front ends dispatch here. Clipboard revisions have no route to a
+    /// device and never change the loaded file until a separate Save As.
+    pub fn librarian(
+        &mut self,
+        action: LibrarianAction,
+        input: WidgetInput,
+        operation: &Operation,
+    ) -> Result<Disposition, String> {
+        let (intent, result) = match action {
+            LibrarianAction::Select(slot) => (
+                WorkbenchHdIntent::SelectPreset { slot },
+                self.select_slot(slot),
+            ),
+            LibrarianAction::SelectAll => {
+                let changed = self.entries.len() > 1 && !self.all_selected;
+                self.all_selected |= self.entries.len() > 1;
+                (WorkbenchHdIntent::SelectAll, Ok(changed))
             }
-            self.selected = slot.index();
-            Disposition::Applied
+            LibrarianAction::Copy => {
+                let selection = if self.all_selected {
+                    self.entries.as_slice()
+                } else {
+                    self.entries
+                        .get(self.selected..=self.selected)
+                        .unwrap_or(&[])
+                };
+                self.clipboard = selection
+                    .iter()
+                    .map(|entry| entry.current.clone())
+                    .collect();
+                (
+                    WorkbenchHdIntent::CopyPresets {
+                        count: self.clipboard.len(),
+                    },
+                    Ok(!self.clipboard.is_empty()),
+                )
+            }
+            LibrarianAction::Paste => (
+                WorkbenchHdIntent::PastePresets {
+                    start: self.selected(),
+                    count: self.clipboard.len(),
+                },
+                self.paste(),
+            ),
         };
-        operation.workbench_hd_editor(input, WorkbenchHdIntent::SelectPreset { slot }, disposition);
-        if disposition == Disposition::Failed {
-            Err("That Workbench HD preset is outside the loaded file.".into())
-        } else {
-            Ok(())
+        let result = result.map(|changed| {
+            if changed {
+                Disposition::Applied
+            } else {
+                Disposition::NoOp
+            }
+        });
+        operation.workbench_hd_editor(
+            input,
+            intent,
+            result.as_ref().copied().unwrap_or(Disposition::Failed),
+        );
+        result
+    }
+
+    fn select_slot(&mut self, slot: PresetSlot) -> Result<bool, String> {
+        let index = slot.index();
+        if index >= self.entries.len() {
+            return Err("That Workbench HD preset is outside the loaded file.".into());
         }
+        let changed = index != self.selected || self.all_selected;
+        if let Some(document) = self.active_mut() {
+            document.end_gesture();
+        }
+        self.selected = index;
+        self.all_selected = false;
+        Ok(changed)
+    }
+
+    fn paste(&mut self) -> Result<bool, String> {
+        if self.clipboard.is_empty() {
+            return Err("Copy a Workbench HD preset before pasting.".into());
+        }
+        let end = self.selected + self.clipboard.len();
+        let destinations = self
+            .entries
+            .get_mut(self.selected..end)
+            .ok_or("The copied presets do not fit from the active Workbench HD slot.")?;
+        let mut changed = false;
+        for (destination, revision) in destinations.iter_mut().zip(&self.clipboard) {
+            changed |= destination.replace(revision);
+        }
+        Ok(changed)
     }
 }

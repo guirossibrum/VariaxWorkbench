@@ -49,6 +49,10 @@ Editors and CLI:
   shared picker and matching CLI commands. Save As preserves the source and
   publishes a new file atomically. Synthetic tests cover lossless parameter
   patches, retry after failed publication and typed action logs ([#527](https://github.com/guirossibrum/VariaxWorkbench/issues/527)).
+- The Workbench HD 12-by-5 librarian supports selection, Select All, and
+  offline copy and paste with per-slot history. Edited rows show
+  “Modified · not stored on device.” Synthetic desktop and CLI tests cover
+  clipboard edits and lossless Save As ([#528](https://github.com/guirossibrum/VariaxWorkbench/issues/528)).
 - Eight Line 6 Edit Sharc profiles record separate file targets, identity and
   tone members, static USB IDs, Java firmware floors, banks and capabilities.
   Four offline tests cover the profile data and fake admission, with PODxt Live
