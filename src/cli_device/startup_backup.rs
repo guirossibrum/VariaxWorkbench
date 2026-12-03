@@ -96,6 +96,18 @@ pub(super) fn run<B: super::workflow::Backend>(
         },
         backend,
     );
+    if request.action.admits_podxt_one_shot_backup() {
+        finish_one_shot(
+            request,
+            &mut report,
+            &observed,
+            root,
+            trace,
+            backend,
+            choose,
+        );
+        return Ok(report);
+    }
     offer(
         request.startup_backup.as_ref(),
         &mut report,
@@ -109,6 +121,68 @@ pub(super) fn run<B: super::workflow::Backend>(
         },
     )?;
     Ok(report)
+}
+
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+fn finish_one_shot<B: super::workflow::Backend>(
+    request: &Request,
+    report: &mut Report,
+    observed: &[Bridge],
+    root: &Path,
+    trace: &Operation,
+    backend: &B,
+    choose: impl FnMut(&UnitReport) -> Result<Option<Choice>, CommandError>,
+) {
+    let [unit] = report.units.as_mut_slice() else {
+        return;
+    };
+    // Selection publishes Sent only after identity and checked release.
+    // Review and recall publish Verified.
+    let expected = if matches!(request.action, Action::SelectPodxt(_)) {
+        State::Sent
+    } else {
+        State::Verified
+    };
+    if report.error.is_some() || backend.stopping() || unit.state != expected {
+        return;
+    }
+    let Some(id) = unit.id.strip_prefix("podxt:") else {
+        return;
+    };
+    let Some(bridge) = observed
+        .iter()
+        .find(|bridge| bridge.id == id && bridge.location.is_some() && !bridge.standalone_variax)
+    else {
+        return;
+    };
+    match after_verified(
+        DeviceFamily::PodXt,
+        bridge,
+        root,
+        trace,
+        request.startup_backup.as_ref(),
+        backend,
+        choose,
+    ) {
+        Ok(Some(mut backup)) => {
+            if let Some(backup_unit) = backup.units.pop() {
+                unit.backup = backup_unit.backup;
+                if let Some(detail) = backup_unit.detail {
+                    match (&mut backup.error, &mut unit.detail) {
+                        (Some(error), _) => error.detail = detail,
+                        (None, Some(primary)) => {
+                            primary.push('\n');
+                            primary.push_str(&detail);
+                        }
+                        (None, None) => unit.detail = Some(detail),
+                    }
+                }
+            }
+            report.error = backup.error;
+        }
+        Ok(None) => {}
+        Err(error) => report.error = Some(error),
+    }
 }
 
 #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]

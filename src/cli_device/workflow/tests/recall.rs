@@ -428,3 +428,86 @@ fn closed_channel_policy_sends_no_identity_or_program_requests() {
     );
     assert_eq!(result.unwrap_err().state, State::Refused);
 }
+
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+#[test]
+fn selection_keeps_sent_state_and_uses_no_extra_link_for_skip_or_a_decided_family() {
+    use crate::cli_device::startup_backup;
+    let root = tempfile::tempdir().unwrap();
+    let target = channel("1B");
+    for (flag, release_failed) in [
+        (Some("--skip-startup-backup"), true),
+        (Some("--skip-startup-backup"), false),
+        (None, false),
+    ] {
+        let backend = Fake {
+            podxt_select: Some(target.index() as u8),
+            pod_script: RefCell::new(Some(vec![
+                step(
+                    PodxtRequest::Identity,
+                    crate::identity_stage::bridge_reply(),
+                ),
+                step(PodxtRequest::Program(target), None),
+            ])),
+            release_fails: release_failed.then_some(ProductProfile::PodxtLive),
+            ..Fake::default()
+        };
+        let args: Vec<_> = ["1B", "--yes", "--confirm", "--json"]
+            .into_iter()
+            .chain(flag)
+            .map(OsString::from)
+            .collect();
+        let report = startup_backup::run(
+            &parse(W::DeviceSelectPodxt, &args).unwrap(),
+            &Trace::begin(Endpoint::Workbench),
+            || Ok(fixture()),
+            &backend,
+            Some(root.path()),
+            |_| panic!("explicit or remembered Skip cannot prompt"),
+        )
+        .unwrap();
+        assert_eq!(backend.closed.get(), 1);
+        assert_eq!(backend.opened.borrow().len(), 1);
+        assert!(backend.preset_sent.get());
+        assert_eq!(report.error.is_some(), release_failed);
+        assert_eq!(
+            report.units[0].state,
+            if release_failed {
+                State::CleanupFailed
+            } else {
+                State::Sent
+            }
+        );
+        assert_eq!(
+            crate::startup_backup_decided(root.path(), "podxt"),
+            !release_failed
+        );
+    }
+}
+
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+#[test]
+fn cancelled_recall_does_not_remember_an_explicit_startup_choice() {
+    use crate::cli_device::startup_backup;
+    let root = tempfile::tempdir().unwrap();
+    let backend = fake(Scenario::CancelBeforeSwitch);
+    let args: Vec<_> = ARGS
+        .iter()
+        .copied()
+        .chain(["--skip-startup-backup"])
+        .map(OsString::from)
+        .collect();
+    let report = startup_backup::run(
+        &parse(W::DeviceRecall, &args).unwrap(),
+        &Trace::begin(Endpoint::Workbench),
+        || Ok(fixture()),
+        &backend,
+        Some(root.path()),
+        |_| panic!("cancelled recall cannot prompt"),
+    )
+    .unwrap();
+    assert_eq!(report.units[0].state, State::Cancelled);
+    assert_eq!(backend.closed.get(), 1);
+    assert_eq!(backend.opened.borrow().len(), 1);
+    assert!(!crate::startup_backup_decided(root.path(), "podxt"));
+}

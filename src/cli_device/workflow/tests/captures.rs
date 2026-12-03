@@ -1181,3 +1181,275 @@ fn unverified_status_leaves_an_explicit_startup_skip_unrecorded() {
     assert!(!rows.contains(r#""phase":"startup_offer""#));
     assert!(!rows.contains(r#""phase":"startup_choice""#));
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn podxt_one_shot_commands_require_consent_and_complete_accepted_backups() {
+    use super::{
+        podxt_review::snapshot,
+        recall::{Scenario, channel, step, tone as review_tone},
+    };
+    use crate::cli_device::startup_backup;
+    use podxt::PodxtRequest;
+
+    let input = tempfile::tempdir().unwrap();
+    let backup = super::store::backup(input.path());
+    let backup_path = backup.to_str().unwrap();
+    let target = channel("1B");
+    let current = || snapshot(review_tone(b"Playing", 10));
+    let mut locker = current();
+    locker.push(step(
+        PodxtRequest::Stored(target),
+        review_tone(b"Stored", 20),
+    ));
+    for (command, positionals, action, expected) in [
+        (
+            W::DeviceSelectPodxt,
+            &["1B"][..],
+            vec![
+                pod_identity(),
+                (PodxtRequest::Program(target).bytes(), None),
+            ],
+            State::Sent,
+        ),
+        (
+            W::DeviceRecall,
+            &["podxt", "1B"],
+            Scenario::Clean.steps(crate::identity_stage::bridge_reply()),
+            State::Verified,
+        ),
+        (
+            W::DeviceReviewLockerChannel,
+            &["podxt", "1B"],
+            locker,
+            State::Verified,
+        ),
+        (
+            W::DeviceReviewCurrentStore,
+            &["podxt"],
+            current(),
+            State::Verified,
+        ),
+        (
+            W::DeviceVerifyCurrentStoreBackup,
+            &["podxt", backup_path],
+            current(),
+            State::Verified,
+        ),
+        (
+            W::DeviceVerifyWholeToneBackup,
+            &["podxt", backup_path],
+            current(),
+            State::Verified,
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let trace = Trace::begin(Endpoint::Workbench);
+        for consent in ["--yes", "--confirm"] {
+            let args: Vec<_> = positionals
+                .iter()
+                .copied()
+                .chain([consent, "--startup-backup"])
+                .map(OsString::from)
+                .collect();
+            let backend = CaptureBackend::default();
+            let report = startup_backup::run(
+                &parse(command, &args).unwrap(),
+                &trace,
+                || panic!("discovery before consent for {command:?}"),
+                &backend,
+                Some(root.path()),
+                |_| panic!("startup offer before consent for {command:?}"),
+            )
+            .unwrap();
+            assert!(report.error.is_some(), "{command:?}: {report:?}");
+            backend.assert_finished(0);
+            assert!(!crate::startup_backup_decided(root.path(), "podxt"));
+        }
+
+        let mut sweep = pod_start();
+        sweep.extend(
+            podxt::Location::all(&podxt::BankKind::ALL)
+                .map(|slot| (PodxtRequest::Stored(slot).bytes(), Some(tone_reply()))),
+        );
+        sweep.push(tone());
+        let mut backend = CaptureBackend::new(vec![pod(action), pod(sweep)]);
+        backend.preferences = Some(root.path().join("editor-preferences.txt"));
+        let output = root.path().join("custom-output");
+        let args: Vec<_> = positionals
+            .iter()
+            .copied()
+            .chain(["--yes", "--confirm"])
+            .map(OsString::from)
+            .collect();
+        let report = startup_backup::run(
+            &parse(command, &args).unwrap(),
+            &trace,
+            || Ok(fixture()),
+            &backend,
+            Some(root.path()),
+            |unit| {
+                assert_eq!(backend.state.closed.get(), 1, "{command:?}");
+                assert_eq!(unit.id, "podxt:8-2.1");
+                Ok(Some(startup_backup::Choice::Backup(Some(output.clone()))))
+            },
+        )
+        .unwrap();
+        backend.assert_finished(2);
+        assert!(report.error.is_none(), "{command:?}: {report:?}");
+        let unit = &report.units[0];
+        assert_eq!(unit.state, expected);
+        let capture = unit.backup.as_ref().unwrap();
+        assert!(capture.complete);
+        assert_eq!(capture.captured_entries, 299);
+        assert!(output.is_dir());
+        assert!(crate::startup_backup_decided(root.path(), "podxt"));
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn one_shot_commands_withhold_offer_on_failed_release_and_variax_selection() {
+    use crate::cli_device::startup_backup;
+
+    let root = tempfile::tempdir().unwrap();
+    let trace = Trace::begin(Endpoint::Workbench);
+    let select = |command, args: &[&str], backend: &CaptureBackend| {
+        let args: Vec<_> = args.iter().map(OsString::from).collect();
+        startup_backup::run(
+            &parse(command, &args).unwrap(),
+            &trace,
+            || Ok(fixture()),
+            backend,
+            Some(root.path()),
+            |_| panic!("unproven backup offered for {command:?}"),
+        )
+        .unwrap()
+    };
+
+    let mut podxt = CaptureBackend::new(vec![pod(vec![
+        pod_identity(),
+        (
+            podxt::PodxtRequest::Program(super::recall::channel("1B")).bytes(),
+            None,
+        ),
+    ])]);
+    podxt.state.release_fails = Some(ProductProfile::PodxtLive);
+    let report = select(W::DeviceSelectPodxt, &["1B", "--yes", "--confirm"], &podxt);
+    assert!(report.error.is_some());
+    assert!(
+        report.units[0]
+            .detail
+            .as_deref()
+            .unwrap()
+            .contains("Fake release failed")
+    );
+    podxt.assert_finished(1);
+
+    let guitar_slot = variax::Preset::new(0, 2).unwrap();
+    let variax = CaptureBackend::new(vec![
+        pod(vec![pod_identity()]),
+        guitar(vec![
+            variax_identity(),
+            (VariaxRequest::Program(guitar_slot).bytes(), None),
+        ]),
+    ]);
+    let report = select(
+        W::DeviceSelectVariax,
+        &["Custom 1", "3", "--yes", "--confirm"],
+        &variax,
+    );
+    assert!(report.error.is_none(), "{report:?}");
+    assert_eq!(report.units[0].state, State::Sent);
+    variax.assert_finished(2);
+    assert!(!crate::startup_backup_decided(root.path(), "podxt"));
+    assert!(!crate::startup_backup_decided(root.path(), "variax"));
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn explicit_selection_backup_preserves_the_sent_result_and_exact_attachment() {
+    use crate::cli_device::startup_backup;
+
+    for blocked in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let destination = root.path().join("backup");
+        let target = super::recall::channel("1B");
+        let mut scripts = vec![pod(vec![
+            pod_identity(),
+            (podxt::PodxtRequest::Program(target).bytes(), None),
+        ])];
+        if blocked {
+            std::fs::write(&destination, b"existing file").unwrap();
+        } else {
+            let mut backup = pod_start();
+            backup.extend(podxt::Location::all(&podxt::BankKind::ALL).map(|slot| {
+                (
+                    podxt::PodxtRequest::Stored(slot).bytes(),
+                    Some(tone_reply()),
+                )
+            }));
+            backup.push(tone());
+            scripts.push(pod(backup));
+        }
+        let mut backend = CaptureBackend::new(scripts);
+        backend.preferences = Some(root.path().join("editor-preferences.txt"));
+        let args = [
+            "1B",
+            "--yes",
+            "--confirm",
+            "--unit",
+            "podxt:8-2.1",
+            "--startup-backup",
+            destination.to_str().unwrap(),
+        ]
+        .map(OsString::from);
+        let scans = Cell::new(0);
+        let report = startup_backup::run(
+            &parse(W::DeviceSelectPodxt, &args).unwrap(),
+            &Trace::begin(Endpoint::Workbench),
+            || {
+                scans.set(scans.get() + 1);
+                let mut bridges = fixture();
+                let mut decoy = bridges[0].clone();
+                decoy.id = "8-3".into();
+                decoy.location.as_mut().unwrap().path = "8-3".into();
+                bridges.insert(0, decoy);
+                Ok(bridges)
+            },
+            &backend,
+            Some(root.path()),
+            |_| panic!("an explicit startup backup must not prompt"),
+        )
+        .unwrap();
+        backend.assert_finished(if blocked { 1 } else { 2 });
+        assert_eq!(scans.get(), 1);
+        assert!(
+            backend
+                .state
+                .opened
+                .borrow()
+                .iter()
+                .all(|(path, _)| path == "8-2.1")
+        );
+        let unit = &report.units[0];
+        assert_eq!(unit.state, State::Sent);
+        assert!(
+            unit.detail
+                .as_deref()
+                .unwrap()
+                .starts_with("Program Change sent for 1B.")
+        );
+        assert_eq!(report.error.is_some(), blocked);
+        if blocked {
+            assert_eq!(report.status(), report.error.as_ref().unwrap().status);
+            assert_eq!(std::fs::read(&destination).unwrap(), b"existing file");
+        } else {
+            assert!(unit.backup.as_ref().unwrap().complete);
+        }
+        assert_eq!(
+            crate::startup_backup_decided(root.path(), "podxt"),
+            !blocked
+        );
+    }
+}

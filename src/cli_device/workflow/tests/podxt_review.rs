@@ -28,7 +28,7 @@ fn packs() -> Exchange {
     )
 }
 
-fn snapshot(raw: Vec<u8>) -> Vec<Exchange> {
+pub(super) fn snapshot(raw: Vec<u8>) -> Vec<Exchange> {
     let channel = channel("17B");
     vec![
         identity(),
@@ -359,7 +359,7 @@ fn backup_verification_logs_a_typed_result_with_checked_release() {
 
 #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
 #[test]
-fn verified_review_and_recall_leave_startup_backup_quiet() {
+fn verified_review_and_recall_offer_only_after_checked_release() {
     use crate::{
         cli_device::startup_backup,
         session_log::{SessionLog, Severity},
@@ -385,26 +385,71 @@ fn verified_review_and_recall_leave_startup_backup_quiet() {
         ),
     ] {
         let args: Vec<_> = args.iter().map(OsString::from).collect();
-        for flags in [&["--skip-startup-backup"][..], &["--startup-backup"]] {
-            let mut with_choice = args.clone();
-            with_choice.extend(flags.iter().map(OsString::from));
-            assert!(parse(command, &with_choice).is_err());
-        }
         let report = startup_backup::run(
             &parse(command, &args).unwrap(),
             &trace,
             || Ok(fixture()),
             &backend,
             Some(root),
-            |_| panic!("this verified operation is outside the startup backup scope"),
+            |unit| {
+                assert_eq!(unit.id, "podxt:8-2.1");
+                assert_eq!(backend.closed.get(), 1);
+                Ok(None)
+            },
         )
         .unwrap();
         assert!(report.error.is_none(), "{report:?}");
         assert_eq!(report.units[0].state, State::Verified);
-        assert_eq!(backend.closed.get(), 1);
+        assert_eq!(backend.opened.borrow().len(), 1);
         assert!(!crate::startup_backup_decided(root, "podxt"));
     }
     drop(guard);
     let rows = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
-    assert!(!rows.contains(r#""phase":"startup_offer""#));
+    assert_eq!(rows.matches(r#""phase":"startup_offer""#).count(), 2);
+    assert!(!rows.contains(r#""phase":"startup_choice""#));
+}
+
+#[test]
+fn startup_options_cover_only_the_admitted_one_shot_commands() {
+    use crate::cli_device::startup_backup::Choice;
+    for (command, args, admitted) in [
+        (W::DeviceReviewCurrentStore, &["podxt"][..], true),
+        (W::DeviceReviewLockerChannel, &["podxt", "1B"], true),
+        (
+            W::DeviceVerifyCurrentStoreBackup,
+            &["podxt", "backup"],
+            true,
+        ),
+        (W::DeviceVerifyWholeToneBackup, &["podxt", "backup"], true),
+        (W::DeviceSelectPodxt, &["1B"], true),
+        (W::DeviceSelectVariax, &["Custom 1", "3"], false),
+        (W::DeviceRecall, &["podxt", "1B"], true),
+        (W::DeviceRecallVariax, &["T-Model", "1"], false),
+        (W::DeviceRecallLinked, &["1B"], false),
+        (W::DeviceStore, &["podxt", "1B"], false),
+        (W::DeviceStoreCurrent, &["podxt", "1B"], false),
+        (W::DevicePodxtEdit, &["podxt", "treble", "10"], false),
+        (W::DevicePodxtStage, &["podxt", "treble", "10"], false),
+        (W::DeviceRecall, &["--cancel"], false),
+    ] {
+        let baseline: Vec<_> = args.iter().map(OsString::from).collect();
+        assert!(parse(command, &baseline).is_ok(), "{command:?}");
+        for (flag, expected) in [
+            ("--skip-startup-backup", Choice::Skip),
+            ("--startup-backup", Choice::Backup(None)),
+        ] {
+            let args: Vec<_> = args
+                .iter()
+                .copied()
+                .chain([flag])
+                .map(OsString::from)
+                .collect();
+            let parsed = parse(command, &args);
+            if admitted {
+                assert_eq!(parsed.unwrap().startup_backup, Some(expected));
+            } else {
+                assert!(parsed.is_err());
+            }
+        }
+    }
 }
