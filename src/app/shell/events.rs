@@ -1,10 +1,12 @@
 //! Observe shell invocations and the shared picker without affecting dispatch.
 use super::{FamilyTab, Workbench};
+use crate::editor::{FileFilter, PickRequest, PickerAction, workbench_hd_panel::WorkbenchHdTab};
 use eframe::egui;
-use variax_workbench::HistoryAction;
 use variax_workbench::session_log::{Control, Endpoint, Operation, SessionLog, UiAction};
 pub(super) use variax_workbench::session_log::{Disposition, ShellAction, ShellInput};
+use variax_workbench::{HistoryAction, workbench_hd_preview::FileKind};
 
+#[derive(Clone)]
 pub(in crate::editor) struct ShellInvocation {
     pub(super) operation: Operation,
     action: UiAction,
@@ -44,9 +46,16 @@ impl ShellInvocation {
         self.operation.connection(route, stage, outcome);
     }
 
-    pub(super) fn record(&self, disposition: Disposition) {
+    pub(in crate::editor) fn record(&self, disposition: Disposition) {
         self.operation
             .ui(Control::ShellCommand, self.action, disposition);
+    }
+
+    pub(in crate::editor) fn record_file_result(&self, disposition: Disposition) {
+        self.record(disposition);
+        if matches!(disposition, Disposition::Applied | Disposition::Failed) {
+            self.operation.finished(disposition == Disposition::Applied);
+        }
     }
 }
 
@@ -159,6 +168,10 @@ impl Workbench {
         enabled: bool,
     ) {
         let family = self.active_family().unwrap_or_default();
+        if family == "workbench-hd" {
+            self.request_wb2_save(ctx, action, input, enabled);
+            return;
+        }
         let invocation = self.shell_invocation(action, input, family);
         let operation = self
             .session_log_panel
@@ -206,6 +219,56 @@ impl Workbench {
         } else {
             invocation.record(Disposition::Blocked);
         }
+    }
+
+    pub(super) fn request_wb2_open(
+        &mut self,
+        ctx: &egui::Context,
+        kind: FileKind,
+        input: ShellInput,
+    ) {
+        let invocation = self.shell_invocation(kind.open_action(), input, "workbench-hd");
+        let extensions = match kind {
+            FileKind::Preset => &["whd"],
+            FileKind::Bank => &["bnk"],
+            FileKind::Bundle => &["bun"],
+        };
+        let request = PickRequest::OpenEditorFile(vec![FileFilter {
+            name: kind.label(),
+            extensions,
+        }]);
+        if self.request_picker(ctx, request, PickerAction::OpenWorkbenchHd(kind)) {
+            self.observe_shell_picker(invocation);
+        } else {
+            invocation.record(Disposition::Blocked);
+        }
+    }
+
+    fn request_wb2_save(
+        &mut self,
+        ctx: &egui::Context,
+        action: ShellAction,
+        input: ShellInput,
+        enabled: bool,
+    ) {
+        let log = self.session_log_panel.log().cloned();
+        self.with_active(|entry, services| {
+            let editor = (entry.editor.as_mut() as &mut dyn std::any::Any)
+                .downcast_mut::<WorkbenchHdTab>()
+                .expect("Workbench HD owns its offline tab");
+            let id = editor.file_kind().map_or(action, FileKind::save_action);
+            let invocation = ShellInvocation::new(log.as_ref(), Endpoint::Workbench, id, input);
+            if enabled
+                && !services.picker.is_open()
+                && editor.can_save()
+                && !editor.menu_busy()
+                && !editor.blocking_prompt()
+            {
+                editor.request_save_as(ctx, services, Some(invocation));
+            } else {
+                invocation.record(Disposition::Blocked);
+            }
+        });
     }
 
     pub(super) fn open_file_command(&mut self, ctx: &egui::Context, input: ShellInput) {

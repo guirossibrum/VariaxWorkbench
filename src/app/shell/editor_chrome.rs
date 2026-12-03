@@ -248,7 +248,7 @@ impl Workbench {
         id: Option<&str>,
         editor_allowed: bool,
     ) {
-        let family = supported(id);
+        let family = id.filter(|id| supported(Some(id)).is_some() || *id == "workbench-hd");
         super::toolbar_enabled_ui(ui, family.is_some(), |ui| {
             let menu = ui.menu_button("Edit", |ui| {
                 if family.is_none() {
@@ -279,11 +279,7 @@ impl Workbench {
             if button_input(&menu.response).is_some()
                 && let Some(family) = family
             {
-                self.shell_button(
-                    ShellAction::EditorEditMenu,
-                    family.id(),
-                    Disposition::Accepted,
-                );
+                self.shell_button(ShellAction::EditorEditMenu, family, Disposition::Accepted);
             }
         });
     }

@@ -1,12 +1,21 @@
-use std::{ffi::OsString, path::Path};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
 use variax_workbench::{
+    HistoryAction,
     cli_actions::WorkbenchCommand,
     cli_output::CommandError,
-    outputln,
-    session_log::{self, Endpoint, Operation, ShellInput},
+    open_candidate, outputln,
+    session_log::{
+        self, Control, Disposition, Endpoint, Operation, ShellInput, UiAction, WidgetInput,
+    },
     workbench_hd_bank_bundle::{BANKS_PER_BUNDLE, PRESETS_PER_BANK},
+    workbench_hd_editor::{Action, Drafts, ParameterKey, ParameterValue, PresetSlot},
     workbench_hd_factory,
+    workbench_hd_file::Document,
+    workbench_hd_preview::FILE_BYTES_CEILING,
 };
 
 pub(super) fn factory(args: &[OsString]) -> Result<(), CommandError> {
@@ -35,4 +44,170 @@ pub(super) fn factory(args: &[OsString]) -> Result<(), CommandError> {
         outputln!("preset\t{bank}\t{slot}\t{name:?}")?;
     }
     Ok(())
+}
+
+pub(super) fn print_help() -> Result<(), CommandError> {
+    outputln!(
+        "\nEdits and history run in order on the active preset in a WB2P, WB2K or WB2B file.\n\
+         Use --slot BANK SLOT to select a zero-based bank and slot. The first preset is active on open.\n\
+         Output is tab-separated: group, zero-based index, type tag, raw value bits.\n\
+         Use decimal or 0x-prefixed hexadecimal for uint, and a finite decimal for float.\n\
+         Example: workbench-hd edit preset.whd --set BODY 5 float 0.25 --undo --redo\n\
+         Append --save-as OUTPUT to publish the current drafts to a new file.\n\
+         The source file is read-only. This command uses no device."
+    )
+}
+
+pub(super) fn edit(path: &Path, edits: &[OsString]) -> Result<(), CommandError> {
+    if path.as_os_str().as_encoded_bytes().starts_with(b"--") {
+        return Err(CommandError::usage(
+            "Supply a Workbench HD file first. Use ./ for file names starting with --.",
+        ));
+    }
+
+    let _log = session_log::start(variax_workbench::output_paths::log());
+    let operation = Operation::begin(Endpoint::WorkbenchHd);
+    let result = edit_document(path, edits, &operation);
+    operation.finished(result.is_ok());
+    result
+}
+
+fn edit_document(
+    path: &Path,
+    mut edits: &[OsString],
+    operation: &Operation,
+) -> Result<(), CommandError> {
+    let bytes = open_candidate(path, FILE_BYTES_CEILING)?;
+    let mut drafts = Drafts::parse(&bytes)?;
+    while let Some((first, tail)) = edits.split_first() {
+        let child = operation.child(Endpoint::WorkbenchHd);
+        let (action, rest) = match first.to_str() {
+            Some("--save-as") => {
+                let [destination] = tail else {
+                    return Err(CommandError::usage("Use --save-as OUTPUT after the edits."));
+                };
+                if destination.as_encoded_bytes().starts_with(b"--") {
+                    return Err(CommandError::usage(
+                        "Supply a destination path after --save-as.",
+                    ));
+                }
+                let mut document = Document::parse(path.to_path_buf(), bytes, None)?;
+                return save_drafts(
+                    &mut drafts,
+                    &mut document,
+                    PathBuf::from(destination),
+                    &child,
+                );
+            }
+            Some("--slot") => {
+                let [bank, slot, rest @ ..] = tail else {
+                    return Err(CommandError::usage("Use --slot BANK SLOT."));
+                };
+                let index = |arg: &OsString| {
+                    arg.to_str()
+                        .and_then(|value| value.parse().ok())
+                        .ok_or("Use a zero-based bank and slot.")
+                };
+                drafts.select(
+                    PresetSlot::new(index(bank)?, index(slot)?)?,
+                    WidgetInput::Other,
+                    &child,
+                )?;
+                edits = rest;
+                continue;
+            }
+            Some("--set") => {
+                let [group, index, kind, value, rest @ ..] = tail else {
+                    return Err(CommandError::usage(
+                        "Use --set GROUP INDEX uint|float VALUE.",
+                    ));
+                };
+                let key = ParameterKey::new(
+                    group.to_str().ok_or("Use a WB2P parameter group code.")?,
+                    index
+                        .to_str()
+                        .and_then(|value| value.parse().ok())
+                        .ok_or("Use a zero-based parameter index.")?,
+                )?;
+                (
+                    Action::SetParameter {
+                        key,
+                        value: parameter_value(kind.to_str(), value.to_str())?,
+                    },
+                    rest,
+                )
+            }
+            Some("--undo") => (Action::History(HistoryAction::Undo), tail),
+            Some("--redo") => (Action::History(HistoryAction::Redo), tail),
+            Some("--revert-to-original") => {
+                (Action::History(HistoryAction::RevertToOriginal), tail)
+            }
+            _ => {
+                return Err(CommandError::usage(
+                    "Use --slot, --set, --undo, --redo, --revert-to-original or --save-as.",
+                ));
+            }
+        };
+        drafts
+            .active_mut()
+            .expect("a WB2 file has a preset")
+            .apply(action, WidgetInput::Other, &child)?;
+        edits = rest;
+    }
+    for parameter in drafts
+        .active()
+        .expect("a WB2 file has a preset")
+        .parameters()
+    {
+        outputln!(
+            "{}\t{}\t{}\t0x{:08x}",
+            String::from_utf8_lossy(&parameter.group),
+            parameter.index,
+            parameter.type_tag,
+            parameter.value_bits,
+        )?;
+    }
+    Ok(())
+}
+
+fn save_drafts(
+    drafts: &mut Drafts,
+    document: &mut Document,
+    destination: PathBuf,
+    operation: &Operation,
+) -> Result<(), CommandError> {
+    let action = UiAction::ShellCommand {
+        id: document.kind().save_action(),
+        input: ShellInput::Cli,
+    };
+    operation.ui(Control::ShellCommand, action, Disposition::Accepted);
+    let result = drafts.save_as(document, destination);
+    let outcome = if result.is_ok() {
+        Disposition::Applied
+    } else {
+        Disposition::Failed
+    };
+    operation.ui(Control::ShellCommand, action, outcome);
+    operation.finished(result.is_ok());
+    Ok(result?)
+}
+
+fn parameter_value(kind: Option<&str>, value: Option<&str>) -> Result<ParameterValue, String> {
+    let value = value.ok_or("Use a numeric parameter value.")?;
+    match kind {
+        Some("uint") => {
+            let bits = match value.strip_prefix("0x") {
+                Some(hex) => u32::from_str_radix(hex, 16),
+                None => value.parse(),
+            };
+            bits.map(ParameterValue::Integer).map_err(|_| {
+                "Use an unsigned 32-bit decimal or 0x-prefixed hexadecimal value.".into()
+            })
+        }
+        Some("float") => value
+            .parse()
+            .map(ParameterValue::Float)
+            .map_err(|_| "Use a finite decimal float value.".into()),
+        _ => Err("Use uint or float for the parameter type.".into()),
+    }
 }

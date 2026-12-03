@@ -61,6 +61,7 @@ pub(super) fn capability_coverage(profile: ProductProfile, op: Operation) -> Cov
         OpenGuitarPreset if profile == ProductProfile::Variax600 => {
             return workbench(W::PresetInspect);
         }
+        OpenGuitarPreset if profile == WorkbenchHd => return workbench(W::WorkbenchHdEdit),
         OpenPodPreset if profile == ProductProfile::PodxtLive => {
             return workbench(W::PresetInspect);
         }

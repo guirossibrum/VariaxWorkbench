@@ -82,6 +82,12 @@ command_specs! { WorkbenchCommand {
     VariaxImportBackup => ["variax", "import-backup"], "BACKUP_DIR (OUTPUT.vwb | --cancel)", "Import a complete verified Variax backup to a new editor bank", Variax;
     VariaxConvertBackup => ["variax", "convert-backup"], "BACKUP_DIR (OUTPUT.vwb | --cancel)", "Convert a verified 60-slot settings backup, allowing missing bank names", Variax;
     VariaxExportHtml => ["variax", "export-html"], "INPUT (OUTPUT.html | --cancel)", "Export a Variax model, bank or collection as an HTML model list", Variax;
+    Wb2OpenPreset => ["workbench-hd", "open-preset"], "FILE | --cancel", "Open a Workbench HD preset and list its model name", WorkbenchHd;
+    Wb2OpenBank => ["workbench-hd", "open-bank"], "FILE | --cancel", "Open a Workbench HD bank and list its model names", WorkbenchHd;
+    Wb2OpenBundle => ["workbench-hd", "open-bundle"], "FILE | --cancel", "Open a Workbench HD bundle and list its model names", WorkbenchHd;
+    Wb2SavePresetAs => ["workbench-hd", "save-preset-as"], "INPUT (OUTPUT | --cancel)", "Save a Workbench HD preset to a new file", WorkbenchHd;
+    Wb2SaveBankAs => ["workbench-hd", "save-bank-as"], "INPUT (OUTPUT | --cancel)", "Save a Workbench HD bank to a new file", WorkbenchHd;
+    Wb2SaveBundleAs => ["workbench-hd", "save-bundle-as"], "INPUT (OUTPUT | --cancel)", "Save a Workbench HD bundle to a new file", WorkbenchHd;
     PodxtInspect => ["podxt", "inspect"], "INPUT [BANK:TONE]", "Inspect a tone, bank, collection or selected entry", Podxt;
     PodxtControls => ["podxt", "controls"], "INPUT [BANK:TONE] [--packs MASK] [--block BLOCK]", "List available edit keys, values, ranges and choices", Podxt;
     PodxtChannelActions => ["podxt", "channel-actions"], "BACKUP_DIR BANK:TONE", "Show the channel menu for a captured channel", Podxt;
@@ -162,6 +168,7 @@ command_specs! { WorkbenchCommand {
     RigCheckReportCopy => ["rig-check", "report-copy"], "REPORT [NEW_FILE]", "Save an atomic report copy; omit NEW_FILE to choose or cancel", RigCheck;
     RecordingSession => ["recording", "session"], "", "Run the offline recorder and inspect recording plans through stdin", Recording;
     HdTransformRecord => ["hd500x", "transform-record"], "INPUT.json [NEW_OUTPUT.json] | --cancel", "Run the offline policy-1 record transform on initialized bytes", Hd500x;
+    WorkbenchHdEdit => ["workbench-hd", "edit"], "FILE [--slot BANK SLOT | --set GROUP INDEX uint|float VALUE | --undo | --redo | --revert-to-original]... [--save-as OUTPUT]", "Edit Workbench HD drafts and optionally save them to a new file", WorkbenchHd;
     HdInspect => ["hd500x", "inspect"], "FILE", "Inspect an offline HD Edit preset, setlist or bundle", Hd500x;
     HdControls => ["hd500x", "controls"], "FILE SLOT", "List the selected preset slot's offline controls", Hd500x;
     HdExtract => ["hd500x", "extract"], "INPUT OUTPUT SETLIST PRESET", "Extract an HD Edit child preset to a new file", Hd500x;

@@ -37,9 +37,18 @@ Editors and CLI:
   WB2P, WB2K and WB2B name preview. The adaptive layout replaces the HD500X
   desktop tab and its discovery entry. The HD500X CLI remains available ([#524](https://github.com/guirossibrum/VariaxWorkbench/issues/524)).
 - Workbench HD loads a local factory bundle for read-only GUI and CLI preview.
-  Two offline tests cover startup and CLI dispatch, with a synthetic 12-bank,
-  60-slot library ([#529](https://github.com/guirossibrum/VariaxWorkbench/issues/529)).
-
+  Tests cover CLI dispatch and a synthetic 12-bank, 60-slot desktop preview
+  alongside an explicit editable opening of the same bundle
+  ([#529](https://github.com/guirossibrum/VariaxWorkbench/issues/529)).
+- Workbench HD opens editable WB2P, WB2K and WB2B drafts in the desktop and
+  CLI. Each preset keeps its own Undo, Redo, undoable Revert and unsaved state.
+  Offline tests cover rendered words, a desktop slider drag and close prompt,
+  slot selection, the Save As notification and redacted action logging
+  ([#525](https://github.com/guirossibrum/VariaxWorkbench/issues/525)).
+- Workbench HD opens and saves presets, banks and bundles offline through the
+  shared picker and matching CLI commands. Save As preserves the source and
+  publishes a new file atomically. Synthetic tests cover lossless parameter
+  patches, retry after failed publication and typed action logs ([#527](https://github.com/guirossibrum/VariaxWorkbench/issues/527)).
 - Workbench HD 2.15 WB2K banks and WB2B bundles preserve header and preset
   bytes and save new copies atomically. Six offline tests cover a byte-for-byte
   12-bank, 60-preset synthetic round trip, malformed files and destination

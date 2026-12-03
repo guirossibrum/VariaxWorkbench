@@ -199,12 +199,30 @@ impl Workbench {
     }
 
     fn open_file(&mut self, path: PathBuf) -> Result<TabId, String> {
+        self.open_file_kind(path, None)
+    }
+
+    fn open_file_kind(
+        &mut self,
+        path: PathBuf,
+        expected: Option<variax_workbench::workbench_hd_preview::FileKind>,
+    ) -> Result<TabId, String> {
+        use variax_workbench::workbench_hd_preview::FileKind;
         let ceiling = registry::FAMILIES
             .iter()
             .map(|family| family.info().ceiling)
             .max()
             .unwrap_or(0);
         let bytes = tabs::open_candidate(&path, ceiling)?;
+        if let Some(expected) = expected
+            && FileKind::identify(&bytes) != Some(expected)
+        {
+            return Err(format!(
+                "Expected a {} (FORM/{}).",
+                expected.label(),
+                expected.tag()
+            ));
+        }
         let mut matches = registry::FAMILIES
             .iter()
             .copied()
@@ -279,10 +297,15 @@ impl Workbench {
         } else {
             Disposition::Cancelled
         };
+        let is_wb2_open = matches!(action, PickerAction::OpenWorkbenchHd(_));
         match action {
-            PickerAction::OpenFile => {
+            PickerAction::OpenFile | PickerAction::OpenWorkbenchHd(_) => {
                 if let Some(path) = path {
-                    self.shell_error = self.open_file(path).err();
+                    let expected = match action {
+                        PickerAction::OpenWorkbenchHd(kind) => Some(kind),
+                        _ => None,
+                    };
+                    self.shell_error = self.open_file_kind(path, expected).err();
                     disposition = if self.shell_error.is_none() {
                         Disposition::Applied
                     } else {
@@ -357,7 +380,11 @@ impl Workbench {
             }
         }
         if let Some(invocation) = invocation {
-            invocation.record(disposition);
+            if is_wb2_open {
+                invocation.record_file_result(disposition);
+            } else {
+                invocation.record(disposition);
+            }
         }
     }
 
@@ -1327,8 +1354,17 @@ impl Workbench {
                 action = entry.editor.actions(ui, services)
             });
         });
-        if let Some(action) = action {
-            self.request_editor_save(ctx, action, ShellInput::Button, true);
+        use variax_workbench::workbench_hd_preview::FileKind::{Bank, Bundle, Preset};
+        match action {
+            Some(ShellAction::OpenWb2Preset) => {
+                self.request_wb2_open(ctx, Preset, ShellInput::Button)
+            }
+            Some(ShellAction::OpenWb2Bank) => self.request_wb2_open(ctx, Bank, ShellInput::Button),
+            Some(ShellAction::OpenWb2Bundle) => {
+                self.request_wb2_open(ctx, Bundle, ShellInput::Button)
+            }
+            Some(action) => self.request_editor_save(ctx, action, ShellInput::Button, true),
+            None => {}
         }
     }
 
@@ -1946,7 +1982,7 @@ fn card_blurb(id: &str) -> &'static str {
     match id {
         "variax" => "Open a Variax file or start with your saved library.",
         "podxt" => "Example tone. Nothing is sent, and no preset is switched.",
-        "workbench-hd" => "Preview a Workbench HD preset, bank, or bundle.",
+        "workbench-hd" => "Edit presets from a Workbench HD file offline.",
         _ => "File editor. Live connection not supported yet.",
     }
 }

@@ -81,7 +81,8 @@ Read its result and preserve partial backup or report files for review.
 
 Place a local copy of `FactoryPresets.bun` in the `workbench-hd` folder under
 the app's data directory. The desktop reads it on startup and shows the preset
-names in a new Workbench HD tab. Inspect the same library from the CLI with
+names in a read-only preview in a new Workbench HD tab. Open a bundle as a
+file to edit its presets and save a new copy. Inspect the factory library with
 `variax-workbench workbench-hd factory DATA_DIR`. The CLI lists the names in
 bank and slot order.
 
@@ -143,6 +144,25 @@ variax-workbench podxt edit original.l6t B.l6t --name 'Version B' --set TEMPO 13
 Variax editor bank and slot indices start at zero. PODxt file positions use
 one-based `BANK:TONE` values. Stored Variax recall uses a named bank and
 one-based selector position.
+
+### Open and copy Workbench HD files
+
+```sh
+variax-workbench workbench-hd open-preset model.whd
+variax-workbench workbench-hd open-bank bank.bnk
+variax-workbench workbench-hd open-bundle library.bun
+variax-workbench workbench-hd save-preset-as model.whd copy.whd
+variax-workbench workbench-hd save-bank-as bank.bnk copy.bnk
+variax-workbench workbench-hd save-bundle-as library.bun copy.bun
+variax-workbench workbench-hd edit library.bun --slot 0 1 --set BODY 5 float 0.25 --save-as edited.bun
+```
+
+The Open commands validate the selected container and list the preset names.
+Save As uses the output path you supply and refuses an existing destination.
+Use `--cancel` in place of the Open path or the Save As output path to cancel.
+On the desktop, each Open action starts a new tab. Save Bundle As suggests
+the open bundle’s filename. Append `--save-as OUTPUT` to `edit` to save the
+retained edits from that invocation.
 
 ### Reload selected Variax items
 

@@ -9,7 +9,7 @@ use super::{
 pub const FILE_BYTES_CEILING: u64 = 16 * 1024 * 1024;
 
 /// Identify the FORM type before handing the complete file to its reader.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileKind {
     Preset,
     Bank,
@@ -26,6 +26,22 @@ impl FileKind {
         }
     }
 
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Preset => "whd",
+            Self::Bank => "bnk",
+            Self::Bundle => "bun",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Preset => "Workbench HD preset",
+            Self::Bank => "Workbench HD bank",
+            Self::Bundle => "Workbench HD bundle",
+        }
+    }
+
     pub const fn tag(self) -> &'static str {
         match self {
             Self::Preset => "WB2P",
@@ -36,26 +52,34 @@ impl FileKind {
 
     /// Validate the file and return display names in bank and slot order.
     pub fn read_names(self, bytes: &[u8]) -> Result<Vec<String>, String> {
-        fn preset_name(preset: &Wb2Preset<'_>) -> String {
-            match preset.name {
-                Some(name) if !name.is_empty() => String::from_utf8_lossy(name).into_owned(),
-                _ => "Unnamed preset".into(),
-            }
-        }
+        self.map_presets(bytes, preset_name)
+    }
 
+    pub(super) fn map_presets<T>(
+        self,
+        bytes: &[u8],
+        mut map: impl FnMut(&Wb2Preset<'_>) -> T,
+    ) -> Result<Vec<T>, String> {
         Ok(match self {
-            Self::Preset => vec![preset_name(&Wb2Preset::parse(bytes)?)],
+            Self::Preset => vec![map(&Wb2Preset::parse(bytes)?)],
             Self::Bank => Wb2Bank::parse(bytes)?
                 .presets()
                 .iter()
-                .map(|record| preset_name(record.preset()))
+                .map(|record| map(record.preset()))
                 .collect(),
             Self::Bundle => Wb2Bundle::parse(bytes)?
                 .banks()
                 .iter()
                 .flat_map(|bank| bank.presets())
-                .map(|record| preset_name(record.preset()))
+                .map(|record| map(record.preset()))
                 .collect(),
         })
+    }
+}
+
+pub(super) fn preset_name(preset: &Wb2Preset<'_>) -> String {
+    match preset.name {
+        Some(name) if !name.is_empty() => String::from_utf8_lossy(name).into_owned(),
+        _ => "Unnamed preset".into(),
     }
 }
