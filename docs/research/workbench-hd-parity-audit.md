@@ -60,7 +60,7 @@ rule to H27.
 | H24 | Invalid body or pickup, and a failed string-level read, use `EMDB`, `EMDP`, and `ESLG`. The producers were not opened. | None. | Session-log them only after a producer is traced. | Open |
 | H25 | Extract all models is command 3. No English menu title was recovered. | None. | Leave it out. | Open |
 | H26 | Startup names `FactoryPresets.bun`, `LastGuitarPresets.bun`, and `AltTunings.dat`. Read versus write is only partly traced. | None. #470 is a different backup offer. | Read the factory bundle locally. Ask before writing the other two on exit. | Open |
-| H27 | A dated `.bun` name, labelled with the model or with `User`. The name sends no SysEx. | #241: a new copy does not replace an existing file. | Apply #241. Use HD's name for the H13 file. | Open. The original clock, month text, and time suffix remain unverified. |
+| H27 | A dated `.bun` name, labelled with the model or with `User`. Static macOS 2.15 evidence shows a local calendar, fixed English months and a 12-hour clock with lowercase `am` or `pm`. | #241: a new copy does not replace an existing file. | Apply #241. Use HD's name for the H13 file. | The offline formatter is implemented in #527. The creation caller is pending. Windows clock conversion and original runtime output remain unverified. |
 
 ### Startup and backup files (#529)
 
@@ -80,9 +80,9 @@ for the rest of H26 and H27.
   collisions and recovery or retry with the original files preserved.
   Preserve any existing fixed names and surface the exact state for an
   owner decision if replacement is needed.
-- **Dated backup.** The backup labels and filename format string are traced.
-  The timestamp source and zone, month text, and period suffix still need
-  evidence before enabling H27 publication.
+- **Dated backup.** The H27 formatter accepts local calendar fields. A future
+  dated backup caller must obtain those fields and publish the bundle atomically
+  to a new path.
 
 Changed model names are red with an asterisk in the Pilot's Guide. That
 marker is not its own action row. Question 3 asks which wording to use.
