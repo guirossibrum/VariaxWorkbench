@@ -4,6 +4,11 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 ## Pending implementation or validation
 
+- [ ] [#487](https://github.com/guirossibrum/VariaxWorkbench/issues/487)
+  tracks native routes for desktop PODxt and PODxt Pro. Member-specific firmware
+  admission and physical installed-pack replies still need evidence.
+  [Guitar XT offline read scope](research/line6-edit-model-coverage.md#sharc-tone).
+
 
 - [ ] [#448](https://github.com/guirossibrum/VariaxWorkbench/issues/448) awaits the owner’s Linux verification of Undo, Redo and Revert in the Variax and PODxt editors after integration.
 

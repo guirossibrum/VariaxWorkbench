@@ -51,6 +51,16 @@ Guitar XT USB IDs are documented in the [Windows driver audit](driver-windows-po
 
 **Static Rust boundary.** [Registry](../../src/app/registry.rs) and [discovery](../../src/device_probe.rs) name the Live USB product. The [PODxt family](../../crates/line6-devices/src/family/podxt/mod.rs) fixes 128/107/64 topology, Live member and buffer size. [Identity and procedures](../../crates/line6-devices/src/family/podxt/procedures.rs), [current read](../../crates/line6-devices/src/family/podxt/current_read.rs) and [transfer](../../crates/line6-devices/src/family/podxt/transfer.rs) have Live-specific comparisons or emitted member bytes. [Live backup](../../crates/line6-devices/src/family/podxt/backup.rs) and [store backup](../../crates/line6-devices/src/family/podxt/store_backup.rs) assume Live evidence and topology. [Tone files](../../src/families/podxt/file/tone.rs) check the Live target, and the [editor](../../src/families/podxt/editor/mod.rs) and [wire conversion](../../src/families/podxt/edit_buffer.rs) are Live-oriented. **Inferred reuse** includes generic session/transport plumbing, IFF chunks, UI components, history, selection and staging. Preserve the existing Live transcript while admitting a model only through its own profile and evidence. The [parameter table](../reference/podxt-live-parameter-table.md), [control matrix](../reference/podxt-live-control-matrix.md) and [parity audit](../original-parity-audit.md) are the Live comparison baseline.
 
+**Guitar XT read (#484).** The Guitar XT constructor sets 128 tones, 107
+amp setups and 64 FX setups. The zero-based FX range ends at index 63
+(address 191). In `L6SharcTonePatchManager.TranslateAddr`, address 256 is
+Amp Setup index 64. `RequestPatch` completes a current read on its dump and
+waits for `03 72` on an addressed read. Workbench checks the selected
+profile's member before accepting a dump. Synthetic transcripts cover
+desktop XT and Pro reads, zero-based Program Change and installed-pack
+queries. The pack mask is at byte 7. Physical pack replies, firmware
+admission and native routes for XT and Pro remain unverified.
+
 ### Vetta II
 
 - **Static.** `L6VettaDevice` starts its own globals read and linked Variax discovery. Its `CheckConnectionStatus` simply reports connected after construction. That does not establish a firmware floor. The device map, identity discovery and actual per-model firmware handling need separate proof. `L6VettaPatchManager.RequestDevicePatch` addresses stored slots by bank × 64 + index and uses its own working request and reply handling. `SendDevicePatch` sends an edit buffer, waits for ACK, then requests the addressed save and waits for a second ACK. `L6VettaMIDITranscoder.DecodePatch` uses a nibble-packed long dump and extracts a 16-byte wire name. The generic product name limit says 32. The actual wire/file/UI name round trip is **unverified**. Neither Live's 168-byte decoder nor its store sequence applies.
