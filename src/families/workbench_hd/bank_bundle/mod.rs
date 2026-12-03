@@ -4,14 +4,14 @@
 //! LIST/PRST. Header payloads and complete WB2P records are retained so that
 //! writing or regrouping presets does not normalize unknown fields.
 
-use std::path::Path;
+use std::{borrow::Cow, path::Path};
 
 use crate::shared::{
     document,
     iff::{chunks, container},
 };
 
-use super::preset::Wb2Preset;
+use super::preset::{PresetParameter, Wb2Preset};
 
 pub const PRESETS_PER_BANK: usize = 5;
 pub const BANKS_PER_BUNDLE: usize = 12;
@@ -37,6 +37,36 @@ impl<'a> Wb2PresetRecord<'a> {
 
     pub fn as_bytes(&self) -> &'a [u8] {
         self.bytes
+    }
+
+    /// Patch value words in place while retaining every other source byte.
+    pub(super) fn with_parameters(
+        &self,
+        parameters: &[PresetParameter],
+    ) -> Result<Cow<'a, [u8]>, String> {
+        let original = &self.preset.parameters;
+        if original.len() != parameters.len()
+            || original.iter().zip(parameters).any(|(before, after)| {
+                (before.group, before.index, before.type_tag)
+                    != (after.group, after.index, after.type_tag)
+            })
+        {
+            return Err(
+                "WB2P edits must retain the source PARM groups, indices, and types.".into(),
+            );
+        }
+        let mut bytes = Cow::Borrowed(self.bytes);
+        if original != parameters {
+            let mut edited = parameters.iter();
+            Wb2Preset::parse_with_parameter_offsets(self.bytes, |before, offset| {
+                let after = edited.next().expect("validated original PARM count");
+                if before.value_bits != after.value_bits {
+                    bytes.to_mut()[offset..offset + 4]
+                        .copy_from_slice(&after.value_bits.to_be_bytes());
+                }
+            })?;
+        }
+        Ok(bytes)
     }
 }
 
@@ -72,12 +102,14 @@ impl<'a> Wb2Bank<'a> {
     }
 
     pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
-        write_form(
-            b"WB2K",
-            b"PRST",
-            self.header,
-            self.presets.iter().map(Wb2PresetRecord::as_bytes),
-        )
+        self.encode_presets(self.presets.iter().map(Wb2PresetRecord::as_bytes))
+    }
+
+    pub(super) fn encode_presets(
+        &self,
+        presets: impl IntoIterator<Item = impl AsRef<[u8]>>,
+    ) -> Result<Vec<u8>, String> {
+        write_form(b"WB2K", b"PRST", self.header, presets)
     }
 
     /// Atomically save a new bank file without replacing an existing path.
@@ -116,12 +148,14 @@ impl<'a> Wb2Bundle<'a> {
 
     pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
         let banks = self.banks.iter().map(Wb2Bank::to_bytes);
-        write_form(
-            b"WB2B",
-            b"BANK",
-            self.header,
-            banks.collect::<Result<Vec<_>, _>>()?,
-        )
+        self.encode_banks(banks.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub(super) fn encode_banks(
+        &self,
+        banks: impl IntoIterator<Item = impl AsRef<[u8]>>,
+    ) -> Result<Vec<u8>, String> {
+        write_form(b"WB2B", b"BANK", self.header, banks)
     }
 
     /// Atomically save a new bundle file without replacing an existing path.

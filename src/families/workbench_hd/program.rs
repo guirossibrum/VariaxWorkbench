@@ -4,6 +4,8 @@
 //! research/jtv-math-word-map.json. The asset inputs use MINFO IDs, independent
 //! of the detected guitar model byte.
 
+use serde::Serialize;
+
 use super::preset::{PresetParameter, Wb2Preset};
 use crate::math::engine_wb2_pow10;
 use crate::workbench_asset::{AssetModelId, CallerSuppliedDecodedModel, ModelCategory};
@@ -57,13 +59,13 @@ const fn pickup(position: usize) -> [Writer; 5] {
     ]
 }
 
-const GROUPS: [([u8; 4], &[Writer]); 8] = [
-    (*b"BODY", &BODY),
-    (*b"PUP1", &pickup(0)),
-    (*b"PUP2", &pickup(1)),
-    (*b"PUP3", &pickup(2)),
+const GROUPS: [(&str, &[Writer]); 8] = [
+    ("BODY", &BODY),
+    ("PUP1", &pickup(0)),
+    ("PUP2", &pickup(1)),
+    ("PUP3", &pickup(2)),
     (
-        *b"STRG",
+        "STRG",
         &[
             Scalar(1059),
             Scalar(1060),
@@ -74,7 +76,7 @@ const GROUPS: [([u8; 4], &[Writer]); 8] = [
         ],
     ),
     (
-        *b"ALTT",
+        "ALTT",
         &[
             Integer(1058),
             Pitch(1052),
@@ -86,7 +88,7 @@ const GROUPS: [([u8; 4], &[Writer]); 8] = [
         ],
     ),
     (
-        *b"PIFX",
+        "PIFX",
         &[
             PitchEnable,
             Pitch(680),
@@ -103,8 +105,78 @@ const GROUPS: [([u8; 4], &[Writer]); 8] = [
             ScalarWithComplement(763, 757),
         ],
     ),
-    (*b"SYST", &[Integer(1091)]),
+    ("SYST", &[Integer(1091)]),
 ];
+
+/// A parameter address from the editable groups of the #523 writer table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ParameterKey {
+    group: &'static str,
+    index: u32,
+}
+
+impl ParameterKey {
+    pub fn new(group: &str, index: u32) -> Result<Self, String> {
+        let (group, writers) = GROUPS
+            .into_iter()
+            .find(|(code, _)| *code == group)
+            .ok_or("Unknown WB2P parameter group.")?;
+        if group == "SYST" {
+            return Err("WB2P SYST is preserved as system data.".into());
+        }
+        if writers.get(index as usize).is_none() {
+            return Err(parameter_error(group, index as usize, "unknown index"));
+        }
+        Ok(Self { group, index })
+    }
+
+    pub fn all() -> impl Iterator<Item = Self> {
+        GROUPS
+            .into_iter()
+            .filter(|(group, _)| *group != "SYST")
+            .flat_map(|(group, writers)| {
+                (0..writers.len() as u32).map(move |index| Self { group, index })
+            })
+    }
+
+    pub fn group(self) -> &'static str {
+        self.group
+    }
+
+    pub fn index(self) -> u32 {
+        self.index
+    }
+
+    pub(super) fn matches(self, parameter: &PresetParameter) -> bool {
+        parameter.group == self.group.as_bytes() && parameter.index == self.index
+    }
+
+    pub(super) fn validate(self, replacement: &PresetParameter) -> Result<(), String> {
+        let (_, writers) = GROUPS
+            .into_iter()
+            .find(|(group, _)| *group == self.group)
+            .expect("validated WB2P parameter group");
+        let writer = writers[self.index as usize];
+        let bits = writer.read(replacement)?;
+        let category = match writer {
+            BodyAsset => ModelCategory::Body,
+            PickupAsset(_) => ModelCategory::Pickup,
+            _ => return Ok(()),
+        };
+        if AssetModelId(bits).category() != Some(category) {
+            return Err(parameter_error(
+                self.group,
+                self.index as usize,
+                "asset ID belongs to the wrong model category",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn missing(self) -> String {
+        parameter_error(self.group, self.index as usize, "missing")
+    }
+}
 
 /// Render a complete, named WB2P preset into 1,092 low-24-bit host words.
 ///
@@ -125,14 +197,14 @@ pub fn render_program(
 
     let mut image = [0; PROGRAM_WORDS];
     for (group, writers) in GROUPS {
-        if group == *b"PUP1" {
+        if group == "PUP1" {
             image[PICKUP_ENABLE_WORD] = 0;
         }
         let mut parameters = [None; 13];
         for parameter in preset
             .parameters
             .iter()
-            .filter(|parameter| parameter.group == group)
+            .filter(|parameter| parameter.group == group.as_bytes())
         {
             let index = parameter.index as usize;
             let writer = writers
@@ -160,7 +232,13 @@ impl Writer {
             self,
             Scalar(_) | Pitch(_) | Decibels(..) | VxFloat(_) | Tone | ScalarWithComplement(..)
         );
-        let error = |reason| parameter_error(parameter.group, parameter.index as usize, reason);
+        let error = |reason| {
+            parameter_error(
+                &String::from_utf8_lossy(&parameter.group),
+                parameter.index as usize,
+                reason,
+            )
+        };
         if parameter.type_tag != u32::from(float) {
             return Err(error("unexpected type"));
         }
@@ -251,11 +329,8 @@ impl Writer {
     }
 }
 
-fn parameter_error(group: [u8; 4], index: usize, reason: &str) -> String {
-    format!(
-        "WB2P {} parameter {index}: {reason}",
-        String::from_utf8_lossy(&group)
-    )
+fn parameter_error(group: &str, index: usize, reason: &str) -> String {
+    format!("WB2P {group} parameter {index}: {reason}")
 }
 
 fn model_payload<'a, const WORDS: usize>(

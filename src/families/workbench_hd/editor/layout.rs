@@ -1,20 +1,27 @@
-use super::egui::{self, Align, Layout, ScrollArea, Ui, vec2};
+use super::{
+    WorkbenchHdTab,
+    egui::{self, Align, Layout, ScrollArea, Ui, vec2},
+};
 use variax_workbench::{
+    HistoryAction,
+    session_log::{Endpoint, Operation},
     ui::{
         assets::UiImage,
         body_canvas::{BodyCanvas, PickupPlacement},
         chrome::{self, LinkState},
         controls::{Selector, readout},
         editor_layout::{COLUMN_GAP, INSPECTOR_MIN_WIDTH, SIDE_MIN_SCALE, body_and_inspector},
+        interaction::{button_input, configured_slider, drag_value},
     },
     workbench_hd_bank_bundle::{BANKS_PER_BUNDLE, PRESETS_PER_BANK},
+    workbench_hd_editor::{ParameterKey, ParameterValue, PresetSlot},
 };
 
 const LIBRARY_WIDTH: f32 = 232.0;
 const BODY_ART: egui::Vec2 = vec2(322.0, 300.0);
-const UNAVAILABLE: &str = "This control is unavailable in the Workbench HD preview.";
+const UNAVAILABLE: &str = "This control is unavailable in the offline editor.";
 
-pub(super) fn show(ui: &mut Ui, names: &[String]) {
+pub(super) fn show(ui: &mut Ui, editor: &mut WorkbenchHdTab) {
     let height = ui.available_height();
     ScrollArea::vertical()
         .id_salt("workbench-hd-workspace")
@@ -32,22 +39,20 @@ pub(super) fn show(ui: &mut Ui, names: &[String]) {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = COLUMN_GAP;
                     column(ui, LIBRARY_WIDTH, connection);
-                    column(ui, editor_width, positions);
+                    column(ui, editor_width, |ui| positions(ui, editor));
                 });
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = COLUMN_GAP;
-                    column(ui, LIBRARY_WIDTH, |ui| library(ui, names, guitar_height));
+                    column(ui, LIBRARY_WIDTH, |ui| library(ui, editor, guitar_height));
                     column(ui, editor_width, |ui| {
-                        guitar_editor(ui, guitar_height);
-                        bottom(ui);
+                        selected_preset(ui, editor, guitar_height);
                     });
                 });
             } else {
                 connection(ui);
-                positions(ui);
-                library(ui, names, (height * 0.25).clamp(72.0, 144.0));
-                guitar_editor(ui, guitar_height);
-                bottom(ui);
+                positions(ui, editor);
+                library(ui, editor, (height * 0.25).clamp(72.0, 144.0));
+                selected_preset(ui, editor, guitar_height);
             }
         });
 }
@@ -66,10 +71,20 @@ fn connection(ui: &mut Ui) {
     });
 }
 
-fn positions(ui: &mut Ui) {
+fn positions(ui: &mut Ui, editor: &mut WorkbenchHdTab) {
     ui.horizontal_wrapped(|ui| {
-        for label in ["Link", "Neck", "2", "Middle", "4", "Bridge", "Undo", "Redo"] {
+        for label in ["Link", "Neck", "2", "Middle", "4", "Bridge"] {
             disabled_button(ui, label);
+        }
+        for (action, label) in [(HistoryAction::Undo, "Undo"), (HistoryAction::Redo, "Redo")] {
+            let enabled = editor
+                .drafts
+                .active()
+                .is_some_and(|document| document.can_restore(action));
+            let response = chrome::toolbar_button(ui, label, enabled, "No history step available.");
+            if let Some(input) = button_input(&response) {
+                editor.local_history(action, input, &Operation::begin(Endpoint::WorkbenchHd));
+            }
         }
     });
 }
@@ -78,7 +93,7 @@ fn disabled_button(ui: &mut Ui, label: &str) {
     chrome::toolbar_button(ui, label, false, UNAVAILABLE);
 }
 
-fn library(ui: &mut Ui, names: &[String], height: f32) {
+fn library(ui: &mut Ui, editor: &mut WorkbenchHdTab, height: f32) {
     chrome::section_panel(ui, "Model list", |ui| {
         ui.horizontal_wrapped(|ui| {
             for label in ["Download selected", "Upload selected", "Upload all"] {
@@ -87,23 +102,44 @@ fn library(ui: &mut Ui, names: &[String], height: f32) {
         });
         ScrollArea::vertical()
             .id_salt("workbench-hd-models")
-            .min_scrolled_height(0.0)
+            // This list is nested in the scrolling workspace. Reserve its
+            // viewport so the enclosing column cannot collapse it.
+            .min_scrolled_height(height)
             .max_height(height)
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 for bank in 0..BANKS_PER_BUNDLE {
                     ui.strong(format!("Bank {}", bank + 1));
                     for slot in 0..PRESETS_PER_BANK {
-                        let index = bank * PRESETS_PER_BANK + slot;
-                        let name = names.get(index).map_or("—", String::as_str);
-                        ui.add(egui::Label::new(format!("{}  {name}", slot + 1)).truncate());
+                        let key = PresetSlot::new(bank, slot).expect("visible WB2 slot");
+                        if let Some((name, dirty)) = editor.drafts.entry(key) {
+                            let label =
+                                format!("{}  {name}{}", slot + 1, if dirty { " *" } else { "" });
+                            let row = egui::Button::selectable(
+                                editor.drafts.selected() == Some(key),
+                                label,
+                            )
+                            .truncate();
+                            if let Some(input) = button_input(&ui.add(row)) {
+                                editor.select(key, input);
+                            }
+                        } else {
+                            ui.add(egui::Label::new(format!("{}  —", slot + 1)).truncate());
+                        }
                     }
                 }
             });
     });
 }
 
-fn guitar_editor(ui: &mut Ui, height: f32) {
+fn selected_preset(ui: &mut Ui, editor: &mut WorkbenchHdTab, height: f32) {
+    ui.push_id(editor.drafts.selected(), |ui| {
+        guitar_editor(ui, editor, height);
+        bottom(ui, editor);
+    });
+}
+
+fn guitar_editor(ui: &mut Ui, editor: &mut WorkbenchHdTab, height: f32) {
     let width = ui.available_width();
     // Keep the reflow breakpoint stable when the body shrinks vertically.
     let row = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(width, BODY_ART.y));
@@ -112,11 +148,11 @@ fn guitar_editor(ui: &mut Ui, height: f32) {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = COLUMN_GAP;
             column(ui, body.width(), |ui| guitar(ui, height));
-            column(ui, controls.width(), inspector);
+            column(ui, controls.width(), |ui| inspector(ui, editor, height));
         });
     } else {
         guitar(ui, height);
-        inspector(ui);
+        inspector(ui, editor, height);
     }
 }
 
@@ -140,20 +176,59 @@ fn guitar(ui: &mut Ui, height: f32) {
     );
 }
 
-fn inspector(ui: &mut Ui) {
+fn inspector(ui: &mut Ui, editor: &mut WorkbenchHdTab, height: f32) {
     ui.horizontal_wrapped(|ui| {
         ui.strong("Pickups");
         disabled_button(ui, "Strings");
         disabled_button(ui, "Pots");
     });
-    chrome::section_panel(ui, "Pickup controls", |ui| {
-        for label in ["Model", "Position", "Angle", "Level", "Wiring", "Polarity"] {
-            readout(ui, label);
-        }
-    });
+    if editor.drafts.active().is_none() {
+        chrome::section_panel(ui, "Pickup controls", |ui| {
+            for label in ["Model", "Position", "Angle", "Level", "Wiring", "Polarity"] {
+                readout(ui, label);
+            }
+        });
+    } else {
+        chrome::section_panel(ui, "Preset parameters", |ui| {
+            ScrollArea::vertical()
+                .id_salt("workbench-hd-parameters")
+                .max_height((height - 64.0).max(100.0))
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for key in ParameterKey::all()
+                        .filter(|key| !matches!((key.group(), key.index()), ("BODY", 9 | 10)))
+                    {
+                        parameter(ui, editor, key, &format!("{} {}", key.group(), key.index()));
+                    }
+                });
+        });
+    }
 }
 
-fn bottom(ui: &mut Ui) {
+fn parameter(ui: &mut Ui, editor: &mut WorkbenchHdTab, key: ParameterKey, label: &str) {
+    let value = editor
+        .drafts
+        .active()
+        .and_then(|document| document.value(key));
+    if let Some(value) = value {
+        ui.horizontal(|ui| {
+            readout(ui, label);
+            match value {
+                ParameterValue::Integer(mut value) => {
+                    let output =
+                        drag_value(ui, &mut value, |field| field.hexadecimal(8, false, true));
+                    editor.control(key, output, ParameterValue::Integer);
+                }
+                ParameterValue::Float(mut value) => {
+                    let output = drag_value(ui, &mut value, |field| field.speed(0.01));
+                    editor.control(key, output, ParameterValue::Float);
+                }
+            }
+        });
+    }
+}
+
+fn bottom(ui: &mut Ui, editor: &mut WorkbenchHdTab) {
     chrome::section_panel(ui, "Body carousel", |ui| {
         ScrollArea::horizontal()
             .id_salt("workbench-hd-bodies")
@@ -163,7 +238,44 @@ fn bottom(ui: &mut Ui) {
             });
     });
     ui.horizontal_wrapped(|ui| {
-        readout(ui, "Preset volume  —");
-        readout(ui, "Magnetics blend  —");
+        let volume = ParameterKey::new("BODY", 9).expect("preset volume parameter");
+        let blend = ParameterKey::new("BODY", 10).expect("magnetics blend parameter");
+        if let Some(ParameterValue::Float(value)) = editor
+            .drafts
+            .active()
+            .and_then(|document| document.value(volume))
+        {
+            // Workbench HD 2.15 uses the -200..60 widget grid divided by ten.
+            // See docs/research/jtv-program-math.md.
+            let mut grid = (value * 10.0).round() as i32;
+            let output = configured_slider(ui, &mut grid, -200..=60, |slider| {
+                slider
+                    .clamping(egui::SliderClamping::Edits)
+                    .custom_formatter(|grid, _| format!("{:.1}", grid / 10.0))
+                    .custom_parser(|text| {
+                        text.parse::<f64>().ok().map(|value| (value * 10.0).round())
+                    })
+                    .text("Preset volume")
+            });
+            #[cfg(test)]
+            {
+                editor.volume_rect = Some(output.response.rect);
+            }
+            editor.control(volume, output, |grid| {
+                ParameterValue::Float(grid as f32 / 10.0)
+            });
+        } else {
+            readout(ui, "Preset volume  —");
+        }
+        if editor
+            .drafts
+            .active()
+            .and_then(|document| document.value(blend))
+            .is_some()
+        {
+            parameter(ui, editor, blend, "Magnetics blend");
+        } else {
+            readout(ui, "Magnetics blend  —");
+        }
     });
 }

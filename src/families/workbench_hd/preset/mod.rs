@@ -37,6 +37,13 @@ impl<'a> Wb2Preset<'a> {
     /// This file reader leaves parameter interpretation to callers, including
     /// the editor's index and type checks against model definitions.
     pub fn parse(bytes: &'a [u8]) -> Result<Self, String> {
+        Self::parse_with_parameter_offsets(bytes, |_, _| {})
+    }
+
+    pub(super) fn parse_with_parameter_offsets(
+        bytes: &'a [u8],
+        mut visit: impl FnMut(&PresetParameter, usize),
+    ) -> Result<Self, String> {
         let roots = chunks(bytes, 0..bytes.len())?;
         let [root] = roots.as_slice() else {
             return Err("expected one FORM/WB2P preset".into());
@@ -90,12 +97,15 @@ impl<'a> Wb2Preset<'a> {
                 if param.data.len() != 12 {
                     return Err("WB2P PARM must contain 12 bytes".into());
                 }
-                parameters.push(PresetParameter {
+                let value_offset = param.data.start + 8;
+                let parameter = PresetParameter {
                     group: group_id,
                     index: word(bytes, param.data.start),
                     type_tag: word(bytes, param.data.start + 4),
-                    value_bits: word(bytes, param.data.start + 8),
-                });
+                    value_bits: word(bytes, value_offset),
+                };
+                visit(&parameter, value_offset);
+                parameters.push(parameter);
             }
         }
 

@@ -817,3 +817,139 @@ fn deferred_variax_open_keeps_the_shell_operation_when_its_picker_is_discarded()
     }
     assert!(!text.contains("PRIVATE"));
 }
+
+#[test]
+fn workbench_hd_open_and_save_as_use_the_shared_picker_and_log_redacted_results() {
+    let ctx = egui::Context::default();
+    let mut app = empty_shell(&ctx);
+    let root = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(root.path().join("logs")), Severity::Trace);
+    app.session_log_panel.use_log(log.clone());
+    app.new_tab(&workbench_hd_panel::FAMILY);
+    let source = root.path().join("private-hd-source.whd");
+    let collision = root.path().join("private-hd-destination.whd");
+    let copy = root.path().join("copy.whd");
+    fs::write(&source, EMPTY_PRESET).unwrap();
+    fs::write(&collision, b"existing").unwrap();
+    app.dialogs = Box::new(FakeDialogs {
+        open: [None, Some(source.clone()), Some(source.clone())].into(),
+        save: [None, Some(collision.clone()), Some(copy.clone())].into(),
+        ..Default::default()
+    });
+
+    click(&mut app, &ctx, "Open Bank…");
+    assert_eq!(app.tabs.entries.len(), 1);
+    click(&mut app, &ctx, "Open Bundle…");
+    assert!(app.shell_error.as_ref().unwrap().contains("FORM/WB2B"));
+    assert_eq!(app.tabs.entries.len(), 1);
+    click(&mut app, &ctx, "Open Preset…");
+    assert_eq!(app.tabs.entries.len(), 2);
+    assert!(app.shell_error.is_none());
+    assert_eq!(
+        app.tabs.entries[1].editor.source_path(),
+        Some(source.as_path())
+    );
+    click(&mut app, &ctx, "Save As…");
+    assert_eq!(
+        app.tabs.entries[1].editor.source_path(),
+        Some(source.as_path())
+    );
+    click(&mut app, &ctx, "Save As…");
+    assert!(app.tabs.entries[1].editor.status().1.is_some());
+    assert_eq!(
+        app.tabs.entries[1].editor.source_path(),
+        Some(source.as_path())
+    );
+    assert_eq!(fs::read(&collision).unwrap(), b"existing");
+    click(&mut app, &ctx, "Save As…");
+    assert_eq!(
+        app.tabs.entries[1].editor.source_path(),
+        Some(copy.as_path())
+    );
+    assert_eq!(fs::read(&copy).unwrap(), EMPTY_PRESET);
+    assert_eq!(fs::read(&source).unwrap(), EMPTY_PRESET);
+    assert!(app.tabs.entries[1].editor.status().1.is_none());
+
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let records = shell_records(&text);
+    let commands = records
+        .iter()
+        .filter(|record| record["action"]["id"].as_str().unwrap().contains("wb2"))
+        .collect::<Vec<_>>();
+    let expected = [
+        ("open_wb2_bank", "cancelled"),
+        ("open_wb2_bundle", "failed"),
+        ("open_wb2_preset", "applied"),
+        ("save_wb2_preset_as", "cancelled"),
+        ("save_wb2_preset_as", "failed"),
+        ("save_wb2_preset_as", "applied"),
+    ];
+    assert_eq!(commands.len(), expected.len() * 2, "{text}");
+    for (pair, (action, outcome)) in commands.as_chunks::<2>().0.iter().zip(expected) {
+        assert_eq!(pair[0]["disposition"], "queued");
+        assert_eq!(pair[0]["action"]["id"], action);
+        assert_eq!(pair[0]["operation"], pair[1]["operation"]);
+        assert_eq!(pair[1]["disposition"], outcome);
+        if outcome == "failed" {
+            assert!(text.lines().any(|line| {
+                let row: serde_json::Value = serde_json::from_str(line).unwrap();
+                row["operation"] == pair[1]["operation"]
+                    && row["category"] == "operation_finished"
+                    && row["severity"] == "ERROR"
+                    && row["success"] == false
+            }));
+        }
+    }
+    assert!(!text.contains("private-hd"));
+    assert!(!text.contains("\"category\":\"transport\""));
+}
+
+#[test]
+fn workbench_hd_bank_and_bundle_toolbar_actions_round_trip_the_open_files() {
+    use variax_workbench::workbench_hd_bank_bundle::{Wb2Bank, Wb2Bundle, Wb2PresetRecord};
+
+    let ctx = egui::Context::default();
+    let mut app = empty_shell(&ctx);
+    app.new_tab(&workbench_hd_panel::FAMILY);
+    let root = tempfile::tempdir().unwrap();
+    let head = [1; 13];
+    let bank = Wb2Bank::new(
+        &head,
+        std::array::from_fn(|_| Wb2PresetRecord::parse(EMPTY_PRESET).unwrap()),
+    )
+    .unwrap();
+    let bank_bytes = bank.to_bytes().unwrap();
+    let bundle_bytes = Wb2Bundle::new(&head, std::array::from_fn(|_| bank.clone()))
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+
+    for (label, extension, bytes) in [("Bank", "bnk", bank_bytes), ("Bundle", "bun", bundle_bytes)]
+    {
+        let source = root.path().join(format!("source.{extension}"));
+        let selection = root.path().join("copy");
+        let destination = selection.with_extension(extension);
+        fs::write(&source, &bytes).unwrap();
+        app.dialogs = Box::new(FakeDialogs {
+            open: [Some(source.clone())].into(),
+            save: [Some(selection)].into(),
+            ..Default::default()
+        });
+
+        click(&mut app, &ctx, &format!("Open {label}…"));
+        let index = app.tabs.index(app.tabs.active.unwrap()).unwrap();
+        assert_eq!(
+            app.tabs.entries[index].editor.source_path(),
+            Some(source.as_path())
+        );
+        click(&mut app, &ctx, &format!("Save {label} As…"));
+        assert_eq!(
+            app.tabs.entries[index].editor.source_path(),
+            Some(destination.as_path())
+        );
+        assert_eq!(fs::read(source).unwrap(), bytes);
+        assert_eq!(fs::read(destination).unwrap(), bytes);
+    }
+}

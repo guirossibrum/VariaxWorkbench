@@ -1654,3 +1654,202 @@ fn home_and_editor_tabs_keep_keyboard_focus_and_unsaved_edits_during_connection_
         );
     });
 }
+
+#[test]
+fn workbench_hd_real_tab_edits_coalesces_history_and_prompts_before_close() {
+    use super::workbench_hd_panel::tests::{editable_preset, volume, volume_rect};
+    use variax_workbench::HistoryAction;
+
+    let ctx = egui::Context::default();
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let mut app = empty_shell(&ctx);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("private.whd");
+    let bytes = editable_preset("Private preset");
+    fs::write(&path, &bytes).unwrap();
+    app.dialogs = Box::new(FakeDialogs {
+        open: [Some(path.clone())].into(),
+        ..Default::default()
+    });
+    app.open_file_dialog();
+    let tab = app.tabs.active.unwrap();
+    let current = |app: &Workbench| volume(app.tabs.entries[0].editor.as_ref());
+    assert_eq!(current(&app), 0.0);
+    let frame =
+        |app: &mut Workbench| ctx.run(layout_input(1120.0, 760.0, 1.0), |ctx| app.render(ctx));
+    let _ = frame(&mut app);
+    let slider = volume_rect(app.tabs.entries[0].editor.as_ref());
+    let pointer = |app: &mut Workbench, x: f32, pressed| {
+        let pos = egui::pos2(slider.left() + x, slider.center().y);
+        let mut input = layout_input(1120.0, 760.0, 1.0);
+        input.events.push(egui::Event::PointerMoved(pos));
+        if let Some(pressed) = pressed {
+            input.events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            });
+        }
+        let _ = ctx.run(input, |ctx| app.render(ctx));
+    };
+    pointer(&mut app, 12.0, Some(true));
+    let first = current(&app);
+    pointer(&mut app, 40.0, None);
+    let middle = current(&app);
+    pointer(&mut app, 62.0, Some(false));
+    let edited = current(&app);
+    assert_ne!(first, 0.0);
+    assert_ne!(middle, first);
+    assert_ne!(edited, middle);
+    assert!(app.tabs.entries[0].editor.dirty());
+
+    let button = |app: &mut Workbench, label| {
+        let position = painted_text(&frame(app))
+            .into_iter()
+            .find(|(text, _)| text == label)
+            .unwrap_or_else(|| panic!("missing visible command {label}"))
+            .1
+            .center();
+        click_shell_at(&ctx, app, position);
+    };
+    button(&mut app, "Undo");
+    assert_eq!(current(&app), 0.0);
+    assert!(!app.tabs.entries[0].editor.dirty());
+    assert!(
+        !app.tabs.entries[0]
+            .editor
+            .history_available(HistoryAction::Undo)
+    );
+    button(&mut app, "Redo");
+    assert_eq!(current(&app), edited);
+    click_shell_command(&ctx, &mut app, "Edit");
+    button(&mut app, "Revert to original");
+    assert_eq!(current(&app), 0.0);
+    let _ = ctx.run(shortcut_input(&ctx, egui::Key::Z, false), |ctx| {
+        app.render(ctx)
+    });
+    assert_eq!(current(&app), edited);
+
+    let _ = ctx.run(layout_input(1120.0, 760.0, 1.0), |ctx| {
+        app.close_tab(tab, ctx)
+    });
+    assert!(app.has_prompt());
+    click_prompt(&ctx, &mut app, "cancel");
+    assert_eq!(current(&app), edited);
+    assert!(app.tabs.entries[0].editor.dirty());
+    let _ = ctx.run(layout_input(1120.0, 760.0, 1.0), |ctx| {
+        app.close_tab(tab, ctx)
+    });
+    click_prompt(&ctx, &mut app, "discard");
+    assert!(app.tabs.entries.is_empty());
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn workbench_hd_dirty_bank_save_as_keeps_selection_and_history_through_failures() {
+    use super::workbench_hd_panel::tests::{editable_preset, volume, volume_rect};
+    use variax_workbench::workbench_hd_bank_bundle::{Wb2Bank, Wb2PresetRecord};
+
+    let ctx = egui::Context::default();
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let mut app = empty_shell(&ctx);
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("original.bnk");
+    let collision = dir.path().join("collision.bnk");
+    let missing = dir.path().join("missing").join("staging.bnk");
+    let saved = dir.path().join("saved.bnk");
+    let reverted = dir.path().join("reverted.bnk");
+
+    let presets: [_; 5] = std::array::from_fn(|i| editable_preset(&format!("Slot {}", i + 1)));
+    let records = std::array::from_fn(|i| Wb2PresetRecord::parse(&presets[i]).unwrap());
+    let original = Wb2Bank::new(&[7; 13], records).unwrap().to_bytes().unwrap();
+    fs::write(&source, &original).unwrap();
+    fs::write(&collision, b"existing").unwrap();
+    app.dialogs = Box::new(FakeDialogs {
+        open: [Some(source.clone())].into(),
+        save: [
+            None,
+            Some(collision.clone()),
+            Some(missing.clone()),
+            Some(saved.clone()),
+            Some(reverted.clone()),
+        ]
+        .into(),
+        ..Default::default()
+    });
+    app.open_file_dialog();
+    let tab = app.tabs.active.unwrap();
+    let current = |app: &Workbench| volume(app.tabs.entries[0].editor.as_ref());
+    let click = |app: &mut Workbench, label| {
+        let _ = ctx.run(layout_input(1120.0, 760.0, 1.0), |ctx| app.render(ctx));
+        let output = ctx.run(layout_input(1120.0, 760.0, 1.0), |ctx| app.render(ctx));
+        let labels = painted_text(&output);
+        let pos = labels
+            .iter()
+            .find(|(text, _)| text == label)
+            .unwrap_or_else(|| panic!("missing command {label}; {labels:?}"))
+            .1
+            .center();
+        click_shell_at(&ctx, app, pos);
+    };
+    click(&mut app, "2  Slot 2");
+    let _ = ctx.run(layout_input(1120.0, 760.0, 1.0), |ctx| app.render(ctx));
+    let slider = volume_rect(app.tabs.entries[0].editor.as_ref());
+    click_shell_at(
+        &ctx,
+        &mut app,
+        egui::pos2(slider.left() + 42.0, slider.center().y),
+    );
+    let edited = current(&app);
+    assert_ne!(edited, 0.0);
+    assert!(app.tabs.entries[0].editor.dirty());
+
+    for failure in [false, true, true] {
+        click_shell_command(&ctx, &mut app, "Save Bank As…");
+        let editor = app.tabs.entries[0].editor.as_ref();
+        assert_eq!(editor.source_path(), Some(source.as_path()));
+        assert!(editor.dirty());
+        assert_eq!(editor.status().1.is_some(), failure);
+        assert_eq!(current(&app), edited);
+    }
+    assert_eq!(fs::read(&collision).unwrap(), b"existing");
+    assert!(!missing.exists());
+
+    click_shell_command(&ctx, &mut app, "Save Bank As…");
+    assert_eq!(
+        app.tabs.entries[0].editor.source_path(),
+        Some(saved.as_path())
+    );
+    assert!(app.tabs.entries[0].title().ends_with("saved.bnk"));
+    assert!(!app.tabs.entries[0].editor.dirty());
+    let slot = original
+        .windows(presets[1].len())
+        .position(|span| span == presets[1])
+        .unwrap();
+    let value = presets[1]
+        .windows(12)
+        .position(|span| span == [0, 0, 0, 9, 0, 0, 0, 1, 0, 0, 0, 0])
+        .unwrap()
+        + 8;
+    let mut expected = original.clone();
+    expected[slot + value..slot + value + 4].copy_from_slice(&edited.to_bits().to_be_bytes());
+    assert_eq!(fs::read(saved).unwrap(), expected);
+    assert_eq!(fs::read(&source).unwrap(), original);
+
+    click(&mut app, "Undo");
+    assert_eq!(current(&app), 0.0);
+    assert!(app.tabs.entries[0].editor.dirty());
+    click(&mut app, "Redo");
+    assert_eq!(current(&app), edited);
+    assert!(!app.tabs.entries[0].editor.dirty());
+    click_shell_command(&ctx, &mut app, "Edit");
+    click(&mut app, "Revert to original");
+    assert_eq!(current(&app), 0.0);
+    assert!(app.tabs.entries[0].editor.dirty());
+
+    app.close_tab(tab, &ctx);
+    click_prompt(&ctx, &mut app, "save");
+    assert!(app.tabs.entries.is_empty());
+    assert_eq!(fs::read(reverted).unwrap(), original);
+}
