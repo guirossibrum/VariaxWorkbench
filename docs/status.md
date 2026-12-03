@@ -63,6 +63,11 @@ Editors and CLI:
   valid addresses and out-of-range requests, zero-based Program Change,
   pack-mask parsing and preserved Live firmware admission
   ([#484](https://github.com/guirossibrum/VariaxWorkbench/issues/484)).
+- Desktop PODxt and Pro working-buffer sends and staged stores use the
+  selected Guitar XT member. Six fake-transport tests cover exact frames,
+  Amp Setup slot substitution, store ACK/refusal/timeout, cancellation,
+  foreign members and Live-only linked fields. XT and Pro native writes
+  await route and firmware verification ([#485](https://github.com/guirossibrum/VariaxWorkbench/issues/485)).
 - PODxt, PODxt Pro and PODxt Live individual IFF files retain their target,
   version and opaque bytes through offline saves. Five synthetic offline
   tests cover tone and setup round trips, GuitarPort compatibility, invalid

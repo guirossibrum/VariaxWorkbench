@@ -254,7 +254,7 @@ fn unrelated_frames_cannot_extend_the_seven_second_deadline() {
     let mut quiet = Quiet;
     let mut session = Session::new(BusyInbox(Duration::ZERO), &AllClosed, &mut quiet);
     assert!(
-        wait_for_store(&mut session, false)
+        wait_for_store(&mut session, false, None)
             .unwrap_err()
             .contains("within 7 seconds")
     );
@@ -446,7 +446,7 @@ fn unrelated_sysex_restarts_only_the_editors_seven_second_wait() {
             .into(),
         };
         let mut session = Session::new(link, &AllowAll, &mut log);
-        assert_eq!(wait_for_store(&mut session, editor).is_ok(), editor);
+        assert_eq!(wait_for_store(&mut session, editor, None).is_ok(), editor);
     }
 }
 

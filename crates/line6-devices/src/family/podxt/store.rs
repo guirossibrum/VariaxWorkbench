@@ -50,14 +50,14 @@ impl StoreControl {
 
 #[derive(Clone, Copy, Debug)]
 enum StoreFrame<'a> {
-    Tone(Location, &'a TonePayload),
+    Tone(u8, Location, &'a TonePayload),
     Commit,
 }
 
 impl Request for StoreFrame<'_> {
     fn bytes(self) -> Vec<u8> {
         match self {
-            Self::Tone(slot, tone) => tone.frame(0x71, Some(slot.address())),
+            Self::Tone(member, slot, tone) => tone.frame(member, 0x71, Some(slot.address())),
             Self::Commit => vec![0xf0, 0, 1, 0x0c, 3, 0x72, 0xf7],
         }
     }
@@ -178,13 +178,13 @@ pub fn store_editor_block<L: Link>(
                 location: slot,
                 tone: candidate.edit_dump(),
             });
-            session.send(StoreFrame::Tone(slot, &candidate))?;
+            session.send(StoreFrame::Tone(PODXT_LIVE_TONE_MEMBER, slot, &candidate))?;
             if stopping() {
                 break;
             }
         }
         session.send(StoreFrame::Commit)?;
-        wait_for_store(session, true)
+        wait_for_store(session, true, None)
     })();
     Ok(match outcome {
         Ok(()) => EditorBlockResult::Acknowledged(attempted),
@@ -193,6 +193,36 @@ pub fn store_editor_block<L: Link>(
             reason,
         },
     })
+}
+
+/// L6SharcTonePatchManager.SendDevicePatch stages each addressed frame.
+/// EndSendPatchBlock commits the block once and waits for the flash receipt.
+pub(super) fn store_member_block<L: Link>(
+    session: &mut Session<L>,
+    profile: &SharcProfile,
+    staged: &[(Location, TonePayload)],
+    check: impl Fn() -> Result<(), String>,
+) -> Result<(), String> {
+    if staged.is_empty() {
+        return Ok(());
+    }
+    for (slot, tone) in staged {
+        check()?;
+        // EncodePatch substitutes the destination slot for the amp model in bank 1.
+        let amp_setup;
+        let tone = if slot.kind() == BankKind::AmpSetups {
+            let mut body = *tone.as_bytes();
+            body[32 + 12] = slot.index() as u8;
+            amp_setup = TonePayload::from_bytes(body)?;
+            &amp_setup
+        } else {
+            tone
+        };
+        session.send(StoreFrame::Tone(profile.tone_member, *slot, tone))?;
+    }
+    check()?;
+    session.send(StoreFrame::Commit)?;
+    wait_for_store(session, true, Some(profile))
 }
 
 /// The current device patch and its optional unsynchronized image, captured
@@ -266,10 +296,10 @@ fn send_store<L: Link>(
     waiting: impl FnOnce(Duration),
     reset_on_unrelated_sysex: bool,
 ) -> Result<(), String> {
-    session.send(StoreFrame::Tone(slot, candidate))?;
+    session.send(StoreFrame::Tone(PODXT_LIVE_TONE_MEMBER, slot, candidate))?;
     session.send(StoreFrame::Commit)?;
     waiting(STORE_WAIT);
-    wait_for_store(session, reset_on_unrelated_sysex)
+    wait_for_store(session, reset_on_unrelated_sysex, None)
 }
 
 fn run_store<L: Link>(
@@ -333,6 +363,7 @@ fn observe_verification<L: Link, T>(
 fn wait_for_store<L: Link>(
     session: &mut Session<L>,
     reset_on_unrelated_sysex: bool,
+    expected: Option<&SharcProfile>,
 ) -> Result<(), String> {
     use crate::session::{Outcome, ReplyKind, Stage};
     const OK: [u8; 7] = [0xf0, 0, 1, 0x0c, 3, 0x50, 0xf7];
@@ -350,6 +381,22 @@ fn wait_for_store<L: Link>(
         }
         let mut receipt = None;
         for event in packet.into_iter().flatten() {
+            if let Event::Sysex(frame) = &event
+                && let Some(profile) = expected
+                && is_edit_buffer(frame)
+                && frame.last() == Some(&0xf7)
+                && !profile.matches_tone_dump(frame)
+            {
+                session.observe_reply(
+                    Outcome::Rejected,
+                    Some(ReplyKind::PodxtTone),
+                    Some(session.link.elapsed().saturating_sub(started)),
+                );
+                return Err(format!(
+                    "Received a tone dump from the wrong member for {}.",
+                    profile.name
+                ));
+            }
             if super::is_unsolicited_notification(&event) {
                 // The editor's original store waits for SysEx silence.
                 if reset_on_unrelated_sysex && receipt.is_none() && matches!(event, Event::Sysex(_))

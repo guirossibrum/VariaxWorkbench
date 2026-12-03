@@ -1,9 +1,13 @@
-//! Shared Line 6 Edit Guitar XT exchanges (#484). Native attachment and
+//! Shared Line 6 Edit Guitar XT exchanges (#484–#485). Native attachment and
 //! firmware admission are separate from the static protocol profile.
 
 use super::procedures::request_editor_tone;
-use super::profile::{SHARC_PROFILES, SharcModelGroup, SharcProfile};
-use super::{BankKind, EditBuffer, Location, Packs, PodxtRequest, query_packs_checked};
+use super::profile::{SHARC_PROFILES, SharcLayout, SharcModelGroup, SharcProfile};
+use super::store::store_member_block;
+use super::transfer::send_member_patch;
+use super::{
+    BankKind, EditBuffer, Location, Packs, PodxtRequest, TonePayload, query_packs_checked,
+};
 use crate::{
     identity::Identity,
     session::{Link, Session},
@@ -67,6 +71,58 @@ impl GuitarXtMember {
         query_packs_checked(session, Duration::from_secs(1), || Ok(()))
     }
 
+    /// L6SharcTonePatchManager.SendDeviceEditBuffer sends the current patch
+    /// as a single 03 74 frame. Desktop and Pro native admission is pending.
+    pub fn send_patch<L: Link>(
+        self,
+        session: &mut Session<L>,
+        tone: &EditBuffer,
+        stopping: impl Fn() -> bool,
+    ) -> Result<(), String> {
+        let tone = self.write_payload(tone)?;
+        check_write_stop(&stopping)?;
+        send_member_patch(session, self.0.tone_member, &tone)
+    }
+
+    /// Stage a confirmed desktop or Pro block, then send 03 72 and wait for
+    /// a receipt. The caller holds the verified attachment and store approval.
+    /// Cancellation before commit leaves any frames already sent uncommitted.
+    /// A failed commit write or receipt leaves the slot state unknown.
+    pub fn store_patches<L: Link>(
+        self,
+        session: &mut Session<L>,
+        patches: &[(Location, &EditBuffer)],
+        stopping: impl Fn() -> bool,
+    ) -> Result<(), String> {
+        check_write_stop(&stopping)?;
+        let staged = patches
+            .iter()
+            .map(|&(location, tone)| {
+                let slot = self.location(location.kind(), location.index())?;
+                Ok((slot, self.write_payload(tone)?))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        store_member_block(session, self.0, &staged, || check_write_stop(&stopping))
+    }
+
+    fn write_payload(self, dump: &EditBuffer) -> Result<TonePayload, String> {
+        if self.0.layout == SharcLayout::Live {
+            return Err("PODxt Live uses its dedicated editor write paths.".into());
+        }
+        let payload = TonePayload::from_member_dump(self.0, dump)?;
+        // L6SharcToneEditor exposes these linked fields only in the Live panel.
+        if (96..=101)
+            .chain(120..=127)
+            .any(|cc| payload.as_bytes()[32 + cc] != 0)
+        {
+            return Err(format!(
+                "{} does not support Live linked Variax fields.",
+                self.0.name
+            ));
+        }
+        Ok(payload)
+    }
+
     fn location(self, bank: BankKind, index: u16) -> Result<Location, String> {
         Location::for_profile(self.0, bank, index).ok_or_else(|| {
             format!(
@@ -76,6 +132,13 @@ impl GuitarXtMember {
             )
         })
     }
+}
+
+fn check_write_stop(stopping: &impl Fn() -> bool) -> Result<(), String> {
+    if stopping() {
+        return Err("The Guitar XT write was cancelled.".into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
