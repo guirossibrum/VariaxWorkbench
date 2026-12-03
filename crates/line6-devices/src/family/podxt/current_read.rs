@@ -3,7 +3,8 @@
 use super::diagnostic::{Observation as Fact, Read, RetryReason};
 use super::procedures::observe_attempt;
 use super::{
-    EDIT_BUFFER_LEN, EditBuffer, Link, PODXT_LIVE_MEMBER, PodxtRequest, Session, WINDOW, remaining,
+    EDIT_BUFFER_LEN, EditBuffer, Link, PODXT_LIVE_TONE_MEMBER, PodxtRequest, Session, WINDOW,
+    remaining,
 };
 use crate::{
     midi::{Event, hex},
@@ -88,7 +89,7 @@ pub(super) fn read_current_tone_in_window<L: Link>(
                         if reply.is_some() {
                             issue = Err("More than one PODxt tone reply arrived.".into());
                         } else if frame.len() == EDIT_BUFFER_LEN
-                            && frame[6] == PODXT_LIVE_MEMBER as u8
+                            && frame[6] == PODXT_LIVE_TONE_MEMBER
                         {
                             match EditBuffer::parse(frame) {
                                 Ok(tone) => reply = Some(tone),
@@ -96,7 +97,7 @@ pub(super) fn read_current_tone_in_window<L: Link>(
                             }
                         } else if frame.len() < EDIT_BUFFER_LEN
                             && (frame.len() == TONE_HEADER.len() + 1
-                                || frame[6] == PODXT_LIVE_MEMBER as u8)
+                                || frame[6] == PODXT_LIVE_TONE_MEMBER)
                         {
                             incomplete = true;
                             reason = format!(

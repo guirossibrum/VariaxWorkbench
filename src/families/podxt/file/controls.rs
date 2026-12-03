@@ -1,5 +1,6 @@
 /// PINF target for PODxt Live. Equal to `L6ProductConstants.PODXT_LIVE`.
-pub const PODXT_LIVE_TONE_ID: u32 = 0x0003_000a;
+pub const PODXT_LIVE_TONE_ID: u32 =
+    line6_devices::family::podxt::profile::SharcProduct::PodxtLive.file_id();
 /// Exact source-order AMP requests admitted by the bounded existing-slot operation.
 pub const PODXT_AMP_MODEL_CHOICES: [PodAmpModelChoice; 43] = [
     PodAmpModelChoice::NoAmp,

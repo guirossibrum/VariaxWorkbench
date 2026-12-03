@@ -49,6 +49,11 @@ Editors and CLI:
   shared picker and matching CLI commands. Save As preserves the source and
   publishes a new file atomically. Synthetic tests cover lossless parameter
   patches, retry after failed publication and typed action logs ([#527](https://github.com/guirossibrum/VariaxWorkbench/issues/527)).
+- Eight Line 6 Edit Sharc profiles record separate file targets, identity and
+  tone members, static USB IDs, Java firmware floors, banks and capabilities.
+  Four offline tests cover the profile data and fake admission, with PODxt Live
+  3.01 still the only verified editor identity
+  ([#482](https://github.com/guirossibrum/VariaxWorkbench/issues/482)).
 - PODxt, PODxt Pro and PODxt Live individual IFF files retain their target,
   version and opaque bytes through offline saves. Five synthetic offline
   tests cover tone and setup round trips, GuitarPort compatibility, invalid
