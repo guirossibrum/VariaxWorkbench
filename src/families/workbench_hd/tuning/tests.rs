@@ -1,6 +1,8 @@
 use super::Wb2Tuning;
 use crate::workbench_hd_preset::PresetParameter;
 
+mod collection;
+
 // Synthetic THDR with odd length, and STRG values covering signed zero,
 // a NaN payload, a fractional negative, a subnormal, and both slot endpoints.
 const STREAM: &[u8] = b"LIST\x00\x00\x00pTUNE\

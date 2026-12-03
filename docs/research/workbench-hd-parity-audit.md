@@ -59,7 +59,7 @@ rule to H27.
 | H23 | Device, version, interface, the #507 model label, and Rescan. | None. 1.75 identity is the 300/600 path. | Show the dialog. The picture stays a placeholder until #474. | Open |
 | H24 | Invalid body or pickup, and a failed string-level read, use `EMDB`, `EMDP`, and `ESLG`. The producers were not opened. | None. | Session-log them only after a producer is traced. | Open |
 | H25 | Extract all models is command 3. No English menu title was recovered. | None. | Leave it out. | Open |
-| H26 | Startup names `FactoryPresets.bun`, `LastGuitarPresets.bun`, and `AltTunings.dat`. Read versus write is only partly traced. | None. #470 is a different backup offer. | Read the factory bundle locally. Ask before writing the other two on exit. | Open |
+| H26 | Static macOS evidence traces startup reads and fixed exit writes for `LastGuitarPresets.bun` and `AltTunings.dat`. `FactoryPresets.bun` is a startup input. | Owner answer 8 requires consent before exit writes. | Read the factory bundle locally. Ask before writing the other two on exit. | Factory preview and offline WBAT codec implemented. Exit publication pending. |
 | H27 | A dated `.bun` name, labelled with the model or with `User`. The name sends no SysEx. | #241: a new copy does not replace an existing file. | Apply #241. Use HD's name for the H13 file. | Open. The original clock, month text, and time suffix remain unverified. |
 
 ### Startup and backup files (#529)
@@ -69,12 +69,15 @@ are covered by synthetic WB2B tests. The factory data stays local.
 [#529](https://github.com/guirossibrum/VariaxWorkbench/issues/529) stays open
 for the rest of H26 and H27.
 
-- **Active state and consent.** The exit workflow needs the active Workbench
-  HD library and tuning state as its sources. Apply owner answer 8 before
-  writing either fixed file. Keep `DontAsk` unused under answer 9.
-- **Tuning collection.** The checked-in codec establishes one `LIST/TUNE`
-  record. The native `AltTunings.dat` collection framing still needs
-  evidence before wiring the exit serializer.
+- **Active state and consent.** The original exit routine selects its cached
+  baseline bundle and user tuning list. The app still needs a decision on
+  ownership of those two sources. Apply owner answer 8 before writing either
+  fixed file. Keep `DontAsk` unused under answer 9.
+- **Tuning collection.** The bounded codec reads `FORM/WBAT` with an exact
+  12-byte `TINF` and ordered `LIST/TUNE` records. It accepts versions 2
+  and above and retains both raw target words. In-memory encoding uses the
+  original writer's version 2. Synthetic fixtures cover the codec. A
+  native-emitted collection fixture is still needed for byte-level comparison.
 - **Fixed destinations.** Define and test the outcome if publication of the
   second file fails after the first succeeds. Verify concurrent destination
   collisions and recovery or retry with the original files preserved.
