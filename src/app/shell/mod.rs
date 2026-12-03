@@ -152,6 +152,7 @@ impl Workbench {
             closing_tab: None,
             close_discards: Vec::new(),
             recording_close_pending: false,
+            wb2_factory_names: None,
             #[cfg(test)]
             tab_buttons: HashMap::new(),
             #[cfg(test)]
@@ -160,6 +161,12 @@ impl Workbench {
     }
 
     pub(super) fn from_options(ctx: &egui::Context, options: GuiOptions) -> Self {
+        let wb2_factory_path = variax_workbench::workbench_hd_factory::path(
+            options
+                .preferences
+                .parent()
+                .expect("editor preferences have a parent"),
+        );
         let mut app = Self::new(
             ctx,
             EditorDefaults {
@@ -179,6 +186,15 @@ impl Workbench {
         app.screenshot = options.screenshot;
         // Apply the startup view only while opening the startup file or example.
         app.defaults.startup_panel = None;
+        let operation = Operation::begin(variax_workbench::session_log::Endpoint::Workbench);
+        match variax_workbench::workbench_hd_factory::load(
+            &wb2_factory_path,
+            &operation,
+            ShellInput::Window,
+        ) {
+            Ok(names) => app.wb2_factory_names = names,
+            Err(error) => app.shell_error = Some(error),
+        }
         app
     }
 
@@ -373,7 +389,18 @@ impl Workbench {
     }
 
     pub(super) fn new_tab(&mut self, family: &'static dyn ProductFamily) {
-        self.shell_error = self.tabs.open(family, &self.defaults, TabSource::New).err();
+        let result = self.tabs.open(family, &self.defaults, TabSource::New);
+        if let Ok(id) = result
+            && let Some(names) = &self.wb2_factory_names
+        {
+            let index = self.tabs.index(id).expect("the new tab is open");
+            let editor = self.tabs.entries[index].editor.as_mut() as &mut dyn std::any::Any;
+            if let Some(editor) = editor.downcast_mut::<super::workbench_hd_panel::WorkbenchHdTab>()
+            {
+                editor.preview_factory(names);
+            }
+        }
+        self.shell_error = result.err();
     }
 
     pub(super) fn with_tab(

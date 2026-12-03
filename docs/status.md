@@ -36,7 +36,10 @@ Editors and CLI:
 - The Workbench HD desktop tab and `preset inspect FILE` share the read-only
   WB2P, WB2K and WB2B name preview. The adaptive layout replaces the HD500X
   desktop tab and its discovery entry. The HD500X CLI remains available ([#524](https://github.com/guirossibrum/VariaxWorkbench/issues/524)).
-
+- Workbench HD loads a local factory bundle for read-only GUI and CLI preview.
+  Tests cover CLI dispatch and a synthetic 12-bank, 60-slot desktop preview
+  alongside an explicit editable opening of the same bundle
+  ([#529](https://github.com/guirossibrum/VariaxWorkbench/issues/529)).
 - Workbench HD opens editable WB2P, WB2K and WB2B drafts in the desktop and
   CLI. Each preset keeps its own Undo, Redo, undoable Revert and unsaved state.
   Offline tests cover rendered words, a desktop slider drag and close prompt,

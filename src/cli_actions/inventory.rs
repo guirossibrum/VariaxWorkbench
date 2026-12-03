@@ -136,6 +136,7 @@ gui_inventory! {
       ];
     }
     ShellAction {
+      workbench(W::Wb2Factory) => [LoadWb2Factory,];
       workbench(W::Wb2OpenPreset) => [OpenWb2Preset,];
       workbench(W::Wb2OpenBank) => [OpenWb2Bank,];
       workbench(W::Wb2OpenBundle) => [OpenWb2Bundle,];

@@ -12,7 +12,8 @@ missing. A pick below is a recommendation. It is not an approved deviation
 until the owner says so. USB, drivers, and OS integration may differ under
 #389. That allowance is not a row in the register.
 
-The 27 rows contain **0 Match**, **0 Approved deviation**, and **27 Open**.
+The 27 rows contain **0 Match**, **0 Approved deviation**, and **27 Open**
+for complete parity. The register records approved behavior within those rows.
 Twelve rows apply an existing Workbench 1.75 decision. The other
 fifteen recommend an option. Several of those cite a 1.75 decision that
 does not cover the HD action. The full
@@ -22,7 +23,12 @@ module names are in
 
 ## Approved deviations from Workbench HD 2.15
 
-None.
+| Row | Owner decision |
+| --- | --- |
+| H26 | Ask before writing `LastGuitarPresets.bun` and `AltTunings.dat` on exit. [#476 answer 8](https://github.com/guirossibrum/VariaxWorkbench/issues/476) |
+
+Owner answer 9 leaves `DontAsk` unused. Answer 2 applies the atomic creation
+rule to H27.
 
 ## Rows
 
@@ -55,6 +61,28 @@ None.
 | H25 | Extract all models is command 3. No English menu title was recovered. | None. | Leave it out. | Open |
 | H26 | Startup names `FactoryPresets.bun`, `LastGuitarPresets.bun`, and `AltTunings.dat`. Read versus write is only partly traced. | None. #470 is a different backup offer. | Read the factory bundle locally. Ask before writing the other two on exit. | Open |
 | H27 | A dated `.bun` name, labelled with the model or with `User`. The name sends no SysEx. | #241: a new copy does not replace an existing file. | Apply #241. Use HD's name for the H13 file. | Open. The original clock, month text, and time suffix remain unverified. |
+
+### Startup and backup files (#529)
+
+The local `FactoryPresets.bun` startup load and shared GUI and CLI preview
+are covered by synthetic WB2B tests. The factory data stays local.
+[#529](https://github.com/guirossibrum/VariaxWorkbench/issues/529) stays open
+for the rest of H26 and H27.
+
+- **Active state and consent.** The exit workflow needs the active Workbench
+  HD library and tuning state as its sources. Apply owner answer 8 before
+  writing either fixed file. Keep `DontAsk` unused under answer 9.
+- **Tuning collection.** The checked-in codec establishes one `LIST/TUNE`
+  record. The native `AltTunings.dat` collection framing still needs
+  evidence before wiring the exit serializer.
+- **Fixed destinations.** Define and test the outcome if publication of the
+  second file fails after the first succeeds. Verify concurrent destination
+  collisions and recovery or retry with the original files preserved.
+  Preserve any existing fixed names and surface the exact state for an
+  owner decision if replacement is needed.
+- **Dated backup.** The backup labels and filename format string are traced.
+  The timestamp source and zone, month text, and period suffix still need
+  evidence before enabling H27 publication.
 
 Changed model names are red with an asterisk in the Pilot's Guide. That
 marker is not its own action row. Question 3 asks which wording to use.

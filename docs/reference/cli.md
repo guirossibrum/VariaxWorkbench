@@ -87,6 +87,15 @@ actions. A closed switch refuses the action even when both flags are present.
 A running device action can finish with incomplete evidence after release.
 Read its result and preserve partial backup or report files for review.
 
+## Workbench HD factory bundle
+
+Place a local copy of `FactoryPresets.bun` in the `workbench-hd` folder under
+the app's data directory. The desktop reads it on startup and shows the preset
+names in a read-only preview in a new Workbench HD tab. Open a bundle as a
+file to edit its presets and save a new copy. Inspect the factory library with
+`variax-workbench workbench-hd factory DATA_DIR`. The CLI lists the names in
+bank and slot order.
+
 ## Recipes
 
 ### Back up both libraries

@@ -320,6 +320,7 @@ pub enum ShellAction {
     CloseAffectedTab,
     DiscardClose,
     SaveClose,
+    LoadWb2Factory,
     OfflineMenu,
     NewOfflineTab,
     ToolsMenu,

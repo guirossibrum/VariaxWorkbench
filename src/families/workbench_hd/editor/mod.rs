@@ -14,6 +14,7 @@ use variax_workbench::{
         chrome,
         interaction::{ValueOutput, button_input},
     },
+    workbench_hd_bank_bundle::PRESETS_PER_BANK,
     workbench_hd_editor::{Action, Drafts, ParameterKey, ParameterValue, PresetSlot},
     workbench_hd_file::Document,
     workbench_hd_preview::{FILE_BYTES_CEILING, FileKind},
@@ -58,6 +59,7 @@ impl ProductFamily for Family {
         Ok(Box::new(WorkbenchHdTab {
             drafts,
             file,
+            factory_names: Vec::new(),
             gesture: None,
             error: None,
             #[cfg(test)]
@@ -69,6 +71,7 @@ impl ProductFamily for Family {
 pub(super) struct WorkbenchHdTab {
     drafts: Drafts,
     file: Option<Document>,
+    factory_names: Vec<String>,
     gesture: Option<ParameterKey>,
     error: Option<String>,
     #[cfg(test)]
@@ -76,6 +79,16 @@ pub(super) struct WorkbenchHdTab {
 }
 
 impl WorkbenchHdTab {
+    pub(super) fn preview_factory(&mut self, names: &[String]) {
+        self.factory_names = names.to_vec();
+    }
+
+    fn factory_name(&self, bank: usize, slot: usize) -> Option<&str> {
+        self.factory_names
+            .get(bank * PRESETS_PER_BANK + slot)
+            .map(String::as_str)
+    }
+
     pub(super) fn file_kind(&self) -> Option<FileKind> {
         self.file.as_ref().map(Document::kind)
     }
@@ -263,7 +276,9 @@ impl FamilyTab for WorkbenchHdTab {
     }
 
     fn status(&self) -> (&str, Option<&str>) {
-        let status = if self.drafts.active().is_none() {
+        let status = if !self.factory_names.is_empty() {
+            "Read-only Workbench HD factory preview"
+        } else if self.drafts.active().is_none() {
             "Open a Workbench HD preset, bank, or bundle"
         } else if self.drafts.dirty_entries().next().is_some() {
             "Workbench HD offline draft · Unsaved"

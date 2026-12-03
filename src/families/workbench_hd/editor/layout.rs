@@ -124,7 +124,8 @@ fn library(ui: &mut Ui, editor: &mut WorkbenchHdTab, height: f32) {
                                 editor.select(key, input);
                             }
                         } else {
-                            ui.add(egui::Label::new(format!("{}  —", slot + 1)).truncate());
+                            let name = editor.factory_name(bank, slot).unwrap_or("—");
+                            ui.add(egui::Label::new(format!("{}  {name}", slot + 1)).truncate());
                         }
                     }
                 }
