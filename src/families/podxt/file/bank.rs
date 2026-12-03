@@ -88,7 +88,7 @@ impl PodBundleLibrary {
                     || preset::container(&bytes, child, b"L6AS");
                 if is_tone {
                     let tone_range = child.data.start - 8..payload_end;
-                    let tone = PodTone::parse(bytes[tone_range].to_vec())?;
+                    let tone = PodTone::parse_live(bytes[tone_range].to_vec())?;
                     tone_names.push(tone.name().to_owned());
                     tone_count += 1;
                     entry_ranges.push(full_range.clone());
@@ -504,7 +504,7 @@ impl PodBundleLibrary {
         if end > range.end {
             return Err(ToneError::format("embedded tone exceeds its IFF chunk"));
         }
-        PodTone::parse(self.bytes[range.start..end].to_vec())
+        PodTone::parse_live(self.bytes[range.start..end].to_vec())
     }
 
     pub fn edit_tone(
@@ -704,7 +704,7 @@ impl PodBundleLibrary {
     }
 
     pub fn replace_entry(&mut self, index: usize, bytes: Vec<u8>) -> Result<(), ToneError> {
-        let replacement = PodTone::parse(bytes)?;
+        let replacement = PodTone::parse_live(bytes)?;
         let (bank, preset) = self
             .entry_location(index)
             .ok_or_else(|| ToneError::format("preset index is outside the library"))?;

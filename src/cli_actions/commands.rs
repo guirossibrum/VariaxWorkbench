@@ -100,6 +100,7 @@ command_specs! { WorkbenchCommand {
     PodxtNewBank => ["podxt", "new-bank"], "OUTPUT", "Create an editor starter bank in a new file", Podxt;
     PodxtNewCollection => ["podxt", "new-collection"], "OUTPUT", "Create an editor starter collection in a new file", Podxt;
     PodxtEdit => ["podxt", "edit"], "INPUT OUTPUT [--entry BANK:TONE] [--packs MASK] [--load-amp-defaults|--keep-amp-settings] [--name NAME | --metadata FIELD TEXT | --set KEY VALUE | --choice KEY ID | --reset-eq --confirm]...", "Apply edits in order and save a new document", Podxt;
+    PodxtConvertToLive => ["podxt", "convert-to-live"], "INPUT (OUTPUT | --cancel)", "Save an individual Guitar XT tone with the PODxt Live target", Podxt;
     PodxtCopy => ["podxt", "copy"], "INPUT OUTPUT", "Save an exact copy of a tone, bank or collection", Podxt;
     PodxtExtract => ["podxt", "extract"], "INPUT OUTPUT BANK:TONE", "Save one entry from a bank or collection as a tone file", Podxt;
     PodxtDuplicate => ["podxt", "duplicate"], "INPUT OUTPUT BANK:TONE", "Duplicate a tone in a collection folder", Podxt;

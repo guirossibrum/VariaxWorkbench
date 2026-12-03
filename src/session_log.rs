@@ -461,6 +461,7 @@ pub enum PodxtAction {
     NewCollection,
     ExportFileToneList,
     SaveCopy,
+    ConvertToneToLive,
     RevertFileEdits,
     ConfirmFileRevert,
     CancelFileRevert,

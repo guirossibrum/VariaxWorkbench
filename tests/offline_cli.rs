@@ -175,6 +175,11 @@ fn inspect_and_rename_by_content_preserve_every_byte_outside_the_name() {
     let dir = tempfile::tempdir().unwrap();
     let mut variax = VARIAX.to_vec();
     append_form_chunk(&mut variax, &chunk(b"JUNK", &[0xf1, 0xf2, 0xf3]));
+    let guitar_xt = |target: u32| {
+        let mut bytes = podxt();
+        bytes[36..40].copy_from_slice(&target.to_be_bytes());
+        bytes
+    };
     for (input_file, bytes, name_at, family, kind, device, version, old, model_count, new) in [
         (
             "guitar.l6t",
@@ -199,6 +204,30 @@ fn inspect_and_rename_by_content_preserve_every_byte_outside_the_name() {
             "POD",
             1,
             "POD 🎸",
+        ),
+        (
+            "desktop.l6t",
+            guitar_xt(0x0003_0002),
+            40,
+            "PODxt",
+            "L6AS",
+            "00030002",
+            "03010000",
+            "POD",
+            1,
+            "Renamed",
+        ),
+        (
+            "pro.l6t",
+            guitar_xt(0x0003_0005),
+            40,
+            "PODxt Pro",
+            "L6AS",
+            "00030005",
+            "03010000",
+            "POD",
+            1,
+            "Renamed",
         ),
     ] {
         let input = dir.path().join(input_file);

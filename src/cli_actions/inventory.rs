@@ -356,6 +356,7 @@ gui_inventory! {
         ApplyMetadata,
         ResetEq,
       ];
+      workbench(W::PodxtConvertToLive) => [ConvertToneToLive,];
       workbench(W::PodxtCopy) => [
         SaveCopy,
         CopyLockerFileTone,

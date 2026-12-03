@@ -218,6 +218,7 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
                 new_podxt_bundle_with_author(command == W::PodxtNewBank, &author)?.save_copy(path)
             })
         }
+        (W::PodxtConvertToLive, [input, output]) => convert_to_live(input, output),
         (W::PodxtCopy, [input, output]) => write_document(input, output, Document::save_copy),
         (W::PodxtEdit, [input, output, options @ ..]) => {
             let options = EditOptions::parse(options).map_err(CommandError::usage)?;
@@ -339,6 +340,40 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
     }
 }
 
+fn convert_to_live(input: &OsString, output: &OsString) -> Result<(), CommandError> {
+    use variax_workbench::session_log::{
+        self, Disposition, Endpoint, Operation, PodxtAction, PodxtCommandInput,
+    };
+
+    let _log = session_log::start(variax_workbench::output_paths::log());
+    let operation = Operation::begin(Endpoint::Podxt);
+    let record = |disposition| {
+        operation.podxt_command(
+            PodxtAction::ConvertToneToLive,
+            PodxtCommandInput::Cli,
+            disposition,
+        );
+    };
+    if output == "--cancel" {
+        record(Disposition::Cancelled);
+        return super::files::cancelled();
+    }
+
+    record(Disposition::Accepted);
+    let result = write(output, |path| {
+        PodTone::parse(read_podxt_file(Path::new(input))?)?
+            .into_live_target()
+            .save_copy(path)
+    });
+    record(if result.is_ok() {
+        Disposition::Applied
+    } else {
+        Disposition::Failed
+    });
+    operation.finished(result.is_ok());
+    result
+}
+
 fn write(
     output: &OsString,
     save: impl FnOnce(&Path) -> Result<(), ToneError>,
@@ -422,7 +457,8 @@ pub(super) fn describe_bundle(bundle: &PodBundleLibrary) -> Result<String, ToneE
 
 pub(super) fn describe_tone(tone: &PodTone) -> Result<String, ToneError> {
     let mut output = format!(
-        "family\tPODxt Live\nformat\tFORM/{}\nname\t{:?}\ndevice\t{:08x}\nversion\t{:08x}\n",
+        "family\t{}\nformat\tFORM/{}\nname\t{:?}\ndevice\t{:08x}\nversion\t{:08x}\n",
+        tone.target_label(),
         tone.container().tag(),
         tone.name(),
         tone.device_id(),

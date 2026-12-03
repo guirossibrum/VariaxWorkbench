@@ -1,7 +1,7 @@
 mod common;
 
 use common::workbench_command;
-use std::{ffi::OsStr, fs, process::Output};
+use std::{ffi::OsStr, fs, path::Path, process::Output};
 use variax_workbench::pod_preset::{PodBundleLibrary, PodMetadata, PodTone};
 
 fn cli<I, S>(args: I) -> Output
@@ -441,4 +441,100 @@ fn locker_library_cli_copies_a_selected_tone_and_exports_original_columns() {
     assert!(text.contains("Set &amp; guests"));
     assert!(text.contains("<th>Name</th><th>Notes</th>"));
     assert_eq!(fs::read(tone).unwrap(), source);
+}
+
+#[test]
+fn guitar_xt_file_commands_preserve_bytes_and_only_translate_on_request() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = |name: &str| temp.path().join(name).to_str().unwrap().to_owned();
+    let input = path("Private-source.l6t");
+    let copy = path("copy.l6t");
+    let live = path("Private-converted.l6t");
+    let generated = PodTone::new_podxt_tone("Private Tone")
+        .unwrap()
+        .into_bytes();
+    let target = generated.windows(4).position(|tag| tag == b"PINF").unwrap() + 12;
+    let mut expected_live = generated;
+    expected_live[target + 68..target + 72].copy_from_slice(&[3, 6, 5, 4]);
+    expected_live.extend_from_slice(b"XTRA\0\0\0\x03abc\xa5");
+    let length = (expected_live.len() - 8) as u32;
+    expected_live[4..8].copy_from_slice(&length.to_be_bytes());
+
+    for (device_id, label) in [
+        (0x0003_0002u32, "PODxt"),
+        (0x0003_0005, "PODxt Pro"),
+        (0x0003_000a, "PODxt Live"),
+    ] {
+        let mut source = expected_live.clone();
+        source[target..target + 4].copy_from_slice(&device_id.to_be_bytes());
+        fs::write(&input, &source).unwrap();
+        let report = success(cli(["inspect", &input]));
+        assert!(report.contains(&format!("family\t{label}\n")));
+        assert!(report.contains(&format!("device\t{device_id:08x}\n")));
+        assert!(report.contains("version\t03060504\n"));
+        success(cli(["copy", &input, &copy]));
+        assert_eq!(fs::read(&copy).unwrap(), source);
+        success(cli(["convert-to-live", &input, &live]));
+        assert_eq!(fs::read(&live).unwrap(), expected_live);
+        refusal(cli(["convert-to-live", &input, &live]), &live);
+        refusal(cli(["convert-to-live", &input, &input]), &input);
+        assert_eq!(fs::read(&input).unwrap(), source);
+        assert_eq!(fs::read(&live).unwrap(), expected_live);
+        fs::remove_file(&copy).unwrap();
+        fs::remove_file(&live).unwrap();
+    }
+
+    expected_live[target..target + 4].copy_from_slice(&0x0003_0006u32.to_be_bytes());
+    fs::write(&input, expected_live).unwrap();
+    refusal(cli(["inspect", &input]), "00030006");
+    refusal(cli(["copy", &input, &copy]), "00030006");
+    refusal(cli(["convert-to-live", &input, &live]), "00030006");
+    refusal(
+        cli(["convert-to-live", "missing.l6t", "--cancel"]),
+        "Cancelled.",
+    );
+    assert!(!Path::new(&copy).exists());
+    assert!(!Path::new(&live).exists());
+}
+
+#[test]
+fn explicit_live_conversion_logs_redacted_file_action_and_outcome() {
+    use variax_workbench::session_log::{DEFAULT_LEVEL, Severity};
+
+    let temp = tempfile::tempdir().unwrap();
+    let input = temp.path().join("Private-input.l6t");
+    let output = temp.path().join("Private-output.l6t");
+    let run = || {
+        workbench_command!("variax-workbench", temp.path())
+            .args(["podxt", "convert-to-live"])
+            .arg(&input)
+            .arg(&output)
+            .output()
+            .unwrap()
+    };
+
+    fs::write(
+        &input,
+        PodTone::new_podxt_tone("Private Tone").unwrap().as_bytes(),
+    )
+    .unwrap();
+    success(run());
+    refusal(run(), "Private-output.l6t");
+    let logs = temp.path().join("test-home/Documents/Rig Check/log");
+    let log: String = fs::read_dir(logs)
+        .unwrap()
+        .map(Result::unwrap)
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "jsonl"))
+        .map(|entry| fs::read_to_string(entry.path()).unwrap())
+        .collect();
+    assert!(!log.contains("Private"), "{log}");
+    assert!(log.contains("\"success\":false"), "{log}");
+    if DEFAULT_LEVEL == Severity::Trace {
+        assert!(
+            log.contains("\"podxt_action\":\"convert_tone_to_live\""),
+            "{log}"
+        );
+        assert!(log.contains("\"disposition\":\"applied\""), "{log}");
+        assert!(log.contains("\"disposition\":\"failed\""), "{log}");
+    }
 }
