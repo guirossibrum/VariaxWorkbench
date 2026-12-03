@@ -136,12 +136,12 @@ fn finish_one_shot<B: super::workflow::Backend>(
     let [unit] = report.units.as_mut_slice() else {
         return;
     };
-    // Selection publishes Sent only after identity and checked release.
-    // Review and recall publish Verified.
-    let expected = if matches!(request.action, Action::SelectPodxt(_)) {
-        State::Sent
-    } else {
-        State::Verified
+    // These action-specific success states are published after verified
+    // identity and checked release, including for sends and previews.
+    let expected = match request.action {
+        Action::SelectPodxt(_) => State::Sent,
+        Action::PodxtEdit(podxt_edit::Request::Stage(_)) => State::Staged,
+        _ => State::Verified,
     };
     if report.error.is_some() || backend.stopping() || unit.state != expected {
         return;

@@ -1,4 +1,4 @@
-use super::{CommandError, Status};
+use super::{CommandError, Status, startup_backup};
 use crate::{
     device_probe::Consent,
     session_log::{DeviceCheckAuxAction, DeviceCheckAuxEvent, Disposition, Endpoint, Operation},
@@ -7,40 +7,78 @@ use std::ffi::OsString;
 
 const ACTION: DeviceCheckAuxAction = DeviceCheckAuxAction::TryCurrentTone;
 
-pub(super) fn run(args: &[OsString], trace: &Operation) -> Result<String, CommandError> {
-    run_with(args, trace, |unit, trace| {
+pub(super) fn run(args: &[OsString], trace: &Operation) -> Result<(), CommandError> {
+    #[cfg(all(
+        not(test),
+        feature = "usb",
+        any(target_os = "linux", target_os = "macos")
+    ))]
+    return run_attached(
+        args,
+        trace,
+        || {
+            super::require_native_devices().map_err(|error| error.detail)?;
+            super::system_inventory()
+        },
+        &super::native::Native,
+        crate::session_log::default_data_root().as_deref(),
+        |unit| startup_backup::choose_at_terminal(unit, false),
+        &mut std::io::stdout().lock(),
+    );
+
+    #[cfg(not(all(
+        not(test),
+        feature = "usb",
+        any(target_os = "linux", target_os = "macos")
+    )))]
+    run_with(args, trace, |_, _, _| {
         super::require_native_devices().map_err(|error| (Disposition::Blocked, error.detail))?;
-        #[cfg(all(
-            not(test),
-            feature = "usb",
-            any(target_os = "linux", target_os = "macos")
-        ))]
-        return super::workflow::try_tone::run(
-            unit,
-            trace,
-            super::system_inventory,
-            &super::native::Native,
-        );
-        #[cfg(not(all(
-            not(test),
-            feature = "usb",
-            any(target_os = "linux", target_os = "macos")
-        )))]
-        {
-            let _ = (unit, trace);
-            Err((
-                Disposition::Blocked,
-                "this build does not open a device for a tone check; nothing was sent".into(),
-            ))
-        }
+        Err((
+            Disposition::Blocked,
+            "this build does not open a device for a tone check; nothing was sent".into(),
+        ))
     })
 }
 
-pub(super) fn run_with(
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+pub(super) fn run_attached<B: super::workflow::Backend>(
     args: &[OsString],
     trace: &Operation,
-    execute: impl FnOnce(Option<&str>, &Operation) -> Result<String, (Disposition, String)>,
-) -> Result<String, CommandError> {
+    inventory: impl FnOnce() -> Result<Vec<super::Bridge>, String>,
+    backend: &B,
+    root: Option<&std::path::Path>,
+    choose: impl FnMut(&super::UnitReport) -> Result<Option<startup_backup::Choice>, CommandError>,
+    terminal: &mut impl std::io::Write,
+) -> Result<(), CommandError> {
+    let (summary, bridge, choice) = run_with(args, trace, |unit, choice, trace| {
+        super::workflow::try_tone::run(unit, trace, inventory, backend)
+            .map(|(summary, bridge)| (summary, bridge, choice))
+    })?;
+    crate::cli_output::write_output(terminal, format_args!("{summary}\n"))?;
+    if let Some(root) = root {
+        let backup = startup_backup::after_verified(
+            super::DeviceFamily::PodXt,
+            &bridge,
+            root,
+            trace,
+            choice.as_ref(),
+            backend,
+            choose,
+        )?;
+        startup_backup::write_alternate(backup, terminal)?;
+    }
+    Ok(())
+}
+
+pub(super) fn run_with<T>(
+    args: &[OsString],
+    trace: &Operation,
+    execute: impl FnOnce(
+        Option<&str>,
+        Option<startup_backup::Choice>,
+        &Operation,
+    ) -> Result<T, (Disposition, String)>,
+) -> Result<T, CommandError> {
     let trace = trace.child(Endpoint::Podxt);
     let record = |event, disposition| trace.device_check_aux(ACTION, event, disposition);
     record(DeviceCheckAuxEvent::OpenConsent, Disposition::Applied);
@@ -64,6 +102,7 @@ pub(super) fn run_with(
                     .usage()
             ))
         };
+        let (args, startup) = startup_backup::extract_choice(args)?;
         let mut unit = None;
         let mut yes = false;
         let mut confirm = false;
@@ -77,22 +116,23 @@ pub(super) fn run_with(
                         args.next()
                             .and_then(|arg| arg.to_str())
                             .filter(|id| !id.is_empty() && !id.starts_with('-'))
-                            .ok_or_else(usage)?,
+                            .ok_or_else(usage)?
+                            .to_owned(),
                     );
                 }
                 _ => return Err(usage()),
             }
         }
         if yes && confirm {
-            Ok(unit)
+            Ok((unit, startup))
         } else {
             Err(CommandError::refused(
                 "Trying the current tone requires --yes and --confirm.",
             ))
         }
     })();
-    let unit = match result {
-        Ok(unit) => unit,
+    let (unit, startup) = match result {
+        Ok(options) => options,
         Err(error) => {
             record(
                 DeviceCheckAuxEvent::Consent {
@@ -110,7 +150,7 @@ pub(super) fn run_with(
         },
         Disposition::Accepted,
     );
-    let result = execute(unit, &trace);
+    let result = execute(unit.as_deref(), startup, &trace);
     if let Err((disposition, _)) = &result
         && *disposition == Disposition::Blocked
     {

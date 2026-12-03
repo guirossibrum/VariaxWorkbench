@@ -111,11 +111,14 @@ impl Action {
             self,
             Self::SelectPodxt(_)
                 | Self::Recall(_)
+                | Self::PodxtEdit(podxt_edit::Request::Stage(_) | podxt_edit::Request::Send(_))
+                | Self::Store(..)
                 | Self::PodxtReview(
                     PodxtReview::Locker(_)
                         | PodxtReview::CurrentStore
                         | PodxtReview::CurrentBackup(_)
                         | PodxtReview::WholeToneBackup(_)
+                        | PodxtReview::Store(..)
                 )
         )
     }
@@ -646,7 +649,7 @@ impl Report {
             test,
             all(feature = "usb", any(target_os = "linux", target_os = "macos"))
         ))]
-        if matches!(unit.state, State::Verified | State::Sent) {
+        if matches!(unit.state, State::Verified | State::Sent | State::Staged) {
             return error.status;
         }
         unit.state.status()
@@ -1198,8 +1201,7 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
     if command == W::DeviceTryCurrentTone {
         let _guard = crate::session_log::start(crate::output_paths::log());
         let trace = crate::session_log::Operation::begin(crate::session_log::Endpoint::Workbench);
-        outputln!("{}", try_tone::run(args, &trace)?)?;
-        return Ok(());
+        return try_tone::run(args, &trace);
     }
 
     if command == WorkbenchCommand::DeviceDownload {
@@ -1300,7 +1302,6 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
         }));
     }
     let report = match &request.action {
-        Action::PodxtEdit(edit) => podxt_edit::run(&request, *edit, &trace),
         Action::List => discover(&trace, system_inventory).map_or_else(
             |detail| Report::failed(admission_error(detail)),
             |found| list(&found),
@@ -1327,6 +1328,12 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
                 any(target_os = "linux", target_os = "macos")
             )))]
             {
+                if let Action::PodxtEdit(edit) = request.action {
+                    return output(
+                        podxt_edit::unsupported(&request, edit, &trace),
+                        request.json,
+                    );
+                }
                 Report::failed(CommandError::refused(match &request.action {
                     Action::Recall(_) if !request.yes || !request.confirm => RECALL_CONSENT,
                     Action::Recall(_) => "Channel recall requires a supported USB build.",

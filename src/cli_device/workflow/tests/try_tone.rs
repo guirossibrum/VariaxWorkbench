@@ -1,7 +1,7 @@
 use super::podxt_edits::{dump, fake, identity};
 use super::*;
 
-fn transcript() -> Vec<Exchange> {
+pub(super) fn transcript() -> Vec<Exchange> {
     let before = dump(40, 0);
     let mut after = before.clone();
     let changes = [
@@ -35,7 +35,10 @@ fn run(
     crate::cli_device::try_tone::run_with(
         &args,
         &Trace::begin(Endpoint::Workbench),
-        |unit, trace| super::super::try_tone::run(unit, trace, || Ok(inventory()), backend),
+        |unit, _, trace| {
+            super::super::try_tone::run(unit, trace, || Ok(inventory()), backend)
+                .map(|(summary, _)| summary)
+        },
     )
 }
 

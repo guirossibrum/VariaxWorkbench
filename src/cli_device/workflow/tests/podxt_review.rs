@@ -206,6 +206,24 @@ fn admitted_store(fake: &Fake, slot: &str) -> Report {
     )
 }
 
+pub(super) fn current_store_script(candidate: Vec<u8>) -> Vec<Exchange> {
+    let slot = channel("17B");
+    let mut script = snapshot(candidate.clone());
+    script.extend(snapshot(candidate.clone()));
+    let mut write = vec![0xf0, 0, 1, 0x0c, 3, 0x71, 0x0a, 1, 65];
+    write.extend_from_slice(&candidate[7..]);
+    script.extend([
+        identity(),
+        (write, None),
+        (
+            vec![0xf0, 0, 1, 0x0c, 3, 0x72, 0xf7],
+            Some(vec![0xf0, 0, 1, 0x0c, 3, 0x50, 0xf7]),
+        ),
+        step(PodxtRequest::Stored(slot), candidate),
+    ]);
+    script
+}
+
 #[test]
 fn admitted_store_binds_the_destination_and_rechecks_the_playing_bytes() {
     let candidate = tone(b"Playing", 10);
@@ -235,21 +253,7 @@ fn admitted_store_binds_the_destination_and_rechecks_the_playing_bytes() {
     );
     assert_eq!(fake_stale.closed.get(), 1);
 
-    let slot = channel("17B");
-    let mut script = snapshot(candidate.clone());
-    script.extend(snapshot(candidate.clone()));
-    let mut write = vec![0xf0, 0, 1, 0x0c, 3, 0x71, 0x0a, 1, 65];
-    write.extend_from_slice(&candidate[7..]);
-    script.extend([
-        identity(),
-        (write, None),
-        (
-            vec![0xf0, 0, 1, 0x0c, 3, 0x72, 0xf7],
-            Some(vec![0xf0, 0, 1, 0x0c, 3, 0x50, 0xf7]),
-        ),
-        step(PodxtRequest::Stored(slot), candidate),
-    ]);
-    let fake_verified = fake(script);
+    let fake_verified = fake(current_store_script(candidate));
     let result = admitted_store(&fake_verified, "17B");
     assert!(result.error.is_none(), "{result:?}");
     assert_eq!(result.units[0].stored_slot.as_deref(), Some("17B"));
@@ -426,11 +430,14 @@ fn startup_options_cover_only_the_admitted_one_shot_commands() {
         (W::DeviceRecall, &["podxt", "1B"], true),
         (W::DeviceRecallVariax, &["T-Model", "1"], false),
         (W::DeviceRecallLinked, &["1B"], false),
-        (W::DeviceStore, &["podxt", "1B"], false),
-        (W::DeviceStoreCurrent, &["podxt", "1B"], false),
-        (W::DevicePodxtEdit, &["podxt", "treble", "10"], false),
-        (W::DevicePodxtStage, &["podxt", "treble", "10"], false),
+        (W::DeviceStore, &["podxt", "1B"], true),
+        (W::DeviceStoreCurrent, &["podxt", "1B"], true),
+        (W::DevicePodxtEdit, &["podxt", "treble", "10"], true),
+        (W::DevicePodxtStage, &["podxt", "treble", "10"], true),
         (W::DeviceRecall, &["--cancel"], false),
+        (W::DevicePodxtEdit, &["--cancel"], false),
+        (W::DevicePodxtStage, &["--cancel"], false),
+        (W::DeviceStoreCurrent, &["--cancel"], false),
     ] {
         let baseline: Vec<_> = args.iter().map(OsString::from).collect();
         assert!(parse(command, &baseline).is_ok(), "{command:?}");

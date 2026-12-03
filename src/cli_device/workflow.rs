@@ -374,6 +374,11 @@ pub(super) fn run<B: Backend>(
             return recall::select_channel(request, *target, trace, inventory, backend);
         }
         Action::Recall(target) => return recall::run(request, *target, trace, inventory, backend),
+        Action::PodxtEdit(edit) => {
+            return super::podxt_edit::run_with(request, *edit, trace, |target, staged, trace| {
+                podxt_edit::run(request, target, staged, trace, inventory, backend)
+            });
+        }
         Action::PodxtReview(action) => {
             return podxt_review::run(request, action, trace, inventory, backend);
         }
