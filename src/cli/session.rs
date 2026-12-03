@@ -9,13 +9,13 @@ use std::{
     collections::BTreeMap,
     ffi::OsString,
     fmt::Write as _,
-    io::{self, BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, IsTerminal, Write},
     path::Path,
 };
 use variax_workbench::{
     cli_actions::WorkbenchCommand,
     cli_device::locker::{self, Locker},
-    cli_device::{Download, Downloads},
+    cli_device::{Download, DownloadOutcome, DownloadTerminal, Downloads},
     document::save_new,
     open_regular_file,
     pod_preset::PodTone,
@@ -28,6 +28,7 @@ const HELP: &str = "One UTF-8 command per line. Use quotes for spaces and # for 
 Paths are relative to the working directory. Use single quotes around Windows paths.
 
   device download FAMILY ...            Capture a checked editor document
+    --startup-backup [DIRECTORY] | --skip-startup-backup
   open-downloaded FAMILY [CAPTURE]      Open an in-memory capture as a new tab
   open FAMILY FILE                      Open a new tab
   new FAMILY KIND FILE [OPTIONS]        Create and open a new file
@@ -196,9 +197,11 @@ pub(super) fn run(args: &[OsString]) -> Result<(), CommandError> {
     let output = io::stdout().lock();
     let errors = io::stderr().lock();
     let result = if let Some(input) = input {
-        session.run(input, output, errors, &operation)
+        session.run(input, output, errors, &operation, false)
     } else {
-        session.run(io::stdin().lock(), output, errors, &operation)
+        let input = io::stdin();
+        let interactive = input.is_terminal() && io::stderr().is_terminal();
+        session.run(input.lock(), output, errors, &operation, interactive)
     };
     operation.finished(result.is_ok());
     result
@@ -288,33 +291,48 @@ fn outcome<T>(result: &Result<T, String>) -> Disposition {
 impl Session {
     fn run(
         &mut self,
-        input: impl BufRead,
+        mut input: impl BufRead,
         mut output: impl Write,
         mut errors: impl Write,
         operation: &Operation,
+        interactive: bool,
     ) -> Result<(), CommandError> {
         let mut failures = 0;
         let mut input_error = None;
         let mut broken_pipe = None;
-        for (index, line) in input.lines().enumerate() {
-            let line = match line {
-                Ok(line) => line,
+        let mut index = 0;
+        let mut line = String::new();
+        loop {
+            index += 1;
+            line.clear();
+            match input.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => (),
                 Err(error) => {
-                    input_error = Some(format!(
-                        "Cannot read command on line {}: {error}",
-                        index + 1
-                    ));
+                    input_error = Some(format!("Cannot read command on line {index}: {error}"));
                     break;
                 }
-            };
-            let words = shlex::split(&line);
+            }
+            let command_line = line.strip_suffix('\n').map_or(line.as_str(), |line| {
+                line.strip_suffix('\r').unwrap_or(line)
+            });
+            let words = shlex::split(command_line);
             if matches!(&words, Some(words) if words.is_empty()) {
                 continue;
             }
             let command = operation.child(Endpoint::Workbench);
             let mut quit = false;
             let result = match words {
-                Some(words) => self.command(&words, &command, &mut quit, &mut output),
+                Some(words) => self.command(
+                    &words,
+                    &command,
+                    &mut quit,
+                    &mut output,
+                    DownloadTerminal {
+                        input: interactive.then_some(&mut input as &mut dyn BufRead),
+                        errors: &mut errors,
+                    },
+                ),
                 None => Err("Invalid quoting or trailing escape.".into()),
             };
             command.finished(result.is_ok());
@@ -326,7 +344,7 @@ impl Session {
                 Err(error) if error.is_stdout_error() => Err(error),
                 Err(error) => {
                     failures += 1;
-                    writeln!(errors, "Line {}: {error}", index + 1)
+                    writeln!(errors, "Line {index}: {error}")
                         .map_err(|error| CommandError::from(error.to_string()))
                 }
             };
@@ -390,6 +408,7 @@ impl Session {
         operation: &Operation,
         quit: &mut bool,
         output: &mut impl Write,
+        terminal: DownloadTerminal<'_>,
     ) -> Result<String, CommandError> {
         let args = &words[1..];
         match (words[0].as_str(), args) {
@@ -398,19 +417,8 @@ impl Session {
                 Ok(help())
             }
             ("device", [command, args @ ..]) if command == "download" => {
-                if let Some(capture) = self.downloads.run(args, operation, output)? {
-                    let id = self
-                        .captures
-                        .last_key_value()
-                        .map_or(1, |(last, _)| last + 1);
-                    self.captures.insert(id, capture);
-                    if !args.iter().any(|arg| arg == "--json") {
-                        return Ok(format!(
-                            "Retained capture {id}. Use open-downloaded FAMILY {id}.\n"
-                        ));
-                    }
-                }
-                Ok(String::new())
+                let outcome = self.downloads.run(args, operation, output, terminal)?;
+                self.retain_download(outcome, args.iter().any(|arg| arg == "--json"), output)
             }
             ("open-downloaded", [family]) => Ok(self.open_downloaded(family, None, operation)?),
             ("open-downloaded", [family, id]) => Ok(self.open_downloaded(
@@ -529,6 +537,35 @@ impl Session {
                 ))
             }
         }
+    }
+
+    fn retain_download(
+        &mut self,
+        outcome: DownloadOutcome,
+        json: bool,
+        output: &mut impl Write,
+    ) -> Result<String, CommandError> {
+        let mut message = String::new();
+        if let Some(capture) = outcome.capture {
+            let id = self
+                .captures
+                .last_key_value()
+                .map_or(1, |(last, _)| last + 1);
+            self.captures.insert(id, capture);
+            if !json {
+                message = format!("Retained capture {id}. Use open-downloaded FAMILY {id}.\n");
+            }
+        }
+        if let Err(error) = outcome.startup {
+            if !message.is_empty() {
+                output
+                    .write_all(message.as_bytes())
+                    .and_then(|()| output.flush())
+                    .map_err(CommandError::stdout)?;
+            }
+            return Err(error);
+        }
+        Ok(message)
     }
 
     fn open_downloaded(
@@ -950,6 +987,10 @@ mod download_tests {
                         &trace,
                         &mut false,
                         &mut Vec::new(),
+                        DownloadTerminal {
+                            input: None,
+                            errors: &mut Vec::new(),
+                        },
                     )
                     .unwrap();
             }
@@ -959,6 +1000,60 @@ mod download_tests {
             assert_eq!(presets[2].name(), "Selected", "{action}");
             assert_eq!(presets[0].name(), expected_name, "{action}");
         }
+    }
+
+    #[test]
+    fn session_download_parses_startup_flags_without_consuming_the_next_command() {
+        let mut session = Session::default();
+        let mut output = Vec::new();
+        let mut errors = Vec::new();
+        session.run(
+            b"device download podxt --skip --skip-startup-backup --json\ndevice download variax --skip --startup-backup --json\nquit\n".as_slice(),
+            &mut output,
+            &mut errors,
+            &Operation::begin(Endpoint::Workbench),
+            false,
+        ).unwrap();
+        assert!(errors.is_empty());
+        assert!(session.captures.is_empty());
+        let output = String::from_utf8(output).unwrap();
+        let mut lines = output.lines();
+        for _ in 0..2 {
+            let line = lines.next().unwrap();
+            assert!(serde_json::from_str::<serde_json::Value>(line).is_ok());
+            assert!(line.contains("skipped"));
+        }
+        assert_eq!(lines.next(), Some("Session closed."));
+        assert_eq!(lines.next(), None);
+    }
+
+    #[test]
+    fn failed_startup_backup_preserves_the_download_and_its_capture_number() {
+        let mut session = Session::default();
+        let mut output = Vec::new();
+        let result = session.retain_download(
+            DownloadOutcome {
+                capture: Some(Download {
+                    edited_tone: None,
+                    family: DeviceFamily::VariaxWorkbench,
+                    bytes: include_bytes!("../../tests/fixtures/editor-preset.vwm").to_vec(),
+                    selection: None,
+                }),
+                startup: Err(CommandError::refused("Backup directory unavailable.")),
+            },
+            false,
+            &mut output,
+        );
+        assert_eq!(result.unwrap_err().status, Status::Refused);
+        assert!(
+            String::from_utf8(output)
+                .unwrap()
+                .contains("Retained capture 1")
+        );
+        session
+            .open_downloaded("variax", Some(1), &Operation::begin(Endpoint::Workbench))
+            .unwrap();
+        assert!(session.active_document().is_ok());
     }
 
     #[test]
@@ -984,7 +1079,7 @@ mod download_tests {
         let mut output = Vec::new();
         let mut errors = Vec::new();
         session
-            .run(commands.as_bytes(), &mut output, &mut errors, &trace)
+            .run(commands.as_bytes(), &mut output, &mut errors, &trace, false)
             .unwrap();
         assert!(errors.is_empty(), "{:?}", String::from_utf8_lossy(&errors));
         assert_eq!(
