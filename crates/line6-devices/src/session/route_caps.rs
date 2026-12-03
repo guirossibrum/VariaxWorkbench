@@ -3,6 +3,9 @@
 use super::RouteClass;
 use std::time::Duration;
 
+mod workbench_hd;
+pub use workbench_hd::WorkbenchHdCaps;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LibrarySyncMode {
     Scoped,
@@ -43,6 +46,9 @@ pub struct RouteCaps {
     pub library_sync: Option<LibrarySyncMode>,
     pub variax_library_refresh: Option<LibraryRefreshMode>,
     pub variax_follow: VariaxFollowMode,
+    /// Established Workbench HD host behavior. An HD connection still needs
+    /// independent identity, transport and operation support.
+    pub workbench_hd: Option<WorkbenchHdCaps>,
     pub podxt_follow: Option<PodxtFollowMode>,
     pub podxt_midi: Option<PodxtMidi>,
     /// Scoped diagnostic reads publish their result only after checked close.
@@ -60,6 +66,7 @@ impl RouteCaps {
         library_sync: None,
         variax_library_refresh: None,
         variax_follow: VariaxFollowMode::None,
+        workbench_hd: None,
         podxt_follow: None,
         podxt_midi: None,
         podxt_read_visible_after_close: false,
@@ -112,6 +119,7 @@ impl RouteClass {
                 library_sync: Some(LibrarySyncMode::Scoped),
                 variax_library_refresh: Some(LibraryRefreshMode::VerifiedAttachment),
                 variax_follow: VariaxFollowMode::Open,
+                workbench_hd: Some(WorkbenchHdCaps::USB_INTERFACE),
                 ..RouteCaps::UNSUPPORTED
             },
             Self::MacVariaxUsbInterface => RouteCaps {
@@ -119,6 +127,15 @@ impl RouteClass {
                 library_sync: Some(LibrarySyncMode::Held),
                 variax_library_refresh: Some(LibraryRefreshMode::VerifiedRegistryGeneration),
                 variax_follow: VariaxFollowMode::Open,
+                workbench_hd: Some(WorkbenchHdCaps::USB_INTERFACE),
+                ..RouteCaps::UNSUPPORTED
+            },
+            Self::PodHdVdi => RouteCaps {
+                workbench_hd: Some(WorkbenchHdCaps::POD_HD),
+                ..RouteCaps::UNSUPPORTED
+            },
+            Self::HelixVdi => RouteCaps {
+                workbench_hd: Some(WorkbenchHdCaps::HELIX),
                 ..RouteCaps::UNSUPPORTED
             },
             Self::Unspecified

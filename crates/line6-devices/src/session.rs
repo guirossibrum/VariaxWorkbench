@@ -18,6 +18,7 @@ pub(crate) use diagnostic::{observe_boundary_result, record_boundary};
 mod route_caps;
 pub use route_caps::{
     LibraryRefreshMode, LibrarySyncMode, PodxtFollowMode, PodxtMidi, RouteCaps, VariaxFollowMode,
+    WorkbenchHdCaps,
 };
 
 impl RouteClass {

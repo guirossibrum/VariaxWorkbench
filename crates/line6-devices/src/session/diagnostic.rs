@@ -22,6 +22,10 @@ pub enum RouteClass {
     WindowsWinMm,
     LinuxVariaxUsbInterface,
     MacVariaxUsbInterface,
+    /// Workbench HD host policy. No native adapter selects this class yet.
+    PodHdVdi,
+    /// Workbench HD host policy. No native adapter selects this class yet.
+    HelixVdi,
 }
 
 impl RouteClass {

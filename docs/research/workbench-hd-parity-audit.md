@@ -25,6 +25,7 @@ module names are in
 
 | Row | Owner decision |
 | --- | --- |
+| H02 | Extend Workbench HD to supported VDI hosts once their capabilities are established. [#530 owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/530#issuecomment-7332521476) |
 | H26 | Ask before writing `LastGuitarPresets.bun` and `AltTunings.dat` on exit. [#476 answer 8](https://github.com/guirossibrum/VariaxWorkbench/issues/476) |
 
 Owner answer 9 leaves `DontAsk` unused. Answer 2 applies the atomic creation
@@ -35,7 +36,7 @@ rule to H27.
 | ID | What Workbench HD 2.15 does | Recorded 1.75 decision | Pick | Verdict |
 | --- | --- | --- | --- | --- |
 | H01 | USB MIDI, then OS MIDI, then `0x2A` and `0x18`, only for product `0x70005`. | #389: native transport may differ; message order stays. | Apply #389 to the scan. Still send those two messages after `0x70005`. | Open |
-| H02 | `POD HD` and `Helix` come from the port name and change chunking and status bytes. | None. `variax_follow` is the 300/600 flag. | Add `WorkbenchHdCaps`. Do not reuse `variax_follow`. | Open |
+| H02 | `POD HD` and `Helix` come from the port name and change chunking and status bytes. | None. `variax_follow` is the 300/600 flag. | Shared `WorkbenchHdCaps` and fake transport checks for the three original host policies. | Open for live parity. Offline [#530](https://github.com/guirossibrum/VariaxWorkbench/issues/530). |
 | H03 | Event `0x2C` redetects after 250 ms and sends no SysEx. The caller is unverified. | None. | Leave it out until the caller is named. | Open |
 | H04 | Event `0x2E` calls `SleepMode`. The body was not opened. | None. | Leave it out until the body is opened. | Open |
 | H05 | Program `(bank * 5 + slot) & 0x7F`, status `0xC0` or Helix `0xCF`, then 500 ms. | #386 paints after the send. #389 covers the transport. | Apply both. The status byte still follows HD. | Open |

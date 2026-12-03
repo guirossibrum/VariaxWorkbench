@@ -22,6 +22,8 @@ pub enum ConnectionRoute {
     WindowsWinMm,
     LinuxVariaxUsbInterface,
     MacVariaxUsbInterface,
+    PodHdVdi,
+    HelixVdi,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
