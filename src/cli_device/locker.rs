@@ -1,5 +1,6 @@
 //! Stateful PODxt Tone Locker commands for the tabbed editor CLI.
 
+use super::{DownloadTerminal, startup_backup};
 use crate::{
     hardware_gates::{PODXT_STORE_APPROVAL_REQUIRED, podxt_replacement_store_approved},
     pod_preset::{
@@ -25,6 +26,7 @@ pub const PATCH_TRANSFER_HELP: &str = patch_transfer::HELP;
 pub const HELP: &str = "PODxt Tone Locker in an editor session (podxt device-locker COMMAND):
 
   read SLOT... --yes --confirm [--unit ID]  Read explicitly named slots
+    [--startup-backup [DIRECTORY] | --skip-startup-backup]
   load-backup DIRECTORY                    Load an offline library baseline
   status                                   List loaded, staged and queued slots
   bank tones|amp-setups|fx-setups            Select the store bank
@@ -211,6 +213,24 @@ impl Locker {
         args: &[String],
         editor: impl FnOnce() -> Result<PodTone, String>,
         trace: &Operation,
+    ) -> Result<Output, String> {
+        self.command_with_terminal(
+            args,
+            editor,
+            trace,
+            DownloadTerminal {
+                input: None,
+                errors: &mut std::io::stderr(),
+            },
+        )
+    }
+
+    pub fn command_with_terminal(
+        &mut self,
+        args: &[String],
+        editor: impl FnOnce() -> Result<PodTone, String>,
+        trace: &Operation,
+        terminal: DownloadTerminal<'_>,
     ) -> Result<Output, String> {
         if let [command, args @ ..] = args
             && command == "apply-setup"
@@ -433,7 +453,7 @@ impl Locker {
             }
             [cmd, labels @ ..] if cmd == "read" => {
                 self.idle()?;
-                return self.read(labels, trace).map(Output::Text);
+                return self.read_native(labels, trace, terminal).map(Output::Text);
             }
             [cmd, label, flags @ ..] if cmd == "store" => {
                 let slot = self.store_target(label)?;
@@ -772,13 +792,20 @@ impl Locker {
             .ok_or_else(|| "Queue the staged slots first.".into())
     }
 
-    fn read(&mut self, args: &[String], trace: &Operation) -> Result<String, String> {
+    fn read_request(&self, args: &[String]) -> Result<ReadRequest, String> {
         let split = args
             .iter()
             .position(|arg| arg.starts_with("--"))
             .unwrap_or(args.len());
         let (labels, flags) = args.split_at(split);
-        let unit = consent(flags)?;
+        let flags: Vec<_> = flags.iter().map(std::ffi::OsString::from).collect();
+        let (flags, startup) =
+            startup_backup::extract_choice(&flags).map_err(|error| error.detail)?;
+        let flags: Vec<_> = flags
+            .into_iter()
+            .map(|flag| flag.into_string().expect("session arguments are UTF-8"))
+            .collect();
+        let unit = consent(&flags)?.map(str::to_owned);
         if self.stopped {
             return Err(STOPPED.into());
         }
@@ -793,7 +820,11 @@ impl Locker {
         if slots.is_empty() {
             return Err(CONSENT.into());
         }
-        self.read_native(&slots, unit, trace)
+        Ok(ReadRequest {
+            slots,
+            unit,
+            startup,
+        })
     }
 
     fn discard_scope(&self, scope: &str) -> Result<Option<Slot>, String> {
@@ -863,10 +894,16 @@ impl Locker {
     )))]
     fn read_native(
         &mut self,
-        _: &[Slot],
-        _: Option<&str>,
+        args: &[String],
         _: &Operation,
+        _: DownloadTerminal<'_>,
     ) -> Result<String, String> {
+        let ReadRequest {
+            slots,
+            unit,
+            startup,
+        } = self.read_request(args)?;
+        let _ = (slots, unit, startup);
         Err("Tone Locker device reads require a supported USB build.".into())
     }
 
@@ -912,6 +949,12 @@ impl Locker {
     ) -> Result<String, String> {
         Err("Tone Locker device reads require a supported USB build.".into())
     }
+}
+
+struct ReadRequest {
+    slots: Vec<Slot>,
+    unit: Option<String>,
+    startup: Option<startup_backup::Choice>,
 }
 
 fn consent(flags: &[String]) -> Result<Option<&str>, String> {
