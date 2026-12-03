@@ -1747,6 +1747,53 @@ fn workbench_hd_real_tab_edits_coalesces_history_and_prompts_before_close() {
 }
 
 #[test]
+fn workbench_hd_dirty_preset_save_as_changes_only_the_edited_value() {
+    use super::workbench_hd_panel::tests::{editable_preset, volume, volume_rect};
+
+    let ctx = egui::Context::default();
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let mut app = empty_shell(&ctx);
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("original.whd");
+    let destination = dir.path().join("copy.whd");
+    let original = editable_preset("Standalone preset");
+    fs::write(&source, &original).unwrap();
+    app.dialogs = Box::new(FakeDialogs {
+        open: [Some(source.clone())].into(),
+        save: [Some(destination.clone())].into(),
+        ..Default::default()
+    });
+
+    app.open_file_dialog();
+    let _ = ctx.run(layout_input(1120.0, 760.0, 1.0), |ctx| app.render(ctx));
+    let slider = volume_rect(app.tabs.entries[0].editor.as_ref());
+    click_shell_at(
+        &ctx,
+        &mut app,
+        egui::pos2(slider.left() + 42.0, slider.center().y),
+    );
+    let editor = app.tabs.entries[0].editor.as_ref();
+    let edited = volume(editor);
+    assert_ne!(edited, 0.0);
+    assert!(editor.dirty());
+
+    click_shell_command(&ctx, &mut app, "Save As…");
+
+    // BODY volume is PARM index 9, type 1, and starts at 0.0 in the fixture.
+    let record = b"PARM\0\0\0\x0c\0\0\0\x09\0\0\0\x01\0\0\0\0";
+    let value = original
+        .windows(record.len())
+        .position(|span| span == record)
+        .unwrap()
+        + record.len()
+        - 4;
+    let mut expected = original.clone();
+    expected[value..value + 4].copy_from_slice(&edited.to_bits().to_be_bytes());
+    assert_eq!(fs::read(&source).unwrap(), original);
+    assert_eq!(fs::read(&destination).unwrap(), expected);
+}
+
+#[test]
 fn workbench_hd_dirty_bank_save_as_keeps_selection_and_history_through_failures() {
     use super::workbench_hd_panel::tests::{editable_preset, volume, volume_rect};
     use variax_workbench::workbench_hd_bank_bundle::{Wb2Bank, Wb2PresetRecord};
