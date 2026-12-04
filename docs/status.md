@@ -31,6 +31,11 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) compares
+  two synthetic legacy electric preset target IDs and exercises unverified
+  identity, wrong-family refusal, failed read and checked release in fakes.
+  [Scope and evidence](reference/preset-files.md#electric-variax-500700-prerequisites).
+
 - The offline POD 2.0, POD Pro and Flextone II reader checks the connected
   identity, 36-slot addressing and bounded working and stored reply frames.
   Four synthetic tests cover wrong-device refusal, malformed replies and

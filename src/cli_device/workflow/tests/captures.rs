@@ -12,6 +12,7 @@ struct CaptureBackend {
     reopened: Cell<usize>,
     variax_route: Option<RouteClass>,
     detach_after_release: Option<usize>,
+    fail_release_on_close: Option<usize>,
     progress: RefCell<Vec<String>>,
     preferences: Option<std::path::PathBuf>,
 }
@@ -104,7 +105,9 @@ impl Backend for CaptureBackend {
             |link| {
                 assert!(link.steps.is_empty(), "missing requests: {:?}", link.steps);
                 self.state.closed.set(self.state.closed.get() + 1);
-                if self.state.release_fails == Some(profile) {
+                if self.state.release_fails == Some(profile)
+                    || self.fail_release_on_close == Some(self.state.closed.get())
+                {
                     Err("Fake release failed.".into())
                 } else {
                     Ok(())
@@ -316,6 +319,110 @@ fn refusal_does_not_scan_without_consent_or_read_after_an_identity_mismatch() {
     let report = backup("variax", &root.path().join("wrong-guitar"), &backend);
     backend.assert_finished(2);
     assert_eq!(report.units[0].state, State::Unverified, "{report:?}");
+}
+
+#[cfg(feature = "usb")]
+#[test]
+fn electric_500_700_identity_is_shared_and_does_not_admit_current_settings() {
+    use crate::linux_transport::SYNTHETIC_MEMBER_ZERO_IDENTITY;
+
+    for (member, expected_model) in [
+        (0, "Variax 500/700"),
+        (1, "Variax (unknown member)"),
+        (2, "Variax (unknown member)"),
+        (5, "Variax (unknown member)"),
+        (6, "Variax (unknown member)"),
+    ] {
+        let mut reply = SYNTHETIC_MEMBER_ZERO_IDENTITY;
+        reply[10] = member;
+        let backend = CaptureBackend::new(vec![
+            pod(vec![pod_identity()]),
+            guitar(vec![(
+                VariaxRequest::Identity.bytes(),
+                Some(reply.to_vec()),
+            )]),
+        ]);
+        let report = run_command(
+            W::DeviceReadCurrent,
+            &["variax", "--yes"],
+            &backend,
+            fixture,
+        );
+        backend.assert_finished(2);
+        let row = &report.units[0];
+        assert_eq!(row.model, expected_model);
+        assert_eq!(row.state, State::Unverified, "{report:?}");
+        assert!(row.settings.is_none());
+        assert!(row.operations.is_empty());
+    }
+}
+
+#[cfg(feature = "usb")]
+#[test]
+fn variax_current_read_rechecks_identity_and_withholds_failed_snapshots() {
+    use VariaxRequest::{Identity, SessionOff, SessionOn};
+
+    let mut missing_second_block = metadata_pair(b"Rig");
+    missing_second_block[1].1 = None;
+    let read = |metadata| {
+        [variax_identity(), (SessionOn.bytes(), None)]
+            .into_iter()
+            .chain(metadata)
+            .chain([(SessionOff.bytes(), None)])
+            .collect()
+    };
+    for (requests, release_fails, expected, detail_prefix) in [
+        (
+            vec![(Identity.bytes(), pod_identity().1)],
+            false,
+            State::Incomplete,
+            "The reply is not a Variax identity.",
+        ),
+        (
+            vec![(
+                Identity.bytes(),
+                Some(crate::linux_transport::SYNTHETIC_MEMBER_ZERO_IDENTITY.to_vec()),
+            )],
+            false,
+            State::Unverified,
+            "The connected device",
+        ),
+        (
+            read(missing_second_block),
+            false,
+            State::Incomplete,
+            "No 200-byte metadata reply to Metadata2.",
+        ),
+        (
+            read(metadata_pair(b"Rig")),
+            true,
+            State::CleanupFailed,
+            "Checked release failed: Fake release failed.",
+        ),
+    ] {
+        let mut backend = CaptureBackend::new(vec![
+            pod(vec![pod_identity()]),
+            guitar(vec![variax_identity()]),
+            guitar(requests),
+        ]);
+        backend.fail_release_on_close = release_fails.then_some(3);
+        let report = run_command(
+            W::DeviceReadCurrent,
+            &["variax", "--yes"],
+            &backend,
+            fixture,
+        );
+        backend.assert_finished(3);
+        let row = &report.units[0];
+        assert_eq!(row.state, expected, "{report:?}");
+        let detail = row.detail.as_deref().unwrap();
+        assert!(detail.starts_with(detail_prefix), "{report:?}");
+        if release_fails {
+            assert_eq!(detail, detail_prefix);
+        }
+        assert!(row.settings.is_none());
+        assert!(row.operations.is_empty());
+    }
 }
 
 #[test]

@@ -88,6 +88,43 @@ type mismatches, nonexistent parameters, Unicode bounds, every truncated prefix,
 and corrupted lengths. These checks establish compatibility for the tested
 files and edits; they do not establish that arbitrary models are valid on hardware.
 
+## Electric Variax 500/700 prerequisites
+
+[#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) covers
+both electric models. Central maps them to the shared MIDI product
+`0x00070000` and lists family firmware 3.05 and 3.10. The reply cannot
+distinguish the instruments. Installed firmware, exact identity replies and
+native routes still need evidence attributable to each model. Central lists
+Acoustic (`0x00070001`), Bass (`0x00070002`), Tyler (`0x00070005`) and
+Bass 705 (`0x00070006`) separately. [Firmware provenance](../research/artifact-provenance.md).
+
+Two synthetic L6PA presets were compared with their PINF targets set to
+`0x00070004` and `0x00070000`. Rust and the original Workbench 1.75 Java
+reader agreed on all four summaries. Each pair differed only in the target.
+Rust tests compare model and parameter fields, byte-preserving reads, and
+renames. They also check mixed-target L6BA banks and L6CO collections. The
+fixture payloads are identical across
+targets by construction. Representative files and reads from each model,
+model-data differences and renderer equivalence remain pending. The existing
+[full-output oracle](../research/host-pipeline.md) uses the 300/600 target.
+
+The existing [member-zero comparator](linux-transport.md#identity-compare)
+is synthetic. The current-settings fake checks that the shared identity
+stays unverified and that a wrong-family reply stops the read before its
+session starts. A missing metadata block exercises session cleanup and
+checked link release. A failed release suppresses a complete synthetic
+300/600 snapshot. A successful 500/700 read still needs a route-attributed,
+pinned request and reply. The PODxt Live and standalone VUI adapter evidence
+in the transport reference describes candidate host paths.
+
+1. Qualify one bounded read and checked release in a fake from pinned local
+   evidence. Then add the read-only GUI and matching CLI action through
+   the shared family path, with unsupported routes identified explicitly.
+2. Qualify working-buffer behavior and coefficient parity before adding
+   audition. Evaluate stored writes separately against the original store
+   flow. Physical checks need separately approved owner or community test
+   cards.
+
 ## Native DSP packing primitive
 
 `src/dsp.rs` implements the native engine's intermediate `L6VariaxHWPatch::Pack`
