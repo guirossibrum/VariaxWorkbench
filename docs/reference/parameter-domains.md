@@ -104,4 +104,8 @@ and file reader only; no editor, native library or device API is opened.
 These checks establish supported edit/file behavior. They do not exhaust
 coefficient combinations, test sustain/bending/tuning audio, prove equivalence
 to physical piezo sensing, establish firmware compatibility or authorize device
-traffic. Broader generator parity remains #6 and synthetic signal coverage #33.
+traffic. The scoped [#6 generator comparison](https://github.com/guirossibrum/VariaxWorkbench/issues/6#issuecomment-7119393487)
+and the [#33 original-reference replay](../research/host-wide-corpus.md#fivefold-corpus-33)
+passed against the initialized reference. Historical runtime equivalence
+remains [#5](https://github.com/guirossibrum/VariaxWorkbench/issues/5).
+Independent pitch and decay comparisons remain [#33](https://github.com/guirossibrum/VariaxWorkbench/issues/33).

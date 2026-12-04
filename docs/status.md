@@ -41,24 +41,29 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
   identity, wrong-family refusal, failed read and checked release in fakes.
   [Scope and evidence](reference/preset-files.md#electric-variax-500700-prerequisites).
 
-- Offline recording preserves WAV and exact-clock AIFF bytes across
-  104 injected stream cases and 20 file-backed cases, including partial
-  exports and explicit event recovery after drain errors. See the
-  [synthetic stream matrix](guides/recording.md#synthetic-stream-expansion-33) (#33).
+Each of the eight selected [#33 offline suites](https://github.com/guirossibrum/VariaxWorkbench/issues/33#issuecomment-7424641842)
+met its own fivefold target.
 
-- The offline Variax main-code receiver matrix covers 1,793 distinct
-  inputs against a 236-case baseline. Refusal, interruption and retained
-  model intent are covered. See the
-  [receiver simulation](research/receiver-simulation.md#main-code-receiver-fault-expansion-33) (#33).
+| Suite | Distinct baseline → verified total |
+| --- | ---: |
+| [Original-reference Variax full programs](research/host-wide-corpus.md#fivefold-corpus-33) | 2,322 → 11,610 |
+| [Legacy VWM files](guides/bank-editor.md#individual-legacy-vwm-file-coverage) | 4,432 → 44,170 |
+| [VWB banks](guides/bank-editor.md#distinct-bank-and-collection-coverage) | 264 → 4,390 |
+| [L6C collections](guides/bank-editor.md#distinct-bank-and-collection-coverage) | 23 → 4,250 |
+| [Checked Variax library transport](reference/variax-shared-procedures.md#offline-checked-library-sweep-33) | 17 → 160 |
+| [Injected recording streams](guides/recording.md#synthetic-stream-expansion-33) | 14 → 104 |
+| [In-memory Variax main-code receiver](research/receiver-simulation.md#main-code-receiver-fault-expansion-33) | 236 → 1,793 |
+| [Individual PODxt Live saved-tone CLI edits](reference/editor-file-transitions.md#saved-podxt-live-tone-edit-matrix-33) | 8 → 54 |
+
+[#6](https://github.com/guirossibrum/VariaxWorkbench/issues/6#issuecomment-7119393487)
+completed the scoped Rust/native comparison. The #33 extension matched
+all 11,617 executions byte-for-byte in each original engine lifetime mode.
+The [synthetic measurement fixtures](rig-check/audio-steps.md#offline-synthetic-measurement-fixtures-33)
+check bend pitch over time, overlapping stem timing and calibrated decay
+against analytical targets. Model-specific, combined signal and physical
+comparisons remain pending.
 
 Editors and CLI:
-
-- The offline PODxt Live saved-tone edit matrix covers 54 distinct CLI
-  inputs against an eight-case baseline. The original reader agreed on
-  edited fields in two synthetic samples. The
-  [file transition evidence](reference/editor-file-transitions.md#saved-podxt-live-tone-edit-matrix-33)
-  records the serializer differences (#33).
-
 
 - The Variax connection card labels a retained library from an earlier
   attachment as unverified and points to Refresh. Offline fixtures cover
@@ -168,10 +173,6 @@ Editors and CLI:
 - Variax tuning edits send live only while Alternate Tuning is on (#459).
   CLI live-edit and live history also skip disabled-tuning-only changes.
   Offline tests cover the skip and the full upload when tuning is enabled (#514).
-- The offline checked Variax sweep covers 160 distinct transport inputs
-  against a 17-case baseline. The editor completion matrix verifies two
-  eligible publications and 78 rejected completions. See the
-  [shared Variax procedures](reference/variax-shared-procedures.md#offline-checked-library-sweep-33) (#33).
 - CLI librarian Cancel restores the retained Variax working buffer (#518).
   Fake transport verifies the full upload after successive auditions with a
   different open document, the typed restore event, and refusal on another route.
