@@ -329,6 +329,10 @@ impl BundleFile {
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/common/bank_truncations.rs"]
+mod bank_truncations;
+
+#[cfg(test)]
 mod tests {
     #[cfg(feature = "gui")]
     #[test]
@@ -356,32 +360,13 @@ mod tests {
         }
     }
 
+    use super::bank_truncations::{example_with_patch_kind, rejected_inputs};
     use super::*;
-    fn chunk(id: &[u8; 4], payload: &[u8]) -> Vec<u8> {
-        let mut b = id.to_vec();
-        b.extend_from_slice(&(payload.len() as u32).to_be_bytes());
-        b.extend_from_slice(payload);
-        if !payload.len().is_multiple_of(2) {
-            b.push(0);
-        }
-        b
-    }
+
     fn example() -> Vec<u8> {
         example_with_patch_kind(*b"L6PA")
     }
-    fn example_with_patch_kind(kind: [u8; 4]) -> Vec<u8> {
-        let mut info = vec![0; 68];
-        info[4..6].copy_from_slice(&('B' as u16).to_be_bytes());
-        let mut bank = b"BANK".to_vec();
-        bank.extend(chunk(b"BINF", &info));
-        let mut preset = include_bytes!("../../../../tests/fixtures/editor-preset.vwm").to_vec();
-        preset[8..12].copy_from_slice(&kind);
-        bank.extend_from_slice(&preset);
-        let mut bundle = b"L6BA".to_vec();
-        bundle.extend(chunk(b"HEAD", &1u32.to_be_bytes()));
-        bundle.extend(chunk(b"LIST", &bank));
-        chunk(b"FORM", &bundle)
-    }
+
     #[test]
     fn edits_embedded_preset_and_preserves_the_rest() {
         let bytes = example();
@@ -485,12 +470,8 @@ mod tests {
 
     #[test]
     fn malformed_bundle_lengths_fail_without_panics() {
-        let bytes = example();
-        for n in 0..bytes.len() {
-            assert!(BundleFile::parse(bytes[..n].to_vec()).is_err());
+        for bytes in rejected_inputs() {
+            assert!(BundleFile::parse(bytes).is_err());
         }
-        let mut invalid = bytes;
-        invalid[28..32].copy_from_slice(&u32::MAX.to_be_bytes());
-        assert!(BundleFile::parse(invalid).is_err());
     }
 }
