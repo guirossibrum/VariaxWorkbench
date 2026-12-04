@@ -102,14 +102,16 @@ show before and after it.
 5. **Unplug and replug only VDI.** Keep PODxt USB connected and Workbench open.
    Note any verified detach, loss of verification, and the return of the same
    guitar. Identity silence alone cannot establish detach. Confirm Follow
-   resumes with **Session library reused** and no new sweep. In TRACE,
-   match `session_library_reused` through `caused_by` to the fresh guitar
-   sweep from step 2 in this session. A new sweep or fresh-library result
-   during the return fails the reuse check. From just before VDI unplug
-   through verified Follow after replug, apply the same PODxt interface-0
-   checks as in step 2. A `Continuity/Failed` outcome, interface release or
-   new claim/open fails paired continuity. An incomplete trace leaves it
-   unverified, even if the guitar library is reused.
+   resumes without a new sweep. Device connections shows **Earlier session
+   library · source guitar unverified** for the retained library. In TRACE,
+   match the unchanged `session_library_reused` outcome through `caused_by`
+   to the fresh guitar sweep from step 2 in this session. A new sweep or
+   fresh-library result during the return fails the reuse check. Use
+   **Download from guitar…** only as a separate Refresh after the paired run.
+   From just before VDI unplug through verified Follow after replug, apply
+   the same PODxt interface-0 checks as in step 2. A `Continuity/Failed`
+   outcome, interface release or new claim/open fails paired continuity.
+   An incomplete trace leaves it unverified, even if the library is reused.
 6. **Quit normally.** Match the Quit operation to successful checked
    releases for both Variax and PODxt, then an applied Quit and a normal
    session end. Record a failed or missing release, interrupt quarantine,
