@@ -29,6 +29,8 @@ use identity::{Guitar, Identify, Job, JobKind, Outcome, PendingPodxtRelease, Wor
 #[cfg(all(test, feature = "usb"))]
 pub(super) use identity::{pod::identify_and_release, simulate_podxt_startup};
 use std::collections::BTreeMap;
+#[cfg(all(feature = "usb", target_os = "linux"))]
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 pub(super) const PODXT_RELEASE_HUNG: &str =
@@ -956,6 +958,13 @@ impl Bridge {
     }
 }
 
+#[cfg(all(feature = "usb", target_os = "linux"))]
+enum LaunchRecovery {
+    AwaitingInventory,
+    Eligible(AttachmentKey, Arc<AtomicBool>),
+    Closed,
+}
+
 pub(super) struct DetectionService {
     source: inventory::Source,
     attachments: BTreeMap<String, Attachment>,
@@ -967,6 +976,8 @@ pub(super) struct DetectionService {
     trace_root: Option<TraceOperation>,
     pending_podxt_release: Option<PendingPodxtRelease>,
     inventory_current: bool,
+    #[cfg(all(feature = "usb", target_os = "linux"))]
+    launch_recovery: LaunchRecovery,
     #[cfg(all(feature = "usb", target_os = "macos", not(test)))]
     mac_quit_deadline: Option<Instant>,
 }
@@ -1021,6 +1032,8 @@ impl DetectionService {
             trace_root: None,
             pending_podxt_release: None,
             inventory_current: false,
+            #[cfg(all(feature = "usb", target_os = "linux"))]
+            launch_recovery: LaunchRecovery::AwaitingInventory,
             #[cfg(all(feature = "usb", target_os = "macos", not(test)))]
             mac_quit_deadline: None,
         }
@@ -1184,6 +1197,8 @@ impl DetectionService {
             Scan::Automatic => None,
         };
         self.refresh_attachments(listed, confirmed);
+        #[cfg(all(feature = "usb", target_os = "linux"))]
+        self.update_launch_recovery();
         #[cfg(test)]
         if matches!(scan, Scan::Automatic)
             && let Some(source) = self.source.inline_fixture()
@@ -1442,6 +1457,48 @@ impl DetectionService {
             } else if !same_attachment {
                 worker.cancel();
             }
+        }
+    }
+
+    #[cfg(all(feature = "usb", target_os = "linux"))]
+    fn update_launch_recovery(&mut self) {
+        match &self.launch_recovery {
+            LaunchRecovery::AwaitingInventory => {
+                // Initial device readiness may lag behind the USB inventory.
+                let mut relays = self.attachments.values().filter(|attachment| {
+                    attachment.bridge.is_some()
+                        && !attachment.key.standalone_variax
+                        && attachment.key.registry_id.is_none()
+                });
+                self.launch_recovery = match (relays.next(), relays.next()) {
+                    (Some(relay), None) if relay.key.address.is_some() => {
+                        LaunchRecovery::Eligible(relay.key.clone(), Arc::new(AtomicBool::new(true)))
+                    }
+                    _ => LaunchRecovery::Closed,
+                };
+            }
+            LaunchRecovery::Eligible(key, permission)
+                if !self
+                    .attachments
+                    .get(&key.path)
+                    .is_some_and(|entry| entry.key == *key) =>
+            {
+                permission.store(false, Ordering::Relaxed);
+                self.launch_recovery = LaunchRecovery::Closed;
+            }
+            _ => {}
+        }
+    }
+
+    #[cfg(all(feature = "usb", target_os = "linux"))]
+    fn launch_recovery_permission(&self, job: &Job) -> Option<Arc<AtomicBool>> {
+        match &self.launch_recovery {
+            LaunchRecovery::Eligible(key, permission)
+                if job.kind == JobKind::Initial && job.attachment == *key =>
+            {
+                Some(Arc::clone(permission))
+            }
+            _ => None,
         }
     }
 
@@ -2637,6 +2694,10 @@ impl DetectionService {
         {
             bridge.trace_cause = None;
         }
+        #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
+        let launch_recovery = self.launch_recovery_permission(&job);
+        #[cfg(all(not(test), not(all(feature = "usb", target_os = "linux"))))]
+        let launch_recovery: Option<Arc<std::sync::atomic::AtomicBool>> = None;
         match Worker::start_traced(
             job.clone(),
             trace.clone(),
@@ -2672,6 +2733,7 @@ impl DetectionService {
                     guitar.or_else(|| (job.kind == JobKind::ReattachGuitarDriver).then_some(trace)),
                     trace,
                     publish,
+                    launch_recovery.as_deref(),
                 )
             },
         ) {

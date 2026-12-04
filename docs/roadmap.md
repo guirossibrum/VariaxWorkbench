@@ -24,7 +24,10 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 - [ ] [#421](https://github.com/guirossibrum/VariaxWorkbench/issues/421) tracks hardware startup sync with an edited Variax buffer. Refresh playback is enabled under #463. Verify that normal startup restores the edited working model and that a bank-boundary stop follows the name-based Program Change and buffer restore sequence.
 
-- [ ] [#420](https://github.com/guirossibrum/VariaxWorkbench/issues/420) tracks the Linux quit and relaunch check with the guitar connected.
+- [ ] [#420](https://github.com/guirossibrum/VariaxWorkbench/issues/420) awaits
+  the owner’s Linux quit and relaunch on the same USB attachment, plus tab close
+  and replug. Check that a later unbound attachment offers consented Retry and
+  that a healthy one verifies normally.
 
 - [ ] [#415](https://github.com/guirossibrum/VariaxWorkbench/issues/415) tracks the native window check of the Variax photo, inspector and tuning card in the combined #410 build.
 
