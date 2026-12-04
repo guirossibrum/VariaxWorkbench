@@ -16,6 +16,9 @@ use super::preset::{PresetParameter, Wb2Preset};
 mod backup;
 pub use backup::{BackupLabel, LocalCalendar, dated_backup_basename};
 
+mod upload;
+pub use upload::{Upload, UploadOutcome, UploadPreset, UploadTransport, upload_presets};
+
 pub use line6_devices::family::workbench_hd::{BANKS_PER_BUNDLE, PRESETS_PER_BANK};
 
 /// A validated preset and the complete WB2P bytes used when writing it.

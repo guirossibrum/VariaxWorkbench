@@ -47,7 +47,7 @@ rule to H27.
 | H10 | Download selected, command 300, reads through the HD transfer helper. | #405. 1.75 Read and Sync are a different procedure. | Apply #405. Do not call Variax Sync. The helper body is still unopened. | Open |
 | H11 | Download all, command 302, reads 12 banks of 5. A successful detect can start it. | #405. | Apply #405. Same limit on the unopened helper. | Open |
 | H12 | Upload selected commits with `0x43` and `0x61`, then a 5000 ms checksum wait. | #405. The 1.75 store also uses `0x61`, with a 100 ms gap and one `0x71` wait. | Apply #405. Do not insert the 100 ms or a full read-back. Ships labelled untested. | Open |
-| H13 | Upload all writes a backup file, then the same 12 by 5 store. | #405 for the procedure. #241 for the new file. | Apply both. The file uses the H27 name and an atomic create. | Open |
+| H13 | Upload All attempts the dated User backup before the 12 by 5 store. An ordinary backup failure still leads to commit. | #405 for the procedure. #241 for the new file. | Apply both. The file uses the H27 name and an atomic create. | The shared workflow is verified with fake commit and release. Wire store and native connection remain pending. |
 | H14 | Progress dialog, “2 of 60”, Cancel. Cancel's effect on the state machine is unverified. | #434 stops a 1.75 worker. Its DSP steps are not this dialog. | Show the dialog and stop the host worker. Leave the guitar state unverified. | Open |
 | H15 | String Levels reads `0x57`, updates `0x54` (44 bytes), stores `0x56`. | V08 uses the same opcodes and a different encoding. #405 says use HD's exchange. | Reuse the dialog shell. Do not send the 1.75 payload. | Open |
 | H16 | Alternate-tuning dialog. Send `0x3D`, request `0x1B`. Which button calls which builder is unverified. | #459 gates 1.75 tuning sends. It does not describe `0x3D`. | Use the two-list dialog. Keep unverified buttons off the transcript. | Open |
@@ -61,7 +61,7 @@ rule to H27.
 | H24 | Invalid body or pickup, and a failed string-level read, use `EMDB`, `EMDP`, and `ESLG`. The producers were not opened. | None. | Session-log them only after a producer is traced. | Open |
 | H25 | Extract all models is command 3. No English menu title was recovered. | None. | Leave it out. | Open |
 | H26 | Static macOS evidence traces startup reads and fixed exit writes for `LastGuitarPresets.bun` and `AltTunings.dat`. `FactoryPresets.bun` is a startup input. | Owner answer 8 requires consent before exit writes. | Read the factory bundle locally. Ask before writing the other two on exit. | Factory preview, offline WBAT codec and consent-controlled exit publication implemented. Native-emitted byte comparison pending. |
-| H27 | A dated `.bun` name, labelled with the model or with `User`. Static macOS 2.15 evidence shows a local calendar, fixed English months and a 12-hour clock with lowercase `am` or `pm`. | #241: a new copy does not replace an existing file. | Apply #241. Use HD's name for the H13 file. | The offline formatter is implemented in #527. The creation caller is pending. Windows clock conversion and original runtime output remain unverified. |
+| H27 | A dated `.bun` name, labelled with the model or with `User`. Static Windows and macOS 2.15 evidence shows a local calendar, fixed English months and a 12-hour clock with lowercase `am` or `pm`. | #241: a new copy does not replace an existing file. | Apply #241. Use HD's name for the H13 file. | Offline H13 publication from supplied local calendar fields is covered by #527. Original runtime output is unobserved. |
 
 ### Startup and backup files (#529)
 
@@ -86,9 +86,9 @@ for native-emitted WBAT comparison. Dated backup naming is tracked under #527.
   successful companion writes. Quit proceeds after acknowledgment with no
   retry or rollback. Refreshing an occupied fixed path requires an approved
   exception to #241.
-- **Dated backup.** The H27 formatter accepts local calendar fields. A future
-  dated backup caller must obtain those fields and publish the bundle atomically
-  to a new path.
+- **Dated backup.** The shared H13 caller supplies local calendar fields and
+  uses atomic non-overwriting publication. The native route needs a host
+  calendar provider and an admitted upload transport.
 
 Changed model names are red with an asterisk in the Pilot's Guide. That
 marker is not its own action row. Question 3 asks which wording to use.
