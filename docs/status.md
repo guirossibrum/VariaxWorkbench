@@ -31,6 +31,12 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- The offline POD 2.0, POD Pro and Flextone II reader checks the connected
+  identity, 36-slot addressing and bounded working and stored reply frames.
+  Four synthetic tests cover wrong-device refusal, malformed replies and
+  exact preservation of all 71 unpacked bytes
+  ([#499](https://github.com/guirossibrum/VariaxWorkbench/issues/499)).
+
 Editors and CLI:
 
 - The Workbench HD desktop tab and `preset inspect FILE` share the read-only
