@@ -2,7 +2,7 @@
 //! firmware admission are separate from the static protocol profile.
 
 use super::procedures::request_editor_tone;
-use super::profile::{SHARC_PROFILES, SharcLayout, SharcModelGroup, SharcProfile};
+use super::profile::{SHARC_PROFILES, SharcLayout, SharcProfile};
 use super::store::store_member_block;
 use super::transfer::send_member_patch;
 use super::{
@@ -32,9 +32,7 @@ impl GuitarXtMember {
     fn from_identity(identity: &Identity) -> Option<Self> {
         SHARC_PROFILES
             .iter()
-            .find(|profile| {
-                profile.group == SharcModelGroup::GuitarXt && profile.matches_identity(identity)
-            })
+            .find(|profile| profile.matches_identity(identity))
             .map(Self)
     }
 

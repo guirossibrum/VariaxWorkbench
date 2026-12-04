@@ -12,11 +12,6 @@ pub enum SharcProduct {
     Podxt = 0x0003_0002,
     PodxtPro = 0x0003_0005,
     PodxtLive = 0x0003_000a,
-    BassPodxt = 0x0003_0006,
-    BassPodxtPro = 0x0003_0007,
-    BassPodxtLive = 0x0003_000b,
-    FlextoneIII = 0x0003_0003,
-    Hd147 = 0x0003_0004,
 }
 
 impl SharcProduct {
@@ -25,21 +20,11 @@ impl SharcProduct {
     }
 }
 
-/// Grouping used by `L6ProductConstants.IsPODxt`, `IsBassPODxt` and
-/// `IsSharcTone` and the Sharc editor.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SharcModelGroup {
-    GuitarXt,
-    BassXt,
-    Amplifier,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SharcLayout {
     Desktop,
     Pro,
     Live,
-    Amplifier,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,7 +47,6 @@ impl SharcBanks {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SharcReadCompletion {
     BlockEnd,
-    Pause100Ms,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,7 +68,6 @@ pub struct SharcUsbId {
 pub struct SharcProfile {
     pub product: SharcProduct,
     pub name: &'static str,
-    pub group: SharcModelGroup,
     pub layout: SharcLayout,
     /// The 16-bit member field of a Line 6 universal identity reply.
     pub identity_member: u16,
@@ -133,20 +116,10 @@ const fn usb(pid: u16) -> Option<SharcUsbId> {
 
 // L6SharcToneDevice.GetDeviceCapabilities returns 7 (read, write, tuner).
 // L6PODxtDevice.UpdateInstalledPacks adds the guitar XT pack query.
-const SHARC_CAPABILITIES: SharcCapabilities = SharcCapabilities {
-    get_patch: true,
-    send_patch: true,
-    tuner: true,
-    query_packs: false,
-};
-
-// The four device constructors set the banks and Java version floors.
-// L6SharcTonePatchManager.ChangeDeviceProgram uses the constructor's PC offset.
-// L6SharcTonePatchManager.RequestPatch selects the completion behavior.
+// The Guitar XT constructor sets the banks and Java version floor.
 const PODXT: SharcProfile = SharcProfile {
     product: SharcProduct::Podxt,
     name: "PODxt",
-    group: SharcModelGroup::GuitarXt,
     layout: SharcLayout::Desktop,
     identity_member: 0x0002,
     tone_member: 0x02,
@@ -161,8 +134,10 @@ const PODXT: SharcProfile = SharcProfile {
     program_change_offset: 0,
     read_completion: SharcReadCompletion::BlockEnd,
     capabilities: SharcCapabilities {
+        get_patch: true,
+        send_patch: true,
+        tuner: true,
         query_packs: true,
-        ..SHARC_CAPABILITIES
     },
 };
 
@@ -177,47 +152,7 @@ pub const PODXT_LIVE_PROFILE: SharcProfile = SharcProfile {
     ..PODXT
 };
 
-const BASS_PODXT: SharcProfile = SharcProfile {
-    product: SharcProduct::BassPodxt,
-    name: "Bass PODxt",
-    group: SharcModelGroup::BassXt,
-    layout: SharcLayout::Desktop,
-    identity_member: 0x0006,
-    tone_member: 0x06,
-    static_usb_id: usb(0x4250),
-    java_firmware_minimum: 0x0104_0000,
-    verified_identity_version: None,
-    banks: SharcBanks {
-        tones: 64,
-        amp_setups: 29,
-        fx_setups: Some(64),
-    },
-    program_change_offset: 1,
-    read_completion: SharcReadCompletion::BlockEnd,
-    capabilities: SHARC_CAPABILITIES,
-};
-
-const FLEXTONE_III: SharcProfile = SharcProfile {
-    product: SharcProduct::FlextoneIII,
-    name: "Flextone III",
-    group: SharcModelGroup::Amplifier,
-    layout: SharcLayout::Amplifier,
-    identity_member: 0x0003,
-    tone_member: 0x03,
-    static_usb_id: None,
-    java_firmware_minimum: 0,
-    verified_identity_version: None,
-    banks: SharcBanks {
-        tones: 36,
-        amp_setups: 32,
-        fx_setups: None,
-    },
-    program_change_offset: 1,
-    read_completion: SharcReadCompletion::Pause100Ms,
-    capabilities: SHARC_CAPABILITIES,
-};
-
-pub const SHARC_PROFILES: [SharcProfile; 8] = [
+pub const SHARC_PROFILES: [SharcProfile; 3] = [
     PODXT,
     SharcProfile {
         product: SharcProduct::PodxtPro,
@@ -229,33 +164,6 @@ pub const SHARC_PROFILES: [SharcProfile; 8] = [
         ..PODXT
     },
     PODXT_LIVE_PROFILE,
-    BASS_PODXT,
-    SharcProfile {
-        product: SharcProduct::BassPodxtPro,
-        name: "Bass PODxt Pro",
-        layout: SharcLayout::Pro,
-        identity_member: 0x0007,
-        tone_member: 0x07,
-        static_usb_id: usb(0x4252),
-        ..BASS_PODXT
-    },
-    SharcProfile {
-        product: SharcProduct::BassPodxtLive,
-        name: "Bass PODxt Live",
-        layout: SharcLayout::Live,
-        identity_member: 0x000b,
-        tone_member: 0x0b,
-        static_usb_id: usb(0x4642),
-        ..BASS_PODXT
-    },
-    FLEXTONE_III,
-    SharcProfile {
-        product: SharcProduct::Hd147,
-        name: "HD147",
-        identity_member: 0x0004,
-        tone_member: 0x04,
-        ..FLEXTONE_III
-    },
 ];
 
 #[cfg(test)]
