@@ -20,12 +20,12 @@ WIRING_BODIES = tuple(body for body in BODIES if body not in ACOUSTICS)
 TUNING_BODIES = (0x03100000, 0x03100003, 0x0310000D, 0x03100012,
                  0x03100013, 0x03100015, 0x03100017, 0x0310001B)
 QUOTAS = {'wiring': 5600, 'twelve-string': 1728, 'alternate-tuning': 960, 'predicate': 1000}
-NAMED_OFFSETS = (
-    (-2, 0, 0, 0, 0, 0),     # Drop D
-    (-2, -2, 0, 0, 0, -2),   # Open G
-    (-2, 0, 0, -2, -3, -2),  # Open D
-    (-2, 0, 0, 0, -2, -2),   # DADGAD
-)
+NAMED_OFFSETS = {
+    'Drop D': (-2, 0, 0, 0, 0, 0),
+    'Open G': (-2, -2, 0, 0, 0, -2),
+    'Open D': (-2, 0, 0, -1, -2, -2),
+    'DADGAD': (-2, 0, 0, 0, -2, -2),
+}
 SMOKE_PER_STRATUM = 8
 
 
@@ -66,7 +66,7 @@ def twelve_candidates(body):
         (1, 0.25, 0.0625, 0.375, 0.625, 0),
         (0.875, 0.0625, 0.75, 0.125, 0.5, 0.25),
     ))
-    base = defaults(body) | {TUNING: 1, **dict(zip(TUNING_SHIFTS, NAMED_OFFSETS[-1], strict=True))}
+    base = defaults(body) | {TUNING: 1, **dict(zip(TUNING_SHIFTS, NAMED_OFFSETS['DADGAD'], strict=True))}
     spreads = (0, 0.5, 12.25, 25)
     # Visit all mix and detune profiles before taking another combination of
     # either profile. Spread varies alongside, never as the only difference.
@@ -82,7 +82,7 @@ def twelve_candidates(body):
 
 def tuning_candidates(body, rng):
     base = defaults(body) | {TUNING: 1}
-    for shifts in (*NAMED_OFFSETS, *rotations(((-12, 12, -11, 11, -1, 1),))):
+    for shifts in (*NAMED_OFFSETS.values(), *rotations(((-12, 12, -11, 11, -1, 1),))):
         yield base | dict(zip(TUNING_SHIFTS, shifts, strict=True))
     for _ in range(240):
         shifts = tuple(rng.choice((-12, -7, -5, -2, -1, 0, 1, 2, 5, 7, 12)) for _ in TUNING_SHIFTS)
