@@ -52,6 +52,8 @@ impl GatePolicy for OwnerGrants {
             Operation::VariaxEditBufferWrite
             | Operation::VariaxStoreRestore
             | Operation::PodxtStoreRestore
+            | Operation::WorkbenchHdIdentity
+            | Operation::WorkbenchHdPresetSwitch
             | Operation::VariaxSlotRead => false,
             // "test my podxtlive same way": PODxt identity and current-tone read.
             Operation::PodxtIdentity | Operation::PodxtRead => true,

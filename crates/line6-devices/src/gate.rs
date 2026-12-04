@@ -30,6 +30,10 @@ pub enum Operation {
     PodxtLibraryRead,
     /// Program change to the Variax: switches the guitar's active preset.
     VariaxPresetSwitch,
+    /// Workbench HD identity, setup and guitar model query.
+    WorkbenchHdIdentity,
+    /// Workbench HD program change.
+    WorkbenchHdPresetSwitch,
     /// Variax edit-buffer transfer and live edits (G6).
     VariaxEditBufferWrite,
     /// Variax slot store and bank rename (G7).

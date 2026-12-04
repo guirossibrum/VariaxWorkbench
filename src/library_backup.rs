@@ -288,6 +288,8 @@ impl line6_devices::gate::GatePolicy for BackupPolicy {
             | line6_devices::gate::Operation::VariaxEditBufferWrite
             | line6_devices::gate::Operation::VariaxSlotRead
             | line6_devices::gate::Operation::PodxtStoreRestore
+            | line6_devices::gate::Operation::WorkbenchHdIdentity
+            | line6_devices::gate::Operation::WorkbenchHdPresetSwitch
             | line6_devices::gate::Operation::VariaxStoreRestore => false,
         }
     }
