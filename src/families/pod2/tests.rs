@@ -196,7 +196,8 @@ fn source_verified_tone_reopens_with_the_same_content_for_all_three_products() {
 #[test]
 fn unverified_mappings_refuse_conversion_instead_of_dropping_content() {
     for (offset, value, reason) in [
-        (46, 2, "outside the verified mappings"),
+        (46, 6, "outside the verified mappings"),
+        (46, 10, "outside the verified mappings"),
         (24, 0, "pre-amp volume"),
         (30, 1, "payload byte 30"),
         (8, 32, "amp index"),
@@ -312,4 +313,72 @@ fn tremolo_aliases_reopen_with_masked_speed_and_depth() {
         0x02030003,
         &[(0x100000, 0), (0x100001, 0x3f3f7efe)],
     );
+}
+
+#[test]
+fn chorus_and_flanger_reopen_for_each_selector_and_delay_alias() {
+    let mut payload = fixture_payload();
+    // 333 ms, depth 201, feedback 81, predelay 512. Set all mask-excluded
+    // bits to catch a reader using the full words.
+    payload[48..55].copy_from_slice(&[0xe1, 0x4d, 0xfe, 0xc9, 81, 0xfe, 0]);
+    let parameters = &[
+        (0x100000, 0x40403133),
+        (0x100001, 0x3f24ec4f),
+        (0x100002, 0x3e8d1a34),
+        (0x100003, 0x3f27ed99),
+    ];
+    for (selectors, id) in [
+        ([8, 4], 0x02030000),
+        ([0, 12], 0x0203000f),
+        ([1, 13], 0x02030001),
+        ([3, 15], 0x02030010),
+    ] {
+        for selector in selectors {
+            payload[46] = selector;
+            for (delay, effect) in [(0, 1), (1, 0)] {
+                payload[3] = delay;
+                payload[4] = effect;
+                assert_effect_round_trip(
+                    &payload,
+                    1024,
+                    Product::PodPro,
+                    ReadTarget::Working,
+                    &[1, 1, 0],
+                    id,
+                    parameters,
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn rotary_reopens_with_depth_in_the_shared_slow_speed_parameter() {
+    let mut payload = fixture_payload();
+    payload[46] = 2;
+    // Depth 41, fast flag 7, fast period 777 ms and slow period 1317 ms.
+    payload[47..53].copy_from_slice(&[41, 7, 0xf3, 9, 0xe5, 0x25]);
+    let stored = ReadTarget::Stored(Slot::new(0, 35).unwrap());
+    for (delay, effect, fast_flag, slow_high, slow_low) in
+        [(1, 0, 7, 0xe5, 0x25), (0, 1, 0, 0xf0, 0)]
+    {
+        payload[3] = delay;
+        payload[4] = effect;
+        payload[48] = fast_flag;
+        payload[51] = slow_high;
+        payload[52] = slow_low;
+        assert_effect_round_trip(
+            &payload,
+            512,
+            Product::FlextoneII,
+            stored,
+            &[1, 0, 35, 0],
+            0x02030002,
+            &[
+                (0x100000, u32::from(fast_flag != 0)),
+                (0x100001, 0x3fa4bc75),
+                (0x100002, 0x3f269a6a),
+            ],
+        );
+    }
 }
