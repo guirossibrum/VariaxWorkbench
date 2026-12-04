@@ -181,6 +181,11 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 ## Currently unavailable or not working
 
+- [ ] Vetta II Combo and Head implementation is deferred until the owner
+  approves resumption. Track future work in
+  [#495](https://github.com/guirossibrum/VariaxWorkbench/issues/495) and keep
+  the [Line 6 Edit model audit](research/line6-edit-model-coverage.md) as the
+  reference for both models.
 - [ ] The image-default Windows x87 math substitution fails the Mac generator's strict startup-constant check; its complete-generator replay stops. Historical Mac parity remains unresolved, and the optional portable profile is experimental.
 - [ ] Guided Rig Check does not record audio or measure pitch. Knob and channel listening is implemented. [#34](https://github.com/guirossibrum/VariaxWorkbench/issues/34).
 - [ ] [#452](https://github.com/guirossibrum/VariaxWorkbench/issues/452) owns the PODxt automatic draft-replay switch and the single-frame send on dirty-slot selection or hardware PC. Outgoing hardware-tweak protection remains tracked after 1.0 in [#409](https://github.com/guirossibrum/VariaxWorkbench/issues/409).

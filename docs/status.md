@@ -209,15 +209,6 @@ Other:
 - Rig Check catalogue 1.6, including real device steps. Audio steps
   8.2–8.5 stay unavailable.
 - HD500X and Spider V30: files and static traces only. No live device.
-- Vetta II Combo and Head have an offline preset reader foundation. Five
-  synthetic tests cover editor product IDs, current and stored dump framing,
-  both 64-slot banks, and malformed replies. Six fake-transport tests cover the
-  globals query, decoded fields, filtering, timeout and checked release,
-  including result suppression for both models. Two packetized fake transcripts
-  cover current/stored separation, malformed and wrong-slot replies, and all
-  four User/Factory read boundaries for both models. Native
-  reply filtering, firmware admission, factory write policy and writes remain
-  open ([#495](https://github.com/guirossibrum/VariaxWorkbench/issues/495)).
 - Recording: synthetic audio and WAV files only. No USB audio stream
   has been opened.
 
