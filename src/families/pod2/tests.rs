@@ -196,7 +196,7 @@ fn source_verified_tone_reopens_with_the_same_content_for_all_three_products() {
 #[test]
 fn unverified_mappings_refuse_conversion_instead_of_dropping_content() {
     for (offset, value, reason) in [
-        (46, 2, "compressor branch"),
+        (46, 2, "outside the verified mappings"),
         (24, 0, "pre-amp volume"),
         (30, 1, "payload byte 30"),
         (8, 32, "amp index"),
@@ -214,4 +214,102 @@ fn unverified_mappings_refuse_conversion_instead_of_dropping_content() {
             matches!(normalize_pod2_tone(&read, original_metadata()), Err(error) if error.contains(reason))
         );
     }
+}
+
+fn assert_effect_round_trip(
+    payload: &[u8; 71],
+    source_id: u32,
+    source: Product,
+    target: ReadTarget,
+    prefix: &[u8],
+    id: u32,
+    expected_parameters: &[(u32, u32)],
+) {
+    let frame = fixture_frame(prefix, payload);
+    let read = ReadRequest::new(source, source_id, target)
+        .unwrap()
+        .decode_reply(&frame)
+        .unwrap();
+    let tone = normalize_pod2_tone(&read, original_metadata()).unwrap();
+    assert_eq!((tone.source, tone.location), (source, target));
+    let saved = tone.file.as_bytes();
+    let reopened = PresetFile::parse(saved.to_vec()).unwrap();
+    assert_eq!(reopened.as_bytes(), saved);
+
+    for file in [&tone.file, &reopened] {
+        assert_eq!((file.device_id(), file.device_version()), (768, 0));
+        assert_eq!(file.name(), "Fixture 499");
+        let effect = file.model(0x050003).unwrap();
+        assert_eq!(
+            (effect.id, effect.ordinal, effect.enabled),
+            (id, 0, payload[4] != 0)
+        );
+        assert_eq!(effect.parameters.len(), expected_parameters.len());
+        for &(parameter, bits) in expected_parameters {
+            let value = file.parameter(effect.slot, parameter).unwrap();
+            assert_eq!((value.value_type, value.bits), (0, bits));
+        }
+
+        let delay = file.model(0x050004).unwrap();
+        assert_eq!(delay.enabled, payload[3] != 0);
+        assert_eq!(
+            file.parameter(delay.slot, 0x100000).unwrap().bits,
+            0x45034000
+        );
+    }
+}
+
+#[test]
+fn swell_reopens_with_one_scaled_parameter_and_independent_enable_flags() {
+    let mut payload = fixture_payload();
+    payload[46] = 14;
+    payload[48] = 37;
+    // HalfKnobCoder in SysEx mode yields f32(37 / 63).
+    for (delay, effect) in [(0, 7), (1, 0)] {
+        payload[3] = delay;
+        payload[4] = effect;
+        assert_effect_round_trip(
+            &payload,
+            1024,
+            Product::PodPro,
+            ReadTarget::Working,
+            &[1, 1, 0],
+            0x02000008,
+            &[(0x100000, 0x3f165966)],
+        );
+    }
+}
+
+#[test]
+fn tremolo_aliases_reopen_with_masked_speed_and_depth() {
+    let mut payload = fixture_payload();
+    payload[48..51].copy_from_slice(&[0xf1, 0x4d, 95]);
+    let target = ReadTarget::Stored(Slot::new(0, 35).unwrap());
+    // f32(1 / f32(333 / 1000)) differs from f32(1000 / 333).
+    // Depth is f32(95 / 127). The other effect positions are still nonzero.
+    for (selector, delay, effect) in [(5, 0, 1), (5, 1, 0), (9, 0, 0), (9, 1, 1)] {
+        payload[46] = selector;
+        payload[3] = delay;
+        payload[4] = effect;
+        assert_effect_round_trip(
+            &payload,
+            512,
+            Product::FlextoneII,
+            target,
+            &[1, 0, 35, 0],
+            0x02030003,
+            &[(0x100000, 0x40403133), (0x100001, 0x3f3f7efe)],
+        );
+    }
+
+    payload[48..50].copy_from_slice(&[0xf0, 0]);
+    assert_effect_round_trip(
+        &payload,
+        768,
+        Product::Pod20,
+        target,
+        &[1, 0, 35, 0],
+        0x02030003,
+        &[(0x100000, 0), (0x100001, 0x3f3f7efe)],
+    );
 }

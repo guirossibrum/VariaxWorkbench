@@ -43,6 +43,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
   ([#499](https://github.com/guirossibrum/VariaxWorkbench/issues/499)).
   Two further offline tests cover source-based compressor/post-amp conversion,
   parsed tone content after reopening, and refusal of unsupported mappings.
+  Two more generated round trips verify Swell time and Tremolo speed and depth,
+  including selector aliases, enable flags and omitted parameters.
 
 Editors and CLI:
 

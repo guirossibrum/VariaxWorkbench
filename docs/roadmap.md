@@ -165,8 +165,8 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
   [#527](https://github.com/guirossibrum/VariaxWorkbench/issues/527). See [loader evidence](research/workbench-hd-static-loader-evidence.md). The device, route, action, file, and artwork inventory is [workbench-hd-inventory.md](reference/workbench-hd-inventory.md) ([#472](https://github.com/guirossibrum/VariaxWorkbench/issues/472)) — [#31](https://github.com/guirossibrum/VariaxWorkbench/issues/31).
 
 - [ ] [#499](https://github.com/guirossibrum/VariaxWorkbench/issues/499)
-  tracks POD 2.0-target conversion beyond the source-verified compressor and
-  post-amp volume slice. Other effect models, pre-amp volume record handling
+  tracks POD 2.0-target conversion beyond Compressor, Swell and Tremolo
+  with post-amp volume. Other effect models, pre-amp volume record handling
   and unclaimed payload positions need independent evidence. Native MIDI
   admission and checked release are pending.
 

@@ -1,4 +1,4 @@
-//! Offline POD2 tone conversion for the source-verified compressor branch.
+//! Offline POD2 tone conversion for source-verified post-amp tones.
 //!
 //! The original sources are Line 6 Edit 3.06 build 104,
 //! `L6POD2MIDITranscoder.DecodePatch`, `L6POD2ParamMap`, and
@@ -21,8 +21,8 @@ pub struct NormalizedPod2Tone {
     pub file: PresetFile,
 }
 
-/// Convert a decoded tone in memory. This slice supports compressor selectors
-/// 7 and 11, the post-amp volume slot, and ASCII patch names. A pre-amp volume
+/// Convert a decoded tone in memory. Supported effects are Compressor (7/11),
+/// Swell (14) and Tremolo (5/9) with post-amp volume and ASCII names. A pre-amp volume
 /// move can produce duplicate slot records in the original and needs separate
 /// verification. Nonzero bytes with no traced mapping are refused.
 pub fn normalize_pod2_tone(
@@ -30,12 +30,34 @@ pub fn normalize_pod2_tone(
     metadata: Pod2ToneMetadata<'_>,
 ) -> Result<NormalizedPod2Tone, String> {
     let bytes = &read.packed;
-    if !matches!(bytes[46], 7 | 11) {
-        return Err(format!(
-            "POD2 effect selector {} is outside the verified compressor branch",
-            bytes[46]
-        ));
-    }
+    // DecodePatch calls MapFXType in decode mode before FXModelCoder. The
+    // combined-delay aliases 7 and 5 select the same models as 11 and 9,
+    // independently of the delay-enable byte.
+    let half_knob = |offset: usize| (f32::from(bytes[offset]) / 63.0).to_bits();
+    let unit = |offset: usize| (f32::from(bytes[offset]) / 127.0).to_bits();
+    let (effect_id, effect_parameters) = match bytes[46] {
+        7 | 11 => {
+            let ratio = (f32::from(bytes[48]) / 127.0 * 5.0) as u32;
+            (0x02000000, vec![(0x100000, ratio)])
+        }
+        14 => (0x02000008, vec![(0x100000, half_knob(48))]),
+        5 | 9 => {
+            // ModSpeedCoder.Decode in SysEx mode applies the 12-bit mask,
+            // then converts milliseconds to seconds before reciprocating.
+            let period = u16::from_be_bytes([bytes[48], bytes[49]]) & 0x0fff;
+            let seconds = f32::from(period) / 1000.0;
+            let speed = if seconds == 0.0 { 0.0 } else { 1.0 / seconds };
+            (
+                0x02030003,
+                vec![(0x100000, speed.to_bits()), (0x100001, unit(50))],
+            )
+        }
+        selector => {
+            return Err(format!(
+                "POD2 effect selector {selector} is outside the verified mappings"
+            ));
+        }
+    };
     if bytes[24] == 0 {
         return Err("POD2 pre-amp volume slot is outside the verified conversion".into());
     }
@@ -75,12 +97,9 @@ pub fn normalize_pod2_tone(
     // Slot and local parameter IDs come from GetModelForParam and ParamToPID.
     let enabled = |offset: usize| bytes[offset] != 0;
     let boolean = |offset| u32::from(enabled(offset));
-    let half_knob = |offset: usize| (f32::from(bytes[offset]) / 63.0).to_bits();
-    let unit = |offset: usize| (f32::from(bytes[offset]) / 127.0).to_bits();
     let delay_word = u32::from_be_bytes(bytes[26..30].try_into().expect("four delay bytes"));
     let delay_ms = ((delay_word & 0x1ffff) / 6) as f32 / 16383.0 * 3150.0;
     let gate_threshold = (f32::from(bytes[16]) / 96.0 * 96.0 - 96.0).to_bits();
-    let compressor_ratio = (f32::from(bytes[48]) / 127.0 * 5.0) as u32;
 
     let mut patch = b"PATC".to_vec();
     model(
@@ -157,14 +176,13 @@ pub fn normalize_pod2_tone(
             (0x010002, half_knob(43)),
         ],
     );
-    // MapFXType maps 7 to 11 on decode. GetFXParamDef exposes only the ratio
-    // for this branch, so the other effect positions have no PARM.
+    // GetFXParamDef emits only this model's declared parameters.
     model(
         &mut patch,
         0x050003,
-        0x02000000,
+        effect_id,
         enabled(4),
-        &[(0x100000, compressor_ratio)],
+        &effect_parameters,
     );
 
     let mut tags = b"UNFO".to_vec();
