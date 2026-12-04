@@ -146,23 +146,25 @@ fn failed_send_releases_without_waiting() {
 
 #[test]
 fn failed_release_suppresses_a_result_and_preserves_receive_error() {
-    for (reply, expected) in [
-        (
-            Ok(Some(REPLY.to_vec())),
-            "Checked release failed: release failed",
-        ),
-        (Ok(None), "Checked release failed: release failed"),
-        (
-            Err("receive failed".into()),
-            "receive failed Checked release also failed: release failed",
-        ),
-    ] {
-        let mut fake = Fake {
-            replies: [reply].into(),
-            release_error: Some("release failed"),
-            ..Fake::default()
-        };
-        assert_eq!(read(&mut fake, 196616), Err(expected.into()));
-        assert_eq!(fake.actions, [query(), wait(), Action::Release]);
+    for model in [Model::Combo, Model::Head] {
+        for (reply, expected) in [
+            (
+                Ok(Some(REPLY.to_vec())),
+                "Checked release failed: release failed",
+            ),
+            (Ok(None), "Checked release failed: release failed"),
+            (
+                Err("receive failed".into()),
+                "receive failed Checked release also failed: release failed",
+            ),
+        ] {
+            let mut fake = Fake {
+                replies: [reply].into(),
+                release_error: Some("release failed"),
+                ..Fake::default()
+            };
+            assert_eq!(read(&mut fake, model.editor_id()), Err(expected.into()));
+            assert_eq!(fake.actions, [query(), wait(), Action::Release]);
+        }
     }
 }

@@ -105,3 +105,116 @@ fn refuses_bad_framing_lengths_and_non_nibble_data() {
         assert_eq!(Read::Current.decode_reply(Model::Head, &bad), None);
     }
 }
+
+/// Drive the existing request and decoder over synthetic MIDI packets.
+/// This is a fixture for offline matching, separate from the original
+/// editor's native filtering and dispatch loop.
+fn replay_dump(
+    read: Read,
+    model: Model,
+    expected_request: [u8; 8],
+    replies: impl IntoIterator<Item = Vec<u8>>,
+) -> Option<Dump> {
+    use crate::midi::{Assembler, Event};
+    use crate::session::{
+        Link, Path,
+        testing::{Fake, packets},
+    };
+
+    let packets = replies
+        .into_iter()
+        .flat_map(|frame| packets(&frame))
+        .collect();
+    let mut link = Fake::from_bytes(
+        Path::new("offline Vetta II fixture"),
+        vec![(expected_request.to_vec(), packets)],
+    );
+    let mut assembler = Assembler::default();
+    link.write(&read.request()).unwrap();
+    let deadline = link.elapsed() + Read::REPLY_WAIT;
+    while let Some(packet) = link.read(deadline.saturating_sub(link.elapsed())).unwrap() {
+        for event in assembler.feed(&packet).unwrap() {
+            if let Event::Sysex(frame) = event
+                && let Some(dump) = read.decode_reply(model, &frame)
+            {
+                link.assert_finished();
+                assert_eq!(link.writes.len(), 1);
+                return Some(dump);
+            }
+        }
+        if link.elapsed() >= deadline {
+            break;
+        }
+    }
+    link.assert_finished();
+    assert_eq!(link.elapsed(), Duration::from_secs(3));
+    assert_eq!(link.writes.len(), 1);
+    None
+}
+
+#[test]
+fn packetized_current_and_stored_replies_keep_model_and_address() {
+    for model in [Model::Combo, Model::Head] {
+        let (edit, edit_bytes) = dump_frame(None);
+        let (factory, _) = dump_frame(Some(64));
+        let current = replay_dump(
+            Read::Current,
+            model,
+            [0xf0, 0, 1, 0x0c, 3, 0x0c, 1, 0xf7],
+            [factory, edit.clone()],
+        );
+        assert_eq!(
+            current,
+            Some(Dump {
+                model,
+                bytes: edit_bytes
+            })
+        );
+
+        for (bank, index, address, wrong_address) in [
+            (0, 0, 0, 1),
+            (0, 63, 63, 64),
+            (1, 0, 64, 63),
+            (1, 63, 127, 126),
+        ] {
+            let (mut right, mut expected) = dump_frame(Some(address));
+            // Distinguish the wanted payload from both unrelated dump forms.
+            right[7..9].copy_from_slice(&[0x0a, 0x05]);
+            expected[0] = 0xa5;
+            let (wrong, _) = dump_frame(Some(wrong_address));
+            let mut malformed = right.clone();
+            malformed[3] = 0x0d;
+            let result = replay_dump(
+                stored(bank, index),
+                model,
+                [0xf0, 0, 1, 0x0c, 3, 0, address, 0xf7],
+                [edit.clone(), wrong, malformed, right],
+            );
+            assert_eq!(
+                result,
+                Some(Dump {
+                    model,
+                    bytes: expected
+                })
+            );
+        }
+    }
+}
+
+#[test]
+fn packetized_stored_read_with_only_invalid_replies_yields_no_dump() {
+    let (mut malformed, _) = dump_frame(Some(64));
+    malformed[7] = 0x10;
+    let (wrong, _) = dump_frame(Some(63));
+    for model in [Model::Combo, Model::Head] {
+        assert_eq!(
+            replay_dump(
+                stored(1, 0),
+                model,
+                [0xf0, 0, 1, 0x0c, 3, 0, 64, 0xf7],
+                [malformed.clone(), wrong.clone()],
+            ),
+            None
+        );
+    }
+}
