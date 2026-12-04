@@ -48,6 +48,11 @@ Editors and CLI:
   Tests cover CLI dispatch and a synthetic 12-bank, 60-slot desktop preview
   alongside an explicit editable opening of the same bundle
   ([#529](https://github.com/guirossibrum/VariaxWorkbench/issues/529)).
+- Workbench HD asks before saving the cached baseline and user tunings at
+  quit. The desktop and CLI share atomic non-overwriting publication and
+  per-file results. Synthetic tests cover decline, missing or invalid sources,
+  occupied paths and partial failure
+  ([#529](https://github.com/guirossibrum/VariaxWorkbench/issues/529)).
 - Workbench HD opens editable WB2P, WB2K and WB2B drafts in the desktop and
   CLI. Each preset keeps its own Undo, Redo, undoable Revert and unsaved state.
   Offline tests cover rendered words, a desktop slider drag and close prompt,

@@ -189,6 +189,7 @@ pub use families::workbench_hd::offline_editor as workbench_hd_editor;
 pub use families::workbench_hd::preset as workbench_hd_preset;
 pub use families::workbench_hd::preview as workbench_hd_preview;
 pub use families::workbench_hd::program as workbench_hd_program;
+pub use families::workbench_hd::quit as workbench_hd_quit;
 pub use families::workbench_hd::tuning as workbench_hd_tuning;
 
 pub const HEADER: [u8; 6] = [0xf0, 0, 1, 0x0c, 7, 0];

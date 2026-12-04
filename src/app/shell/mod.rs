@@ -1,7 +1,10 @@
 //! Application navigation, tab lifecycle, and shared commands.
 use super::variax_panel::VariaxEditor;
 use super::*;
-use variax_workbench::ui::{assets, chrome, connections, theme};
+use variax_workbench::{
+    ui::{assets, chrome, connections, interaction::button_input, theme},
+    workbench_hd_quit::{Decision as Wb2QuitDecision, FileOutcome as Wb2QuitOutcome, SessionFiles},
+};
 
 mod connection_inventory;
 mod detect;
@@ -31,9 +34,20 @@ const SUPPORTED_LIVE_DEVICES: &[(&str, &str)] = &[
 
 pub(super) enum CloseRequest {
     Tab(TabId),
-    Quit { approved: Vec<TabId> },
-    ReleaseTab { id: TabId },
+    Quit {
+        approved: Vec<TabId>,
+    },
+    ReleaseTab {
+        id: TabId,
+    },
     ReleaseQuit,
+    ConfirmWb2Quit {
+        release: Disposition,
+    },
+    Wb2QuitResults {
+        outcomes: [Wb2QuitOutcome; 2],
+        release: Disposition,
+    },
 }
 
 fn show_close_summary(ui: &mut egui::Ui, selected: TabId, tabs: &[tabs::PendingTab]) {
@@ -153,6 +167,7 @@ impl Workbench {
             close_discards: Vec::new(),
             recording_close_pending: false,
             wb2_factory_names: None,
+            wb2_quit_files: None,
             #[cfg(test)]
             tab_buttons: HashMap::new(),
             #[cfg(test)]
@@ -161,12 +176,12 @@ impl Workbench {
     }
 
     pub(super) fn from_options(ctx: &egui::Context, options: GuiOptions) -> Self {
-        let wb2_factory_path = variax_workbench::workbench_hd_factory::path(
-            options
-                .preferences
-                .parent()
-                .expect("editor preferences have a parent"),
-        );
+        let data_root = options
+            .preferences
+            .parent()
+            .expect("editor preferences have a parent");
+        let wb2_factory_path = variax_workbench::workbench_hd_factory::path(data_root);
+        let wb2_quit_files = SessionFiles::load(data_root, data_root);
         let mut app = Self::new(
             ctx,
             EditorDefaults {
@@ -186,6 +201,7 @@ impl Workbench {
         app.screenshot = options.screenshot;
         // Apply the startup view only while opening the startup file or example.
         app.defaults.startup_panel = None;
+        app.wb2_quit_files = Some(wb2_quit_files);
         let operation = Operation::begin(variax_workbench::session_log::Endpoint::Workbench);
         match variax_workbench::workbench_hd_factory::load(
             &wb2_factory_path,
@@ -473,7 +489,12 @@ impl Workbench {
         if self.picker.is_open() {
             return;
         }
-        if self.recording_close_pending {
+        if matches!(
+            self.close_request,
+            Some(CloseRequest::ConfirmWb2Quit { .. } | CloseRequest::Wb2QuitResults { .. })
+        ) {
+            self.wb2_quit_dialog(ctx);
+        } else if self.recording_close_pending {
             self.recording_quit_dialog(ctx);
         } else if let Some(id) = self.closing_tab {
             let summaries = self.close_summaries();
@@ -645,7 +666,10 @@ impl Workbench {
             let consider = match request {
                 CloseRequest::Tab(id) => entry.id == *id,
                 CloseRequest::Quit { approved } => !approved.contains(&entry.id),
-                CloseRequest::ReleaseTab { .. } | CloseRequest::ReleaseQuit => return,
+                CloseRequest::ReleaseTab { .. }
+                | CloseRequest::ReleaseQuit
+                | CloseRequest::ConfirmWb2Quit { .. }
+                | CloseRequest::Wb2QuitResults { .. } => return,
             };
             if !consider {
                 continue;
@@ -778,15 +802,103 @@ impl Workbench {
                 if let Some(service) = &mut self.detection {
                     service.release_hung_startup_lease_for_exit();
                 }
-                self.finish_close(outcome);
-                for entry in &mut self.tabs.entries {
-                    entry.closing = false;
+                if self
+                    .wb2_quit_files
+                    .as_ref()
+                    .is_some_and(SessionFiles::has_input)
+                {
+                    self.close_request = Some(CloseRequest::ConfirmWb2Quit { release: outcome });
+                } else {
+                    self.finish_quit(ctx, outcome);
                 }
-                self.permit_close = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             _ => {}
         }
+    }
+
+    fn wb2_quit_dialog(&mut self, ctx: &egui::Context) {
+        egui::Modal::new(egui::Id::new("workbench-hd-quit")).show(ctx, |ui| {
+            match &self.close_request {
+                Some(CloseRequest::ConfirmWb2Quit { release }) => {
+                    let release = *release;
+                    ui.heading("Save Workbench HD session files?");
+                    ui.label("Existing files will be preserved.");
+                    let available = self
+                        .wb2_quit_files
+                        .as_ref()
+                        .is_some_and(SessionFiles::has_available);
+                    if !available {
+                        ui.label("There are no valid session files to save.");
+                    }
+                    ui.horizontal(|ui| {
+                        for (label, decision, enabled, test_id) in [
+                            ("Save", Wb2QuitDecision::Save, available, "wb2-quit-save"),
+                            (
+                                "Quit without saving",
+                                Wb2QuitDecision::Decline,
+                                true,
+                                "wb2-quit-decline",
+                            ),
+                        ] {
+                            let button = toolbar_command(ui, label, enabled);
+                            #[cfg(test)]
+                            self.pending_buttons.insert(test_id, button.rect);
+                            #[cfg(not(test))]
+                            let _ = test_id;
+                            if button_input(&button).is_some() {
+                                self.resolve_wb2_quit(ctx, decision, release);
+                            }
+                        }
+                    });
+                }
+                Some(CloseRequest::Wb2QuitResults { outcomes, release }) => {
+                    let release = *release;
+                    ui.heading("Workbench HD session files");
+                    for outcome in outcomes {
+                        ui.label(outcome.to_string());
+                    }
+                    let button = toolbar_command(ui, "Continue Quit", true);
+                    #[cfg(test)]
+                    self.pending_buttons
+                        .insert("wb2-quit-continue", button.rect);
+                    if button_input(&button).is_some() {
+                        self.finish_quit(ctx, release);
+                    }
+                }
+                _ => {}
+            }
+        });
+    }
+
+    fn resolve_wb2_quit(
+        &mut self,
+        ctx: &egui::Context,
+        decision: Wb2QuitDecision,
+        release: Disposition,
+    ) {
+        let Some(files) = self.wb2_quit_files.take() else {
+            return;
+        };
+        let operation = self
+            .close_operation()
+            .expect("quit operation")
+            .child(variax_workbench::session_log::Endpoint::WorkbenchHd);
+        let outcomes = files.resolve(decision, &operation, ShellInput::Dialog);
+        match decision {
+            Wb2QuitDecision::Save => {
+                self.close_request = Some(CloseRequest::Wb2QuitResults { outcomes, release })
+            }
+            Wb2QuitDecision::Decline => self.finish_quit(ctx, release),
+        }
+    }
+
+    fn finish_quit(&mut self, ctx: &egui::Context, outcome: Disposition) {
+        self.finish_close(outcome);
+        for entry in &mut self.tabs.entries {
+            entry.closing = false;
+        }
+        self.permit_close = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
     pub(super) fn release_devices_on_exit(&mut self) {

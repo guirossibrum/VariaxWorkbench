@@ -67,6 +67,9 @@ WB2K banks and WB2B bundles, with one-based bank and slot positions
 The Workbench HD toolbar's preset, bank and bundle Open and Save As actions
 map to the six typed commands in `workbench-hd --help` (#527). Use
 `workbench-hd edit FILE … --save-as OUTPUT` to save the current drafts.
+The Workbench HD quit consent and decline actions map to
+`workbench-hd quit DATA_DIR --yes|--decline` (#529). Both front ends share
+the session file writer and report each file outcome.
 Broader Workbench HD CLI and session-log coverage is tracked in
 [#535](https://github.com/guirossibrum/VariaxWorkbench/issues/535).
 

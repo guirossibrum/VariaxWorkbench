@@ -35,6 +35,7 @@ src/app/shell/mod.rs Workbench::usb_details clicked collapsing
 src/app/shell/mod.rs command_button Button::new
 src/app/shell/mod.rs start_card Sense::click
 src/app/shell/mod.rs toolbar_command Button::new
+src/app/shell/mod.rs Workbench::wb2_quit_dialog button_input*2
 src/app/shell/session_log_panel.rs SessionLogPanel::show Button::new*2 clicked*2 open(&mut)
 src/families/hd500x/editor/logging.rs HdEditor::record_hd_menu button_input
 src/families/hd500x/editor/logging.rs HdEditor::record_hd_slider dragged
