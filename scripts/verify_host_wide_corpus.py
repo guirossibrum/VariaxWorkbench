@@ -8,6 +8,7 @@ import struct
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 
 from coefficient_oracle import CoefficientOracle, ROOT
 from host_wide_corpus import Case, SAVE_TONE, SEED, TONE, TRIM, cases, coverage, defaults, float_bits
@@ -135,24 +136,34 @@ def slot_result(expected, actual, native_error):
     if len(expected) != PROGRAM_BYTES or len(actual) != PROGRAM_BYTES:
         raise ValueError('final program length mismatch')
     differences = compare(expected, actual, frozenset())
-    return {
+    result = {
         'status': 'different' if differences else 'exact',
         'rust_sha256': digest(actual), 'oracle_sha256': digest(expected),
         **({'differing_words': differences} if differences else {}),
     }
+    if differences:
+        offset = next(i for i, (left, right) in enumerate(zip(expected, actual)) if left != right)
+        result['first_difference'] = {'byte': offset, 'word': offset // 3,
+                                      'oracle': expected[offset], 'rust': actual[offset]}
+    return result
 
 
-def verify(args, directory):
-    full_corpus = list(cases())
+def verify(args, directory, *, baseline=None, pilot=None):
+    full_corpus = list(cases()) if baseline is None else baseline
     inventory = coverage(full_corpus)
     end = None if args.limit is None else args.start + args.limit
     corpus = full_corpus[args.start:end]
+    if pilot is not None:
+        # A short baseline prefix establishes the pilot's ordered state. The
+        # full baseline and its normal replay entry point keep their old order.
+        corpus = corpus[:4] + pilot
     if not corpus:
         raise ValueError('case selection is empty')
     count = len(corpus)
     if subprocess.check_output([args.binary, 'math-profile'], text=True).strip() != 'host-std-v1':
         raise ValueError('canonical reference comparison requires host-std-v1')
-    print(f'Comparing {count}/{len(full_corpus)} complete presets', flush=True)
+    print(f'Comparing {count}/{len(full_corpus)} complete presets'
+          if pilot is None else f'Comparing {count} complete baseline-prefix and pilot presets', flush=True)
     casefile = directory / 'cases.txt'
     preserve(casefile, ''.join(case.line() + '\n' for case in corpus).encode())
     presets = directory / 'presets'
@@ -208,9 +219,45 @@ def verify(args, directory):
         'rust_batch_sha256': digest(args.batch.read_bytes()),
         'totals': {label: dict(Counter(row['status'] for row in rows)) for label, rows in results.items()},
         'cases': [{'case': args.start + index, 'group': case.group,
+                   **({'name': case.name} if pilot is not None else {}),
                    **{label: rows[index] for label, rows in results.items()}}
                   for index, case in enumerate(corpus)],
     }
+
+
+def verify_pilot(args, directory):
+    from host_wide_pilot import inventory, pilot_cases, pinned_baseline
+    from verify_native_startup import audit_startup
+
+    baseline, expected = pinned_baseline()
+    pilot = list(pilot_cases())
+    counts = inventory(baseline, pilot)
+    start = time.perf_counter()
+    startup = audit_startup(args.artifact_root)
+    startup_seconds = time.perf_counter() - start
+    if (startup['source_sha256'] != expected['oracle_sha256']
+            or startup['runtime_version'] != expected['oracle_runtime']):
+        raise ValueError('pilot startup used a different original oracle')
+
+    start = time.perf_counter()
+    report = verify(args, directory, baseline=baseline, pilot=pilot)
+    report['comparison_seconds'] = time.perf_counter() - start
+    if report['resources_sha256'] != expected['resources_sha256']:
+        raise ValueError('pilot model resources differ from the pinned baseline')
+    report.update({
+        'pilot': counts,
+        'baseline_prefix_executions': len(report['cases']) - len(pilot),
+        'startup_seconds': startup_seconds,
+        'startup_checks': {
+            'module_initializers': len(startup['initializer_table']),
+            'verified_complex_constants': startup['verified_complex_constants'],
+            'captured_callbacks': startup['destructor_callbacks_captured'],
+            'fresh_startup_memory_equal': startup['fresh_startup_memory_equal'],
+            'invalid_entry_rejected': startup['invalid_entry_rejected'],
+            'corrupted_knob_constants_rejected': startup['corrupted_knob_constants_rejected'],
+        },
+    })
+    return report
 
 
 def main():
@@ -220,11 +267,15 @@ def main():
     parser.add_argument('--jobs', type=int, default=4, help='independent fresh-engine workers')
     parser.add_argument('--start', type=int, default=0, help='zero-based first case')
     parser.add_argument('--limit', type=int, help='maximum cases for a focused replay')
+    parser.add_argument('--pilot', action='store_true', help='run the bounded #33 synthetic pilot')
     args = parser.parse_args()
     if args.jobs < 1 or args.start < 0 or (args.limit is not None and args.limit < 1) or args.report.exists():
         parser.error('need valid case selection, positive worker count and a new report path')
+    if args.pilot and (args.start or args.limit is not None):
+        parser.error('--pilot uses the first four baseline cases and cannot be sliced')
     with tempfile.TemporaryDirectory(prefix='variax-host-wide-') as temporary:
-        report = verify(args, Path(temporary))
+        run = verify_pilot if args.pilot else verify
+        report = run(args, Path(temporary))
     preserve(args.report, (json.dumps(report, separators=(',', ':')) + '\n').encode())
     print(json.dumps(report['totals'], indent=2))
     if any(counts.get('exact', 0) != len(report['cases']) for counts in report['totals'].values()):
