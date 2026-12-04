@@ -196,10 +196,9 @@ fn source_verified_tone_reopens_with_the_same_content_for_all_three_products() {
 #[test]
 fn unverified_mappings_refuse_conversion_instead_of_dropping_content() {
     for (offset, value, reason) in [
-        (46, 6, "outside the verified mappings"),
-        (46, 10, "outside the verified mappings"),
+        (46, 16, "outside the verified mappings"),
+        (46, 0xff, "outside the verified mappings"),
         (24, 0, "pre-amp volume"),
-        (30, 1, "payload byte 30"),
         (8, 32, "amp index"),
         (44, 16, "cab index"),
         (56, 0, "ASCII file mapping"),
@@ -213,6 +212,23 @@ fn unverified_mappings_refuse_conversion_instead_of_dropping_content() {
         read.packed[offset] = value;
         assert!(
             matches!(normalize_pod2_tone(&read, original_metadata()), Err(error) if error.contains(reason))
+        );
+    }
+
+    // None of these positions has a traced parameter definition. A
+    // nonzero sentinel must still block conversion in a supported bypass tone.
+    for offset in [21, 25, 30, 31, 32, 33, 35, 37] {
+        let mut packed = fixture_payload();
+        packed[46] = 6;
+        packed[offset] = 0xa5;
+        let read = ReadTone {
+            source: Product::PodPro,
+            location: ReadTarget::Working,
+            packed,
+        };
+        let reason = format!("payload byte {offset}");
+        assert!(
+            matches!(normalize_pod2_tone(&read, original_metadata()), Err(error) if error.contains(&reason))
         );
     }
 }
@@ -380,5 +396,28 @@ fn rotary_reopens_with_depth_in_the_shared_slow_speed_parameter() {
                 (0x100002, 0x3f269a6a),
             ],
         );
+    }
+}
+
+#[test]
+fn bypass_keeps_the_fx_record_without_parameters_for_both_aliases() {
+    let mut payload = fixture_payload();
+    // The bypass model has no parameter definitions for any of these bytes.
+    payload[47..55].copy_from_slice(&[0xff, 77, 5, 6, 7, 8, 9, 0xff]);
+    for selector in [6, 10] {
+        payload[46] = selector;
+        for (delay, effect) in [(0, 7), (1, 0)] {
+            payload[3] = delay;
+            payload[4] = effect;
+            assert_effect_round_trip(
+                &payload,
+                1024,
+                Product::PodPro,
+                ReadTarget::Working,
+                &[1, 1, 0],
+                0x7fffffff,
+                &[],
+            );
+        }
     }
 }

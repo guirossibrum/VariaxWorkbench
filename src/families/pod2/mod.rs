@@ -22,9 +22,9 @@ pub struct NormalizedPod2Tone {
 }
 
 /// Convert a decoded tone in memory. Supports Compressor, Swell, Tremolo,
-/// Chorus, Flanger and Rotary with post-amp volume and ASCII names. A pre-amp
-/// volume move can produce duplicate slot records in the original and needs
-/// separate verification. Nonzero bytes with no traced mapping are refused.
+/// Chorus, Flanger, Rotary and Bypass with post-amp volume and ASCII names.
+/// The original pre-amp volume move produces duplicate records. Conversion
+/// refuses that placement until their serialized order is verified.
 pub fn normalize_pod2_tone(
     read: &ReadTone,
     metadata: Pod2ToneMetadata<'_>,
@@ -37,6 +37,8 @@ pub fn normalize_pod2_tone(
     let unit = |offset: usize| (f32::from(bytes[offset]) / 127.0).to_bits();
     let word = |offset: usize| u16::from_be_bytes([bytes[offset], bytes[offset + 1]]);
     let (effect_id, effect_parameters) = match bytes[46] {
+        // Selector 6 decodes to 10. The bypass model has no FX parameters.
+        6 | 10 => (0x7fffffff, vec![]),
         7 | 11 => {
             let ratio = (f32::from(bytes[48]) / 127.0 * 5.0) as u32;
             (0x02000000, vec![(0x100000, ratio)])
