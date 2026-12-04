@@ -141,3 +141,60 @@ fn rejects_corrupt_child_framing_and_malformed_tune_fields() {
         "WBAT tuning 2: TUNE STRG slot 6 is out of range"
     );
 }
+
+#[test]
+fn source_framed_names_and_ordered_records_match_exact_bytes() {
+    // Derived from the pinned Workbench HD 2.15 macOS writer, not emitted by it.
+    // FORM payload = 4 + 20 + 124 + 128. Each THDR starts with a zero word
+    // and includes the NUL-terminated name padded to a four-byte boundary.
+    const EXPECTED: &[u8] = b"FORM\x00\x00\x01\x14WBAT\
+        TINF\x00\x00\x00\x0c\x00\x00\x00\x02\x01\x23\x45\x67\x89\xab\xcd\xef\
+        LIST\x00\x00\x00\x74TUNE\
+        THDR\x00\x00\x00\x08\x00\x00\x00\x00A\x00\x00\x00\
+        STRG\x00\x00\x00\x08\x00\x00\x00\x00\x80\x00\x00\x00\
+        STRG\x00\x00\x00\x08\x01\x00\x00\x00\x3f\x80\x00\x00\
+        STRG\x00\x00\x00\x08\x02\x00\x00\x00\xc0\x00\x00\x00\
+        STRG\x00\x00\x00\x08\x03\x00\x00\x00\x3f\x00\x00\x00\
+        STRG\x00\x00\x00\x08\x04\x00\x00\x00\x00\x00\x00\x01\
+        STRG\x00\x00\x00\x08\x05\x00\x00\x00\x40\xa0\x00\x00\
+        LIST\x00\x00\x00\x78TUNE\
+        THDR\x00\x00\x00\x0c\x00\x00\x00\x00Open D\x00\x00\
+        STRG\x00\x00\x00\x08\x00\x00\x00\x00\xc0\x00\x00\x00\
+        STRG\x00\x00\x00\x08\x01\x00\x00\x00\x00\x00\x00\x00\
+        STRG\x00\x00\x00\x08\x02\x00\x00\x00\x3f\x80\x00\x00\
+        STRG\x00\x00\x00\x08\x03\x00\x00\x00\x40\x00\x00\x00\
+        STRG\x00\x00\x00\x08\x04\x00\x00\x00\xbf\x80\x00\x00\
+        STRG\x00\x00\x00\x08\x05\x00\x00\x00\xc0\x80\x00\x00";
+
+    let collection = Wb2TuningCollection::parse(EXPECTED).unwrap();
+    assert_eq!(collection.version(), 2);
+    assert_eq!(collection.target_words, [0x0123_4567, 0x89ab_cdef]);
+    assert_eq!(
+        collection.tunings,
+        [
+            Wb2Tuning {
+                name_payload: b"\0\0\0\0A\0\0\0",
+                offset_bits: [
+                    0x8000_0000,
+                    0x3f80_0000,
+                    0xc000_0000,
+                    0x3f00_0000,
+                    0x0000_0001,
+                    0x40a0_0000,
+                ],
+            },
+            Wb2Tuning {
+                name_payload: b"\0\0\0\0Open D\0\0",
+                offset_bits: [
+                    0xc000_0000,
+                    0x0000_0000,
+                    0x3f80_0000,
+                    0x4000_0000,
+                    0xbf80_0000,
+                    0xc080_0000,
+                ],
+            },
+        ],
+    );
+    assert_eq!(collection.to_bytes().unwrap(), EXPECTED);
+}

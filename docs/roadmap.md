@@ -155,8 +155,8 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 - [ ] Workbench HD/JTV-69 backends; other models added only with independent verification. An offline Rust inspector now bounds and reports generic `FORM/WB2A` structure, `AINF`, `LIST/MDEF`, `MINF`, and stored `MDAT` headers; its 8 synthetic parser/catalog tests pass. The CLI command is `inspect-workbench-asset FILE`; it does not decode payloads or claim model integrity/applicability. Static 2.15 tracing links ALTT to a compiled seven-entry typed table and index/type-only `SetParam`; reset seeds are zero, but stored units/ranges remain unknown. The JTV-family gate checks internal ID `0x70005` and the detected entry's `L6Version`, with a higher threshold when the MIDI port name contains `POD HD`. Catalog VariaxID keys are logical model-data lookup keys, distinct from asset model IDs and physical instrument identity; no JTV-69-specific variant link or device-specific asset filtering is recovered. The Workbench HD editor and CLI edit local drafts and maintain per-preset history.
   The [#526](https://github.com/guirossibrum/VariaxWorkbench/issues/526)
   model-specific labels and tables are available for subsequent integration.
-  A native-emitted WBAT fixture is pending for byte-level comparison
-  ([#529](https://github.com/guirossibrum/VariaxWorkbench/issues/529)).
+  Original-app WBAT byte equivalence remains unverified. The owner accepted
+  source-based synthetic verification for [#529 closure](https://github.com/guirossibrum/VariaxWorkbench/issues/529#issuecomment-7414734843).
   Live Workbench HD routes, guitar reply capacity and old-firmware `0x44`
   handling remain pending. The [route capability table](design/workbench-hd-design.md#route-capabilities)
   records the other VDI hosts as unsupported for Workbench HD pending

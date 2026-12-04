@@ -60,15 +60,16 @@ rule to H27.
 | H23 | Device, version, interface, the #507 model label, and Rescan. | None. 1.75 identity is the 300/600 path. | Show the dialog. The picture stays a placeholder until #474. | Open |
 | H24 | Invalid body or pickup, and a failed string-level read, use `EMDB`, `EMDP`, and `ESLG`. The producers were not opened. | None. | Session-log them only after a producer is traced. | Open |
 | H25 | Extract all models is command 3. No English menu title was recovered. | None. | Leave it out. | Open |
-| H26 | Static macOS evidence traces startup reads and fixed exit writes for `LastGuitarPresets.bun` and `AltTunings.dat`. `FactoryPresets.bun` is a startup input. | Owner answer 8 requires consent before exit writes. | Read the factory bundle locally. Ask before writing the other two on exit. | Factory preview, offline WBAT codec and consent-controlled exit publication implemented. Native-emitted byte comparison pending. |
+| H26 | Static macOS evidence traces startup reads and fixed exit writes for `LastGuitarPresets.bun` and `AltTunings.dat`. `FactoryPresets.bun` is a startup input. | Owner answer 8 requires consent before exit writes. | Read the factory bundle locally. Ask before writing the other two on exit. | Factory preview, offline WBAT codec and consent-controlled exit publication implemented. Source-based synthetic acceptance. Original-app byte equivalence remains unverified. |
 | H27 | A dated `.bun` name, labelled with the model or with `User`. Static Windows and macOS 2.15 evidence shows a local calendar, fixed English months and a 12-hour clock with lowercase `am` or `pm`. | #241: a new copy does not replace an existing file. | Apply #241. Use HD's name for the H13 file. | Offline H13 publication uses one host-local calendar snapshot and has deterministic clock fixtures (#527). Original runtime output is unobserved. |
 
 ### Startup and backup files (#529)
 
 The local `FactoryPresets.bun` startup load and shared GUI and CLI preview
 are covered by synthetic WB2B tests. The factory data stays local.
-[#529](https://github.com/guirossibrum/VariaxWorkbench/issues/529) stays open
-for native-emitted WBAT comparison. Dated backup naming is tracked under #527.
+The owner accepted source-based synthetic verification for [#529 closure](https://github.com/guirossibrum/VariaxWorkbench/issues/529#issuecomment-7414734843).
+Original-app WBAT byte equivalence remains unverified and is outside that
+closure scope. Dated backup naming is tracked under #527.
 
 - **Active state and consent.** The session reads a validated cached
   `LastGuitarPresets.bun` and an existing validated `AltTunings.dat`
@@ -78,8 +79,9 @@ for native-emitted WBAT comparison. Dated backup naming is tracked under #527.
 - **Tuning collection.** The bounded codec reads `FORM/WBAT` with an exact
   12-byte `TINF` and ordered `LIST/TUNE` records. It accepts versions 2
   and above and retains both raw target words. In-memory encoding uses the
-  original writer's version 2. A native-emitted fixture is still needed for
-  byte-level comparison.
+  original writer's version 2. A synthetic fixture derived from the static
+  writer trace checks exact bytes, including two ordered tuning records
+  with zero-prefixed, four-byte-padded name headers.
 - **Fixed destinations.** After consent, the app attempts each available
   write independently in baseline-then-tuning order and displays both
   results. Atomic non-overwriting creation preserves occupied files and
