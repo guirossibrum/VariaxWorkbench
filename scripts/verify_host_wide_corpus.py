@@ -148,22 +148,18 @@ def slot_result(expected, actual, native_error):
     return result
 
 
-def verify(args, directory, *, baseline=None, pilot=None):
+def verify(args, directory, *, baseline=None, selection=None):
     full_corpus = list(cases()) if baseline is None else baseline
     inventory = coverage(full_corpus)
     end = None if args.limit is None else args.start + args.limit
-    corpus = full_corpus[args.start:end]
-    if pilot is not None:
-        # A short baseline prefix establishes the pilot's ordered state. The
-        # full baseline and its normal replay entry point keep their old order.
-        corpus = corpus[:4] + pilot
+    corpus = full_corpus[args.start:end] if selection is None else selection
     if not corpus:
         raise ValueError('case selection is empty')
     count = len(corpus)
     if subprocess.check_output([args.binary, 'math-profile'], text=True).strip() != 'host-std-v1':
         raise ValueError('canonical reference comparison requires host-std-v1')
     print(f'Comparing {count}/{len(full_corpus)} complete presets'
-          if pilot is None else f'Comparing {count} complete baseline-prefix and pilot presets', flush=True)
+          if selection is None else f'Comparing {count} complete selected presets', flush=True)
     casefile = directory / 'cases.txt'
     preserve(casefile, ''.join(case.line() + '\n' for case in corpus).encode())
     presets = directory / 'presets'
@@ -219,34 +215,28 @@ def verify(args, directory, *, baseline=None, pilot=None):
         'rust_batch_sha256': digest(args.batch.read_bytes()),
         'totals': {label: dict(Counter(row['status'] for row in rows)) for label, rows in results.items()},
         'cases': [{'case': args.start + index, 'group': case.group,
-                   **({'name': case.name} if pilot is not None else {}),
+                   **({'name': case.name} if selection is not None else {}),
                    **{label: rows[index] for label, rows in results.items()}}
                   for index, case in enumerate(corpus)],
     }
 
 
-def verify_pilot(args, directory):
-    from host_wide_pilot import inventory, pilot_cases, pinned_baseline
+def verify_pinned(args, directory, baseline, expected, selection):
     from verify_native_startup import audit_startup
 
-    baseline, expected = pinned_baseline()
-    pilot = list(pilot_cases())
-    counts = inventory(baseline, pilot)
     start = time.perf_counter()
     startup = audit_startup(args.artifact_root)
     startup_seconds = time.perf_counter() - start
     if (startup['source_sha256'] != expected['oracle_sha256']
             or startup['runtime_version'] != expected['oracle_runtime']):
-        raise ValueError('pilot startup used a different original oracle')
+        raise ValueError('startup used a different original oracle')
 
     start = time.perf_counter()
-    report = verify(args, directory, baseline=baseline, pilot=pilot)
+    report = verify(args, directory, baseline=baseline, selection=selection)
     report['comparison_seconds'] = time.perf_counter() - start
     if report['resources_sha256'] != expected['resources_sha256']:
-        raise ValueError('pilot model resources differ from the pinned baseline')
+        raise ValueError('model resources differ from the pinned baseline')
     report.update({
-        'pilot': counts,
-        'baseline_prefix_executions': len(report['cases']) - len(pilot),
         'startup_seconds': startup_seconds,
         'startup_checks': {
             'module_initializers': len(startup['initializer_table']),
@@ -260,6 +250,36 @@ def verify_pilot(args, directory):
     return report
 
 
+def verify_pilot(args, directory):
+    from host_wide_pilot import inventory, pilot_cases, pinned_baseline
+
+    baseline, expected = pinned_baseline()
+    pilot = list(pilot_cases())
+    prefix = baseline[:4]
+    report = verify_pinned(args, directory, baseline, expected, prefix + pilot)
+    report.update({'pilot': inventory(baseline, pilot), 'baseline_prefix_executions': len(prefix)})
+    return report
+
+
+def verify_expansion(args, directory):
+    from host_wide_expansion import expansion_cases, expansion_manifest, smoke_cases
+    from host_wide_pilot import pinned_baseline
+
+    baseline, expected = pinned_baseline()
+    expansion = expansion_cases(baseline)
+    manifest = expansion_manifest(baseline, expansion)
+    smoke = args.expansion == 'smoke'
+    selection = smoke_cases(baseline, expansion) if smoke else baseline + expansion
+    report = verify_pinned(args, directory, baseline, expected, selection)
+    report.update({'expansion': manifest, 'selection': args.expansion, 'fresh_workers': args.jobs})
+    if smoke:
+        report['linear_full_replay_estimate_seconds'] = (
+            report['startup_seconds']
+            + report['comparison_seconds'] * manifest['ordered_executions'] / len(selection)
+        )
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for flag in ('artifact-root', 'binary', 'batch', 'report'):
@@ -267,14 +287,24 @@ def main():
     parser.add_argument('--jobs', type=int, default=4, help='independent fresh-engine workers')
     parser.add_argument('--start', type=int, default=0, help='zero-based first case')
     parser.add_argument('--limit', type=int, help='maximum cases for a focused replay')
-    parser.add_argument('--pilot', action='store_true', help='run the bounded #33 synthetic pilot')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--pilot', action='store_true', help='run the bounded #33 synthetic pilot')
+    mode.add_argument('--expansion', choices=('smoke', 'full'),
+                      help='replay a bounded stratified sample or the full ordered #33 corpus')
     args = parser.parse_args()
     if args.jobs < 1 or args.start < 0 or (args.limit is not None and args.limit < 1) or args.report.exists():
         parser.error('need valid case selection, positive worker count and a new report path')
     if args.pilot and (args.start or args.limit is not None):
         parser.error('--pilot uses the first four baseline cases and cannot be sliced')
+    if args.expansion and (args.start or args.limit is not None):
+        parser.error('--expansion selects one ordered sequence and cannot be sliced')
+    if args.pilot:
+        run = verify_pilot
+    elif args.expansion:
+        run = verify_expansion
+    else:
+        run = verify
     with tempfile.TemporaryDirectory(prefix='variax-host-wide-') as temporary:
-        run = verify_pilot if args.pilot else verify
         report = run(args, Path(temporary))
     preserve(args.report, (json.dumps(report, separators=(',', ':')) + '\n').encode())
     print(json.dumps(report['totals'], indent=2))
