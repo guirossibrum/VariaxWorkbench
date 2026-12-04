@@ -191,9 +191,18 @@ impl PickupPlacement {
         }
     }
 
-    /// Screen center of `inches` inside the painted art rect.
+    /// Screen center of the fixed pickup slot at `inches` inside the art rect.
     pub fn screen_point(self, art_rect: Rect, inches: f32) -> Pos2 {
         art_rect.min + self.position_to_art(inches).to_vec2() * self.screen_scale(art_rect)
+    }
+
+    /// Rotation and hit-test anchor for the actual pickup image.
+    pub fn pickup_screen_point(self, art_rect: Rect, inches: f32, pixels: [usize; 2]) -> Pos2 {
+        let padded = padded_side(pixels[0], pixels[1]) as i64;
+        let slot = i64::from(PICKUP_SLOT_PX);
+        // The original truncates each signed division separately.
+        let offset_x = (padded / 2 - (padded - slot) / 2 - slot / 2) as f32;
+        self.screen_point(art_rect, inches) + vec2(offset_x * self.screen_scale(art_rect), 0.0)
     }
 }
 
@@ -397,7 +406,9 @@ fn transformed_alpha(
     let height = source_px[1];
     let expected = width.saturating_mul(height).saturating_mul(4);
     if let Some(rgba) = rgba.filter(|rgba| rgba.len() == expected) {
-        bilinear_alpha(rgba, width, height, x, y)
+        // The inverse transform projects pixel centers. Interpolation indexes
+        // the source pixels by integers, whose centers are half a pixel in.
+        bilinear_alpha(rgba, width, height, x - 0.5, y - 0.5)
     } else if (0.0..width as f32).contains(&x) && (0.0..height as f32).contains(&y) {
         255
     } else {
@@ -575,6 +586,7 @@ impl<'a> BodyCanvas<'a> {
                 self.pickups[sprite.index].image,
                 sprite,
                 self.pickups[sprite.index].enabled,
+                scale,
             );
         }
 
@@ -662,7 +674,11 @@ fn placed_sprite(
     let pickup = &pickups[index];
     SpriteHit {
         index,
-        center: placement.screen_point(art_rect, pickup.position_inches),
+        center: placement.pickup_screen_point(
+            art_rect,
+            pickup.position_inches,
+            pickup.image.pixels,
+        ),
         sprite: sprite_art_size(pickup.image.pixels, placement.art) * scale,
         angle_degrees: pickup.angle_degrees,
         selected: pickup.selected,
@@ -786,16 +802,13 @@ fn paint_image(ui: &egui::Ui, image: &UiImage, rect: Rect) {
     );
 }
 
-fn paint_pickup(ui: &egui::Ui, image: &UiImage, sprite: &SpriteHit, enabled: bool) {
+fn paint_pickup(ui: &egui::Ui, image: &UiImage, sprite: &SpriteHit, enabled: bool, scale: f32) {
     if let Some(texture) = image.texture.as_ref().filter(|_| !image.missing) {
-        let half = sprite.sprite * 0.5;
+        let [width, height] = image.pixels;
+        let origin = -vec2((width / 2) as f32, (height / 2) as f32) * scale;
+        let far = origin + sprite.sprite;
         let rotation = egui::emath::Rot2::from_angle(sprite.angle_degrees.to_radians());
-        let corners = [
-            vec2(-half.x, -half.y),
-            vec2(half.x, -half.y),
-            vec2(half.x, half.y),
-            vec2(-half.x, half.y),
-        ];
+        let corners = [origin, vec2(far.x, origin.y), far, vec2(origin.x, far.y)];
         let color = Color32::from_white_alpha(if enabled { 255 } else { 102 });
         let uvs = [
             Pos2::new(0.0, 0.0),

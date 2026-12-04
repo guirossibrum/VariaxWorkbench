@@ -1518,6 +1518,135 @@ fn solid_bytes(alpha: u8) -> Vec<u8> {
 }
 
 #[test]
+fn pickup_canvas_matches_workbench_integer_centers() {
+    let placement = body_canvas::placement_for_body(0x0310_0009);
+    let body = missing_image("Special Bird", [426, 412]);
+
+    // These sprite heights produce padded widths of 105, 106 and 121.
+    for (height, center_x) in [(92, 236.0), (93, 237.0), (106, 237.0)] {
+        for scale in [1.0, 0.5] {
+            let ctx = egui::Context::default();
+            let pixels = [26, height];
+            let rgba = [255; 4].repeat(26 * height);
+            let texture = ctx.load_texture(
+                "synthetic pickup",
+                egui::ColorImage::from_rgba_unmultiplied(pixels, &rgba),
+                egui::TextureOptions::LINEAR,
+            );
+            let pickup = UiImage {
+                name: "synthetic pickup".into(),
+                pixels,
+                texture: Some(texture.clone()),
+                missing: false,
+            };
+            let sprites = [PickupSprite {
+                position_inches: 4.8,
+                angle_degrees: 0.0,
+                enabled: true,
+                selected: false,
+                image: &pickup,
+            }];
+            let frame = |events| {
+                let mut canvas = None;
+                let output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, placement.art * scale)),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default()
+                            .frame(egui::Frame::NONE)
+                            .show(ctx, |ui| {
+                                canvas = Some(
+                                    BodyCanvas::new(&body, &sprites)
+                                        .placement(placement)
+                                        .alphas(&[Some(&rgba)])
+                                        .show(ui),
+                                );
+                            });
+                    },
+                );
+                (canvas.unwrap(), output)
+            };
+            let (canvas, output) = frame(vec![]);
+            let mesh = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Mesh(mesh) if mesh.texture_id == texture.id() => {
+                        Some(mesh.calc_bounds())
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            let to_screen = |x, y| canvas.art_rect.min + egui::vec2(x, y) * scale;
+            assert_eq!(
+                mesh.min,
+                to_screen(center_x - 13.0, 215.0 - (height / 2) as f32),
+                "26×{height} at {scale}×"
+            );
+            assert_eq!(mesh.size(), egui::vec2(26.0, height as f32) * scale);
+
+            for x in [center_x - 13.0, center_x + 12.0] {
+                let edge = to_screen(x, 215.0);
+                let (press, _) = frame(vec![egui::Event::PointerMoved(edge), pointer(edge, true)]);
+                assert_eq!(press.events, [BodyEvent::PickupClicked { index: 0 }]);
+                frame(vec![pointer(edge, false)]);
+            }
+        }
+    }
+}
+
+#[test]
+fn pickup_hit_matches_workbench_at_aligned_edges_and_rotated_pixels() {
+    let pixels = [26, 92];
+    let opaque = [255; 4].repeat(26 * 92);
+    let mut with_hole = opaque.clone();
+    for y in 43..48 {
+        for x in 11..16 {
+            with_hole[(y * 26 + x) * 4 + 3] = 0;
+        }
+    }
+
+    for scale in [1.0, 0.5] {
+        let to_screen = |x, y| Pos2::ZERO + egui::vec2(x, y) * scale;
+        let center = to_screen(236.0, 215.0);
+        let hit = |x, y, angle, rgba| {
+            body_canvas::pickup_hit(to_screen(x, y), center, pixels, scale, angle, Some(rgba))
+        };
+        for (x, y, zone) in [
+            (222.0, 215.0, None),
+            (223.0, 215.0, Some(PickupZone::Move)),
+            (229.0, 190.0, Some(PickupZone::Move)),
+            (244.0, 190.0, Some(PickupZone::Rotate)),
+            (248.0, 215.0, Some(PickupZone::Move)),
+            (249.0, 215.0, None),
+        ] {
+            assert_eq!(
+                hit(x, y, 0.0, opaque.as_slice()),
+                zone,
+                "({x}, {y}) at {scale}×"
+            );
+        }
+        // Original offscreen samples with a five-pixel square hole and +30°.
+        for (x, y, zone) in [
+            (236.0, 215.0, None),
+            (236.0, 211.0, None),
+            (239.0, 215.0, None),
+            (240.0, 215.0, Some(PickupZone::Move)),
+            (232.0, 215.0, Some(PickupZone::Move)),
+        ] {
+            assert_eq!(
+                hit(x, y, 30.0, with_hole.as_slice()),
+                zone,
+                "({x}, {y}) at {scale}× and 30°"
+            );
+        }
+    }
+}
+
+#[test]
 fn pickup_hit_uses_alpha_above_204_and_the_padded_move_circle() {
     let sprite = egui::vec2(120.0, 120.0);
     // Padded side is (int)(120 * 1.15) = 138. Radius is (138 / 2) * 0.5 = 34.5.

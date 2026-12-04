@@ -153,7 +153,11 @@ impl VariaxEditor {
             for ((slot, _), sprite) in images.iter().zip(&sprites) {
                 self.pickup_centers.insert(
                     *slot,
-                    placement.screen_point(output.art_rect, sprite.position_inches),
+                    placement.pickup_screen_point(
+                        output.art_rect,
+                        sprite.position_inches,
+                        sprite.image.pixels,
+                    ),
                 );
             }
         }
@@ -323,7 +327,7 @@ mod tests {
                 };
                 let art_rect = frame(vec![]).art_rect;
                 assert_eq!(placement.screen_scale(art_rect), scale);
-                let start = placement.screen_point(art_rect, ORIGIN);
+                let start = placement.pickup_screen_point(art_rect, ORIGIN, pixels);
                 let press = frame(vec![
                     egui::Event::PointerMoved(start),
                     egui::Event::PointerButton {
@@ -422,8 +426,10 @@ mod tests {
             let placement = placement_for_body(id);
             let scale = HEIGHT / placement.art.y;
             let art_rect = egui::Rect::from_center_size(stage.center(), placement.art * scale);
-            let start = placement.screen_point(art_rect, position);
-            let second = placement.screen_point(art_rect, second_position);
+            // The 105px padded fixture puts both anchors one art pixel left.
+            let screen_offset = egui::vec2(scale, 0.0);
+            let start = placement.screen_point(art_rect, position) - screen_offset;
+            let second = placement.screen_point(art_rect, second_position) - screen_offset;
             centers.sort_by(|a, b| a.x.total_cmp(&b.x));
             assert_eq!(centers.len(), 2, "{id:#x}");
             assert!(
