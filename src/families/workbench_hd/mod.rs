@@ -6,4 +6,5 @@ pub mod offline_editor;
 pub mod preset;
 pub mod preview;
 pub mod program;
+pub mod quit;
 pub mod tuning;

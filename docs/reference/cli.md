@@ -103,6 +103,20 @@ file to edit its presets and save a new copy. Inspect the factory library with
 `variax-workbench workbench-hd factory DATA_DIR`. The CLI lists the names in
 bank and slot order.
 
+## Workbench HD session files on quit
+
+Use `variax-workbench workbench-hd quit DATA_DIR --yes` to consent or
+`--decline` to skip both writes. Under `DATA_DIR/workbench-hd/` the command
+uses a validated cached `LastGuitarPresets.bun` and existing
+`AltTunings.dat`. For a separate retained snapshot, pass
+`--source-dir DIR` to read those same filenames under `DIR/workbench-hd/`.
+The destination directory must already exist.
+
+Each available file is written independently in baseline-then-tuning order.
+Existing destinations are preserved and both outcomes are printed. With
+`--yes`, invalid input or a failed write produces a failing exit status after
+both outcomes are printed. Missing sources are skipped.
+
 ## Recipes
 
 ### Back up both libraries

@@ -1900,3 +1900,45 @@ fn workbench_hd_dirty_bank_save_as_keeps_selection_and_history_through_failures(
     assert!(app.tabs.entries.is_empty());
     assert_eq!(fs::read(reverted).unwrap(), original);
 }
+
+#[test]
+fn workbench_hd_quit_consent_controls_the_session_write_and_allows_close() {
+    use variax_workbench::workbench_hd_quit::TUNINGS;
+    let tuning = b"FORM\0\0\0\x18WBATTINF\0\0\0\x0c\0\0\0\x02\x81\x23\x45\x67\xfe\xdc\xba\x98";
+    for answer in ["wb2-quit-decline", "wb2-quit-save"] {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("workbench-hd");
+        let path = directory.join(TUNINGS);
+        fs::create_dir(directory).unwrap();
+        fs::write(&path, tuning).unwrap();
+        let preferences = root.path().join("editor-preferences.txt");
+        fs::write(&preferences, b"DontAsk=1\n").unwrap();
+        let ctx = egui::Context::default();
+        let options = parse_options(
+            ["--data-dir".into(), root.path().display().to_string()],
+            root.path(),
+        )
+        .unwrap();
+        let mut app = Workbench::from_options(&ctx, options);
+        fs::rename(&path, root.path().join("retained.dat")).unwrap();
+        app.request_close(&ctx);
+        assert!(!app.permit_close);
+        assert!(!path.exists());
+        click_prompt(&ctx, &mut app, answer);
+        if answer == "wb2-quit-save" {
+            assert!(!app.permit_close);
+            let Some(CloseRequest::Wb2QuitResults { outcomes, .. }) = &app.close_request else {
+                panic!("expected both session results");
+            };
+            assert!(outcomes[0].to_string().contains("no session source"));
+            assert!(outcomes[1].to_string().ends_with("Saved"));
+            assert_eq!(fs::read(&path).unwrap(), tuning);
+            click_prompt(&ctx, &mut app, "wb2-quit-continue");
+        } else {
+            assert!(!path.exists());
+        }
+        assert!(app.permit_close);
+        assert_eq!(fs::read(&preferences).unwrap(), b"DontAsk=1\n");
+        assert_eq!(fs::read(root.path().join("retained.dat")).unwrap(), tuning);
+    }
+}

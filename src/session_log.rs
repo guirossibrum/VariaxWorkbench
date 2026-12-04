@@ -329,6 +329,8 @@ pub enum ShellAction {
     DiscardClose,
     SaveClose,
     LoadWb2Factory,
+    SaveWb2QuitFiles,
+    DeclineWb2QuitFiles,
     OfflineMenu,
     NewOfflineTab,
     ToolsMenu,

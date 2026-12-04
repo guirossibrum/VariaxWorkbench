@@ -48,6 +48,43 @@ pub(super) fn factory(args: &[OsString]) -> Result<(), CommandError> {
     Ok(())
 }
 
+pub(super) fn quit(args: &[OsString]) -> Result<(), CommandError> {
+    use variax_workbench::workbench_hd_quit::{Decision, FileOutcome, SessionFiles};
+
+    let usage = || {
+        CommandError::usage(format!(
+            "Usage: variax-workbench {}",
+            WorkbenchCommand::Wb2Quit.spec().usage()
+        ))
+    };
+    let (data_root, source_root, answer) = match args {
+        [root, answer] => (root, root, answer),
+        [root, option, source, answer] if option == "--source-dir" => (root, source, answer),
+        _ => return Err(usage()),
+    };
+    let decision = match answer.to_str() {
+        Some("--yes") => Decision::Save,
+        Some("--decline") => Decision::Decline,
+        _ => return Err(usage()),
+    };
+    let _log = session_log::start(variax_workbench::output_paths::log());
+    let operation = Operation::begin(Endpoint::WorkbenchHd);
+    let outcomes = SessionFiles::load(Path::new(source_root), Path::new(data_root)).resolve(
+        decision,
+        &operation,
+        ShellInput::Cli,
+    );
+    for outcome in &outcomes {
+        outputln!("{outcome}")?;
+    }
+    if matches!(decision, Decision::Save) && outcomes.iter().any(FileOutcome::failed) {
+        return Err(CommandError::refused(
+            "One or more Workbench HD quit files could not be saved.",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn print_help() -> Result<(), CommandError> {
     outputln!(
         "\nEdits and history run in order on the active preset in a WB2P, WB2K or WB2B file.\n\

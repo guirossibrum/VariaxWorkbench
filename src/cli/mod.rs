@@ -314,6 +314,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
                 _,
             ) => shell::run(command, values),
             (W::RecordingSession, _) => recording::run(values),
+            (W::Wb2Quit, _) => workbench_hd::quit(values),
             (W::Wb2Factory, _) => workbench_hd::factory(values),
             (W::WorkbenchHdEdit, [file, edits @ ..]) => workbench_hd::edit(Path::new(file), edits),
             (W::Coverage, _) => Err(CommandError::usage(format!(
