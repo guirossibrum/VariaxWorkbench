@@ -17,6 +17,7 @@ mod compact_buffer;
 mod custom_restore;
 mod diagnostics;
 mod snapshot;
+mod sweep_matrix;
 
 const BRIDGE_ON: &[u8] = &[0xf0, 0, 1, 0x0c, 3, 0x23, 1, 0xf7];
 const BRIDGE_OFF: &[u8] = &[0xf0, 0, 1, 0x0c, 3, 0x23, 0, 0xf7];

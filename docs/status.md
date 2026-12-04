@@ -151,6 +151,10 @@ Editors and CLI:
 - Variax tuning edits send live only while Alternate Tuning is on (#459).
   CLI live-edit and live history also skip disabled-tuning-only changes.
   Offline tests cover the skip and the full upload when tuning is enabled (#514).
+- The offline checked Variax sweep covers 160 distinct transport inputs
+  against a 17-case baseline. The editor completion matrix verifies two
+  eligible publications and 78 rejected completions. See the
+  [shared Variax procedures](reference/variax-shared-procedures.md#offline-checked-library-sweep-33) (#33).
 - CLI librarian Cancel restores the retained Variax working buffer (#518).
   Fake transport verifies the full upload after successive auditions with a
   different open document, the typed restore event, and refusal on another route.
