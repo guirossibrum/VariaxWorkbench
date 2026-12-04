@@ -657,6 +657,69 @@ quit --save-as final.l6b
 }
 
 #[test]
+fn podxt_file_session_linked_panel_requires_the_live_tone_target() {
+    use line6_devices::family::podxt::profile::SharcProduct;
+
+    let mut bytes = PodTone::new_podxt_tone("Panel fixture")
+        .unwrap()
+        .into_bytes();
+    let target = bytes.windows(4).position(|bytes| bytes == b"PINF").unwrap() + 12;
+    for product in [
+        SharcProduct::Podxt,
+        SharcProduct::PodxtPro,
+        SharcProduct::PodxtLive,
+    ] {
+        let fixture = Fixture::new();
+        bytes[target..target + 4].copy_from_slice(&product.file_id().to_be_bytes());
+        fs::write(fixture.path("panel.l6t"), &bytes).unwrap();
+        let output = fixture.script(
+            "open podxt panel.l6t\npodxt variax-panel electric\npodxt variax-panel electric\nquit\n",
+        );
+
+        let live = product == SharcProduct::PodxtLive;
+        let expected_dispositions = if live {
+            let text = success(output);
+            assert_eq!(text.matches("Variax 300/500/700").count(), 2, "{text}");
+            assert!(text.contains("VARIAX_FAMILY_0_MODEL:"), "{text}");
+            ["applied", "no_op"]
+        } else {
+            let errors = failure(&output);
+            assert_eq!(
+                errors
+                    .matches("Linked Variax panels require a PODxt Live tone.")
+                    .count(),
+                2
+            );
+            let text = String::from_utf8(output.stdout).unwrap();
+            assert!(!text.contains("Variax 300/500/700"), "{text}");
+            ["blocked", "blocked"]
+        };
+
+        if DEFAULT_LEVEL == Severity::Trace {
+            let path = fixture
+                .path("app-data/test-home/Documents/Rig Check/log")
+                .read_dir()
+                .unwrap()
+                .map(Result::unwrap)
+                .map(|entry| entry.path())
+                .find(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+                .unwrap();
+            let log = fs::read_to_string(path).unwrap();
+            let selections: Vec<_> = log
+                .lines()
+                .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                .filter(|event| event["podxt_action"] == "select_linked_variax_panel")
+                .collect();
+            let dispositions: Vec<_> = selections
+                .iter()
+                .map(|event| event["disposition"].as_str().unwrap())
+                .collect();
+            assert_eq!(dispositions, expected_dispositions, "{product:?}");
+        }
+    }
+}
+
+#[test]
 fn podxt_replace_and_close_require_decisions_and_keep_drafts_on_failed_save() {
     let fixture = Fixture::new();
     let output = fixture.script(

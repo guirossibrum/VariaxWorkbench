@@ -1,3 +1,4 @@
+use line6_devices::family::podxt::profile::SharcLayout;
 use std::{
     borrow::Cow,
     ffi::OsString,
@@ -37,7 +38,7 @@ pub(super) const HELP: &str = "PODxt commands for the active tab (positions are 
   podxt block BLOCK|all                Select a control group or show all
   podxt controls [--packs MASK]        List controls in the current block, or all blocks
   podxt variax-panel none|electric|acoustic|bass
-                                       View the chosen linked Variax controls
+                                       View linked Variax controls for a PODxt Live tone
   podxt edit [--entry BANK:TONE] EDIT  Apply one edit option from podxt edit --help
   podxt save-tone --rename | --keep-name --confirm | --cancel
                                         Save the current tone after a filename choice
@@ -962,6 +963,17 @@ impl Document for Draft {
             [command, name] if command == "variax-panel" => {
                 let panel = Panel::parse(name).ok_or("Choose none, electric, acoustic or bass.")?;
                 let tone = self.tone()?;
+                if tone.sharc_layout() != SharcLayout::Live {
+                    record(
+                        operation,
+                        PodxtAction::SelectLinkedVariaxPanel,
+                        Disposition::Blocked,
+                    );
+                    return Err(format!(
+                        "Linked Variax panels require a PODxt Live tone. The selected tone targets {}.",
+                        tone.target_label()
+                    ));
+                }
                 let mut text = format!("{}\n", panel.label());
                 for key in panel.fields() {
                     if let Some(row) = tone.editor_control(key, 0) {

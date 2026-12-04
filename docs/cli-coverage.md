@@ -1262,8 +1262,8 @@ end-edit-session --confirm
   desktop switch introduced by
   [#410 decision 1](https://github.com/guirossibrum/VariaxWorkbench/issues/410).
 - `linked-variax panel none|electric|acoustic|bass` selects the linked
-  control panel locally. For file sessions, `podxt variax-panel FAMILY`
-  displays its fields and `podxt edit` edits them. In a device session,
+  control panel locally. In file sessions, select a PODxt Live tone to use
+  `podxt variax-panel FAMILY` and edit its fields with `podxt edit`. In a device session,
   `linked-variax model ORDINAL --yes --confirm` and
   `linked-variax tone VALUE --yes --confirm` use the electric playing-buffer
   controls and their separate enabled [#392 switch](test-cards/podxt-linked-variax-test-card.md).
