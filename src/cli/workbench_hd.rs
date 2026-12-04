@@ -13,7 +13,7 @@ use variax_workbench::{
     },
     workbench_hd_bank_bundle::{BANKS_PER_BUNDLE, PRESETS_PER_BANK},
     workbench_hd_editor::{
-        Action, Drafts, LibrarianAction, ParameterKey, ParameterValue, PresetSlot,
+        Action, Drafts, LibrarianAction, ParameterKey, ParameterValue, PresetSlot, VerifiedGuitar,
     },
     workbench_hd_factory,
     workbench_hd_file::Document,
@@ -79,11 +79,22 @@ pub(super) fn edit(path: &Path, edits: &[OsString]) -> Result<(), CommandError> 
 
 fn edit_document(
     path: &Path,
-    mut edits: &[OsString],
+    edits: &[OsString],
     operation: &Operation,
 ) -> Result<(), CommandError> {
     let bytes = open_candidate(path, FILE_BYTES_CEILING)?;
     let mut drafts = Drafts::parse(&bytes)?;
+    edit_drafts(path, bytes, &mut drafts, edits, operation, None)
+}
+
+fn edit_drafts(
+    path: &Path,
+    bytes: Vec<u8>,
+    drafts: &mut Drafts,
+    mut edits: &[OsString],
+    operation: &Operation,
+    mut guitar: Option<&mut VerifiedGuitar<'_, '_, '_>>,
+) -> Result<(), CommandError> {
     while let Some((first, tail)) = edits.split_first() {
         let child = operation.child(Endpoint::WorkbenchHd);
         let (action, rest) = match first.to_str() {
@@ -97,14 +108,9 @@ fn edit_document(
                     ));
                 }
                 let mut document = Document::parse(path.to_path_buf(), bytes, None)?;
-                return save_drafts(
-                    &mut drafts,
-                    &mut document,
-                    PathBuf::from(destination),
-                    &child,
-                );
+                return save_drafts(drafts, &mut document, PathBuf::from(destination), &child);
             }
-            Some("--list") if tail.is_empty() => return print_librarian(&drafts),
+            Some("--list") if tail.is_empty() => return print_librarian(drafts),
             Some("--slot" | "--select-all" | "--copy" | "--paste") => {
                 let (action, rest) = match first.to_str() {
                     Some("--slot") => {
@@ -126,7 +132,12 @@ fn edit_document(
                     Some("--paste") => (LibrarianAction::Paste, tail),
                     _ => unreachable!("matched librarian flag"),
                 };
-                drafts.librarian(action, WidgetInput::Other, &child)?;
+                drafts.librarian_with_guitar(
+                    action,
+                    WidgetInput::Other,
+                    &child,
+                    guitar.as_deref_mut(),
+                )?;
                 edits = rest;
                 continue;
             }
@@ -240,5 +251,80 @@ fn parameter_value(kind: Option<&str>, value: Option<&str>) -> Result<ParameterV
             .map(ParameterValue::Float)
             .map_err(|_| "Use a finite decimal float value.".into()),
         _ => Err("Use uint or float for the parameter type.".into()),
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/common/workbench_hd_link.rs"]
+mod workbench_hd_link;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use line6_devices::{
+        family::workbench_hd::Guitar,
+        session::{Link, Quiet, RouteClass, Session},
+    };
+    use std::time::Duration;
+    use variax_workbench::workbench_hd_bank_bundle::{Wb2Bank, Wb2PresetRecord};
+    use workbench_hd_link::{Fake, FakePolicy, IDENTITY, MODEL, SETUP, Step};
+
+    #[test]
+    fn slot_flag_uses_verified_send_and_keeps_prior_selection_on_error() {
+        let preset = Wb2PresetRecord::parse(
+            b"FORM\0\0\0\x24WB2PPINF\0\0\0\x0c\0\0\0\x03\0\0\0\0\0\0\0\0LIST\0\0\0\x04PRST",
+        )
+        .unwrap();
+        let bank = Wb2Bank::new(&[0; 12], std::array::from_fn(|_| preset.clone()))
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+        let mut drafts = Drafts::parse(&bank).unwrap();
+        let mut fake = Fake::new(RouteClass::LinuxVariaxUsbInterface);
+        fake.fail_program = Some(2);
+        let steps = fake.steps.clone();
+        let mut log = Quiet;
+        let mut session = Session::new(&mut fake as &mut dyn Link, &FakePolicy, &mut log);
+        let mut guitar = Guitar::identify(&mut session).unwrap();
+        let operation = Operation::begin(Endpoint::WorkbenchHd);
+        let run = |drafts: &mut Drafts, guitar: &mut VerifiedGuitar<'_, '_, '_>, bank_arg, slot| {
+            edit_drafts(
+                Path::new("synthetic.bnk"),
+                bank.clone(),
+                drafts,
+                &["--slot", bank_arg, slot].map(OsString::from),
+                &operation,
+                Some(guitar),
+            )
+        };
+        run(&mut drafts, &mut guitar, "0", "1").unwrap();
+        let selected = Some(PresetSlot::new(0, 1).unwrap());
+        assert_eq!(drafts.selected(), selected);
+        for (bank, slot) in [("0", "2"), ("0", "5"), ("1", "0"), ("12", "0")] {
+            assert!(run(&mut drafts, &mut guitar, bank, slot).is_err());
+            assert_eq!(drafts.selected(), selected);
+        }
+        assert_eq!(
+            *steps.borrow(),
+            [
+                Step::Write(IDENTITY.to_vec()),
+                Step::Write(SETUP.to_vec()),
+                Step::Write(MODEL.to_vec()),
+                Step::Write(vec![0xc0, 1]),
+                Step::Pause(Duration::from_millis(500)),
+                Step::Write(vec![0xc0, 2]),
+            ]
+        );
+    }
+
+    #[test]
+    fn wrong_identity_never_supplies_a_verified_guitar_to_the_slot_action() {
+        let mut fake = Fake::new(RouteClass::PodHdVdi);
+        fake.member = 4;
+        let steps = fake.steps.clone();
+        let mut log = Quiet;
+        let mut session = Session::new(&mut fake as &mut dyn Link, &FakePolicy, &mut log);
+        assert!(Guitar::identify(&mut session).is_err());
+        assert_eq!(*steps.borrow(), [Step::Write(IDENTITY.to_vec())]);
     }
 }

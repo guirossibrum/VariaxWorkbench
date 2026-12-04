@@ -8,6 +8,94 @@ use variax_workbench::{
     workbench_hd_editor::PresetSlot,
 };
 
+#[path = "../../../../tests/common/workbench_hd_link.rs"]
+mod workbench_hd_link;
+
+#[test]
+fn librarian_row_uses_the_verified_guitar_before_painting_selection() {
+    use line6_devices::{
+        family::workbench_hd::Guitar,
+        session::{Link, Quiet, RouteClass, Session},
+    };
+    use std::time::Duration;
+    use workbench_hd_link::{Fake, FakePolicy, IDENTITY, MODEL, SETUP, Step};
+
+    let (_, bank, _) = synthetic_files(0.0);
+    let mut editor = WorkbenchHdTab {
+        drafts: Drafts::parse(&bank).unwrap(),
+        file: None,
+        factory_names: Vec::new(),
+        gesture: None,
+        error: None,
+        volume_rect: None,
+    };
+    let mut fake = Fake::new(RouteClass::HelixVdi);
+    fake.fail_program = Some(2);
+    let steps = fake.steps.clone();
+    let mut log = Quiet;
+    let mut session = Session::new(&mut fake as &mut dyn Link, &FakePolicy, &mut log);
+    let mut guitar = Guitar::identify(&mut session).unwrap();
+    let ctx = egui::Context::default();
+    let draw = |editor: &mut WorkbenchHdTab, guitar: &mut VerifiedGuitar<'_, '_, '_>, events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1024.0, 680.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default()
+                    .show(ctx, |ui| layout::show(ui, editor, Some(guitar)));
+            },
+        )
+        .shapes
+    };
+    let first = PresetSlot::new(0, 0).unwrap();
+    let second = PresetSlot::new(0, 1).unwrap();
+    for (row, prior) in [("2  Fixture 2", first), ("3  Fixture 3", second)] {
+        let pos = draw(&mut editor, &mut guitar, vec![])
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == row => {
+                    let pos = text.galley.rect.center() + text.pos.to_vec2();
+                    shape.clip_rect.contains(pos).then_some(pos)
+                }
+                _ => None,
+            })
+            .expect("visible Workbench HD row");
+        let pointer = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        draw(
+            &mut editor,
+            &mut guitar,
+            vec![egui::Event::PointerMoved(pos), pointer(true)],
+        );
+        assert_eq!(editor.drafts.selected(), Some(prior));
+        draw(&mut editor, &mut guitar, vec![pointer(false)]);
+        assert_eq!(editor.drafts.selected(), Some(second));
+    }
+    assert!(editor.drafts.is_selected(second));
+    assert_eq!(editor.status().1, Some("Synthetic program send failed."));
+    assert_eq!(
+        *steps.borrow(),
+        [
+            Step::Write(IDENTITY.to_vec()),
+            Step::Write(SETUP.to_vec()),
+            Step::Write(MODEL.to_vec()),
+            Step::Write(vec![0xcf, 1]),
+            Step::Pause(Duration::from_millis(500)),
+            Step::Write(vec![0xcf, 2]),
+        ]
+    );
+}
+
 pub(in crate::editor) const EMPTY_PRESET: &[u8] =
     b"FORM\0\0\0\x24WB2PPINF\0\0\0\x0c\0\0\0\x03\0\0\0\0\0\0\0\0LIST\0\0\0\x04PRST";
 
@@ -291,7 +379,7 @@ fn librarian_buttons_copy_a_retained_draft_and_paint_the_shared_status() {
                 ..Default::default()
             },
             |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| layout::show(ui, editor));
+                egui::CentralPanel::default().show(ctx, |ui| layout::show(ui, editor, None));
             },
         )
         .shapes
