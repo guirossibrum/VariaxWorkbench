@@ -31,6 +31,11 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- Linux allows one automatic guitar driver recovery on the eligible PODxt Live
+  USB attachment observed at launch. Later unbound attachments require consented
+  Retry. Injected tests cover launch readiness, replacement and manual recovery
+  ([#420](https://github.com/guirossibrum/VariaxWorkbench/issues/420)).
+
 - [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) compares
   two synthetic legacy electric preset target IDs and exercises unverified
   identity, wrong-family refusal, failed read and checked release in fakes.

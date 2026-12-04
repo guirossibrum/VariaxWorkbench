@@ -1393,3 +1393,274 @@ fn standalone_attachment_offers_variax_after_identity_and_withdraws_on_vdi_disco
         assert!(!matches!(result[0].support, DeviceSupport::Verified(_)));
     }
 }
+
+#[cfg(all(feature = "usb", target_os = "linux"))]
+mod launch_recovery {
+    use super::*;
+    use line6_devices::transport::usb::VariaxDriverBinding::{Expected, Unbound};
+
+    struct LaunchInventory {
+        relay: SyntheticSysfs,
+        unrelated: SyntheticSysfs,
+        state: Rc<Cell<Observation>>,
+    }
+
+    #[derive(Clone, Copy)]
+    enum Observation {
+        Unreadable,
+        Empty,
+        Relay { address: u8, ready: bool },
+        Unrelated,
+    }
+
+    impl PresenceSource for LaunchInventory {
+        fn metadata(&self) -> &dyn OsMetadataSource {
+            &self.relay
+        }
+
+        fn usb_devices(&self) -> Result<Vec<UsbDevice>, MetadataError> {
+            match self.state.get() {
+                Observation::Unreadable => Err(MetadataError::Unreadable("test inventory".into())),
+                Observation::Empty => Ok(Vec::new()),
+                Observation::Relay { .. } => self.relay.usb_devices(),
+                Observation::Unrelated => self.unrelated.usb_devices(),
+            }
+        }
+
+        fn usb_address(&self, _: &str) -> Option<u8> {
+            match self.state.get() {
+                Observation::Relay { address, .. } => Some(address),
+                _ => None,
+            }
+        }
+
+        fn usb_open_candidate(&self, _: &str) -> bool {
+            matches!(self.state.get(), Observation::Relay { ready: true, .. })
+        }
+    }
+
+    fn service(state: Observation) -> (DetectionService, Rc<Cell<Observation>>) {
+        let state = Rc::new(Cell::new(state));
+        let mut relay = SyntheticSysfs::new();
+        relay.add_device("1-1", 0x0e41, 0x4650, "PODxt Live", &[]);
+        let mut unrelated = SyntheticSysfs::new();
+        unrelated.add_device("1-1", 0xcafe, 1, "Unrelated", &[]);
+        let service = DetectionService::new(Box::new(LaunchInventory {
+            relay,
+            unrelated,
+            state: state.clone(),
+        }));
+        (service, state)
+    }
+
+    fn scan(service: &mut DetectionService) -> Result<Vec<DetectedDevice>, MetadataError> {
+        service.refresh_at(
+            Scan::Automatic,
+            super::super::super::registry::DEVICE_PROFILES,
+            Instant::now(),
+        )
+    }
+
+    fn initial_job(service: &DetectionService) -> Job {
+        let entry = &service.attachments["1-1"];
+        assert_eq!(
+            entry.bridge.as_ref().unwrap().queued,
+            Some(JobKind::Initial)
+        );
+        Job {
+            attachment: entry.key.clone(),
+            kind: JobKind::Initial,
+        }
+    }
+
+    fn identify(
+        job: &Job,
+        permission: Option<&AtomicBool>,
+        bound: bool,
+        recover: impl FnOnce() -> Result<(), String>,
+    ) -> Guitar {
+        identity::with_guitar_driver(
+            job.kind,
+            permission,
+            None,
+            || Ok(if bound { Expected } else { Unbound }),
+            recover,
+            || Guitar::Verified("3.10"),
+        )
+    }
+
+    #[test]
+    fn launch_readiness_and_failed_repair_do_not_grant_hotplug_recovery() {
+        let (mut service, state) = service(Observation::Unreadable);
+        assert!(scan(&mut service).is_err());
+        state.set(Observation::Relay {
+            address: 10,
+            ready: false,
+        });
+        scan(&mut service).unwrap();
+        let startup = service.attachment_key("1-1");
+        assert!(!service.attachments["1-1"].open_candidate);
+        assert!(
+            service.attachments["1-1"]
+                .bridge
+                .as_ref()
+                .unwrap()
+                .queued
+                .is_none()
+        );
+
+        state.set(Observation::Relay {
+            address: 10,
+            ready: true,
+        });
+        scan(&mut service).unwrap();
+        let initial = initial_job(&service);
+        assert_eq!(initial.attachment, startup);
+        let permission = service.launch_recovery_permission(&initial).unwrap();
+        service.bridge_mut(&startup).unwrap().queued = None;
+        service.apply_outcome(initial.clone(), Outcome::Deferred, Instant::now());
+        assert_eq!(initial_job(&service), initial);
+        assert!(Arc::ptr_eq(
+            &permission,
+            &service.launch_recovery_permission(&initial).unwrap(),
+        ));
+
+        let repairs = Cell::new(0);
+        let guitar = identify(&initial, Some(&permission), false, || {
+            repairs.set(repairs.get() + 1);
+            Err("fake reattach failed".into())
+        });
+        assert!(matches!(guitar, Guitar::DriverUnbound(_)));
+        assert_eq!(repairs.get(), 1);
+        service.bridge_mut(&startup).unwrap().queued = None;
+        service.apply_outcome(
+            initial.clone(),
+            Outcome::Finished {
+                pod_firmware: Some("3.01"),
+                guitar,
+            },
+            Instant::now(),
+        );
+        scan(&mut service).unwrap();
+        assert!(service.bridge_mut(&startup).unwrap().queued.is_none());
+
+        let mut poll = initial.clone();
+        poll.kind = JobKind::PollLinuxGuitar;
+        assert!(service.launch_recovery_permission(&poll).is_none());
+        assert!(matches!(
+            identify(&poll, Some(&permission), false, || {
+                panic!("passive check attempted a repair")
+            }),
+            Guitar::DriverUnbound(_)
+        ));
+        assert!(matches!(
+            identify(&initial, Some(&permission), false, || {
+                panic!("failed startup repair was retried")
+            }),
+            Guitar::DriverUnbound(_)
+        ));
+
+        state.set(Observation::Empty);
+        scan(&mut service).unwrap();
+        state.set(Observation::Relay {
+            address: 11,
+            ready: true,
+        });
+        scan(&mut service).unwrap();
+        let hotplug = initial_job(&service);
+        assert_ne!(hotplug.attachment.generation, startup.generation);
+        assert!(service.launch_recovery_permission(&hotplug).is_none());
+        assert!(matches!(
+            identify(&hotplug, None, false, || {
+                panic!("new enumeration attempted launch recovery")
+            }),
+            Guitar::DriverUnbound(_)
+        ));
+        assert!(matches!(
+            identify(&hotplug, None, true, || {
+                panic!("healthy hotplug attempted recovery")
+            }),
+            Guitar::Verified("3.10")
+        ));
+
+        service.bridge_mut(&hotplug.attachment).unwrap().queued = None;
+        service.apply_outcome(
+            hotplug.clone(),
+            Outcome::Finished {
+                pod_firmware: Some("3.01"),
+                guitar: Guitar::DriverUnbound("unbound".into()),
+            },
+            Instant::now(),
+        );
+        assert!(service.needs_guitar_driver_consent(&hotplug.attachment));
+        assert!(!service.queue_guitar_refresh(&hotplug.attachment, false));
+        assert!(service.queue_guitar_refresh(&hotplug.attachment, true));
+        let mut manual = hotplug;
+        manual.kind = service
+            .bridge_mut(&manual.attachment)
+            .unwrap()
+            .queued
+            .unwrap();
+        assert_eq!(manual.kind, JobKind::ReattachGuitarDriver);
+        assert!(service.launch_recovery_permission(&manual).is_none());
+        let bound = Cell::new(false);
+        assert!(matches!(
+            identity::with_guitar_driver(
+                manual.kind,
+                None,
+                None,
+                || Ok(if bound.get() { Expected } else { Unbound }),
+                || {
+                    bound.set(true);
+                    Ok(())
+                },
+                || Guitar::Verified("3.10"),
+            ),
+            Guitar::Verified("3.10")
+        ));
+    }
+
+    #[test]
+    fn empty_unrelated_or_superseded_startup_cannot_grant_recovery() {
+        for observation in [Observation::Empty, Observation::Unrelated] {
+            let (mut service, state) = service(observation);
+            scan(&mut service).unwrap();
+            state.set(Observation::Relay {
+                address: 10,
+                ready: true,
+            });
+            scan(&mut service).unwrap();
+            assert!(
+                service
+                    .launch_recovery_permission(&initial_job(&service))
+                    .is_none()
+            );
+        }
+
+        let (mut service, state) = service(Observation::Relay {
+            address: 10,
+            ready: true,
+        });
+        scan(&mut service).unwrap();
+        let old_job = initial_job(&service);
+        let old_permission = service.launch_recovery_permission(&old_job).unwrap();
+        assert!(old_permission.load(Ordering::Relaxed));
+        state.set(Observation::Relay {
+            address: 11,
+            ready: true,
+        });
+        scan(&mut service).unwrap();
+        assert!(service.launch_recovery_permission(&old_job).is_none());
+        assert!(
+            service
+                .launch_recovery_permission(&initial_job(&service))
+                .is_none()
+        );
+        assert!(matches!(
+            identify(&old_job, Some(&old_permission), false, || {
+                panic!("superseded worker attempted launch recovery")
+            }),
+            Guitar::DriverUnbound(_)
+        ));
+    }
+}

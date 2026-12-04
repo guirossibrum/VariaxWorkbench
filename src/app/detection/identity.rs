@@ -172,6 +172,7 @@ pub(super) type Identify = fn(
     Option<&TraceOperation>,
     &TraceOperation,
     &mpsc::Sender<Outcome>,
+    Option<&AtomicBool>,
 ) -> Outcome;
 
 #[cfg(test)]
@@ -321,7 +322,9 @@ pub(super) fn platform() -> Option<Identify> {
     #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
     return Some(linux::identify);
     #[cfg(all(feature = "usb", target_os = "macos", not(test)))]
-    return Some(macos::identify);
+    return Some(|job, cancel, guitar, trace, publish, _| {
+        macos::identify(job, cancel, guitar, trace, publish)
+    });
     #[cfg(any(test, not(feature = "usb")))]
     None
 }
@@ -684,10 +687,11 @@ pub(in crate::editor) mod pod {
     }
 }
 
-/// Initial jobs reach this point only after the PODxt identity and release pass.
+/// The Linux startup path reaches this point after checked PODxt identity and release.
 #[cfg(all(feature = "usb", target_os = "linux"))]
-fn with_guitar_driver(
+pub(super) fn with_guitar_driver(
     kind: JobKind,
+    launch_recovery: Option<&AtomicBool>,
     trace: Option<&TraceOperation>,
     mut binding: impl FnMut() -> Result<line6_devices::transport::usb::VariaxDriverBinding, String>,
     recover: impl FnOnce() -> Result<(), String>,
@@ -707,7 +711,9 @@ fn with_guitar_driver(
         Ok(Unbound) => {}
     }
     let (stage, reason) = match kind {
-        JobKind::Initial => (ConnectionStage::Startup, ConnectionReason::GuitarDriverUnbound),
+        JobKind::Initial if launch_recovery.is_some_and(|permission| permission.swap(false, Ordering::Relaxed)) => {
+            (ConnectionStage::Startup, ConnectionReason::GuitarDriverUnbound)
+        }
         JobKind::ReattachGuitarDriver => (ConnectionStage::Verification, ConnectionReason::GuitarDriverRetry),
         _ => return Guitar::DriverUnbound(
             "The expected guitar interface driver is unavailable. Use Retry guitar connection to reattach it.".into(),
@@ -818,6 +824,7 @@ fn startup_recovers_an_unbound_driver_once_before_guitar_identity() {
 
     let recovered = with_guitar_driver(
         JobKind::Initial,
+        Some(&AtomicBool::new(true)),
         Some(&trace),
         binding,
         || {
@@ -833,6 +840,7 @@ fn startup_recovers_an_unbound_driver_once_before_guitar_identity() {
     bound.set(false);
     let still_unbound = with_guitar_driver(
         JobKind::Initial,
+        Some(&AtomicBool::new(true)),
         Some(&trace),
         binding,
         || {
@@ -849,6 +857,7 @@ fn startup_recovers_an_unbound_driver_once_before_guitar_identity() {
         let binding = Cell::new(Some(binding));
         let result = with_guitar_driver(
             JobKind::PollLinuxGuitar,
+            None,
             Some(&trace),
             || Ok(binding.take().expect("one binding check")),
             || panic!("Only initial and explicit recovery jobs can attach a driver"),

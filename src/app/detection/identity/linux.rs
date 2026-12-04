@@ -28,6 +28,7 @@ pub(super) fn identify(
     guitar: Option<&TraceOperation>,
     trace: &TraceOperation,
     publish: &mpsc::Sender<Outcome>,
+    launch_recovery: Option<&AtomicBool>,
 ) -> Outcome {
     if is_locked(Gate::OsDiscovery) {
         return unavailable("USB discovery is closed.");
@@ -76,6 +77,7 @@ pub(super) fn identify(
                 guitar,
                 trace,
                 publish,
+                launch_recovery,
             ))
         } else {
             Ok(identify_guitar_on(&rig, job, cancel, guitar))
@@ -281,6 +283,7 @@ fn identify_startup(
     guitar: Option<&TraceOperation>,
     trace: &TraceOperation,
     publish: &mpsc::Sender<Outcome>,
+    launch_recovery: Option<&AtomicBool>,
 ) -> Outcome {
     if cancel.load(Ordering::Relaxed) {
         return unavailable("Identification cancelled.");
@@ -332,7 +335,14 @@ fn identify_startup(
         return Outcome::Deferred;
     }
     guitar_outcome(Some(BRIDGE_VERSION), guitar, || {
-        identify_guitar(&rig, job.kind, (path, address), cancel, guitar)
+        identify_guitar(
+            &rig,
+            job.kind,
+            (path, address),
+            cancel,
+            guitar,
+            launch_recovery,
+        )
     })
 }
 
@@ -359,7 +369,7 @@ fn identify_guitar_on(
         return Outcome::Deferred;
     }
     guitar_outcome(None, guitar, || {
-        identify_guitar(rig, job.kind, (path, address), cancel, guitar)
+        identify_guitar(rig, job.kind, (path, address), cancel, guitar, None)
     })
 }
 
@@ -384,6 +394,7 @@ fn identify_guitar(
     (path, address): (&str, u8),
     cancel: &AtomicBool,
     trace: Option<&TraceOperation>,
+    launch_recovery: Option<&AtomicBool>,
 ) -> Guitar {
     if is_locked(Gate::IdentityRequest) {
         return Guitar::Unavailable("The guitar identity gate is closed.".into());
@@ -394,6 +405,7 @@ fn identify_guitar(
     let binding = || variax_driver_binding(path, address);
     with_guitar_driver(
         kind,
+        launch_recovery,
         trace,
         binding,
         || {
