@@ -1,4 +1,6 @@
 mod common;
+#[path = "podxt_offline_cli/tone_edit_matrix.rs"]
+mod tone_edit_matrix;
 
 use common::workbench_command;
 use std::{ffi::OsStr, fs, path::Path, process::Output};

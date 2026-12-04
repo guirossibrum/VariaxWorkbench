@@ -53,6 +53,13 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 Editors and CLI:
 
+- The offline PODxt Live saved-tone edit matrix covers 54 distinct CLI
+  inputs against an eight-case baseline. The original reader agreed on
+  edited fields in two synthetic samples. The
+  [file transition evidence](reference/editor-file-transitions.md#saved-podxt-live-tone-edit-matrix-33)
+  records the serializer differences (#33).
+
+
 - The Variax connection card labels a retained library from an earlier
   attachment as unverified and points to Refresh. Offline fixtures cover
   same-attachment revalidation, changed-attachment reuse, checked Refresh,

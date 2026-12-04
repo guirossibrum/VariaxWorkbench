@@ -72,3 +72,82 @@ its reference can be rerun during the follow-up. The import test takes the
 original PODxt default in `PODXT_ORIGINAL_DEFAULT_TONE` and checks the target
 and preservation of the vendor source. The existing Tone Locker
 reference covers native generated bundles in both directions.
+
+## Saved PODxt Live tone edit matrix (#33)
+
+The scope is the individual saved `FORM/L6PA` tone through `podxt edit`.
+The original file transitions above trace `L6Librarian.OpenFile` and
+`SaveCurrentPatch`. The [selector source trace](pod-model-selection-contract.md#what-the-supplied-line6edit-source-establishes)
+identifies `L6PODxtParamMap`, the selector branch in `L6SharcToneParamMap.SetParam`,
+and the existing AMP model's `L6Model.SetID` call. The direct selector leaves
+stored in-memory PARMs in place. The connected editor's pack substitution and
+merge are separate paths.
+
+The v1 inventory is pinned to `3ce92027699d8ac2c03815a6e43f28414d370739`
+(`tests/podxt_offline_cli.rs` blob `1982702209700c5329b55685c4a64c14b4ec6884`).
+Eight distinct individual-tone edits cover one combined AMP, tempo, name and
+author edit, EQ reset with and without confirmation, a volume pedal edit,
+non-finite tempo, one pack-gated AMP choice and two unavailable parameter
+rows. The existing pre-open cancellation with a missing source, library and
+bundle operations, interactive editor sessions and in-memory unit tests remain
+outside this inventory. The comparison key uses the exact source bytes,
+ordered edit options and output occupancy. Temporary paths and the
+compatibility-only `--keep-amp-settings` flag add no cases.
+
+| Saved-tone CLI cases | Accepted | Refused |
+| --- | ---: | ---: |
+| Replayed v1 baseline | 3 | 5 |
+| Four model choices × five Drive/Bass pairs, including 0 and 100 | 20 | 0 |
+| Model-only edits, including same-id, No Amp and pack-authorized choice | 6 | 0 |
+| Parameter edits before selecting a different amp | 2 | 0 |
+| Below or above the control bounds, NaN or infinity after an allowed choice | 0 | 8 |
+| Unlisted or unadmitted model IDs and unrelated pack masks | 0 | 6 |
+| Unsupported control, numeric/choice misuse and occupied output | 0 | 4 |
+| Total | 31 | 23 |
+
+The 54 distinct inputs are 6.75 times the baseline. The expected-byte helper
+walks synthetic IFF records independently of the writer. The new accepted
+cases change only the selected AMP MINF model-id word and the specified
+float PARM words. This checks whole-file preservation of the unrelated model
+data, name, Unicode author, notes, MINF reserved bytes and unknown odd chunk
+and its nonzero pad. The refusal cases preserve the source and leave an
+absent output absent or an occupied output unchanged. These properties
+describe the Rust file-edit contract.
+
+```sh
+cargo test --offline --locked --all-features --test podxt_offline_cli saved_tone_cli_edit_matrix -- --nocapture
+```
+
+### Original file-only comparison
+
+`scripts/VerifyPodxtPresetEdit.java` calls the retained 3.06
+`L6PatchUtils.LoadPatch`, `L6PODxtParamMap` and `L6IFFUtils.SaveFile` with
+synthetic inputs. It constructs no editor, device or MIDI sender. The
+original reader loaded the two Rust outputs and the original's reserialized
+copies. The model, Drive, Bass, name, author and notes agreed for
+`00020014 / 0.25 / 0.75` and `00020005 / 0.75 / 0.25`.
+
+The original writer reordered model records and added `IAMP` and `IDAT`
+tags in both samples. In the second, Java changed AMP MINF reserved bytes
+`54 7a` to `00 00`, while the Rust CLI preserved them. In a separate source
+with an otherwise stock MINF and appended odd-length `JUNK` with a nonzero
+pad, the original reader raised `EOFException` before the edit. Rust opened
+and saved that source with the opaque bytes intact. These are reproduced
+serializer and reader differences. The original comparison establishes
+selected field semantics for the two readable samples. Byte preservation
+and refusal atomicity are evaluated by the Rust tests.
+
+To repeat the first comparison using the local ignored class extraction,
+set `classes` to its `embedded-zip`, `jdk` to the JDK `bin`, `cli` to the
+built CLI and `out` to a new private directory:
+
+```sh
+"$cli" podxt new-tone "$out/initial.l6t" "Boundary Tone"
+"$cli" podxt edit "$out/initial.l6t" "$out/source.l6t" \
+  --metadata author "Fixture Author" --metadata notes "Keep this note"
+"$cli" podxt edit "$out/source.l6t" "$out/rust.l6t" \
+  --choice AMP_MODEL 0x20014 --set DRIVE 25 --set BASS 75
+"$jdk/javac" -cp "$classes" -d "$out" scripts/VerifyPodxtPresetEdit.java
+"$jdk/java" -Djava.awt.headless=true -cp "$out:$classes" VerifyPodxtPresetEdit \
+  "$out/source.l6t" "$out/rust.l6t" "$out/java.l6t" 20014 0.25 0.75
+```
