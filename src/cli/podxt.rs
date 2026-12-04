@@ -12,6 +12,9 @@ use variax_workbench::{
         load_complete_podxt_backup, new_podxt_bundle_with_author, podxt_tone_from_dump,
         read_podxt_file, save_podxt_html,
     },
+    session_log::{
+        Disposition, Operation, PodxtEditValue, PodxtFileControl, PodxtGesture, PodxtInput,
+    },
 };
 
 pub(super) fn general_author() -> Result<String, String> {
@@ -227,11 +230,23 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
                     .require_confirmation()
                     .map_err(CommandError::refused)?;
             }
-            write_document(input, output, move |document, path| {
-                let mut document = document;
-                document.edit(options.entry, |tone| options.apply(tone))?;
+            let mut fx_loop_edits = Vec::new();
+            let result = write_document(input, output, |mut document, path| {
+                document.edit(options.entry, |tone| {
+                    options.apply(tone, &mut fx_loop_edits)
+                })?;
                 document.save_copy(path)
-            })
+            });
+            if !fx_loop_edits.is_empty() {
+                use variax_workbench::session_log::{self, Endpoint};
+                let _log = session_log::start(variax_workbench::output_paths::log());
+                let operation = Operation::begin(Endpoint::Podxt);
+                for edit in fx_loop_edits {
+                    edit.record(&operation, result.is_ok());
+                }
+                operation.finished(result.is_ok());
+            }
+            result
         }
         (W::PodxtExtract | W::PodxtDuplicate, [input, output, entry]) => {
             let entry = Entry::parse(utf8(entry)?)?;
@@ -564,6 +579,51 @@ pub(super) enum Edit<'a> {
     ResetEq,
 }
 
+pub(super) struct FxLoopEdit {
+    available: bool,
+    old: Option<bool>,
+    on: bool,
+}
+
+impl Edit<'_> {
+    pub(super) fn fx_loop_edit(&self, tone: &PodTone) -> Option<FxLoopEdit> {
+        let Self::Choice("FXLOOP_ENABLE", bits @ 0..=1) = *self else {
+            return None;
+        };
+        let row = tone.editor_control("FXLOOP_ENABLE", 0);
+        Some(FxLoopEdit {
+            available: row.is_some(),
+            old: row.and_then(|row| match row.bits {
+                Some(0) => Some(false),
+                Some(1) => Some(true),
+                _ => None,
+            }),
+            on: bits == 1,
+        })
+    }
+}
+
+impl FxLoopEdit {
+    pub(super) fn record(self, operation: &Operation, succeeded: bool) {
+        let disposition = if !self.available {
+            Disposition::Blocked
+        } else if !succeeded {
+            Disposition::Failed
+        } else if self.old == Some(self.on) {
+            Disposition::NoOp
+        } else {
+            Disposition::Applied
+        };
+        operation.podxt_file_control(
+            PodxtFileControl::FxLoopEnable,
+            PodxtGesture::Switch(PodxtInput::Other),
+            self.old.map(PodxtEditValue::Switch),
+            PodxtEditValue::Switch(self.on),
+            disposition,
+        );
+    }
+}
+
 impl<'a> EditOptions<'a> {
     pub(super) fn parse(mut args: &'a [OsString]) -> Result<Self, String> {
         let mut options = Self::default();
@@ -622,8 +682,13 @@ impl<'a> EditOptions<'a> {
         Ok(options)
     }
 
-    fn apply(&self, tone: &mut PodTone) -> Result<(), ToneError> {
+    fn apply(
+        &self,
+        tone: &mut PodTone,
+        fx_loop_edits: &mut Vec<FxLoopEdit>,
+    ) -> Result<(), ToneError> {
         for edit in &self.edits {
+            fx_loop_edits.extend(edit.fx_loop_edit(tone));
             self.apply_edit(tone, edit)?;
         }
         Ok(())

@@ -75,7 +75,12 @@ the Variax family picker, linked controls and Amp/Comp footswitch
 assignment in the Live panel. The Workbench offline editor selects that
 panel from the tone's preserved Guitar XT target. The shared file control
 table applies the same availability to desktop and CLI file edits.
-Pro FX Loop controls and model-specific artwork remain follow-up work.
+`L6SharcToneEditor.UpdateBlockToggles` places the Pro FX Loop at the end
+of the chain. Its offline switch edits selector 786438 (system parameter
+`0x200007`). `L6SharcToneMIDITranscoder.EncodeParamChange` maps it to
+CC 107 at 0 or 127. Synthetic files pin the byte at body offset 139 and
+refuse desktop and Live edits. The switch uses the resting states from the
+[original artwork](../../assets/ui/SOURCES.md#podxt-stage-artwork-319).
 
 ### Vetta II
 

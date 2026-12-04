@@ -283,6 +283,7 @@ pub(super) fn direct_value(
 fn file_control(key: &str) -> Option<PodxtFileControl> {
     use PodxtFileControl::*;
     Some(match key {
+        "FXLOOP_ENABLE" => FxLoopEnable,
         "VOL_PEDAL_LEVEL" => VolumePedalLevel,
         "DELAY_XOVER" => DelayCrossover,
         "DI_TO_MODEL" => DiToModel,

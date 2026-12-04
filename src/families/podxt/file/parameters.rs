@@ -582,13 +582,18 @@ impl PodTone {
         let table = pod_parameter_table();
         // Line 6 Edit 3.06 SetupBottomPanel puts the linked controls and
         // the physical Amp/Comp footswitch assignment in the Live panel.
-        if row.file_field.is_none()
-            || (row.block == "Variax link" || row.key == "AMP_SW_MODE")
-                && self.sharc_layout() != SharcLayout::Live
-            || !matches!(
+        let available = if row.key == "FXLOOP_ENABLE" {
+            self.sharc_layout() == SharcLayout::Pro
+        } else {
+            matches!(
                 row.availability.as_deref(),
                 Some("Live" | "bass-model only")
             )
+        };
+        if row.file_field.is_none()
+            || (row.block == "Variax link" || row.key == "AMP_SW_MODE")
+                && self.sharc_layout() != SharcLayout::Live
+            || !available
             || !row.applicable_amp_ids.is_empty()
                 && !self
                     .asset_for("amp")

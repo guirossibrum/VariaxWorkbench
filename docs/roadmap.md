@@ -4,9 +4,6 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 ## Pending implementation or validation
 
-- [ ] [#486](https://github.com/guirossibrum/VariaxWorkbench/issues/486)
-  tracks the remaining Pro FX Loop control, its CLI equivalent and artwork
-  with provenance.
 - [ ] [#487](https://github.com/guirossibrum/VariaxWorkbench/issues/487)
   tracks native routes for desktop PODxt and PODxt Pro. Member-specific firmware
   admission and physical installed-pack replies still need evidence.

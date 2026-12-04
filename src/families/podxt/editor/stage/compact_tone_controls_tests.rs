@@ -262,9 +262,41 @@ fn guitar_xt_stage_uses_the_selected_file_targets_panel_visibility() {
         for label in ["Variax family", "Variax 300/500/700", "Model"] {
             assert_eq!(gui.label(label).is_some(), linked, "{product:?}: {label}");
         }
-        assert!(gui.label("FX Loop Enable").is_none());
+        assert_eq!(
+            gui.label("FX Loop").is_some(),
+            product == SharcProduct::PodxtPro
+        );
         assert_eq!(gui.tone(0).as_bytes(), bytes);
         assert!(!gui.app.podxt().pod_dirty());
+    }
+}
+
+#[test]
+fn pro_fx_loop_toggles_in_the_chain_and_supports_undo() {
+    use line6_devices::family::podxt::profile::SharcProduct;
+
+    let mut bytes = linked_tone("Pro FX Loop").into_bytes();
+    let target = bytes.windows(4).position(|bytes| bytes == b"PINF").unwrap() + 12;
+    bytes[target..target + 4].copy_from_slice(&SharcProduct::PodxtPro.file_id().to_be_bytes());
+    for size in VIEWPORTS {
+        let mut gui = StageGui::from_bytes(size, bytes.clone());
+        let loop_button = gui
+            .label("FX Loop")
+            .expect("Pro FX Loop in the signal chain");
+        let reverb = gui.label("Reverb").unwrap();
+        assert!(loop_button.left() > reverb.left(), "{size:?}");
+        assert!(gui.screen.contains_rect(loop_button));
+        assert!(
+            gui.app.podxt().stage.art[podxt_art::PRO_FX_LOOP_KEY]
+                .texture
+                .is_some()
+        );
+        gui.click("FX Loop");
+        assert_eq!(gui.bits(0, "FXLOOP_ENABLE"), Some(1));
+        gui.click("FX Loop");
+        assert_eq!(gui.bits(0, "FXLOOP_ENABLE"), Some(0));
+        gui.app.podxt_mut().table_history(false);
+        assert_eq!(gui.bits(0, "FXLOOP_ENABLE"), Some(1));
     }
 }
 
