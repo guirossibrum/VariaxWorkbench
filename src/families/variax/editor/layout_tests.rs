@@ -1576,10 +1576,11 @@ fn normal_editor_fits_body_and_tuning_and_retains_pickup_drag_and_keyboard_undo(
             assert!(text_rect(&output, "Pickups").is_some());
 
             let pos = editor.float(PICKUP1, 0x200000).unwrap();
-            let center = placement.screen_point(art, pos);
+            let pickup_pixels = editor.textures["pickups/strat.png"].handle.size();
+            let center = placement.pickup_screen_point(art, pos, pickup_pixels);
             assert!(editor.pickup_centers[&PICKUP1].distance(center) < 0.1);
             let before = editor.document.as_ref().unwrap().as_bytes().to_vec();
-            let [width, height] = editor.textures["pickups/strat.png"].handle.size();
+            let [width, height] = pickup_pixels;
             let padded_width = (width.max(height) as f64 * 1.15) as usize;
             let component_width = placement.x_max - placement.x_min + PICKUP_SLOT_PX as f32;
             let divisor = component_width - padded_width as f32;
