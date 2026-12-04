@@ -77,7 +77,13 @@ show before and after it.
    Match the visible result to the guitar sweep, playback, checked release
    and publication. The guitar should return to its starting model. Record
    any failed playback, interrupted read, or need for manual Refresh as
-   incomplete automatic sync.
+   incomplete automatic sync. From the fresh PODxt startup bank through
+   first VDI attachment, the guitar sweep and verified Follow, check the
+   PODxt interface-0 receiver records. A `Continuity/Failed` outcome,
+   `UsbInterfaceRelease` or a new `UsbClaim`/`Open` fails paired
+   continuity, even if the guitar sync completes. Routine interrupt rearming
+   keeps the same claim. If the trace is incomplete for this interval, leave
+   paired continuity unverified.
 3. **Move the guitar selector once to a named clean preset.** Leave the
    PODxt and Workbench selection controls alone during the move. Note the
    guitar selector position and the settled Workbench bank and slot. Match
@@ -99,8 +105,11 @@ show before and after it.
    resumes with **Session library reused** and no new sweep. In TRACE,
    match `session_library_reused` through `caused_by` to the fresh guitar
    sweep from step 2 in this session. A new sweep or fresh-library result
-   during the return fails the reuse check. Verify the PODxt route stayed
-   active.
+   during the return fails the reuse check. From just before VDI unplug
+   through verified Follow after replug, apply the same PODxt interface-0
+   checks as in step 2. A `Continuity/Failed` outcome, interface release or
+   new claim/open fails paired continuity. An incomplete trace leaves it
+   unverified, even if the guitar library is reused.
 6. **Quit normally.** Match the Quit operation to successful checked
    releases for both Variax and PODxt, then an applied Quit and a normal
    session end. Record a failed or missing release, interrupt quarantine,
