@@ -104,6 +104,54 @@ before any device open.
 
 Passing these tests does not authorize a later connection.
 
+### Synthetic stream expansion (#33)
+
+The existing [GearBox routing evidence](../reference/pod-usb-audio.md#four-record-send-modes)
+defines the clean-send mode label. The [exact-clock AIFF reference](../reference/exact-clock-aiff.md)
+records the AIFF fields and the independent SoX file checks at `78125/2`.
+The matrix uses those file contracts and Workbench's software queue semantics.
+The samples are generated for verifying storage and stream continuity.
+
+Baseline v1 pins the PCM-bearing and rejected-PCM scripts in
+`recording::capture::tests` at `db3fc6074355271c7d1b269728efa5bd804e1193`
+(source blob `ce6bc62cc2952428eb48a634350f097e6e0f879e`).
+The catalog names each script beside its unchanged fixture function.
+Fourteen distinct streams cover exact stereo bytes and a three-channel map,
+normal drain and stop, stale and late input, wrong-owner and disconnect
+handling, explicit gaps, overflow and cap boundaries, and a short S24 chunk
+retained after a drain error. The original fixtures use literal or repeated
+bytes. Generation renumbering, repeat finalizers, and read-only assertions
+within a script add no cases. Plan-only and timestamp-only tests run with the
+existing suite and add no cases to this baseline.
+
+| New stream inputs | Cases | Published result |
+| --- | ---: | --- |
+| Regular WAV through the recorder Panel | 20 | All source frames, including the final short feed |
+| Injected S16, mapped from 2, 3 or 8 channels | 36 | Exact stereo order and frame count |
+| Explicit gaps and overflow gaps | 18 | Accepted audio and exact silence at the reported gap |
+| Discontinuity and disconnect | 12 | Accepted prefix with no inferred missing-frame count |
+| Exact-clock injected S24 | 12 | Whole take at the unrounded source clock |
+| S24 drain failure following accepted PCM | 12 | Accepted prefix and ordered, separately recoverable events |
+
+There are 104 distinct injected-suite cases including the baseline (7.43×),
+plus 20 file-backed cases. Generated inputs key on the operation, rate,
+channel map, frame count and values, callback and drain schedule, and fault
+class and position. The seed is `0x33a15eed`. The file cases span all five
+supported integer rates, 32,769–212,333 frames (up to 9.63 seconds), and
+256-frame feeds. Injected input uses three irregular schedules, the existing
+8,192-byte chunk and 64-KiB queue ceilings, and a 2-MiB take budget.
+Whole-period S24 inputs use 11 or more frames. The drain matrix injects
+1, 3, 7 or 10 frames after a valid prefix. The quiet tails retain channel
+markers through the final frame. Tests compare file headers and sample bytes,
+lengths, sidecars and hashes, and identify the case and first byte mismatch.
+
+```sh
+cargo test --offline --locked --all-features --lib synthetic_stream_baseline_and_matrix -- --nocapture
+```
+
+The command prints both case counts and elapsed times. Physical sustain,
+string-bend tracking and tone equivalence await independent reference audio.
+
 ## Limits
 
 - No USB, MIDI, or audio device was enumerated, opened, or streamed.

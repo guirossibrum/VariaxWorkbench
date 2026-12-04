@@ -1055,6 +1055,7 @@ impl CaptureSession {
 
 #[cfg(test)]
 mod tests {
+    mod stream_matrix;
     use super::*;
 
     fn file_plan() -> ValidatedPlan {

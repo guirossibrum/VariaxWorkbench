@@ -41,6 +41,11 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
   identity, wrong-family refusal, failed read and checked release in fakes.
   [Scope and evidence](reference/preset-files.md#electric-variax-500700-prerequisites).
 
+- Offline recording preserves WAV and exact-clock AIFF bytes across
+  104 injected stream cases and 20 file-backed cases, including partial
+  exports and explicit event recovery after drain errors. See the
+  [synthetic stream matrix](guides/recording.md#synthetic-stream-expansion-33) (#33).
+
 Editors and CLI:
 
 - The Variax connection card labels a retained library from an earlier
