@@ -3,6 +3,9 @@
 Owner acceptance for [#202](https://github.com/guirossibrum/VariaxWorkbench/issues/202)
 is pending. Use the verified Variax 600 3.10 tab through the supported PODxt Live.
 
+For [#322](https://github.com/guirossibrum/VariaxWorkbench/issues/322), use
+the [macOS paired run](#macos-paired-run) with a PODxt-only start.
+
 **Refresh prerequisite.** Before checking slot selection, use **Download from
 guitar…** on the Variax tab (the library Refresh) and wait for the full 12-bank
 download. If the tab already shows **Downloaded on this connection**, use that
@@ -53,6 +56,69 @@ to verify that Follow preserves it.
 
 Follow opens the verified attachment for a G3 read session. It sends no
 preset changes, preset edits or store commands.
+
+## macOS paired run
+
+Use the reviewed macOS USB build. In **Help → Diagnostics**, confirm the
+log is available at TRACE. Record the build number, full source SHA and
+macOS version. Start with the PODxt Live connected by USB and playing clean
+channel 2A. Note the guitar's starting selector position and leave VDI
+unplugged. The paired routes are `mac_podxt_interrupt` and
+`mac_variax_via_podxt_usb`. Note the approximate time of each cable or
+control action and what the PODxt display, guitar controls and Workbench
+show before and after it.
+
+1. **Start with PODxt only.** Wait for the startup tone bank to finish.
+   Confirm the PODxt display and Workbench both show 2A. The session must
+   record a fresh PODxt library before first verifying the guitar.
+2. **Plug in VDI.** Wait for automatic identity verification, the complete
+   read of 60 presets and 12 bank names, starting-model playback and Follow.
+   Note whether a Connected notice or fallback discovery was observed.
+   Match the visible result to the guitar sweep, playback, checked release
+   and publication. The guitar should return to its starting model. Record
+   any failed playback, interrupted read, or need for manual Refresh as
+   incomplete automatic sync.
+3. **Move the guitar selector once to a named clean preset.** Leave the
+   PODxt and Workbench selection controls alone during the move. Note the
+   guitar selector position and the settled Workbench bank and slot. Match
+   the two to an incoming preset on the active Variax Follow operation.
+   Require an applied selection and no outgoing MIDI in the marked interval.
+   An app-initiated selection or a linked change from a PODxt channel switch
+   cannot establish physical guitar Follow.
+4. **Click 2B, then 2A in the PODxt sidebar.** After each click, note the
+   physical channel and the editor channel and tone from the startup bank.
+   Match each accepted click to one sent Program Change and the applied
+   selection. A received Program Change can be an echo. Check for
+   `retained_route` evidence and review the whole switch interval for zero
+   addressed or edit-buffer tone reads, zero bank rereads and no receive gap
+   or reopen. A successful click after a gap cannot establish continuous
+   paired coverage.
+5. **Unplug and replug only VDI.** Keep PODxt USB connected and Workbench open.
+   Note any verified detach, loss of verification, and the return of the same
+   guitar. Identity silence alone cannot establish detach. Confirm Follow
+   resumes with **Session library reused** and no new sweep. In TRACE,
+   match `session_library_reused` through `caused_by` to the fresh guitar
+   sweep from step 2 in this session. A new sweep or fresh-library result
+   during the return fails the reuse check. Verify the PODxt route stayed
+   active.
+6. **Quit normally.** Match the Quit operation to successful checked
+   releases for both Variax and PODxt, then an applied Quit and a normal
+   session end. Record a failed or missing release, interrupt quarantine,
+   or uncertain rig state as such. A closed window alone cannot establish
+   checked release.
+
+Use **Open log folder** in Diagnostics to locate the TRACE JSONL. After Quit,
+keep all segments of the run together, from session start through session
+end. Match the recorded times to the same session ID, endpoint, operation ID
+and child operations. Missing segments or dropped records in the relevant
+window leave claims of zero traffic or continuous coverage unverified.
+Keep the original trace local and report the observed outcomes and operation
+IDs on [#322](https://github.com/guirossibrum/VariaxWorkbench/issues/322).
+
+Ordinary sidebar selection sends one Program Change without querying globals
+17 and 28. Use the [separate read-only evidence card](podxt-recall-evidence-test-card.md)
+for numerical global replies. Addressed save delivery requires separately
+approved evidence under that card. The paired run needs no deliberate store.
 
 ## Build 554 failure evidence
 
