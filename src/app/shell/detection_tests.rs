@@ -3295,7 +3295,14 @@ fn opening_the_recovered_startup_editor_dismisses_finished_progress() {
     assert!(app.startup_connection);
     assert!(has_label(&recovered.shapes, "Device connections"));
     assert!(has_label(&recovered.shapes, "Reconnected after disconnect"));
-    assert!(has_label(&recovered.shapes, "Session library reused"));
+    assert!(has_label(
+        &recovered.shapes,
+        "Earlier session library · source guitar unverified"
+    ));
+    assert!(has_label(
+        &recovered.shapes,
+        "To read the current guitar, choose Download from guitar… in Guitar actions."
+    ));
 
     let guitar_tab = entries(&app)
         .into_iter()
@@ -3487,7 +3494,10 @@ fn cancelling_startup_guitar_identity_retry_stops_the_automatic_queue() {
         "Waiting to sync · guitar identity was incomplete; checking again automatically"
     ));
     assert!(!has_label(&pending.shapes, "Sync failed"));
-    assert!(!has_label(&pending.shapes, "Session library reused"));
+    assert!(!has_label(
+        &pending.shapes,
+        "Earlier session library · source guitar unverified"
+    ));
     assert_eq!(guitar.borrow().starts, 1);
 
     click_sync_label(&ctx, &mut app, "Cancel download");
@@ -3607,7 +3617,14 @@ fn first_guitar_verified_after_opening_the_startup_pod_syncs_and_reuses_its_libr
     tick(&ctx, &mut app);
     let returned = frame(&ctx, &mut app, vec![]);
     assert!(has_label(&returned.shapes, "Reconnected after disconnect"));
-    assert!(has_label(&returned.shapes, "Session library reused"));
+    assert!(has_label(
+        &returned.shapes,
+        "Earlier session library · source guitar unverified"
+    ));
+    assert!(has_label(
+        &returned.shapes,
+        "To read the current guitar, choose Download from guitar… in Guitar actions."
+    ));
     assert_eq!(guitar.borrow().starts, 1);
     assert_eq!(pod.borrow().starts, 1);
 }
@@ -4104,6 +4121,14 @@ fn linux_watcher_downloads_once_then_reuses_the_library_on_vdi_and_usb_return() 
     assert_eq!(entries(&app)[1].2.device.key, original);
     assert!(entries(&app)[1].2.verified_attachment().is_some());
     assert!(!app.variax().is_reading());
+    app.tabs.active = None;
+    let reverified = frame(&ctx, &mut app, vec![]);
+    app.tabs.active = Some(guitar_tab);
+    assert!(has_label(&reverified.shapes, "Model Sync Complete"));
+    assert!(!has_label(
+        &reverified.shapes,
+        "Earlier session library · source guitar unverified"
+    ));
 
     source.notice(&relay, SimulatedNotice::Disconnected);
     tick(&ctx, &mut app);
@@ -4118,7 +4143,14 @@ fn linux_watcher_downloads_once_then_reuses_the_library_on_vdi_and_usb_return() 
     tick(&ctx, &mut app);
     let returned = frame(&ctx, &mut app, vec![]);
     assert!(has_label(&returned.shapes, "Reconnected after disconnect"));
-    assert!(has_label(&returned.shapes, "Session library reused"));
+    assert!(has_label(
+        &returned.shapes,
+        "Earlier session library · source guitar unverified"
+    ));
+    assert!(has_label(
+        &returned.shapes,
+        "To read the current guitar, choose Download from guitar… in Guitar actions."
+    ));
     assert!(!app.variax().is_reading());
     assert_ne!(entries(&app)[1].2.device.key, original);
 
@@ -4200,6 +4232,40 @@ fn linux_watcher_downloads_once_then_reuses_the_library_on_vdi_and_usb_return() 
         app.variax().document.as_ref().unwrap().preset().name(),
         original_name
     );
+
+    // Publish a checked read on the replacement attachment through the editor.
+    ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-shell-variax-checked-startup"), true));
+    app.tabs.active = None;
+    let retained = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(
+        &retained.shapes,
+        "Earlier session library · source guitar unverified"
+    ));
+    let trace = variax_workbench::session_log::Operation::begin(
+        variax_workbench::session_log::Endpoint::Variax,
+    );
+    app.tabs.entries[guitar_index]
+        .editor
+        .start_connection_sync(&ctx, &trace)
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !matches!(
+        app.tabs.entries[guitar_index]
+            .editor
+            .connection_sync_admission(true),
+        tabs::SyncAdmission::Complete
+    ) {
+        frame(&ctx, &mut app, vec![]);
+        assert!(Instant::now() < deadline, "no checked replacement library");
+        std::thread::yield_now();
+    }
+    let refreshed = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&refreshed.shapes, "Variax 300/600 Connected"));
+    assert!(has_label(&refreshed.shapes, "Model Sync Complete"));
+    assert!(!has_label(
+        &refreshed.shapes,
+        "Earlier session library · source guitar unverified"
+    ));
 }
 
 #[cfg(all(feature = "usb", target_os = "linux"))]
@@ -4286,7 +4352,10 @@ fn cold_processes_each_fetch_a_checked_library_with_the_same_saved_data() {
     finish_frame_guitar_download(&ctx, &mut app);
     let complete = frame(&ctx, &mut app, vec![]);
     assert!(has_label(&complete.shapes, "Model Sync Complete"));
-    assert!(!has_label(&complete.shapes, "Session library reused"));
+    assert!(!has_label(
+        &complete.shapes,
+        "Earlier session library · source guitar unverified"
+    ));
     assert_eq!(
         app.tabs.entries[app.tabs.index(guitar).unwrap()]
             .editor
