@@ -209,8 +209,8 @@ III, HD147, Vetta II, POD 2.0, or POD Pro. That is the coverage difference.
 | Model | Java id | USB PID | Editor |
 | --- | --- | --- | --- |
 | PODxt Live | `0x0003000A` | `0x4650` | Line 6 Edit 3.06 and GearBox 3.72. `partial`. Firmware held: `vendor/installers/PODxtLive_3_01.xtf`. |
-| PODxt | `0x00030002` | `0x5044` | Both editors. No separate PODxt firmware image found. |
-| PODxt Pro | `0x00030005` | `0x5050` | Both editors. No separate image found. |
+| PODxt | `0x00030002` | `0x5044` | Both editors. The Downloads scan found no standalone desktop image for product `0x00030002`. |
+| PODxt Pro | `0x00030005` | `0x5050` | Both editors. Owner-supplied firmware `PODxtPro_3_02.xtf` verified offline. |
 | Bass PODxt | `0x00030006` | `0x4250` | Line 6 Edit 3.06. Not in the GearBox hardware list that was read. |
 | Bass PODxt Pro | `0x00030007` | `0x4252` | Line 6 Edit 3.06. |
 | Bass PODxt Live | `0x0003000B` | `0x4642` | Line 6 Edit 3.06. |
@@ -226,6 +226,12 @@ The inventory also has a bare `Vetta II` row at family constant `0x00030000`.
 The coverage audit says that constant is distinct from the two registered
 Vetta II ids. Bare `Vetta`, `Vetta Combo`, and `Vetta Head` have no id in the
 inventory file. No separate Vetta I editor was found.
+
+**Firmware inventory correction (2026-12-04).** Offline inspection of the
+owner-supplied `PODxtPro_3_02.xtf` verified embedded integrity, product
+`0x00030005`, and version 3.02. SHA-256 is
+`4e9cfb9be7c0c5e9a49182111c1d261ee969a0e899f55e02fd45d4f2a51e8005`.
+The file remains local. [Owner scope and evidence](https://github.com/guirossibrum/VariaxWorkbench/issues/499#issuecomment-7414058923)
 
 No Flextone, HD147, Vetta, POD 2.0, or Bass PODxt firmware image was found.
 
@@ -412,7 +418,7 @@ Already local, and not proposed for fetch:
 - Line 6 Edit 3.06.0 Mac and Windows installers, in Downloads
 - GearBox 3.72 Mac and Windows installers, in Downloads
 - POD HD500X Edit 2.27 Mac and Windows installers, and `P25-2.62.00.phf`
-- PODxt Live `PODxtLive_3_01.xtf`
+- PODxt Live `PODxtLive_3_01.xtf` and PODxt Pro `PODxtPro_3_02.xtf`
 - Spider V Remote 2.01 installers, and `SpiderV_30_60_2.05.0.svu`
 - Central 1.06 (and the older 1.00 Windows installer), Monkey 1.78, Updater
   1.28, POD Farm 1.12 and 2.58, Helix Stadium Native 1.4.1
@@ -436,8 +442,8 @@ Proposed for the owner to approve or reject:
    exists is a download and waits on approval.
 4. POD X3, POD X3 Live, and POD X3 Pro firmware images. None found. GearBox
    itself is already local.
-5. PODxt and PODxt Pro firmware images, and Bass PODxt, Bass PODxt Live, and
-   Bass PODxt Pro firmware images. Only the PODxt Live 3.01 image is local.
+5. A standalone desktop PODxt firmware image for product `0x00030002`,
+   and Bass PODxt, Bass PODxt Live, and Bass PODxt Pro firmware images.
 6. A Variax 600 firmware image. The 300 and Tyler images are local. Variax
    500, 700, Acoustic, Bass, and Bass 705 images were not found. Their editor
    is still unknown, so an editor fetch waits with item 2's rule.

@@ -5,53 +5,20 @@ use crate::session::testing::{AllowAll, Fake};
 use crate::session::{Path, Quiet, Session};
 
 #[test]
-fn profiles_pin_the_eight_explicit_line6_edit_products() {
+fn profiles_pin_the_three_guitar_xt_products() {
     use SharcLayout as Layout;
-    use SharcModelGroup as Group;
     let expected = [
-        (
-            0x0003_0002,
-            0x02,
-            Some(0x5044),
-            Group::GuitarXt,
-            Layout::Desktop,
-        ),
-        (
-            0x0003_0005,
-            0x05,
-            Some(0x5050),
-            Group::GuitarXt,
-            Layout::Pro,
-        ),
-        (
-            0x0003_000a,
-            0x0a,
-            Some(0x4650),
-            Group::GuitarXt,
-            Layout::Live,
-        ),
-        (
-            0x0003_0006,
-            0x06,
-            Some(0x4250),
-            Group::BassXt,
-            Layout::Desktop,
-        ),
-        (0x0003_0007, 0x07, Some(0x4252), Group::BassXt, Layout::Pro),
-        (0x0003_000b, 0x0b, Some(0x4642), Group::BassXt, Layout::Live),
-        (0x0003_0003, 0x03, None, Group::Amplifier, Layout::Amplifier),
-        (0x0003_0004, 0x04, None, Group::Amplifier, Layout::Amplifier),
+        (0x0003_0002, 0x02, 0x5044, Layout::Desktop),
+        (0x0003_0005, 0x05, 0x5050, Layout::Pro),
+        (0x0003_000a, 0x0a, 0x4650, Layout::Live),
     ];
-    for (row, (id, member, pid, group, layout)) in SHARC_PROFILES.iter().zip(expected) {
+    for (row, (id, member, pid, layout)) in SHARC_PROFILES.iter().zip(expected) {
         assert_eq!(row.product.file_id(), id);
         assert_eq!(SharcProfile::for_file_id(id), Some(row));
         assert_eq!(row.identity_member, u16::from(member));
         assert_eq!(row.tone_member, member);
-        assert_eq!(
-            row.static_usb_id.map(|usb| (usb.vid, usb.pid)),
-            pid.map(|pid| (0x0e41, pid))
-        );
-        assert_eq!((row.group, row.layout), (group, layout));
+        assert_eq!(row.static_usb_id, Some(SharcUsbId { vid: 0x0e41, pid }));
+        assert_eq!(row.layout, layout);
     }
     for unknown in [
         0x0003_0000,
@@ -66,37 +33,42 @@ fn profiles_pin_the_eight_explicit_line6_edit_products() {
 }
 
 #[test]
-fn source_floors_banks_and_capabilities_follow_the_editor_groups() {
-    use SharcReadCompletion::{BlockEnd, Pause100Ms};
+fn deferred_products_have_no_operational_profile() {
+    for id in [
+        0x0000_0200,
+        0x0000_0300,
+        0x0000_0400, // Flextone II, POD 2.0, POD Pro
+        0x0003_0003,
+        0x0003_0004, // Flextone III, HD147
+        0x0003_0006,
+        0x0003_0007,
+        0x0003_000b, // Bass PODxt variants
+    ] {
+        assert_eq!(
+            SharcProfile::for_file_id(id),
+            None,
+            "profile for {id:#010x}"
+        );
+    }
+}
+
+#[test]
+fn guitar_xt_profiles_keep_source_floor_banks_and_capabilities() {
     for row in SHARC_PROFILES {
-        let (floor, banks, offset, completion, packs) = match row.group {
-            SharcModelGroup::GuitarXt => (
-                0x0300_0000,
-                [Some(128), Some(107), Some(64)],
-                0,
-                BlockEnd,
-                true,
-            ),
-            SharcModelGroup::BassXt => (
-                0x0104_0000,
-                [Some(64), Some(29), Some(64)],
-                1,
-                BlockEnd,
-                false,
-            ),
-            SharcModelGroup::Amplifier => (0, [Some(36), Some(32), None], 1, Pause100Ms, false),
-        };
-        assert_eq!(row.java_firmware_minimum, floor);
-        assert_eq!(BankKind::ALL.map(|bank| row.banks.size(bank)), banks);
-        assert_eq!(row.program_change_offset, offset);
-        assert_eq!(row.read_completion, completion);
+        assert_eq!(row.java_firmware_minimum, 0x0300_0000);
+        assert_eq!(
+            BankKind::ALL.map(|bank| row.banks.size(bank)),
+            [Some(128), Some(107), Some(64)]
+        );
+        assert_eq!(row.program_change_offset, 0);
+        assert_eq!(row.read_completion, SharcReadCompletion::BlockEnd);
         assert_eq!(
             row.capabilities,
             SharcCapabilities {
                 get_patch: true,
                 send_patch: true,
                 tuner: true,
-                query_packs: packs
+                query_packs: true,
             }
         );
     }

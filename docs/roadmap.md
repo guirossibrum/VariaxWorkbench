@@ -164,12 +164,21 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
   Desktop file actions are tracked in
   [#527](https://github.com/guirossibrum/VariaxWorkbench/issues/527). See [loader evidence](research/workbench-hd-static-loader-evidence.md). The device, route, action, file, and artwork inventory is [workbench-hd-inventory.md](reference/workbench-hd-inventory.md) ([#472](https://github.com/guirossibrum/VariaxWorkbench/issues/472)) — [#31](https://github.com/guirossibrum/VariaxWorkbench/issues/31).
 
-- [ ] [#499](https://github.com/guirossibrum/VariaxWorkbench/issues/499)
-  tracks pre-amp volume record order, unclaimed POD2 payload positions and
-  unsupported FX selectors. The original writes identical pre-amp records
-  through Java HashMap iteration. Their order needs a pinned runtime or
-  matching original output. Native MIDI admission and checked release
-  are pending.
+- [ ] POD 2.0, POD Pro and Flextone II implementation is deferred pending owner
+  approval. Resume from local branch `archive/pod2-499` at
+  `c22122f80cba3b89a3aabd21f3c28a0ce7e8cf72`. The offline work started at
+  `bbf3de60`. Pre-amp volume record order, unclaimed payload positions,
+  unsupported selectors and native MIDI remain open.
+  [#499](https://github.com/guirossibrum/VariaxWorkbench/issues/499)
+
+- [ ] Bass PODxt, Bass PODxt Pro, Bass PODxt Live, Flextone III and HD147
+  implementation is deferred pending owner approval. Resume from local branch
+  `archive/bass-xt-flextone-iii-hd147` at
+  `c22122f80cba3b89a3aabd21f3c28a0ce7e8cf72`. The initial shared profiles
+  are at `b3afbe0c`. The [Line 6 Edit audit](research/line6-edit-model-coverage.md)
+  retains [#481](https://github.com/guirossibrum/VariaxWorkbench/issues/481),
+  [#482](https://github.com/guirossibrum/VariaxWorkbench/issues/482), and
+  issues #488–#494 as references for resumption.
 
 - [ ] Original Line 6 editor, held version, platforms, and the installers and firmware still to fetch are mapped in [line6-editor-map.md](reference/line6-editor-map.md) ([#480](https://github.com/guirossibrum/VariaxWorkbench/issues/480)). Fetching that list waits on the owner.
 
