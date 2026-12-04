@@ -139,6 +139,11 @@ Connections and startup:
   backup-to-file reads keep DSP active (#454). Audible behaviour is pending.
 - Native route capabilities: each connection names its route, and shared
   workflows ask the route what it supports (#442).
+- Workbench HD host policy is available through the shared route query
+  ([#530](https://github.com/guirossibrum/VariaxWorkbench/issues/530)). Six
+  offline tests cover the original Variax USB Interface, POD HD and Helix
+  rules, including exact slices and pacing for a synthetic 6,572-byte buffer.
+  Workbench HD remains offline.
 - One compact header on Home and the editor tabs (#455). Layout checks only.
 
 Other:

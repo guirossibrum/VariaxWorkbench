@@ -110,6 +110,7 @@ ask the route and do not branch on the OS. HD code leaves `library_sync`,
 | Variax USB Interface, first | VID `0x0E41`, PID `0x534D`, MIDI `0x700001` | one shot | `0xC0` | `0xB0` and `0xC0` | none |
 | POD HD500, HD Pro, HD500X, HD Pro X | PIDs `0x414D`, `0x4157`, `0x4159`, `0x415A`, and a port name containing `POD HD` | slices of `0x200` once the message reaches `0x201`, then 5 ms | `0xC0` | `0xB0` and `0xC0` | `L6Version >= 0x0200006A` |
 | Helix, Helix LT, Helix Rack | a port name containing `Helix`; LT and Rack have no separate id | the same slices | `0xCF` | `0xBF` and `0xCF` only | none from the Helix flag |
+| PODxt Live, POD X3 Live, Vetta II | VDI hosts in the owner-approved extension | unsupported for Workbench HD pending [#540](https://github.com/guirossibrum/VariaxWorkbench/issues/540) | unverified | unverified | unverified |
 
 Every host still requires product `0x70005` and guitar floor `0x01990070`.
 A name containing both substrings sets both flags. Whether a real port
@@ -118,16 +119,18 @@ unverified.
 
 `LinuxVariaxUsbInterface` and `MacVariaxUsbInterface` already open PID
 `0x534D` in `crates/line6-devices/src/transport/usb/variax_interface.rs`.
-The open can be shared. The guitar bytes stay on the HD session. POD HD
-and Helix need classes `PodHdVdi` and `HelixVdi`. The PID chooses the box.
-The name flag chooses the bytes. POD HD500X in this table is a guitar host.
+The open can be shared. The guitar bytes stay on the HD session.
+`PodHdVdi` and `HelixVdi` describe the original host policy and are used
+by offline fakes. The PID chooses the box. The name flag chooses the bytes.
+POD HD500X in this table is a guitar host.
 Its editor is #477.
 
 Only the USB Interface has endpoints `0x01` and `0x82` in the wire page.
 POD HD and Helix hand the slice to CoreMIDI or WinMM and add no VDI header.
 CoreMIDI waits 30,000 ms. WinMM waits `((length + 2) / 3) * 2` ms. The
 adapter records that wait. `WindowsWinMm` stays the unsupported 300/600
-class. PODxt and POD X3 are watched and are not rows here.
+class. The synthetic submissions cover outgoing host behavior. Guitar
+reply capacity and old-firmware `0x44` handling still depend on #540.
 
 ## Models
 
