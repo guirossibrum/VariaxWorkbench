@@ -136,6 +136,7 @@ struct Request {
     discard_playing_edits: bool,
     output: Option<std::path::PathBuf>,
     follow_draft: Option<std::path::PathBuf>,
+    follow_draft_channel: Option<line6_devices::family::podxt::Location>,
     follow_backup: Option<std::path::PathBuf>,
     startup_backup: Option<startup_backup::Choice>,
     follow_unsaved: Option<FollowUnsavedChoice>,
@@ -161,6 +162,7 @@ impl Request {
             discard_playing_edits: false,
             output: None,
             follow_draft: None,
+            follow_draft_channel: None,
             follow_backup: None,
             startup_backup: None,
             follow_unsaved: None,
@@ -386,6 +388,13 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
                     return Err(usage());
                 }
             }
+            "--draft-channel"
+                if request.action == Action::Follow && request.follow_draft_channel.is_none() =>
+            {
+                let channel = args.next().transpose()?.ok_or_else(usage)?;
+                request.follow_draft_channel =
+                    Some(crate::families::podxt::parse_channel(channel)?);
+            }
             "--if-unsaved"
                 if request.action == Action::Follow && request.follow_unsaved.is_none() =>
             {
@@ -418,13 +427,18 @@ fn parse(command: WorkbenchCommand, args: &[OsString]) -> Result<Request, String
             _ => return Err(usage()),
         }
     }
-    if request.action == Action::Follow
-        && (request.follow_backup.is_some() && request.follow_draft.is_none()
-            || (request.follow_draft.is_some() || request.confirm)
-                && request.family != Some(DeviceFamily::VariaxWorkbench)
-            || request.follow_draft.is_none() && request.confirm)
-    {
-        return Err(usage());
+    if request.action == Action::Follow {
+        let draft = request.follow_draft.is_some();
+        let draft_channel = request.follow_draft_channel.is_some();
+        let backup = request.follow_backup.is_some();
+        let valid = match request.family {
+            Some(DeviceFamily::VariaxWorkbench) => !draft_channel && (!backup || draft),
+            Some(DeviceFamily::PodXt) => !backup && draft == draft_channel,
+            _ => false,
+        };
+        if !valid || request.confirm && !draft {
+            return Err(usage());
+        }
     }
     if request.follow_unsaved.is_some()
         && (request.follow_draft.is_none() || request.family != Some(DeviceFamily::VariaxWorkbench))
@@ -1145,6 +1159,9 @@ pub fn print_stream_help(command: WorkbenchCommand) -> Result<(), CommandError> 
             "The tuner streams note and deviation until you stop it or the PODxt leaves tuner mode."
         )?;
     } else {
+        outputln!(
+            "For PODxt Live draft replay, provide --draft FILE.l6t --draft-channel CHANNEL --confirm. Follow sends the draft to the working buffer when the device selects that channel. Clean channels follow the device's Program Change without echoing it."
+        )?;
         outputln!(
             "For Variax draft replay, provide --draft FILE.vwb or --draft FILE.vwm with --confirm. Modified .vwb slots replay without a prompt. A dirty standalone .vwm asks Save, Discard or Cancel; non-interactive use must supply --if-unsaved save|discard|cancel. Follow downloads the guitar library as the baseline; optionally use --backup DIR to supply a verified backup instead."
         )?;

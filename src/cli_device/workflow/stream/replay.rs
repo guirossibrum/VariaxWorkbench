@@ -211,7 +211,11 @@ impl Drafts {
 }
 
 pub(super) fn prepare(request: &Request, preferences: Option<&Path>) -> Result<Drafts, String> {
-    let Some(draft) = &request.follow_draft else {
+    let Some(draft) = request
+        .follow_draft
+        .as_ref()
+        .filter(|_| request.family == Some(DeviceFamily::VariaxWorkbench))
+    else {
         return Ok(Drafts {
             sends: BTreeMap::new(),
             pending: None,

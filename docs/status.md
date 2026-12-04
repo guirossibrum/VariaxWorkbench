@@ -142,6 +142,9 @@ Editors and CLI:
   Amp Setup save, tone and replacement stores, Locker Sync, Tone Locker and
   per-channel draft replay with the single-frame `03 74` path (#450, #452).
   Notification reads are enabled and not yet confirmed on the rig.
+- PODxt Live CLI Follow can replay an addressed draft (#517). Fake Linux and
+  macOS routes verify one working-buffer frame for the dirty slot, clean
+  physical selection without an echo, consent, cancellation and checked release.
 - Undo, Redo and Revert in the Variax and PODxt editors (#448).
 - CLI equivalents of those actions, behind the same switches and
   confirmations.

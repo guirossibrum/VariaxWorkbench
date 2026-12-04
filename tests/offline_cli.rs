@@ -534,6 +534,7 @@ fn offline_capability_help_shows_shared_profiles_without_selecting_a_device() {
     let follow_help = success(cli(["device", "follow", "--help"]));
     assert!(follow_help.contains("device follow variax|podxt --yes"));
     assert!(follow_help.contains("Ctrl+C"));
+    assert!(follow_help.contains("--draft FILE.l6t --draft-channel CHANNEL --confirm"));
     let tuner_help = success(cli(["device", "tuner", "--help"]));
     assert!(tuner_help.contains("device tuner podxt --yes"));
     assert!(tuner_help.contains("--analog"));
@@ -712,6 +713,7 @@ fn coverage_lists_gui_controls_and_capabilities() {
         "`PodxtAction::EndEditSession` | Implemented · `device edit-session`",
         "`PodxtAction::RecoverEditSession` | Implemented · `device edit-session`",
         "`PodxtAction::ReplaySessionDraft` | Implemented · `device edit-session`",
+        "`PodxtAction::ReplaySessionDraft · physical channel selection` | Implemented · `device follow`",
         "`PodxtAction::ResendWholeTone` | Implemented · `device edit-session`",
         "`PodxtAction::ApplyPendingAmpOnClose` | Implemented · `session`",
         "`PodxtAction::DiscardPendingAmpOnClose` | Implemented · `session`",

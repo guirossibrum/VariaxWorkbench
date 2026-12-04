@@ -132,6 +132,7 @@ fn read_cancellable_prompt_line(
     }
 }
 
+mod podxt_draft;
 mod replay;
 
 struct FollowSessionPolicy {
@@ -421,9 +422,10 @@ enum Stream {
     Podxt(ReadCommand),
 }
 
-struct FollowDecisions<Proceed, ChooseUnsaved> {
+struct FollowDecisions<'a, Proceed, ChooseUnsaved> {
     proceed: Proceed,
     choose_unsaved: ChooseUnsaved,
+    podxt_drafts: &'a podxt_draft::Drafts,
 }
 
 impl Stream {
@@ -471,6 +473,7 @@ impl Stream {
         let FollowDecisions {
             proceed,
             mut choose_unsaved,
+            podxt_drafts,
         } = decisions;
         let mut log = Quiet;
         match self {
@@ -660,22 +663,36 @@ impl Stream {
             }
             Self::Podxt(command) => {
                 let _ = &mut choose_unsaved;
-                let policy = PodxtEditorReadPolicy(command);
+                let policy = podxt_draft::Policy(command, !podxt_drafts.is_empty());
                 let mut session = Session::new(link, &policy, &mut log);
                 session.log_packets = false;
                 let mut outstanding = false;
-                let result = podxt::read_live_after_identity(
-                    &mut session,
-                    command,
-                    &stopping,
-                    &mut outstanding,
-                    |update| {
-                        if let Some(event) = pod_event(update) {
-                            publish(event);
-                        }
-                    },
-                    proceed,
-                );
+                let publish = |update| {
+                    if let Some(event) = pod_event(update) {
+                        publish(event);
+                    }
+                };
+                let result = if podxt_drafts.is_empty() {
+                    podxt::read_live_after_identity(
+                        &mut session,
+                        command,
+                        &stopping,
+                        &mut outstanding,
+                        publish,
+                        proceed,
+                    )
+                } else {
+                    podxt::follow_after_identity(
+                        &mut session,
+                        &stopping,
+                        &mut outstanding,
+                        publish,
+                        proceed,
+                        |session, channel| {
+                            podxt_draft::select(session, podxt_drafts, channel, trace)
+                        },
+                    )
+                };
                 match result {
                     Ok(()) => Ok(if stopping() { "stopped" } else { "completed" }),
                     Err(detail)
@@ -768,6 +785,7 @@ pub(in crate::cli_device) fn run_with_offer<B: Backend>(
                         let preferences = crate::session_log::default_data_root()
                             .map(|root| root.join("editor-preferences.txt"));
                         let mut drafts = replay::prepare(request, preferences.as_deref())?;
+                        let podxt_drafts = podxt_draft::prepare(request)?;
                         let bridges = discover(&trace, inventory)?;
                         let mut candidates = list(&bridges).units;
                         let index = select(request, &candidates)?[0];
@@ -820,6 +838,7 @@ pub(in crate::cli_device) fn run_with_offer<B: Backend>(
                                                 matches!(choice, Ok(None))
                                             },
                                             choose_unsaved: || choose_unsaved(request, stopping),
+                                            podxt_drafts: &podxt_drafts,
                                         },
                                     )
                                 },

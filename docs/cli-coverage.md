@@ -1023,6 +1023,7 @@ supported Linux and macOS USB builds.
 ```sh
 variax-workbench device follow variax --yes
 variax-workbench device follow podxt --yes --json
+variax-workbench device follow podxt --yes --draft FILE.l6t --draft-channel CHANNEL --confirm
 variax-workbench device tuner podxt --yes --analog
 ```
 
@@ -1036,8 +1037,11 @@ shows the device state and leaves the tuner worker closed until explicitly start
 signed cents by default. Use
 `--analog` for a meter or `--json` for one object per line, with `unit` and
 `event` on each record. A terminal stop record follows checked release.
-Ctrl+C requests a stop. Both commands use the existing editor setup, read and
-cleanup messages and send no preset or tone edits or stores.
+Ctrl+C requests a stop. Basic Follow and the tuner use the existing setup,
+read and cleanup messages. With a PODxt Live draft, Follow replays the supplied
+tone in one working-buffer frame when the device selects the addressed channel.
+Clean physical selections produce no Program Change echo. The startup backup
+choice still runs after identity and before Follow begins.
 
 Native verification is pending.
 
