@@ -2,6 +2,7 @@
 //! procedures and its decoders. To add a family, add a module and a
 //! [`Family`] entry; nothing else in the crate needs to know its messages.
 
+pub mod pod2;
 pub mod podxt;
 pub mod variax;
 pub mod vetta;
