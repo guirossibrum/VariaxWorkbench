@@ -15,7 +15,9 @@ use variax_workbench::{
         interaction::{ValueOutput, button_input},
     },
     workbench_hd_bank_bundle::PRESETS_PER_BANK,
-    workbench_hd_editor::{Action, Drafts, LibrarianAction, ParameterKey, ParameterValue},
+    workbench_hd_editor::{
+        Action, Drafts, LibrarianAction, ParameterKey, ParameterValue, VerifiedGuitar,
+    },
     workbench_hd_file::Document,
     workbench_hd_preview::{FILE_BYTES_CEILING, FileKind},
 };
@@ -182,11 +184,21 @@ impl WorkbenchHdTab {
         }
     }
 
-    fn librarian(&mut self, action: LibrarianAction, input: WidgetInput) {
+    fn librarian(
+        &mut self,
+        action: LibrarianAction,
+        input: WidgetInput,
+        guitar: Option<&mut VerifiedGuitar<'_, '_, '_>>,
+    ) {
         self.finish_gesture();
         self.error = self
             .drafts
-            .librarian(action, input, &Operation::begin(Endpoint::WorkbenchHd))
+            .librarian_with_guitar(
+                action,
+                input,
+                &Operation::begin(Endpoint::WorkbenchHd),
+                guitar,
+            )
             .err();
     }
 
@@ -236,7 +248,7 @@ impl WorkbenchHdTab {
 
 impl FamilyTab for WorkbenchHdTab {
     fn show(&mut self, ui: &mut egui::Ui, _services: &mut EditorServices<'_>) {
-        layout::show(ui, self);
+        layout::show(ui, self, None);
         if self.gesture.is_some()
             && !ui.input(|input| input.focused && input.pointer.primary_down())
         {

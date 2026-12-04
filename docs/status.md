@@ -165,7 +165,9 @@ Connections and startup:
   ([#531](https://github.com/guirossibrum/VariaxWorkbench/issues/531)). The
   fake must identify as `0x70005` before the setup and model query. Slot
   selection publishes after the route-specific program change and its 500 ms
-  settle.
+  settle. Rendered editor row and CLI `--slot` tests exercise the same
+  selection with an injected verified guitar and retain the previous draft
+  selection on a failed send. Normal file editing remains offline.
 - One compact header on Home and the editor tabs (#455). Layout checks only.
 
 Other:

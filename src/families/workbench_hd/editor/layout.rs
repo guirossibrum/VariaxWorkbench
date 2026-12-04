@@ -14,14 +14,20 @@ use variax_workbench::{
         interaction::{button_input, configured_slider, drag_value},
     },
     workbench_hd_bank_bundle::{BANKS_PER_BUNDLE, PRESETS_PER_BANK},
-    workbench_hd_editor::{LibrarianAction, ParameterKey, ParameterValue, PresetSlot},
+    workbench_hd_editor::{
+        LibrarianAction, ParameterKey, ParameterValue, PresetSlot, VerifiedGuitar,
+    },
 };
 
 const LIBRARY_WIDTH: f32 = 232.0;
 const BODY_ART: egui::Vec2 = vec2(322.0, 300.0);
 const UNAVAILABLE: &str = "This control is unavailable in the offline editor.";
 
-pub(super) fn show(ui: &mut Ui, editor: &mut WorkbenchHdTab) {
+pub(super) fn show(
+    ui: &mut Ui,
+    editor: &mut WorkbenchHdTab,
+    guitar: Option<&mut VerifiedGuitar<'_, '_, '_>>,
+) {
     let height = ui.available_height();
     ScrollArea::vertical()
         .id_salt("workbench-hd-workspace")
@@ -43,7 +49,9 @@ pub(super) fn show(ui: &mut Ui, editor: &mut WorkbenchHdTab) {
                 });
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = COLUMN_GAP;
-                    column(ui, LIBRARY_WIDTH, |ui| library(ui, editor, guitar_height));
+                    column(ui, LIBRARY_WIDTH, |ui| {
+                        library(ui, editor, guitar_height, guitar)
+                    });
                     column(ui, editor_width, |ui| {
                         selected_preset(ui, editor, guitar_height);
                     });
@@ -51,7 +59,7 @@ pub(super) fn show(ui: &mut Ui, editor: &mut WorkbenchHdTab) {
             } else {
                 connection(ui);
                 positions(ui, editor);
-                library(ui, editor, (height * 0.25).clamp(72.0, 144.0));
+                library(ui, editor, (height * 0.25).clamp(72.0, 144.0), guitar);
                 selected_preset(ui, editor, guitar_height);
             }
         });
@@ -93,7 +101,12 @@ fn disabled_button(ui: &mut Ui, label: &str) {
     chrome::toolbar_button(ui, label, false, UNAVAILABLE);
 }
 
-fn library(ui: &mut Ui, editor: &mut WorkbenchHdTab, height: f32) {
+fn library(
+    ui: &mut Ui,
+    editor: &mut WorkbenchHdTab,
+    height: f32,
+    mut guitar: Option<&mut VerifiedGuitar<'_, '_, '_>>,
+) {
     chrome::section_panel(ui, "Model list", |ui| {
         ui.horizontal_wrapped(|ui| {
             for label in ["Download selected", "Upload selected", "Upload all"] {
@@ -126,7 +139,7 @@ fn library(ui: &mut Ui, editor: &mut WorkbenchHdTab, height: f32) {
             ] {
                 let response = chrome::toolbar_button(ui, label, enabled, reason);
                 if let Some(input) = button_input(&response) {
-                    editor.librarian(action, input);
+                    editor.librarian(action, input, None);
                 }
             }
         });
@@ -152,7 +165,11 @@ fn library(ui: &mut Ui, editor: &mut WorkbenchHdTab, height: f32) {
                             )
                             .truncate();
                             if let Some(input) = button_input(&ui.add(row)) {
-                                editor.librarian(LibrarianAction::Select(key), input);
+                                editor.librarian(
+                                    LibrarianAction::Select(key),
+                                    input,
+                                    guitar.as_deref_mut(),
+                                );
                             }
                             chrome::DocumentStatus {
                                 unsaved: dirty,

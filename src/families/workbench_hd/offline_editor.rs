@@ -1,7 +1,7 @@
 //! Local edits to the source parameters used by Workbench HD's program writer.
 
 mod drafts;
-pub use drafts::{Drafts, LibrarianAction, PresetSlot};
+pub use drafts::{Drafts, LibrarianAction, PresetSlot, VerifiedGuitar};
 
 use std::{borrow::Cow, sync::Arc};
 

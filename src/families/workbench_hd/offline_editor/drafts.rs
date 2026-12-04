@@ -1,3 +1,7 @@
+use line6_devices::{
+    family::workbench_hd::{Guitar, PresetSlot as DeviceSlot},
+    session::Link,
+};
 use serde::Serialize;
 use std::path::PathBuf;
 
@@ -49,6 +53,9 @@ pub enum LibrarianAction {
     Copy,
     Paste,
 }
+
+/// The verified session supplied by the caller. File-only callers omit it.
+pub type VerifiedGuitar<'session, 'policy, 'link> = Guitar<'session, 'policy, &'link mut dyn Link>;
 
 /// The editable presets from one source file. The active preset supplies the
 /// editor and the paste start. Select All only changes the list selection.
@@ -185,10 +192,20 @@ impl Drafts {
         input: WidgetInput,
         operation: &Operation,
     ) -> Result<Disposition, String> {
+        self.librarian_with_guitar(action, input, operation, None)
+    }
+
+    pub fn librarian_with_guitar(
+        &mut self,
+        action: LibrarianAction,
+        input: WidgetInput,
+        operation: &Operation,
+        guitar: Option<&mut VerifiedGuitar<'_, '_, '_>>,
+    ) -> Result<Disposition, String> {
         let (intent, result) = match action {
             LibrarianAction::Select(slot) => (
                 WorkbenchHdIntent::SelectPreset { slot },
-                self.select_slot(slot),
+                self.select_slot(slot, operation, guitar),
             ),
             LibrarianAction::SelectAll => {
                 let changed = self.entries.len() > 1 && !self.all_selected;
@@ -237,12 +254,21 @@ impl Drafts {
         result
     }
 
-    fn select_slot(&mut self, slot: PresetSlot) -> Result<bool, String> {
+    fn select_slot(
+        &mut self,
+        slot: PresetSlot,
+        operation: &Operation,
+        guitar: Option<&mut VerifiedGuitar<'_, '_, '_>>,
+    ) -> Result<bool, String> {
         let index = slot.index();
         if index >= self.entries.len() {
             return Err("That Workbench HD preset is outside the loaded file.".into());
         }
-        let changed = index != self.selected || self.all_selected;
+        let changed = index != self.selected || self.all_selected || guitar.is_some();
+        if let Some(guitar) = guitar {
+            let device_slot = DeviceSlot::new(slot.bank_index, slot.slot_index)?;
+            operation.observe_device(|| guitar.select(device_slot))?;
+        }
         if let Some(document) = self.active_mut() {
             document.end_gesture();
         }
