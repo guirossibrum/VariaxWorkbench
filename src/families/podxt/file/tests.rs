@@ -6981,7 +6981,10 @@ fn guitar_xt_editor_controls_share_model_visibility_with_file_commands() {
         for key in ["TEMPO", "DRIVE", "PEDAL_ASSIGN", "TWEAK_PARAM", "WAH_MODEL"] {
             assert!(tone.editor_control(key, 0).is_some(), "{product:?}: {key}");
         }
-        assert!(tone.editor_control("FXLOOP_ENABLE", 0).is_none());
+        assert_eq!(
+            tone.editor_control("FXLOOP_ENABLE", 0).is_some(),
+            layout == SharcLayout::Pro
+        );
         if !linked {
             for key in ["AMP_SW_MODE", "VARIAX_FAMILY", "VARIAX_FAMILY_0_PARAM1"] {
                 assert!(
@@ -6990,6 +6993,61 @@ fn guitar_xt_editor_controls_share_model_visibility_with_file_commands() {
                 );
             }
             assert_eq!(tone.as_bytes(), bytes);
+        }
+    }
+}
+
+#[test]
+fn pro_fx_loop_targets_the_system_boolean_and_cc_107() {
+    use line6_devices::family::podxt::profile::SharcProduct;
+
+    let mut bytes = PodTone::new_podxt_tone("FX Loop").unwrap().into_bytes();
+    let target = find_chunk_data(&bytes, b"PINF") + 4;
+    bytes[target..target + 4].copy_from_slice(&SharcProduct::PodxtPro.file_id().to_be_bytes());
+    let mut pro = PodTone::parse(bytes).unwrap();
+    let control = pro.editor_control("FXLOOP_ENABLE", 0).unwrap();
+    assert_eq!(control.parameter.selector, Some(786438));
+    assert_eq!(
+        control
+            .choices
+            .iter()
+            .map(|(bits, _)| *bits)
+            .collect::<Vec<_>>(),
+        [0, 1]
+    );
+    assert!(control.live_control().is_none());
+    assert!(control.direct_parameter().is_none());
+    assert!(pro.to_podxt_payload().is_err());
+
+    pro.set_table_parameter("FXLOOP_ENABLE", 0).unwrap();
+    let original = pro.clone();
+    assert_eq!(
+        original.table_tone_field("FXLOOP_ENABLE"),
+        Some(vec![(32 + 107, 0)])
+    );
+    let mut expected = original.as_bytes().to_vec();
+    patch_expected_parameter(&original, &mut expected, 0x0001_0000, 0x0020_0007, 1);
+    pro.set_table_parameter("FXLOOP_ENABLE", 1).unwrap();
+    assert_eq!(pro.as_bytes(), expected);
+    assert_eq!(
+        pro.table_tone_field("FXLOOP_ENABLE"),
+        Some(vec![(32 + 107, 127)])
+    );
+    assert!(pro.set_table_parameter("FXLOOP_ENABLE", 2).is_err());
+    assert_eq!(pro.as_bytes(), expected);
+    pro.set_table_parameter("FXLOOP_ENABLE", 0).unwrap();
+    assert_eq!(pro, original);
+
+    for product in [SharcProduct::Podxt, SharcProduct::PodxtLive] {
+        // Keep the Pro parameter word in the synthetic file to prove that
+        // availability follows the target and the unsupported value stays opaque.
+        expected[target..target + 4].copy_from_slice(&product.file_id().to_be_bytes());
+        let mut tone = PodTone::parse(expected.clone()).unwrap();
+        assert!(tone.table_tone_field("FXLOOP_ENABLE").is_none());
+        assert!(tone.set_table_parameter("FXLOOP_ENABLE", 0).is_err());
+        assert_eq!(tone.as_bytes(), expected);
+        if product == SharcProduct::PodxtLive {
+            assert_eq!(tone.to_podxt_payload().unwrap()[32 + 107], 0);
         }
     }
 }

@@ -53,6 +53,15 @@ Line 6 Edit uses static toggle strips for these blocks. The POD Farm stage
 has exact full-size images for all four fixed IDs. The No Amp model has
 its own native stage image. No Cab has a zero image entry.
 
+The offline PODxt Pro FX Loop switch uses `line6-edit/pro-fx-loop.png`
+from Line 6 Edit 3.06 for macOS. Its source is `Line_6_Edit.pkg`
+→ `Line 6 Edit.app/Contents/Resources/Java/Line6Edit.jar`
+→ `modules/sharctone/editor/images/buttons/loop_toggle.png`
+(SHA-256 `af8e0b456765b6e76b484f99df8e04495db7dabca1055a4b67cf9a75ee5f2ac1`).
+The app uses the original 35×38 off and on frames at source y=0 and y=114,
+repacked side by side with their RGBA pixels intact (SHA-256
+`88a1d2285cfd2b54c2c41935301adfee8db7a7d68da65665fefa5e8a36e6f273`).
+
 The new files are re-encoded from the indexed PNG members of
 `POD_Farm_2_Common.pkg`'s unpacked payload, preserving native dimensions
 and all decoded RGBA pixels. The source checksum covers the PNG member.

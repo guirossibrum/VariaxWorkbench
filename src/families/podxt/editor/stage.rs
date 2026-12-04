@@ -1926,8 +1926,10 @@ impl PodxtEditor {
                 }
             })
             .collect();
-        let usable = available - gap * (tiles.len() - 1) as f32;
-        let unit = usable / weights.iter().sum::<f32>();
+        let fx_loop = get(rows, "FXLOOP_ENABLE");
+        let loop_tiles = usize::from(fx_loop.is_some());
+        let usable = available - gap * (tiles.len() + loop_tiles - 1) as f32;
+        let unit = usable / (weights.iter().sum::<f32>() + loop_tiles as f32);
         let (area, _) = ui.allocate_exact_size(egui::vec2(available, 110.0), Sense::hover());
         let stage = self
             .stage
@@ -2014,6 +2016,46 @@ impl PodxtEditor {
                     PodxtGesture::Choice(input),
                 );
             }
+        }
+        // L6SharcToneEditor.UpdateBlockToggles places the Pro loop last.
+        if let Some(row) = fx_loop {
+            let bounds =
+                Rect::from_min_size(egui::pos2(x, area.top()), egui::vec2(unit, area.height()));
+            self.stage_fx_loop(ui, bounds, index, row);
+        }
+    }
+
+    fn stage_fx_loop(
+        &mut self,
+        ui: &mut egui::Ui,
+        bounds: Rect,
+        index: usize,
+        row: &PodControl<'_>,
+    ) {
+        let on = row.bits == Some(1);
+        let art = self
+            .stage
+            .art
+            .entry(podxt_art::PRO_FX_LOOP_KEY)
+            .or_insert_with(|| podxt_art::load(ui.ctx(), podxt_art::PRO_FX_LOOP_KEY));
+        let response = ui.put(bounds, egui::Button::new("FX Loop").selected(on));
+        if let Some(texture) = &art.texture {
+            let left = if on { 0.5 } else { 0.0 };
+            let uv = Rect::from_min_max(egui::pos2(left, 0.0), egui::pos2(left + 0.5, 1.0));
+            let icon = Rect::from_center_size(
+                egui::pos2(bounds.center().x, bounds.top() + 27.0),
+                egui::vec2(35.0, 38.0),
+            );
+            ui.painter().image(texture.id(), icon, uv, Color32::WHITE);
+        }
+        if let Some(input) = diagnostics::click_input(&response) {
+            self.edit_stage_value_with_ui(
+                ui,
+                index,
+                row,
+                u32::from(!on),
+                PodxtGesture::Switch(input),
+            );
         }
     }
 
@@ -2867,7 +2909,7 @@ impl PodxtEditor {
                     ) && !matches!(
                         row.parameter.key.as_str(),
                         "TEMPO" | "PEDAL_ASSIGN" | "TWEAK_PARAM" | "VARIAX_FAMILY"
-                            | "DI_TO_MODEL" | "DI_DELAY" | "BYPASS_VOL"
+                            | "DI_TO_MODEL" | "DI_DELAY" | "BYPASS_VOL" | "FXLOOP_ENABLE"
                     ) && !(row.parameter.variax_family.is_some()
                         && row.parameter.key.ends_with("_MODEL"))
                         && row

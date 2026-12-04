@@ -40,6 +40,7 @@ pub(super) const HELP: &str = "PODxt commands for the active tab (positions are 
   podxt variax-panel none|electric|acoustic|bass
                                        View linked Variax controls for a PODxt Live tone
   podxt edit [--entry BANK:TONE] EDIT  Apply one edit option from podxt edit --help
+    --choice FXLOOP_ENABLE 0|1         Toggle the FX loop in a PODxt Pro file
   podxt save-tone --rename | --keep-name --confirm | --cancel
                                         Save the current tone after a filename choice
   podxt copy-settings | copy-settings-to-swap
@@ -228,6 +229,9 @@ impl Draft {
             |tone| options.apply_edit(tone, edit),
             |bytes| replace_podxt_draft_tone(&mut self.library, &mut self.bundle, index, bytes),
         );
+        if let Some(fx_loop) = edit.fx_loop_edit(&tone) {
+            fx_loop.record(operation, result.is_ok());
+        }
         let changed = result.map_err(|error| error.detail())?;
         if options.entry.is_some() {
             self.select(index, operation);

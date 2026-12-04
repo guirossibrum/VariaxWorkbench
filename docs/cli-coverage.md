@@ -356,6 +356,12 @@ podxt save-selected set.l6c FILES 1:1 2:3
 podxt library export set.l6c set.html
 ```
 
+For a PODxt Pro tone, use `podxt edit INPUT OUTPUT --choice FXLOOP_ENABLE 1`
+to enable the FX loop or use value `0` to bypass it. In `session`, use
+`podxt edit --choice FXLOOP_ENABLE 1` on the selected Pro tone. Both flows
+use the same file control as the editor. Desktop PODxt and PODxt Live
+refuse the choice.
+
 Inside `session`, the PODxt `device-locker` commands `send-file`, `send-browser` and `stage-bundle --confirm` update the local library image. `get-browser`, `save-selected`, `save-bundle` and `export-html` read that image. `queue slots SLOT... --confirm` uses the same one-block Sync command and backup admission as the desktop.
 
 In a PODxt session, use `podxt library-browser open FILE`, `list`, `detach ID` and `close ID` to manage separate browser views. The first browser opens attached. Additional browsers open detached. Opening the same source again selects its existing view. Use `podxt library swap-folders`, `move-folders`, `insert-tones`, `drop-tones` and `drop-banks` to write grouped edits to a new file.

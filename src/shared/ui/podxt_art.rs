@@ -23,6 +23,7 @@ pub enum Block {
 }
 
 pub const FRAME_KEY: &str = "pod-farm/stage-frame.png";
+pub const PRO_FX_LOOP_KEY: &str = "line6-edit/pro-fx-loop.png";
 
 /// Upload an embedded stage PNG. Unknown or malformed keys return a missing image.
 pub fn load(ctx: &egui::Context, key: &str) -> UiImage {
@@ -51,6 +52,7 @@ macro_rules! stage_art {
         fn png(key: &str) -> Option<&'static [u8]> {
             match key {
                 FRAME_KEY => Some(include_bytes!("../../../assets/ui/pod-farm/stage-frame.png")),
+                PRO_FX_LOOP_KEY => Some(include_bytes!("../../../assets/ui/line6-edit/pro-fx-loop.png")),
                 $($(concat!("pod-farm/", $file) => Some(include_bytes!(
                     concat!("../../../assets/ui/pod-farm/", $file)
                 )),)+)+

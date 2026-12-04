@@ -541,6 +541,7 @@ gui_inventory! {
         LoadAmpDefaults,
       ];
       workbench(W::PodxtEdit) => [
+        FxLoopEnable,
         VolumePedalLevel,
         DelayCrossover,
         DiToModel,

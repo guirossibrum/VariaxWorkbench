@@ -657,6 +657,98 @@ quit --save-as final.l6b
 }
 
 #[test]
+fn podxt_pro_fx_loop_has_an_offline_cli_choice_and_typed_log() {
+    use line6_devices::family::podxt::profile::SharcProduct;
+
+    let mut bytes = PodTone::new_podxt_tone("Loop fixture")
+        .unwrap()
+        .into_bytes();
+    let target = bytes.windows(4).position(|bytes| bytes == b"PINF").unwrap() + 12;
+    for product in [
+        SharcProduct::Podxt,
+        SharcProduct::PodxtPro,
+        SharcProduct::PodxtLive,
+    ] {
+        let fixture = Fixture::new();
+        bytes[target..target + 4].copy_from_slice(&product.file_id().to_be_bytes());
+        fs::write(fixture.path("source.l6t"), &bytes).unwrap();
+        let output = fixture.script(
+            "open podxt source.l6t\npodxt controls\npodxt edit --choice FXLOOP_ENABLE 1\nquit --discard --confirm\n",
+        );
+        let pro = product == SharcProduct::PodxtPro;
+        if pro {
+            let text = success(output);
+            assert!(text.contains("FXLOOP_ENABLE"));
+            assert!(text.contains("Edited PODxt tone."));
+        } else {
+            let errors = failure(&output);
+            assert!(
+                errors.contains("Control FXLOOP_ENABLE is unavailable"),
+                "{errors}"
+            );
+            let text = String::from_utf8(output.stdout).unwrap();
+            assert!(!text.contains("FXLOOP_ENABLE"), "{text}");
+        }
+
+        let edit = |input: &str, output: &str, value: &str| {
+            workbench_command!("variax-workbench", fixture.path("app-data"))
+                .args([
+                    "podxt",
+                    "edit",
+                    input,
+                    output,
+                    "--choice",
+                    "FXLOOP_ENABLE",
+                    value,
+                ])
+                .current_dir(fixture.dir.path())
+                .output()
+                .unwrap()
+        };
+        let output = edit("source.l6t", "enabled.l6t", "1");
+        if pro {
+            success(output);
+            let on = pod_tone(&fixture.path("enabled.l6t"));
+            assert_eq!(on.device_id(), SharcProduct::PodxtPro.file_id());
+            assert_eq!(on.table_tone_field("FXLOOP_ENABLE"), Some(vec![(139, 127)]));
+            success(edit("enabled.l6t", "disabled.l6t", "0"));
+            let off = pod_tone(&fixture.path("disabled.l6t"));
+            assert_eq!(off.table_tone_field("FXLOOP_ENABLE"), Some(vec![(139, 0)]));
+        } else {
+            let errors = failure(&output);
+            assert!(
+                errors.contains("Control FXLOOP_ENABLE is unavailable"),
+                "{errors}"
+            );
+            assert!(!fixture.path("enabled.l6t").exists());
+        }
+        assert_eq!(fs::read(fixture.path("source.l6t")).unwrap(), bytes);
+
+        if DEFAULT_LEVEL == Severity::Trace {
+            let dir = fixture.path("app-data/test-home/Documents/Rig Check/log");
+            let mut dispositions = Vec::new();
+            for entry in dir.read_dir().unwrap().map(Result::unwrap) {
+                let path = entry.path();
+                if path.extension().is_some_and(|ext| ext == "jsonl") {
+                    for line in fs::read_to_string(path).unwrap().lines() {
+                        let event: serde_json::Value = serde_json::from_str(line).unwrap();
+                        if event["podxt_file_control"] == "fx_loop_enable" {
+                            dispositions.push(event["disposition"].as_str().unwrap().to_owned());
+                        }
+                    }
+                }
+            }
+            let expected = if pro {
+                &["applied"; 3][..]
+            } else {
+                &["blocked"; 2][..]
+            };
+            assert_eq!(dispositions, expected, "{product:?}");
+        }
+    }
+}
+
+#[test]
 fn podxt_file_session_linked_panel_requires_the_live_tone_target() {
     use line6_devices::family::podxt::profile::SharcProduct;
 
