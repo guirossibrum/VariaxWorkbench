@@ -65,6 +65,7 @@ pub const HELP: &str = "PODxt Tone Locker in an editor session (podxt device-loc
   queue slots SLOT... --confirm             Queue an explicit multi-selection
   revert selected|staged --yes --confirm [--unit ID]
   revert slots SLOT... --yes --confirm [--unit ID]
+    [--startup-backup [DIRECTORY] | --skip-startup-backup]
                                            Read unmodified slots from the device
   discard selected|staged --confirm        Discard local edits using the cached baseline
   backup-device OUTPUT --yes --confirm [--unit ID]
@@ -453,11 +454,25 @@ impl Locker {
             }
             [cmd, labels @ ..] if cmd == "read" => {
                 self.idle()?;
-                return self.read_native(labels, trace, terminal).map(Output::Text);
+                return self
+                    .read_native(ReadSlots::Direct(labels), trace, terminal)
+                    .map(Output::Text);
             }
             [cmd, label, flags @ ..] if cmd == "store" => {
                 let slot = self.store_target(label)?;
                 return self.store(slot, flags, trace).map(Output::Text);
+            }
+            [cmd, scope, targets @ ..]
+                if cmd == "revert"
+                    && scope == "slots"
+                    && targets
+                        .first()
+                        .is_some_and(|target| !target.starts_with("--")) =>
+            {
+                self.idle()?;
+                return self
+                    .read_native(ReadSlots::Revert(targets), trace, terminal)
+                    .map(Output::Text);
             }
             [cmd, scope, targets @ ..] if cmd == "revert" => {
                 self.idle()?;
@@ -467,14 +482,7 @@ impl Locker {
                     .unwrap_or(targets.len());
                 let (labels, flags) = targets.split_at(split);
                 let unit = consent(flags)?;
-                let selected = if scope == "slots" && !labels.is_empty() {
-                    Some(
-                        labels
-                            .iter()
-                            .map(|label| self.slot(label))
-                            .collect::<Result<Vec<_>, _>>()?,
-                    )
-                } else if labels.is_empty() {
+                let selected = if labels.is_empty() {
                     self.discard_scope(scope)?.map(|slot| vec![slot])
                 } else {
                     return Err("Choose selected, staged or slots SLOT….".into());
@@ -792,7 +800,11 @@ impl Locker {
             .ok_or_else(|| "Queue the staged slots first.".into())
     }
 
-    fn read_request(&self, args: &[String]) -> Result<ReadRequest, String> {
+    fn read_request(&self, command: ReadSlots<'_>) -> Result<ReadRequest, String> {
+        let (args, revert) = match command {
+            ReadSlots::Direct(args) => (args, None),
+            ReadSlots::Revert(args) => (args, Some(PodxtAction::RevertSelectedSlot)),
+        };
         let split = args
             .iter()
             .position(|arg| arg.starts_with("--"))
@@ -806,22 +818,29 @@ impl Locker {
             .map(|flag| flag.into_string().expect("session arguments are UTF-8"))
             .collect();
         let unit = consent(&flags)?.map(str::to_owned);
-        if self.stopped {
+        if revert.is_none() && self.stopped {
             return Err(STOPPED.into());
         }
         let mut slots = Vec::new();
         for label in labels {
             let slot = self.slot(label)?;
-            if slots.contains(&slot) {
+            if revert.is_none() && slots.contains(&slot) {
                 return Err(format!("Duplicate slot {}.", slot.slot_name()));
             }
             slots.push(slot);
+        }
+        if revert.is_some() {
+            slots = self.staging.modified_slots(|slot| slots.contains(&slot));
+            if slots.is_empty() {
+                return Err("No modified slots in the requested selection.".into());
+            }
         }
         if slots.is_empty() {
             return Err(CONSENT.into());
         }
         Ok(ReadRequest {
             slots,
+            revert,
             unit,
             startup,
         })
@@ -894,16 +913,17 @@ impl Locker {
     )))]
     fn read_native(
         &mut self,
-        args: &[String],
+        command: ReadSlots<'_>,
         _: &Operation,
         _: DownloadTerminal<'_>,
     ) -> Result<String, String> {
         let ReadRequest {
             slots,
+            revert,
             unit,
             startup,
-        } = self.read_request(args)?;
-        let _ = (slots, unit, startup);
+        } = self.read_request(command)?;
+        let _ = (slots, revert, unit, startup);
         Err("Tone Locker device reads require a supported USB build.".into())
     }
 
@@ -951,8 +971,14 @@ impl Locker {
     }
 }
 
+pub(in crate::cli_device) enum ReadSlots<'a> {
+    Direct(&'a [String]),
+    Revert(&'a [String]),
+}
+
 struct ReadRequest {
     slots: Vec<Slot>,
+    revert: Option<PodxtAction>,
     unit: Option<String>,
     startup: Option<startup_backup::Choice>,
 }

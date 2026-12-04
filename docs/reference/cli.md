@@ -50,6 +50,8 @@ It also follows successful `device edit podxt`, `device stage podxt`,
 Stores reach the offer after the addressed read-back and checked release.
 Inside an editor session, `podxt device-locker read SLOT... --yes --confirm`
 offers the backup after the named slots have been read and the attachment released.
+`podxt device-locker revert slots SLOT... --yes --confirm` offers it after a
+complete revert and checked release, using the same explicit choice flags.
 Enter **y** to back up, **n** to remember Skip, or press Enter to decide later. After **y**,
 press Enter to save under `Documents/Rig Check/backup/` or enter a custom
 directory. Scripts can pass `--startup-backup [DIRECTORY]` or

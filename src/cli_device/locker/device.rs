@@ -23,12 +23,12 @@ impl Locker {
     ))]
     pub(super) fn read_native(
         &mut self,
-        args: &[String],
+        command: ReadSlots<'_>,
         trace: &Operation,
         terminal: DownloadTerminal<'_>,
     ) -> Result<String, String> {
         self.read_attached(
-            args,
+            command,
             trace,
             system_inventory,
             &Native,
@@ -40,7 +40,7 @@ impl Locker {
     #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
     pub(in crate::cli_device) fn read_attached<B: Backend>(
         &mut self,
-        args: &[String],
+        command: ReadSlots<'_>,
         trace: &Operation,
         inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
         backend: &B,
@@ -49,12 +49,14 @@ impl Locker {
     ) -> Result<String, String> {
         let ReadRequest {
             slots,
+            revert,
             unit,
             startup,
-        } = self.read_request(args)?;
+        } = self.read_request(command)?;
         let mut observed = Vec::new();
-        let summary = self.read_with(
+        let summary = self.read_slots_with(
             &slots,
+            revert,
             unit.as_deref(),
             trace,
             || {
@@ -66,7 +68,7 @@ impl Locker {
         )?;
 
         // The binding is installed before opening, so it only proves this read
-        // after read_with has published the successful result and dropped its lease.
+        // after read_slots_with has published the result and dropped its lease.
         // The CLI backup also requires the Device Check identity and read gates.
         if let Some(root) = root
             && !crate::hardware_gates::is_locked(Gate::IdentityRequest)
@@ -114,6 +116,7 @@ impl Locker {
         self.store_with(slot, current, unit, trace, system_inventory, &Native)
     }
 
+    #[cfg(test)]
     pub(in crate::cli_device) fn read_with<B: Backend>(
         &mut self,
         slots: &[Slot],

@@ -1705,7 +1705,10 @@ fn locker_read_steps() -> Vec<Step> {
 #[test]
 fn locker_startup_backup_follows_the_checked_direct_read() {
     use crate::{
-        cli_device::{DownloadTerminal, locker::Locker},
+        cli_device::{
+            DownloadTerminal,
+            locker::{Locker, ReadSlots},
+        },
         session_log::{SessionLog, Severity},
     };
     use std::io::Cursor;
@@ -1746,7 +1749,7 @@ fn locker_startup_backup_follows_the_checked_direct_read() {
         let mut locker = Locker::default();
         let summary = locker
             .read_attached(
-                &args,
+                ReadSlots::Direct(&args),
                 &trace,
                 || {
                     let mut bridges = fixture();
@@ -1825,7 +1828,10 @@ fn locker_startup_backup_follows_the_checked_direct_read() {
 #[test]
 fn locker_read_withholds_startup_choice_without_consent_identity_or_release() {
     use crate::{
-        cli_device::{DownloadTerminal, locker::Locker},
+        cli_device::{
+            DownloadTerminal,
+            locker::{Locker, ReadSlots},
+        },
         session_log::{SessionLog, Severity},
     };
 
@@ -1863,7 +1869,7 @@ fn locker_read_withholds_startup_choice_without_consent_identity_or_release() {
         let mut hints = Vec::new();
         let error = Locker::default()
             .read_attached(
-                &args,
+                ReadSlots::Direct(&args),
                 &trace,
                 || {
                     assert!(!missing_consent, "discovery before consent");
@@ -1886,6 +1892,343 @@ fn locker_read_withholds_startup_choice_without_consent_identity_or_release() {
         backend.assert_finished(usize::from(!missing_consent));
         assert!(hints.is_empty());
         assert!(!output.exists() && !crate::startup_backup_decided(root.path(), "podxt"));
+        drop(guard);
+        let rows = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+        assert!(!rows.contains(r#""phase":"startup_offer""#));
+    }
+}
+
+fn revert_locker(root: &FilePath, trace: &Trace) -> crate::cli_device::locker::Locker {
+    let baseline = super::store::backup(root);
+    let mut locker = crate::cli_device::locker::Locker::default();
+    let commands = [
+        ["load-backup", baseline.to_str().unwrap(), ""],
+        ["rename", "1A", "Draft A"],
+        ["rename", "2B", "Draft B"],
+        ["rename", "3C", "Other draft"],
+    ];
+    for command in commands {
+        let args: Vec<_> = command
+            .into_iter()
+            .filter(|arg| !arg.is_empty())
+            .map(str::to_owned)
+            .collect();
+        locker.command(&args, || panic!(), trace).unwrap();
+    }
+    locker
+}
+
+fn revert_status(locker: &mut crate::cli_device::locker::Locker, trace: &Trace) -> String {
+    let crate::cli_device::locker::Output::Text(status) = locker
+        .command(&["status".into()], || panic!(), trace)
+        .unwrap()
+    else {
+        panic!("expected Locker status")
+    };
+    status
+}
+
+fn revert_inventory() -> Result<Vec<Bridge>, String> {
+    let mut bridges = fixture();
+    let mut selected = bridges[0].clone();
+    selected.id = "8-2.2".into();
+    let location = selected.location.as_mut().unwrap();
+    location.path = "8-2.2".into();
+    location.address = 9;
+    bridges.push(selected);
+    Ok(bridges)
+}
+
+fn revert_steps() -> Vec<Step> {
+    // Revert reads in staging order even when the command names 2B first.
+    let mut steps = locker_read_steps();
+    steps.swap(1, 2);
+    steps
+}
+
+#[test]
+fn explicit_locker_revert_dispatches_startup_flags_only_for_named_slots() {
+    let root = tempfile::tempdir().unwrap();
+    let trace = Trace::begin(Endpoint::Podxt);
+    let mut locker = revert_locker(root.path(), &trace);
+    for (args, expected) in [
+        (
+            &[
+                "revert",
+                "slots",
+                "1A",
+                "--yes",
+                "--confirm",
+                "--skip-startup-backup",
+            ][..],
+            "require a supported USB build",
+        ),
+        (
+            &[
+                "revert",
+                "staged",
+                "--yes",
+                "--confirm",
+                "--skip-startup-backup",
+            ],
+            "Unexpected device argument",
+        ),
+        (
+            &[
+                "revert",
+                "selected",
+                "--yes",
+                "--confirm",
+                "--startup-backup",
+            ],
+            "Unexpected device argument",
+        ),
+    ] {
+        let args: Vec<_> = args.iter().map(|arg| (*arg).to_owned()).collect();
+        let Err(error) = locker.command(&args, || panic!(), &trace) else {
+            panic!("unexpected device command success");
+        };
+        assert!(error.contains(expected), "{args:?}: {error}");
+    }
+}
+
+#[test]
+fn explicit_locker_revert_offers_only_after_completion_and_keeps_the_revert() {
+    use crate::{
+        cli_device::{DownloadTerminal, locker::ReadSlots},
+        session_log::{SessionLog, Severity},
+    };
+    use std::io::Cursor;
+
+    for choice in ["backup", "skip", "defer", "remembered", "backup failure"] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path();
+        let output = path.join("new-backup");
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(path.join("logs")), Severity::Trace);
+        let trace = Trace::with_log(&log, Endpoint::Podxt);
+        let mut locker = revert_locker(path, &trace);
+        let mut args = ["2B", "1A", "--yes", "--confirm", "--unit", "podxt:8-2.2"]
+            .map(str::to_owned)
+            .to_vec();
+        let mut links = vec![pod(revert_steps())];
+        match choice {
+            "backup" | "backup failure" => {
+                args.extend(["--startup-backup".into(), output.to_str().unwrap().into()]);
+                if choice == "backup" {
+                    let mut sweep = pod_start();
+                    sweep.extend(podxt::Location::all(&podxt::BankKind::ALL).map(|slot| {
+                        (
+                            podxt::PodxtRequest::Stored(slot).bytes(),
+                            Some(tone_reply()),
+                        )
+                    }));
+                    sweep.push(tone());
+                    links.push(pod(sweep));
+                } else {
+                    std::fs::write(&output, b"occupied").unwrap();
+                }
+            }
+            "skip" => args.push("--skip-startup-backup".into()),
+            "remembered" => {
+                crate::remember_startup_backup_offer(path, &[("podxt", false)]).unwrap()
+            }
+            _ => {}
+        }
+        let releases = links.len();
+        let mut backend = CaptureBackend::new(links);
+        backend.preferences = Some(path.join("editor-preferences.txt"));
+        let mut input = Cursor::new(b"\n");
+        let mut notes = Vec::new();
+        let result = locker.read_attached(
+            ReadSlots::Revert(&args),
+            &trace,
+            revert_inventory,
+            &backend,
+            Some(path),
+            DownloadTerminal {
+                input: (choice == "defer").then_some(&mut input as &mut dyn std::io::BufRead),
+                errors: &mut notes,
+            },
+        );
+        backend.assert_finished(releases);
+        assert_eq!(
+            backend.state.opened.borrow().as_slice(),
+            vec![("8-2.2".to_owned(), ProductProfile::PodxtLive); releases]
+        );
+        let status = revert_status(&mut locker, &trace);
+        assert!(
+            status.contains("1A · \"Stage\"") && status.contains("2B · \"Stage\""),
+            "{status}"
+        );
+        assert!(status.contains("3C · staged · \"Other draft\""), "{status}");
+        if choice == "backup failure" {
+            assert!(
+                result
+                    .unwrap_err()
+                    .starts_with("Read 2 device slots. Startup backup:")
+            );
+            assert_eq!(std::fs::read(&output).unwrap(), b"occupied");
+        } else {
+            assert_eq!(result.unwrap(), "Read 2 device slots.\n");
+        }
+        let notes = String::from_utf8(notes).unwrap();
+        assert_eq!(notes.contains("Entries captured: 299."), choice == "backup");
+        assert_eq!(
+            notes.contains("Back up the PODxt Live library?"),
+            choice == "defer"
+        );
+        if matches!(choice, "skip" | "remembered") {
+            assert!(notes.is_empty());
+        }
+        assert_eq!(
+            crate::startup_backup_decided(path, "podxt"),
+            matches!(choice, "backup" | "skip" | "remembered")
+        );
+        drop(guard);
+        let rows = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let offer = rows.find(r#""phase":"startup_offer""#);
+        assert_eq!(offer.is_some(), choice != "remembered");
+        if let Some(offer) = offer {
+            let release = rows.find(r#""category":"checked_release""#).unwrap();
+            let applied = rows
+                .lines()
+                .find(|line| {
+                    line.contains(r#""podxt_action":"revert_selected_slot""#)
+                        && line.contains(r#""disposition":"applied""#)
+                })
+                .unwrap();
+            assert!(release < rows.find(applied).unwrap() && rows.find(applied).unwrap() < offer);
+        }
+    }
+}
+
+#[test]
+fn explicit_locker_revert_withholds_offer_without_full_success() {
+    use crate::{
+        cli_device::{DownloadTerminal, locker::ReadSlots},
+        session_log::{SessionLog, Severity},
+    };
+
+    for failure in [
+        "partial",
+        "cancelled",
+        "identity",
+        "release",
+        "attachment",
+        "consent",
+        "empty",
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path();
+        let output = path.join("new-backup");
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(path.join("logs")), Severity::Trace);
+        let trace = Trace::with_log(&log, Endpoint::Podxt);
+        let mut locker = revert_locker(path, &trace);
+        let mut steps = revert_steps();
+        if failure == "attachment" {
+            let prior = CaptureBackend::new(vec![pod(locker_read_steps())]);
+            locker
+                .read_attached(
+                    ReadSlots::Direct(&[
+                        "2B".into(),
+                        "1A".into(),
+                        "--yes".into(),
+                        "--confirm".into(),
+                    ]),
+                    &trace,
+                    || Ok(fixture()),
+                    &prior,
+                    None,
+                    DownloadTerminal {
+                        input: None,
+                        errors: &mut Vec::new(),
+                    },
+                )
+                .unwrap();
+            prior.assert_finished(1);
+        }
+        match failure {
+            "partial" => {
+                let (request, _) = steps.pop().unwrap();
+                steps.extend(std::iter::repeat_n((request, None), 3));
+            }
+            "cancelled" => steps.truncate(2),
+            "identity" => {
+                steps.truncate(1);
+                steps[0].1.as_mut().unwrap()[15] = 2;
+            }
+            "attachment" | "consent" | "empty" => steps.clear(),
+            _ => {}
+        }
+        let opens = usize::from(!steps.is_empty());
+        let mut backend = CaptureBackend::new(if steps.is_empty() {
+            vec![]
+        } else {
+            vec![pod(steps)]
+        });
+        if failure == "cancelled" {
+            backend.state.cancel_on =
+                Some(podxt::PodxtRequest::Stored(super::recall::channel("1A")).bytes());
+        } else if failure == "release" {
+            backend.state.release_fails = Some(ProductProfile::PodxtLive);
+        }
+        let args: Vec<_> = [
+            if failure == "empty" { "4A" } else { "2B" },
+            if failure == "empty" { "4B" } else { "1A" },
+            "--yes",
+            "--confirm",
+            "--unit",
+            "podxt:8-2.2",
+            "--startup-backup",
+            output.to_str().unwrap(),
+        ]
+        .into_iter()
+        .filter(|arg| !(failure == "consent" && *arg == "--confirm"))
+        .map(str::to_owned)
+        .collect();
+        let mut notes = Vec::new();
+        let error = locker
+            .read_attached(
+                ReadSlots::Revert(&args),
+                &trace,
+                || {
+                    assert!(
+                        !matches!(failure, "consent" | "empty"),
+                        "discovery before command admission"
+                    );
+                    revert_inventory()
+                },
+                &backend,
+                Some(path),
+                DownloadTerminal {
+                    input: None,
+                    errors: &mut notes,
+                },
+            )
+            .unwrap_err();
+        let expected = match failure {
+            "partial" => "No stored reply for 2B",
+            "cancelled" => "cancelled",
+            "identity" => "verified target is PODxt Live firmware 3.01",
+            "release" => "Checked release failed",
+            "attachment" => "different attachment",
+            "empty" => "No modified slots",
+            _ => "both --yes and --confirm",
+        };
+        assert!(error.contains(expected), "{failure}: {error}");
+        backend.assert_finished(opens);
+        assert!(notes.is_empty() && !output.exists());
+        assert!(!crate::startup_backup_decided(path, "podxt"));
+        let status = revert_status(&mut locker, &trace);
+        if matches!(failure, "partial" | "cancelled") {
+            assert!(
+                status.contains("1A · \"Stage\"") && status.contains("2B · staged"),
+                "{status}"
+            );
+        }
+        assert!(status.contains("3C · staged"), "{status}");
         drop(guard);
         let rows = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
         assert!(!rows.contains(r#""phase":"startup_offer""#));
