@@ -25,7 +25,7 @@
 
 use super::*;
 use crate::pod_assets::{self, SlotRole};
-use line6_devices::family::podxt::profile::{SharcModelGroup, SharcProfile};
+use line6_devices::family::podxt::profile::{SharcLayout, SharcModelGroup, SharcProfile};
 
 const GUITARPORT_TONE_ID: u32 = 0x0008_0001;
 
@@ -430,6 +430,12 @@ impl PodTone {
         guitar_xt_target_label(self.device_id).expect("validated Guitar XT file target")
     }
 
+    pub fn sharc_layout(&self) -> SharcLayout {
+        guitar_xt_profile(self.device_id)
+            .expect("validated Guitar XT file target")
+            .layout
+    }
+
     pub fn device_version(&self) -> u32 {
         self.device_version
     }
@@ -512,9 +518,12 @@ impl PodTone {
 }
 
 pub(crate) fn guitar_xt_target_label(device_id: u32) -> Option<&'static str> {
+    guitar_xt_profile(device_id).map(|profile| profile.name)
+}
+
+fn guitar_xt_profile(device_id: u32) -> Option<&'static SharcProfile> {
     SharcProfile::for_file_id(device_id)
         .filter(|profile| profile.group == SharcModelGroup::GuitarXt)
-        .map(|profile| profile.name)
 }
 
 fn utf16_name(bytes: &[u8]) -> Result<String, ToneError> {

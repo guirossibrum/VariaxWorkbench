@@ -13,6 +13,12 @@ struct StageGui {
 
 impl StageGui {
     fn new(size: [f32; 2], tones: Vec<PodTone>) -> Self {
+        let bundle =
+            pod_preset::pod_bundle_from_tones(false, &[("Stage controls", tones)]).unwrap();
+        Self::from_bytes(size, bundle.as_bytes().to_vec())
+    }
+
+    fn from_bytes(size: [f32; 2], bytes: Vec<u8>) -> Self {
         let ctx = egui::Context::default();
         let mut app = Workbench::new(
             &ctx,
@@ -27,9 +33,7 @@ impl StageGui {
         app.new_tab(&super::super::FAMILY);
         let editor = app.podxt_mut();
         editor.table_view_in_test = true;
-        let bundle =
-            pod_preset::pod_bundle_from_tones(false, &[("Stage controls", tones)]).unwrap();
-        editor.open_stage_document(bundle.as_bytes().to_vec());
+        editor.open_stage_document(bytes);
         let mut gui = Self {
             ctx,
             app,
@@ -229,6 +233,42 @@ fn compact_tone_controls_are_visible_and_keyboard_reachable_at_three_sizes() {
 }
 
 #[test]
+fn guitar_xt_stage_uses_the_selected_file_targets_panel_visibility() {
+    use line6_devices::family::podxt::profile::SharcProduct;
+
+    let mut bytes = linked_tone("Guitar XT layout").into_bytes();
+    let target = bytes.windows(4).position(|bytes| bytes == b"PINF").unwrap() + 12;
+    let mut gui = StageGui::from_bytes(VIEWPORTS[0], bytes.clone());
+    gui.click("(no Variax)");
+    gui.click("Variax 300/500/700");
+    assert!(gui.label("Variax family").is_some());
+    assert!(gui.label("Model").is_some());
+    assert!(gui.label("Tone").is_some());
+
+    // Reopen a synthetic single tone each time. Non-Live targets must hide
+    // the panel even with stored link fields and a remembered Live panel.
+    for (product, linked) in [
+        (SharcProduct::Podxt, false),
+        (SharcProduct::PodxtPro, false),
+        (SharcProduct::PodxtLive, true),
+    ] {
+        bytes[target..target + 4].copy_from_slice(&product.file_id().to_be_bytes());
+        gui.app.podxt_mut().open_stage_document(bytes.clone());
+        gui.frame(vec![]);
+        gui.frame(vec![]);
+        for label in ["Tap", "Pedal assignment", "Tweak"] {
+            assert!(gui.label(label).is_some(), "{product:?}: {label}");
+        }
+        for label in ["Variax family", "Variax 300/500/700", "Model"] {
+            assert_eq!(gui.label(label).is_some(), linked, "{product:?}: {label}");
+        }
+        assert!(gui.label("FX Loop Enable").is_none());
+        assert_eq!(gui.tone(0).as_bytes(), bytes);
+        assert!(!gui.app.podxt().pod_dirty());
+    }
+}
+
+#[test]
 fn linked_picker_exposes_the_original_panels_without_editing_the_tone() {
     for (panel, names) in [
         (VariaxPanel::Electric, &["Model", "Tone"][..]),
@@ -411,7 +451,7 @@ fn unavailable_playing_tone_shows_values_without_allowing_file_or_live_edits() {
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
                         editor.stage_header(ui, CURRENT_STAGE, &playing);
-                        editor.stage_tone_strip(ui, CURRENT_STAGE, &rows);
+                        editor.stage_tone_strip(ui, CURRENT_STAGE, playing.sharc_layout(), &rows);
                     });
                 },
             )

@@ -1,4 +1,5 @@
 use super::{iff_edit::*, *};
+use line6_devices::family::podxt::profile::SharcLayout;
 use serde::Deserialize;
 mod setup;
 mod wire;
@@ -579,7 +580,11 @@ impl PodTone {
 
     fn table_control(&self, row: &'static PodParameter, packs: u8) -> Option<PodControl<'static>> {
         let table = pod_parameter_table();
+        // Line 6 Edit 3.06 SetupBottomPanel puts the linked controls and
+        // the physical Amp/Comp footswitch assignment in the Live panel.
         if row.file_field.is_none()
+            || (row.block == "Variax link" || row.key == "AMP_SW_MODE")
+                && self.sharc_layout() != SharcLayout::Live
             || !matches!(
                 row.availability.as_deref(),
                 Some("Live" | "bass-model only")

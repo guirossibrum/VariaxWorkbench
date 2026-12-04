@@ -70,6 +70,13 @@ Synthetic XT and Pro transcripts cover pre-commit cancellation and rejection
 of foreign dumps and Live-only linked Variax fields. Physical store behavior
 and native writes for XT and Pro remain unverified.
 
+**Guitar XT layout (#486).** `L6SharcToneEditor.SetupBottomPanel` puts
+the Variax family picker, linked controls and Amp/Comp footswitch
+assignment in the Live panel. The Workbench offline editor selects that
+panel from the tone's preserved Guitar XT target. The shared file control
+table applies the same availability to desktop and CLI file edits.
+Pro FX Loop controls and model-specific artwork remain follow-up work.
+
 ### Vetta II
 
 - **Static.** `L6VettaDevice` starts its own globals read and linked Variax discovery. Its `CheckConnectionStatus` simply reports connected after construction. That does not establish a firmware floor. The device map, identity discovery and actual per-model firmware handling need separate proof. `L6VettaPatchManager.RequestDevicePatch` addresses stored slots by bank × 64 + index and uses its own working request and reply handling. `SendDevicePatch` sends an edit buffer, waits for ACK, then requests the addressed save and waits for a second ACK. `L6VettaMIDITranscoder.DecodePatch` uses a nibble-packed long dump and extracts a 16-byte wire name. The generic product name limit says 32. The actual wire/file/UI name round trip is **unverified**. Neither Live's 168-byte decoder nor its store sequence applies.

@@ -3,6 +3,7 @@ use variax_workbench::ui::chrome::DocumentStatus;
 use super::*;
 use diagnostics::{PodxtCommandInput, PodxtFileControl, PodxtGesture, PodxtInput, PodxtSelection};
 use line6_devices::backup::LoadedPodxt;
+use line6_devices::family::podxt::profile::SharcLayout;
 use line6_devices::family::podxt::{BankKind, EditBuffer, Location, TonePayload};
 use pod_preset::{
     ContainerKind, PodControl, PodModelChange, PodTone, PodxtSettingsBuffer, pod_parameter_table,
@@ -1031,7 +1032,7 @@ impl PodxtEditor {
                     });
                     ui.vertical(|ui| {
                         ui.set_min_width(ui.available_width());
-                        self.stage_tone_strip(ui, index, &rows);
+                        self.stage_tone_strip(ui, index, tone.sharc_layout(), &rows);
                         self.stage_editor(ui, index, &tone, &rows);
                         self.stage_settings(ui, index, &rows);
                     });
@@ -2540,7 +2541,13 @@ impl PodxtEditor {
         }
     }
 
-    fn stage_tone_strip(&mut self, ui: &mut egui::Ui, index: usize, rows: &[PodControl<'static>]) {
+    fn stage_tone_strip(
+        &mut self,
+        ui: &mut egui::Ui,
+        index: usize,
+        layout: SharcLayout,
+        rows: &[PodControl<'static>],
+    ) {
         let scope = self.tone_control_scope(index);
         if self.stage.tap.is_some_and(|(prior, _)| prior != scope) {
             self.stage.tap = None;
@@ -2565,7 +2572,9 @@ impl PodxtEditor {
                                 self.stage_strip_choice(ui, index, row, label, width);
                             }
                         }
-                        self.stage_linked_variax(ui, index, rows);
+                        if layout == SharcLayout::Live {
+                            self.stage_linked_variax(ui, index, rows);
+                        }
                     });
                 });
             });

@@ -72,6 +72,10 @@ Editors and CLI:
   Amp Setup slot substitution, store ACK/refusal/timeout, cancellation,
   foreign members and Live-only linked fields. XT and Pro native writes
   await route and firmware verification ([#485](https://github.com/guirossibrum/VariaxWorkbench/issues/485)).
+- Offline desktop PODxt and Pro tones use their file target to hide the
+  Live Variax panel and Amp/Comp footswitch assignment. Two synthetic
+  tests cover the three layouts and the shared file command controls
+  ([#486](https://github.com/guirossibrum/VariaxWorkbench/issues/486)).
 - PODxt, PODxt Pro and PODxt Live individual IFF files retain their target,
   version and opaque bytes through offline saves. Five synthetic offline
   tests cover tone and setup round trips, GuitarPort compatibility, invalid

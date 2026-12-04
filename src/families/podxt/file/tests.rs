@@ -6946,6 +6946,55 @@ fn guitar_xt_tones_keep_source_targets_and_opaque_bytes_until_explicit_translati
 }
 
 #[test]
+fn guitar_xt_editor_controls_share_model_visibility_with_file_commands() {
+    use line6_devices::family::podxt::profile::{SharcLayout, SharcProduct};
+
+    let tone = PodTone::new_podxt_tone("Control visibility").unwrap();
+    let mut bytes = tone.into_bytes();
+    let target = find_chunk_data(&bytes, b"PINF") + 4;
+    for (product, layout) in [
+        (SharcProduct::Podxt, SharcLayout::Desktop),
+        (SharcProduct::PodxtPro, SharcLayout::Pro),
+        (SharcProduct::PodxtLive, SharcLayout::Live),
+    ] {
+        bytes[target..target + 4].copy_from_slice(&product.file_id().to_be_bytes());
+        let mut tone = PodTone::parse(bytes.clone()).unwrap();
+        assert_eq!(tone.sharc_layout(), layout);
+        let linked = layout == SharcLayout::Live;
+        let controls = tone.table_controls(0);
+        let table = pod_parameter_table();
+        for row in table
+            .parameters
+            .iter()
+            .filter(|row| row.block == "Variax link" || row.key == "AMP_SW_MODE")
+        {
+            assert_eq!(
+                controls
+                    .iter()
+                    .any(|control| control.parameter.key == row.key),
+                linked,
+                "{product:?}: {}",
+                row.key
+            );
+            assert_eq!(tone.editor_control(&row.key, 0).is_some(), linked);
+        }
+        for key in ["TEMPO", "DRIVE", "PEDAL_ASSIGN", "TWEAK_PARAM", "WAH_MODEL"] {
+            assert!(tone.editor_control(key, 0).is_some(), "{product:?}: {key}");
+        }
+        assert!(tone.editor_control("FXLOOP_ENABLE", 0).is_none());
+        if !linked {
+            for key in ["AMP_SW_MODE", "VARIAX_FAMILY", "VARIAX_FAMILY_0_PARAM1"] {
+                assert!(
+                    tone.set_table_parameter(key, 1).is_err(),
+                    "{product:?}: {key}"
+                );
+            }
+            assert_eq!(tone.as_bytes(), bytes);
+        }
+    }
+}
+
+#[test]
 fn guitar_xt_file_open_refuses_other_families_and_keeps_guitarport_editor_import() {
     for device_id in [0x0003_0006, 0x0003_0008, 0x0000_0300, 0x1234_5678] {
         let bytes = fixture(ContainerKind::L6pa, device_id, 1, &[]);
