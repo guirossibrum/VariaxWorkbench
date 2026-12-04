@@ -91,3 +91,40 @@ vendor data, native settings and packed outputs stay in temporary private
 storage. Reports retain counts, synthetic case indices, differing word
 indices and SHA-256 hashes. A run with an incomplete or differing case
 retains its report and returns a failure status.
+
+## Fivefold corpus (#33)
+
+The expansion appends 9,288 new active settings to the unchanged 2,329-row
+baseline sequence. Together they contain 11,610 distinct stored parameter maps.
+The seven excess baseline rows remain in place as part of the historical
+ordered run. Deduplication uses the existing exact and active keys. Names,
+replays and changes confined to dormant fields do not count toward the new quota.
+
+| Expansion stratum | New active settings | Coverage |
+| --- | ---: | --- |
+| Electric wiring | 5,600 | 20 bodies × 70 previously uncovered ordered pickup pairs × four wiring/phase modes. All 32 pickups appear in both slots on every body. |
+| Twelve-string | 1,728 | 576 mix and detune combinations per supported body, varying all six strings. Spread varies alongside those fields. |
+| Alternate tuning | 960 | 120 maps per representative body across eight bodies. Includes named drop/open/DADGAD examples, range boundaries and combined six-string shifts. |
+| Predicate boundaries | 1,000 | Both original special pickup pairs, both orders and phase states, resistance differences on both sides of 100 Ω, and saved-tone and trim combinations. Resistance boundary probes use synthetic imported settings. |
+
+Generate the count, body and pickup coverage, digest, seed and environment
+manifest without private inputs:
+
+```sh
+python scripts/host_wide_expansion.py
+python -m unittest discover -s scripts -p 'test_host_wide_*.py'
+```
+
+Use the comparison command above with `--expansion smoke` and the approved
+LLVM symbol tool on PATH. It runs the pinned startup audit and compares four
+baseline controls plus eight cases from each expansion stratum by both modes.
+The report includes the measured runtime and a linear estimate for the full
+replay. Case costs and startup overhead vary, so the estimate is for planning.
+The existing `--pilot` command continues to replay the separate 51-row pilot.
+
+The full expansion command uses `--expansion full` and a new local report
+path. Its ordered mode passes the unchanged baseline and every expansion row
+through one engine in sequence. The fresh mode uses that same sequence as
+input and resets native engine state for each case. The smoke sequence has a
+separate, shorter state history. Neither command accepts slice options for the
+expansion, since slicing would select a different ordered history.
