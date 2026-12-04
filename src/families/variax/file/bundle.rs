@@ -329,6 +329,12 @@ impl BundleFile {
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/common/bank_history.rs"]
+mod bank_history;
+#[cfg(test)]
+use crate::preset::PresetText;
+
+#[cfg(test)]
 mod tests {
     #[cfg(feature = "gui")]
     #[test]
@@ -356,58 +362,43 @@ mod tests {
         }
     }
 
+    use super::bank_history::{
+        FIXED_BANK_ACCEPTED_NAME, FIXED_BANK_REJECTED_NAMES, FIXED_BANK_RENAME_INDEX,
+        FORM_ROUNDTRIP_NAME, RESIZE_BANK_INDEX, SINGLE_SLOT_EDIT, WORKBENCH_PATCH_FORMS,
+        example_with_patch_kind, rejected_inputs, two_slot_replacements,
+    };
     use super::*;
-    fn chunk(id: &[u8; 4], payload: &[u8]) -> Vec<u8> {
-        let mut b = id.to_vec();
-        b.extend_from_slice(&(payload.len() as u32).to_be_bytes());
-        b.extend_from_slice(payload);
-        if !payload.len().is_multiple_of(2) {
-            b.push(0);
-        }
-        b
-    }
+
     fn example() -> Vec<u8> {
         example_with_patch_kind(*b"L6PA")
     }
-    fn example_with_patch_kind(kind: [u8; 4]) -> Vec<u8> {
-        let mut info = vec![0; 68];
-        info[4..6].copy_from_slice(&('B' as u16).to_be_bytes());
-        let mut bank = b"BANK".to_vec();
-        bank.extend(chunk(b"BINF", &info));
-        let mut preset = include_bytes!("../../../../tests/fixtures/editor-preset.vwm").to_vec();
-        preset[8..12].copy_from_slice(&kind);
-        bank.extend_from_slice(&preset);
-        let mut bundle = b"L6BA".to_vec();
-        bundle.extend(chunk(b"HEAD", &1u32.to_be_bytes()));
-        bundle.extend(chunk(b"LIST", &bank));
-        chunk(b"FORM", &bundle)
-    }
+
     #[test]
     fn edits_embedded_preset_and_preserves_the_rest() {
         let bytes = example();
         let mut bundle = BundleFile::parse(bytes.clone()).unwrap();
         assert_eq!(bundle.as_bytes(), bytes);
         let mut replacement = bundle.banks()[0].presets()[0].clone();
-        replacement.rename("Changed").unwrap();
+        replacement.rename(SINGLE_SLOT_EDIT).unwrap();
         bundle.replace(0, 0, &replacement).unwrap();
         let again = BundleFile::parse(bundle.as_bytes().to_vec()).unwrap();
-        assert_eq!(again.banks()[0].presets()[0].name(), "Changed");
+        assert_eq!(again.banks()[0].presets()[0].name(), SINGLE_SLOT_EDIT);
         assert_eq!(again.banks()[0].name, "B");
         assert!(bundle.replace(0, 4, &replacement).is_err());
     }
     #[test]
     fn all_workbench_patch_forms_are_retained_and_replaceable_in_bundles() {
-        for kind in [*b"L6PA", *b"L6FS", *b"L6AS"] {
+        for kind in WORKBENCH_PATCH_FORMS {
             let bytes = example_with_patch_kind(kind);
             let mut bundle = BundleFile::parse(bytes.clone()).unwrap();
             assert_eq!(bundle.as_bytes(), bytes);
             assert_eq!(bundle.banks()[0].presets().len(), 1);
             assert_eq!(&bundle.banks()[0].presets()[0].as_bytes()[8..12], &kind);
             let mut replacement = bundle.banks()[0].presets()[0].clone();
-            replacement.rename("POD copy").unwrap();
+            replacement.rename(FORM_ROUNDTRIP_NAME).unwrap();
             bundle.replace(0, 0, &replacement).unwrap();
             let reopened = BundleFile::parse(bundle.as_bytes().to_vec()).unwrap();
-            assert_eq!(reopened.banks()[0].presets()[0].name(), "POD copy");
+            assert_eq!(reopened.banks()[0].presets()[0].name(), FORM_ROUNDTRIP_NAME);
             assert_eq!(&reopened.banks()[0].presets()[0].as_bytes()[8..12], &kind);
             assert_eq!(reopened.banks()[0].name, "B");
         }
@@ -418,19 +409,22 @@ mod tests {
             include_bytes!("../../../../tests/fixtures/synthetic-bank.vwb").to_vec(),
         )
         .unwrap();
-        for rejected in [
-            "1234567890123456789",
-            "démo",
-            "line\nbreak",
-            "tab\t",
-            "\u{7f}",
-        ] {
-            assert!(original.with_renamed_bank(1, rejected).is_err());
+        for rejected in FIXED_BANK_REJECTED_NAMES {
+            assert!(
+                original
+                    .with_renamed_bank(FIXED_BANK_RENAME_INDEX, rejected)
+                    .is_err()
+            );
         }
-        let renamed = original.with_renamed_bank(1, "123456789012345678").unwrap();
-        assert_eq!(renamed.banks()[1].name, "123456789012345678");
+        let renamed = original
+            .with_renamed_bank(FIXED_BANK_RENAME_INDEX, FIXED_BANK_ACCEPTED_NAME)
+            .unwrap();
+        assert_eq!(
+            renamed.banks()[FIXED_BANK_RENAME_INDEX].name,
+            FIXED_BANK_ACCEPTED_NAME
+        );
         assert_eq!(renamed.as_bytes().len(), original.as_bytes().len());
-        let offset = original.banks()[1].name_offset;
+        let offset = original.banks()[FIXED_BANK_RENAME_INDEX].name_offset;
         assert_eq!(
             &renamed.as_bytes()[..offset],
             &original.as_bytes()[..offset]
@@ -447,28 +441,18 @@ mod tests {
             include_bytes!("../../../../tests/fixtures/synthetic-collection.l6c").to_vec(),
         )
         .unwrap();
-        let source = &original.banks()[1];
-        let mut first = source.presets()[1].clone();
-        first
-            .set_metadata(crate::preset::PresetText::Notes, "A larger first model")
-            .unwrap();
-        let mut second = source.presets()[0].clone();
-        second
-            .set_metadata(
-                crate::preset::PresetText::Notes,
-                "A larger second model, too",
-            )
-            .unwrap();
+        let source = &original.banks()[RESIZE_BANK_INDEX];
+        let [first, second] = two_slot_replacements(&original);
         let updated = original
-            .with_replaced_models(1, [(0, &first), (1, &second)])
+            .with_replaced_models(RESIZE_BANK_INDEX, [(0, &first), (1, &second)])
             .unwrap();
-        let destination = &updated.banks()[1];
+        let destination = &updated.banks()[RESIZE_BANK_INDEX];
         assert_eq!(destination.presets()[0].as_bytes(), first.as_bytes());
         assert_eq!(destination.presets()[1].as_bytes(), second.as_bytes());
         assert_eq!(source.name, destination.name);
 
         let unaffected = |file: &BundleFile| {
-            let bank = &file.banks()[1];
+            let bank = &file.banks()[RESIZE_BANK_INDEX];
             let bytes = file.as_bytes();
             [
                 // Root type, opaque root chunks, and the bank's tag.
@@ -485,12 +469,8 @@ mod tests {
 
     #[test]
     fn malformed_bundle_lengths_fail_without_panics() {
-        let bytes = example();
-        for n in 0..bytes.len() {
-            assert!(BundleFile::parse(bytes[..n].to_vec()).is_err());
+        for bytes in rejected_inputs() {
+            assert!(BundleFile::parse(bytes).is_err());
         }
-        let mut invalid = bytes;
-        invalid[28..32].copy_from_slice(&u32::MAX.to_be_bytes());
-        assert!(BundleFile::parse(invalid).is_err());
     }
 }

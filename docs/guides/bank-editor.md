@@ -6,7 +6,7 @@ extension. L6BA and L6CO roots can contain BANK or FLDR children, as supported b
 the original Java reader. Unknown chunks, header bytes, parameter types and
 padding remain in the retained byte buffer.
 
-The editor header lists the banks in a dropdown and the selected bank’s presets as numbered slots. Empty banks are visible and disabled. The current slot is green, and an exclamation mark identifies a slot that differs from the last saved file. The model name, author and notes follow the selected preset.
+The editor header lists the banks in a dropdown and the selected bank’s presets as numbered slots. The current slot is green, and an exclamation mark identifies a slot that differs from the last saved file. The model name, author and notes follow the selected preset.
 Selecting a preset does not dirty the document or clear redo. Edits immediately
 replace that preset in the retained container. Undo/redo and grouped gestures
 snapshot the entire document and its selection; unrelated presets remain intact.
@@ -20,11 +20,12 @@ source. Opening another file or quitting uses the whole-container dirty state.
 Browsing and edits are disabled during an active operation; physical access
 remains locked, and tests use only a fake completion channel.
 
-The editor starts on the first nonempty bank. An entirely empty bank/collection
-is readable by the CLI/library but cannot be opened as a GUI edit document; the
-error retains the previous document and the source file. Creating/deleting banks
-or presets, changing collection structure and converting historical formats are
-not implemented. Existing presets can be edited without those operations.
+The editor starts on the first nonempty bank. A collection with one or more
+empty folders opens with a selected folder and no selected model. A fixed
+library with no models, or a root with no banks or folders, is available to the
+file reader but the editor rejects it and keeps the previous document and source.
+The Variax editor opens libraries of L6PA models. The file reader can also
+inspect and preserve embedded L6FS and L6AS entries.
 
 Unsupported roots, little-endian RIFF/FORM variants, ambiguous/truncated data and
 invalid lengths fail without modifying the input. The big-endian Workbench 1.75
@@ -85,6 +86,58 @@ The GUI bank fixtures contain only the committed synthetic host preset,
 synthetic names and artificial unknown chunks. This proves tested file/editor
 behavior, not a guitar backup, sound equivalence, hardware recovery or permission
 to send a bank to equipment.
+
+## Distinct bank and collection coverage
+
+The #33 baseline uses the existing bank document workflows and the comparable
+synthetic `BundleFile` unit cases. It includes the historical bank truncations,
+the committed fixtures, embedded FORM parse and replacement, fixed-bank rename
+boundaries, and the two-slot collection replacement. Version 1 counts each
+format separately by exact source bytes, operation, and options such as bank
+and slot, replacement bytes, or destination state. The standalone VWM inventory
+covers the shared arbitrary-file smoke sweep. Factory ordering and backup
+import are device topology and provenance checks. CLI dispatch and library
+transfers have their own workflow suites.
+
+| File type | Baseline | Expanded total |
+| --- | ---: | ---: |
+| VWB (L6BA) | 264 | 4,390 |
+| L6C (L6CO) | 23 | 4,250 |
+
+Fixed layouts without a random seed cover empty banks and folders, mixed bank
+and slot counts, unknown chunks and their padding, longer and shorter slot
+replacement, text limits, and malformed lengths and bank names. Selection,
+failed edits and non-overwriting saves check the selected bank and model,
+dirty state, history, and the applicable source and destination bytes.
+
+```sh
+cargo test --offline --locked --test bank_document \
+  bank_and_collection_matrices_each_expand_fivefold -- --nocapture
+```
+
+The bounded reference uses Workbench 1.75's `L6PatchUtils.LoadPatchObject`.
+`L6Bundle.AddIFFContainer` recognizes BANK and FLDR, while
+`L6PatchBank.AddIFFContainer` reads L6PA, L6FS and L6AS entries.
+`L6PatchBank.AddIFFChunk` decodes the fixed UTF-16 BINF name and strips
+trailing nulls and spaces. The shipped `L6BundleBrowser.Save` selects the
+bundle or collection filter and calls `L6IFFUtils.SaveFile`, whose writer
+can replace the destination. The reference test gives that writer a fresh
+path. Rust Save Copy has its own atomic non-overwriting contract.
+
+With the local Workbench JDK and JAR variables from the VWM check below, run:
+
+```sh
+cargo test --offline --locked --test bank_document \
+  bank_and_collection_match_bounded_original_workbench_read_and_save \
+  -- --ignored --nocapture
+```
+
+Twelve inputs agree on bank and preset summaries before and after original
+resave, with bank and embedded file kinds preserved. Six of those resaves
+drop injected even-sized opaque chunks. Two additional inputs reproduce the
+original's odd-padding EOF, and Rust preserves those inputs. The reference
+comparison records reader and serializer behavior. Rust-only tests establish
+the preservation, rejected edit and Save Copy expectations.
 
 ## Individual legacy VWM file coverage
 
