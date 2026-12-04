@@ -4,6 +4,8 @@
 
 use std::time::Duration;
 
+pub mod globals;
+
 const HEADER: [u8; 5] = [0xf0, 0x00, 0x01, 0x0c, 0x03];
 const PAYLOAD_LEN: usize = 512;
 const NAME_OFFSET: usize = 18;

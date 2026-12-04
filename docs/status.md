@@ -175,8 +175,10 @@ Other:
 - HD500X and Spider V30: files and static traces only. No live device.
 - Vetta II Combo and Head have an offline preset reader foundation. Five
   synthetic tests cover editor product IDs, current and stored dump framing,
-  both 64-slot banks, and malformed replies. Live routing, globals, and writes
-  are pending ([#495](https://github.com/guirossibrum/VariaxWorkbench/issues/495)).
+  both 64-slot banks, and malformed replies. Six fake-transport tests cover the
+  globals query, decoded fields, filtering, timeout and checked release. Native
+  reply filtering, firmware admission, factory write policy and writes remain
+  open ([#495](https://github.com/guirossibrum/VariaxWorkbench/issues/495)).
 - Recording: synthetic audio and WAV files only. No USB audio stream
   has been opened.
 
