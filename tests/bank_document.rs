@@ -135,3 +135,42 @@ fn unsupported_containers_and_empty_edit_documents_fail_without_modifying_source
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
     }
 }
+
+#[test]
+fn legacy_electric_targets_share_synthetic_file_structure_and_edits() {
+    use variax_workbench::firmware::{VARIAX_300_600_PRODUCT_ID, VARIAX_500_700_PRODUCT_ID};
+
+    // The first synthetic chunk is PINF. Its target follows the layout word.
+    const TARGET: std::ops::Range<usize> = 24..28;
+    for fixture in [
+        include_bytes!("fixtures/synthetic-host-preset.vwm").as_slice(),
+        include_bytes!("fixtures/editor-preset.vwm").as_slice(),
+    ] {
+        assert_eq!(&fixture[12..16], b"PINF");
+        let mut baseline = PresetFile::parse(fixture.to_vec()).unwrap();
+        assert_eq!(baseline.device_id(), VARIAX_300_600_PRODUCT_ID);
+        let mut retagged = fixture.to_vec();
+        retagged[TARGET].copy_from_slice(&VARIAX_500_700_PRODUCT_ID.to_be_bytes());
+        let mut legacy = PresetFile::parse(retagged.clone()).unwrap();
+        assert_eq!(legacy.device_id(), VARIAX_500_700_PRODUCT_ID);
+        assert!(legacy.is_legacy_electric() && baseline.is_legacy_electric());
+        assert_eq!(legacy.as_bytes(), retagged);
+        assert_eq!(legacy.device_version(), baseline.device_version());
+        assert_eq!(legacy.models(), baseline.models());
+
+        baseline.rename("Shared synthetic").unwrap();
+        legacy.rename("Shared synthetic").unwrap();
+        let mut expected = baseline.as_bytes().to_vec();
+        expected[TARGET].copy_from_slice(&VARIAX_500_700_PRODUCT_ID.to_be_bytes());
+        assert_eq!(legacy.as_bytes(), expected);
+
+        for fixed in [true, false] {
+            let bytes = bundle(fixed, Some(&expected));
+            let parsed = BundleFile::parse(bytes.clone()).unwrap();
+            let presets = parsed.banks()[2].presets();
+            assert_eq!(presets[0].device_id(), VARIAX_300_600_PRODUCT_ID);
+            assert_eq!(presets[1].as_bytes(), legacy.as_bytes());
+            assert_eq!(parsed.as_bytes(), bytes);
+        }
+    }
+}

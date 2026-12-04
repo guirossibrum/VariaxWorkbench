@@ -4,6 +4,11 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 ## Pending implementation or validation
 
+- [ ] [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) needs
+  per-model identity and firmware evidence, representative files and renderer
+  comparisons, and a pinned read and checked release for a native route.
+  [Read-only GUI/CLI, working-buffer and store follow-ons](reference/preset-files.md#electric-variax-500700-prerequisites).
+
 - [ ] [#487](https://github.com/guirossibrum/VariaxWorkbench/issues/487)
   tracks native routes for desktop PODxt and PODxt Pro. Member-specific firmware
   admission and physical installed-pack replies still need evidence.
