@@ -1,0 +1,217 @@
+use super::*;
+use crate::shared::iff::{chunks, container};
+use line6_devices::family::pod2::{ReadRequest, Slot};
+
+fn fixture_payload() -> [u8; 71] {
+    let mut bytes = [0; 71];
+    for (offset, value) in [
+        (0, 1),
+        (2, 1),
+        (3, 1),
+        (4, 1),
+        (6, 1),
+        (8, 13),
+        (9, 21),
+        (10, 63),
+        (16, 48),
+        (18, 127),
+        (23, 127),
+        (24, 1),
+        (34, 63),
+        (36, 63),
+        (38, 1),
+        (40, 63),
+        (43, 63),
+        (44, 5),
+        (45, 63),
+        (46, 7),
+        (48, 77),
+    ] {
+        bytes[offset] = value;
+    }
+    bytes[26..30].copy_from_slice(&[0, 1, 0, 1]);
+    // These positions are not read by the compressor's parameter definitions.
+    bytes[47] = 0xa6;
+    bytes[49..55].copy_from_slice(&[1, 2, 3, 4, 5, 6]);
+    bytes[55..].copy_from_slice(b"Fixture 499    \0");
+    bytes
+}
+
+fn fixture_frame(prefix: &[u8], payload: &[u8; 71]) -> Vec<u8> {
+    let mut frame = [0xf0, 0, 1, 0x0c, 1].to_vec();
+    frame.extend(prefix);
+    frame.extend(payload.iter().flat_map(|&byte| [byte >> 4, byte & 15]));
+    frame.push(0xf7);
+    frame
+}
+
+fn original_metadata() -> Pod2ToneMetadata<'static> {
+    Pod2ToneMetadata {
+        creator: "Line 6 Edit",
+        version: "3.06.00",
+        modified_unix_seconds: 1_800_000_000,
+    }
+}
+
+fn assert_original_content(file: &PresetFile) {
+    // Independently calculated from Line 6 Edit 3.06 build 104, rather than
+    // deriving expectations from the Rust field tables. These compare every
+    // record for this compressor/post-amp input, including zero-valued fields.
+    assert_eq!(file.name(), "Fixture 499");
+    assert_eq!(file.device_id(), 768);
+    assert_eq!(file.device_version(), 0);
+    assert_eq!(file.models().len(), 9);
+    type ExpectedModel<'a> = (u32, u32, bool, &'a [(u32, u32)]);
+    let expected: &[ExpectedModel<'_>] = &[
+        (
+            0x030000,
+            13,
+            true,
+            &[
+                (0x100003, 0x3eaaaaab),
+                (0x100006, 0x3f800000),
+                (0x100000, 0),
+                (0x100001, 0),
+                (0x100002, 0),
+                (0x100004, 0),
+                (0x100005, 0),
+                (7, 1),
+                (8, 0),
+                (9, 1),
+                (10, 0),
+            ],
+        ),
+        (0x030001, 0x01000005, true, &[]),
+        (0x030003, 0x020b0002, true, &[(0x100000, 0x3f800000)]),
+        (0x020000, 0x02000001, true, &[(0, 0xc2400000), (3, 0)]),
+        (
+            0x020002,
+            0x02060001,
+            false,
+            &[(1, 0x3f800000), (3, 0), (2, 0)],
+        ),
+        (0x050002, 0x02070001, true, &[(3, 0), (4, 0x3f800000)]),
+        (
+            0x050004,
+            0x02020000,
+            true,
+            &[
+                (0x100000, 0x45034000),
+                (0x100001, 0x3f800000),
+                (0x010001, 0x3f800000),
+            ],
+        ),
+        (
+            0x050005,
+            0x02040000,
+            false,
+            &[
+                (0x100000, 0),
+                (0x100002, 0x3f800000),
+                (0x100003, 0),
+                (0x100004, 0),
+                (0x010002, 0x3f800000),
+            ],
+        ),
+        (0x050003, 0x02000000, true, &[(0x100000, 3)]),
+    ];
+    for &(slot, id, enabled, params) in expected {
+        let model = file.model(slot).unwrap();
+        assert_eq!((model.id, model.ordinal, model.enabled), (id, 0, enabled));
+        assert_eq!(model.parameters.len(), params.len());
+        for &(id, bits) in params {
+            let parameter = file.parameter(slot, id).unwrap();
+            assert_eq!((parameter.value_type, parameter.bits), (0, bits));
+        }
+    }
+
+    let bytes = file.as_bytes();
+    let children = chunks(bytes, 12..bytes.len()).unwrap();
+    assert_eq!(&bytes[8..12], b"L6PA");
+    let unfo = children
+        .iter()
+        .find(|entry| container(bytes, entry, b"UNFO"))
+        .unwrap();
+    let tags = chunks(bytes, unfo.data.start + 4..unfo.data.end).unwrap();
+    assert_eq!(tags.len(), 4);
+    for (tag, text) in [
+        (b"IAPP", "Line 6 Edit"),
+        (b"IAPV", "3.06.00"),
+        (b"IAMP", "Treadplate"),
+        (b"IDAT", "1800000000"),
+    ] {
+        let entry = tags.iter().find(|entry| &entry.id == tag).unwrap();
+        let value: Vec<u16> = bytes[entry.data.clone()]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_be_bytes)
+            .collect();
+        assert_eq!(String::from_utf16(&value).unwrap(), text);
+    }
+}
+
+#[test]
+fn source_verified_tone_reopens_with_the_same_content_for_all_three_products() {
+    let payload = fixture_payload();
+    let working = fixture_frame(&[1, 1, 0], &payload);
+    // Both selectors reach the same original compressor branch.
+    let mut stored_payload = payload;
+    stored_payload[46] = 11;
+    let stored = fixture_frame(&[1, 0, 35, 0], &stored_payload);
+    let mut first_file: Option<Vec<u8>> = None;
+    for (id, product) in [
+        (768, Product::Pod20),
+        (1024, Product::PodPro),
+        (512, Product::FlextoneII),
+    ] {
+        for (target, frame) in [
+            (ReadTarget::Working, &working),
+            (ReadTarget::Stored(Slot::new(0, 35).unwrap()), &stored),
+        ] {
+            let read = ReadRequest::new(product, id, target)
+                .unwrap()
+                .decode_reply(frame)
+                .unwrap();
+            let tone = normalize_pod2_tone(&read, original_metadata()).unwrap();
+            assert_eq!((tone.source, tone.location), (product, target));
+            assert_original_content(&tone.file);
+
+            let saved = tone.file.as_bytes();
+            assert_eq!(
+                first_file.get_or_insert_with(|| saved.to_vec()).as_slice(),
+                saved
+            );
+            let reopened = PresetFile::parse(saved.to_vec()).unwrap();
+            assert_original_content(&reopened);
+            assert_eq!(reopened.as_bytes(), saved);
+        }
+        for other_id in [768, 1024, 512].into_iter().filter(|&other| other != id) {
+            assert!(ReadRequest::new(product, other_id, ReadTarget::Working).is_err());
+        }
+    }
+}
+
+#[test]
+fn unverified_mappings_refuse_conversion_instead_of_dropping_content() {
+    for (offset, value, reason) in [
+        (46, 2, "compressor branch"),
+        (24, 0, "pre-amp volume"),
+        (30, 1, "payload byte 30"),
+        (8, 32, "amp index"),
+        (44, 16, "cab index"),
+        (56, 0, "ASCII file mapping"),
+        (55, 0x80, "ASCII file mapping"),
+    ] {
+        let mut read = ReadTone {
+            source: Product::PodPro,
+            location: ReadTarget::Working,
+            packed: fixture_payload(),
+        };
+        read.packed[offset] = value;
+        assert!(
+            matches!(normalize_pod2_tone(&read, original_metadata()), Err(error) if error.contains(reason))
+        );
+    }
+}
