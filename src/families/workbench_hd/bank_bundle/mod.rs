@@ -16,8 +16,7 @@ use super::preset::{PresetParameter, Wb2Preset};
 mod backup;
 pub use backup::{BackupLabel, LocalCalendar, dated_backup_basename};
 
-pub const PRESETS_PER_BANK: usize = 5;
-pub const BANKS_PER_BUNDLE: usize = 12;
+pub use line6_devices::family::workbench_hd::{BANKS_PER_BUNDLE, PRESETS_PER_BANK};
 
 /// A validated preset and the complete WB2P bytes used when writing it.
 #[derive(Clone, Debug)]

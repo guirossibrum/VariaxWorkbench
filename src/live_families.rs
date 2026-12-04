@@ -49,7 +49,9 @@ impl GatePolicy for DeviceCheckPolicy {
             | Operation::PodxtStoreRestore
             | Operation::VariaxSlotRead
             | Operation::PodxtPackQuery
-            | Operation::PodxtEditBufferWrite => false,
+            | Operation::PodxtEditBufferWrite
+            | Operation::WorkbenchHdIdentity
+            | Operation::WorkbenchHdPresetSwitch => false,
             // Opened in the app on the owner's direct permission (2026-11-23,
             // "open all 7"), each behind the gate for its kind of action.
             Operation::PodxtGlobalRead | Operation::PodxtTunerMode => {

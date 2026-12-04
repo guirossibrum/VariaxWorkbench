@@ -157,6 +157,11 @@ Connections and startup:
   offline tests cover the original Variax USB Interface, POD HD and Helix
   rules, including exact slices and pacing for a synthetic 6,572-byte buffer.
   Workbench HD remains offline.
+- Workbench HD identity and program selection have offline transport coverage
+  ([#531](https://github.com/guirossibrum/VariaxWorkbench/issues/531)). The
+  fake must identify as `0x70005` before the setup and model query. Slot
+  selection publishes after the route-specific program change and its 500 ms
+  settle.
 - One compact header on Home and the editor tabs (#455). Layout checks only.
 
 Other:

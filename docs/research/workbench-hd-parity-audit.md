@@ -35,11 +35,11 @@ rule to H27.
 
 | ID | What Workbench HD 2.15 does | Recorded 1.75 decision | Pick | Verdict |
 | --- | --- | --- | --- | --- |
-| H01 | USB MIDI, then OS MIDI, then `0x2A` and `0x18`, only for product `0x70005`. | #389: native transport may differ; message order stays. | Apply #389 to the scan. Still send those two messages after `0x70005`. | Open |
+| H01 | USB MIDI, then OS MIDI, then `0x2A` and `0x18`, only for product `0x70005`. | #389: native transport may differ; message order stays. | Verify the product before setup and the model query. | Offline exchange verified in [#531](https://github.com/guirossibrum/VariaxWorkbench/issues/531). Native scan and firmware admission remain open. |
 | H02 | `POD HD` and `Helix` come from the port name and change chunking and status bytes. | None. `variax_follow` is the 300/600 flag. | Shared `WorkbenchHdCaps` and fake transport checks for the three original host policies. | Open for live parity. Offline [#530](https://github.com/guirossibrum/VariaxWorkbench/issues/530). |
 | H03 | Event `0x2C` redetects after 250 ms and sends no SysEx. The caller is unverified. | None. | Leave it out until the caller is named. | Open |
 | H04 | Event `0x2E` calls `SleepMode`. The body was not opened. | None. | Leave it out until the body is opened. | Open |
-| H05 | Program `(bank * 5 + slot) & 0x7F`, status `0xC0` or Helix `0xCF`, then 500 ms. | #386 paints after the send. #389 covers the transport. | Apply both. The status byte still follows HD. | Open |
+| H05 | Program `(bank * 5 + slot) & 0x7F`, status `0xC0` or Helix `0xCF`, then 500 ms. | #386 paints after the send. #389 covers the transport. | Publish the selected slot after a successful send and settle. | Offline exchange verified in [#531](https://github.com/guirossibrum/VariaxWorkbench/issues/531). Live editor hookup remains open. |
 | H06 | Incoming `0x4F` writes BODY index 5 unless a transfer ignores the knob. | V02 follow is CC 79. No decision names `0x4F`. | Incoming only. Do not send CC 79 and do not invent an outgoing tone. | Open |
 | H07 | On-screen edits go through `SendParam` and the group generators. Per-control opcodes are unverified. | #448 is local history. #426 drops the backup on a live send. #405 says use HD's own messages. | Edit locally. Send nothing until each generator is traced. | Open |
 | H08 | Send edit buffer is one `0x43`. No 100 ms and no `0x61` in that function. | #405: no extra read-back. #426: no library backup on a live send. The 1.75 100 ms plus `0x61` sequence is the store, H12. | Apply #405 and #426. One `0x43`. Do not claim the unfinished #506 partial apply. | Open |

@@ -255,6 +255,8 @@ fn request_name(kind: RequestKind) -> &'static str {
         Identity,
         VariaxSessionOn,
         VariaxSessionOff,
+        WorkbenchHdSessionOn,
+        WorkbenchHdModelQuery,
         VariaxMetadataFirst,
         VariaxMetadataSecond,
         VariaxBridgeEnable,

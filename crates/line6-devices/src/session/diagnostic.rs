@@ -160,6 +160,8 @@ pub enum RequestKind {
     Identity,
     VariaxSessionOn,
     VariaxSessionOff,
+    WorkbenchHdSessionOn,
+    WorkbenchHdModelQuery,
     VariaxMetadataFirst,
     VariaxMetadataSecond,
     VariaxBridgeEnable,
@@ -183,6 +185,13 @@ pub enum RequestKind {
 impl RequestKind {
     pub(super) fn classify(operation: Operation, bytes: &[u8]) -> Self {
         match (operation, bytes) {
+            (Operation::WorkbenchHdIdentity, [0xf0, 0, 1, 0x0c, 7, 5, 0x2a, 1, 0xf7]) => {
+                Self::WorkbenchHdSessionOn
+            }
+            (Operation::WorkbenchHdIdentity, [0xf0, 0, 1, 0x0c, 7, 5, 0x18, 0, 0, 0xf7]) => {
+                Self::WorkbenchHdModelQuery
+            }
+            (Operation::WorkbenchHdIdentity, _) => Self::Identity,
             (Operation::VariaxIdentity | Operation::PodxtIdentity, _) => Self::Identity,
             (Operation::VariaxBankNameRead, _) => Self::VariaxBankName,
             (Operation::VariaxSlotRead, [0xf0, 0, 1, 0x0c, 7, 0, 0x44, ..]) => Self::VariaxSlotRead,
