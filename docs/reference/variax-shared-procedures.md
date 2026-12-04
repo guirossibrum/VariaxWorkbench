@@ -39,6 +39,69 @@ The editor and its matching CLI actions use `read_editor_buffer`,
 [original message sequences](original-parity-history.md#editor-backups-and-read-backs-405).
 The checked procedures below apply to hardware test tools.
 
+## Offline checked library sweep (#33)
+
+Workbench 1.75 `L6VariaxPatchManager.RequestDeviceBank` calls
+`RequestDevicePatch` for each of five stored presets, sending a program
+change followed by two `0x3C` metadata requests. `RequestBankName(-1)`
+sends `0x6D` with the fifth slot selected. `L6PatchManager.RefreshBundle`
+uses `BeginPatchBlockGet` and `EndPatchBlockGet` for DSP bypass and enable.
+`L6EditorApp.RecallPatchAfterRefresh` handles normal working-buffer return.
+`L6EditorApp.HandleAppException` closes on timeout, and
+`L6VariaxDevice.OnClose` attempts to enable DSP. The exceptional stop and
+release decisions are recorded under #399 and #434 in the
+[approved deviations register](../original-parity-audit.md#approved-deviations-from-the-originals).
+See the [original traffic and stop branches](original-parity-history.md#variax-librarian-task-evidence-399).
+
+The selected suite covers the checked DSP-bypassed sweep and its editor
+completion boundary. Synthetic transcripts assert the order and bytes of
+every write, plus consumption of every scheduled reply fragment. Rust
+checks include unique starting-preset matching, return read-back,
+withholding partial libraries, and reporting DSP, session, bridge or USB
+release failures. These are simulated checks. Original startup playback,
+file-format suites, G5 full-program capture and physical behavior have
+separate coverage.
+
+The v1 transport baseline pins 17 distinct inputs from
+`b94df13b4342bcc3642ce863e80e41c3533e51e8`. These include nine checked
+sweep cases, five gate denials and three diagnostic transcripts.
+Quiet and observed executions of the same transcript count once.
+The fixed operation, exact write and reply bytes, reply packet boundaries,
+failed write indices, cancellation after a specific preset count, and
+denied gate form the comparison key. All 17 replay before the 143
+additional inputs. The test asserts unique keys and a fivefold minimum.
+
+| Additional checked sweep input | Verified read and return | Complete data with unverified return or release | Interrupted or refused |
+| --- | ---: | ---: | ---: |
+| Changed reply fragment boundaries | 40 | 0 | 0 |
+| Missing bank name | 0 | 0 | 11 |
+| Invalid bank-name ASCII | 0 | 0 | 12 |
+| Cancellation between reads | 0 | 0 | 22 |
+| Write failure during preset exchange | 0 | 0 | 27 |
+| Return metadata mismatch | 0 | 4 | 0 |
+| DSP, session or bridge cleanup failure after a missing bank name | 0 | 0 | 11 |
+| Missing metadata span | 0 | 0 | 8 |
+| Unterminated metadata span across all three attempts | 0 | 0 | 8 |
+| Totals including baseline | 42 | 6 | 112 |
+
+A second matrix drives the completion handler with a verified result, two
+partial reads, two unverified returns, two release failures and a partial
+read with both release failures. It crosses those results with current,
+cancelled, stale, replaced-attachment and disconnected completions, each
+with and without a previously published download. Of those 80 inputs, two
+publish and 78 preserve the draft and any prior download. The existing
+worker test also checks a disconnect queued in the same poll as completion.
+
+Run the focused matrices from the repository root. Both print their case
+counts and elapsed time. On failure the transport matrix names the input
+and its zero-based write or preset position, when applicable. The editor
+matrix identifies the arrival, read result and prior-library state.
+
+```sh
+cargo test --offline --locked --all-features --manifest-path crates/line6-devices/Cargo.toml checked_sweep_transport_baseline_and_matrix -- --nocapture
+cargo test --offline --locked --all-features --lib checked_sweep_completion_matrix -- --nocapture
+```
+
 ## Verify working-buffer edits
 
 Render and validate each full candidate with `write::Program::new`.

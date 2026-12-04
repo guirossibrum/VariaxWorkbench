@@ -1652,6 +1652,7 @@ fn read_library(_: &Attachment, _: &AtomicBool, _: &AtomicUsize) -> ReadResult {
 
 #[cfg(test)]
 pub(super) mod tests {
+    mod checked_completion;
     use super::*;
     use crate::editor::{Scan, detection, tests::app};
     use variax_workbench::device_probe::{OsMetadataSource, PODXT_LIVE_USB, SyntheticSysfs};
