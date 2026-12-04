@@ -4,6 +4,7 @@
 
 pub mod podxt;
 pub mod variax;
+pub mod vetta;
 
 use crate::identity::Identity;
 
