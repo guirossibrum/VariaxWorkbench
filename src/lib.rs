@@ -69,6 +69,7 @@ pub mod dsp;
 pub mod factory_comparison;
 pub mod factory_reference;
 mod families;
+pub use families::pod2::{NormalizedPod2Tone, Pod2ToneMetadata, normalize_pod2_tone};
 pub mod string_volume;
 #[doc(hidden)]
 pub use families::hd500x::document as hd_editor;

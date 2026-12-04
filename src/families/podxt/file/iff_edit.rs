@@ -1,15 +1,6 @@
 use super::*;
 
-pub(super) fn iff_chunk(tag: &[u8; 4], data: &[u8]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(8 + data.len() + (data.len() & 1));
-    bytes.extend_from_slice(tag);
-    bytes.extend_from_slice(&(data.len() as u32).to_be_bytes());
-    bytes.extend_from_slice(data);
-    if data.len() & 1 != 0 {
-        bytes.push(0);
-    }
-    bytes
-}
+pub(super) use crate::shared::iff::iff_chunk;
 
 pub(super) fn splice_iff(
     bytes: &mut Vec<u8>,

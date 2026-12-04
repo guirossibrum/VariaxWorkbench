@@ -158,9 +158,10 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
   [#527](https://github.com/guirossibrum/VariaxWorkbench/issues/527). See [loader evidence](research/workbench-hd-static-loader-evidence.md). The device, route, action, file, and artwork inventory is [workbench-hd-inventory.md](reference/workbench-hd-inventory.md) ([#472](https://github.com/guirossibrum/VariaxWorkbench/issues/472)) — [#31](https://github.com/guirossibrum/VariaxWorkbench/issues/31).
 
 - [ ] [#499](https://github.com/guirossibrum/VariaxWorkbench/issues/499)
-  tracks POD 2.0-target tone conversion and a same-source content round trip.
-  Verification needs a complete original POD2 dump and the matching Line 6
-  Edit 3.06 Save As file. Native MIDI admission and checked release are pending.
+  tracks POD 2.0-target conversion beyond the source-verified compressor and
+  post-amp volume slice. Other effect models, pre-amp volume record handling
+  and unclaimed payload positions need independent evidence. Native MIDI
+  admission and checked release are pending.
 
 - [ ] Original Line 6 editor, held version, platforms, and the installers and firmware still to fetch are mapped in [line6-editor-map.md](reference/line6-editor-map.md) ([#480](https://github.com/guirossibrum/VariaxWorkbench/issues/480)). Fetching that list waits on the owner.
 

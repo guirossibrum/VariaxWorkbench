@@ -1,4 +1,4 @@
-//! IFF read primitives shared by Workbench and PODxt file codecs.
+//! IFF primitives shared by Workbench and PODxt file codecs.
 use std::ops::Range;
 
 #[derive(Clone)]
@@ -58,4 +58,15 @@ pub(crate) fn unique<'a>(items: &'a [Chunk], id: &[u8; 4]) -> Result<&'a Chunk, 
 pub(crate) fn container(bytes: &[u8], chunk: &Chunk, kind: &[u8; 4]) -> bool {
     (chunk.id == *b"FORM" || chunk.id == *b"LIST")
         && &bytes[chunk.data.start..chunk.data.start + 4] == kind
+}
+
+pub(crate) fn iff_chunk(tag: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(8 + data.len() + (data.len() & 1));
+    bytes.extend_from_slice(tag);
+    bytes.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    bytes.extend_from_slice(data);
+    if data.len() & 1 != 0 {
+        bytes.push(0);
+    }
+    bytes
 }
