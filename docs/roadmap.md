@@ -165,9 +165,11 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
   [#527](https://github.com/guirossibrum/VariaxWorkbench/issues/527). See [loader evidence](research/workbench-hd-static-loader-evidence.md). The device, route, action, file, and artwork inventory is [workbench-hd-inventory.md](reference/workbench-hd-inventory.md) ([#472](https://github.com/guirossibrum/VariaxWorkbench/issues/472)) — [#31](https://github.com/guirossibrum/VariaxWorkbench/issues/31).
 
 - [ ] [#499](https://github.com/guirossibrum/VariaxWorkbench/issues/499)
-  tracks the remaining POD 2.0-target conversion for bypass, pre-amp volume
-  record handling and unclaimed payload positions. Native MIDI admission
-  and checked release are pending.
+  tracks pre-amp volume record order, unclaimed POD2 payload positions and
+  unsupported FX selectors. The original writes identical pre-amp records
+  through Java HashMap iteration. Their order needs a pinned runtime or
+  matching original output. Native MIDI admission and checked release
+  are pending.
 
 - [ ] Original Line 6 editor, held version, platforms, and the installers and firmware still to fetch are mapped in [line6-editor-map.md](reference/line6-editor-map.md) ([#480](https://github.com/guirossibrum/VariaxWorkbench/issues/480)). Fetching that list waits on the owner.
 
