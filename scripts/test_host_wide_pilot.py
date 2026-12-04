@@ -4,7 +4,7 @@ from collections import Counter
 from dataclasses import replace
 import unittest
 
-from host_wide_corpus import BODY, PHASE, SERIES, TAPER, TONE, Case, defaults, float_bits
+from host_wide_corpus import BODY, PHASE, SERIES, TAPER, TONE, TUNING, Case, defaults, float_bits
 from host_wide_pilot import (
     TUNING_SHIFTS, active_key, corpus_bytes, inventory, pilot_cases, pinned_baseline, settings_key,
 )
@@ -43,6 +43,24 @@ class HostWidePilotTest(unittest.TestCase):
                               for case in wiring if case.parameters[BODY] == body},
                              {(0, 0), (0, 1), (1, 0), (1, 1)})
         self.assertEqual(counts['combined_distinct_active_keys'] - counts['baseline_distinct_active_keys'], 48)
+
+    def test_alternate_tunings_store_named_offsets_in_low_to_high_order(self):
+        expected = {
+            'Drop D': (-2, 0, 0, 0, 0, 0),
+            'Open G': (-2, -2, 0, 0, 0, -2),
+            'DADGAD': (-2, 0, 0, 0, -2, -2),
+            'Extremes': (-12, 12, -11, 11, -1, 1),
+        }
+        names = Counter()
+        for case in self.pilot:
+            if case.group == 'alternate-tuning':
+                name = case.name.rsplit(' ', 1)[0].removeprefix('33 ')
+                with self.subTest(case=case.name):
+                    self.assertEqual(case.parameters[TUNING], 1)
+                    self.assertEqual(tuple(case.parameters[field] for field in TUNING_SHIFTS),
+                                     expected[name])
+                names[name] += 1
+        self.assertEqual(names, dict.fromkeys(expected, 3))
 
     def test_identity_uses_stored_bits_and_ignores_names_and_case_labels(self):
         anchor = self.baseline[0]
