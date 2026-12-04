@@ -49,6 +49,10 @@ Editors and CLI:
   shared picker and matching CLI commands. Save As preserves the source and
   publishes a new file atomically. Synthetic tests cover lossless parameter
   patches, retry after failed publication and typed action logs ([#527](https://github.com/guirossibrum/VariaxWorkbench/issues/527)).
+- The Workbench HD H27 formatter uses supplied local calendar fields and the
+  statically traced macOS 2.15 basename rules. Four offline tests cover
+  spelling, time fields, model labels and calendar input. A dated backup
+  creation caller is pending ([#527](https://github.com/guirossibrum/VariaxWorkbench/issues/527)).
 - The Workbench HD 12-by-5 librarian supports selection, Select All, and
   offline copy and paste with per-slot history. Edited rows show
   “Modified · not stored on device.” Synthetic desktop and CLI tests cover

@@ -13,6 +13,9 @@ use crate::shared::{
 
 use super::preset::{PresetParameter, Wb2Preset};
 
+mod backup;
+pub use backup::{BackupLabel, LocalCalendar, dated_backup_basename};
+
 pub const PRESETS_PER_BANK: usize = 5;
 pub const BANKS_PER_BUNDLE: usize = 12;
 
