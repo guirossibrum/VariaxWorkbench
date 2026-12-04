@@ -61,6 +61,15 @@ desktop XT and Pro reads, zero-based Program Change and installed-pack
 queries. The pack mask is at byte 7. Physical pack replies, firmware
 admission and native routes for XT and Pro remain unverified.
 
+**Guitar XT write (#485).** `L6SharcToneMIDITranscoder.EncodePatch` uses
+`03 74` for the working buffer and `03 71` for addressed writes. Both carry
+the destination member. Amp Setup writes substitute the slot for CC 12.
+`L6SharcTonePatchManager.EndSendPatchBlock` sends `03 72` once and waits
+for the exact seven-byte, memberless `03 50` ACK or `03 51` flash refusal.
+Synthetic XT and Pro transcripts cover pre-commit cancellation and rejection
+of foreign dumps and Live-only linked Variax fields. Physical store behavior
+and native writes for XT and Pro remain unverified.
+
 ### Vetta II
 
 - **Static.** `L6VettaDevice` starts its own globals read and linked Variax discovery. Its `CheckConnectionStatus` simply reports connected after construction. That does not establish a firmware floor. The device map, identity discovery and actual per-model firmware handling need separate proof. `L6VettaPatchManager.RequestDevicePatch` addresses stored slots by bank × 64 + index and uses its own working request and reply handling. `SendDevicePatch` sends an edit buffer, waits for ACK, then requests the addressed save and waits for a second ACK. `L6VettaMIDITranscoder.DecodePatch` uses a nibble-packed long dump and extracts a 16-byte wire name. The generic product name limit says 32. The actual wire/file/UI name round trip is **unverified**. Neither Live's 168-byte decoder nor its store sequence applies.

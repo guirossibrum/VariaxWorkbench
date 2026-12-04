@@ -147,7 +147,7 @@ pub fn send<L: Link>(
 
     match gesture {
         Gesture::ResetEq(payload) => {
-            session.send(transfer::EditFrame(payload))?;
+            session.send(transfer::EditFrame::live(payload))?;
         }
         Gesture::Parameters(changes) => {
             let merge = changes.iter().any(|change| change.parameter.merges());
@@ -224,7 +224,7 @@ mod tests {
         let payload = TonePayload::from_bytes([0; 160]).unwrap();
         let merge = (
             PodxtRequest::EditBuffer.bytes(),
-            vec![transfer::EditFrame(&payload).bytes()],
+            vec![transfer::EditFrame::live(&payload).bytes()],
         );
         let script = [
             cc(11, 22),
@@ -265,7 +265,7 @@ mod tests {
         let script = [
             cc(42, 32),
             cc(116, 89),
-            (transfer::EditFrame(&payload).bytes(), vec![]),
+            (transfer::EditFrame::live(&payload).bytes(), vec![]),
         ];
         let mut quiet = Quiet;
         let mut session = Session::new(

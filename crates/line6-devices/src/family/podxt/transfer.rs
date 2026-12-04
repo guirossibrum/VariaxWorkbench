@@ -1,10 +1,9 @@
-//! The full PODxt Live tone payload used by Line 6 Edit 3.06 EncodePatch.
+//! Guitar XT tone framing used by Line 6 Edit 3.06 EncodePatch.
 
 use super::*;
 
 const TONE_BYTES: usize = 160;
 const FAMILY: [u8; 5] = [0xf0, 0x00, 0x01, 0x0c, 0x03];
-const DEVICE: u8 = PODXT_LIVE_TONE_MEMBER;
 
 /// The 160 payload bytes, including tone name, link fields and reserved bytes.
 /// Construct from a PODxt Live dump or a complete, seven-bit tone payload.
@@ -20,8 +19,15 @@ impl TonePayload {
     }
 
     pub fn from_dump(tone: &EditBuffer) -> Result<Self, String> {
-        if !is_edit_buffer(&tone.raw) || tone.raw[6] != DEVICE || tone.raw.last() != Some(&0xf7) {
-            return Err("Expected a complete PODxt Live 03 74 dump.".into());
+        Self::from_member_dump(&PODXT_LIVE_PROFILE, tone)
+    }
+
+    pub(super) fn from_member_dump(
+        profile: &SharcProfile,
+        tone: &EditBuffer,
+    ) -> Result<Self, String> {
+        if !profile.matches_tone_dump(&tone.raw) {
+            return Err(format!("Expected a complete {} 03 74 dump.", profile.name));
         }
         let payload = tone.raw[7..7 + TONE_BYTES]
             .try_into()
@@ -41,13 +47,13 @@ impl TonePayload {
 
     pub fn edit_dump(&self) -> EditBuffer {
         EditBuffer {
-            raw: EditFrame(self).bytes(),
+            raw: EditFrame::live(self).bytes(),
         }
     }
 
-    pub(super) fn frame(&self, opcode: u8, address: Option<u16>) -> Vec<u8> {
+    pub(super) fn frame(&self, member: u8, opcode: u8, address: Option<u16>) -> Vec<u8> {
         let mut bytes = Vec::from(FAMILY);
-        bytes.extend([opcode, DEVICE]);
+        bytes.extend([opcode, member]);
         if let Some(addr) = address {
             bytes.extend([(addr >> 7) as u8, (addr & 0x7f) as u8]);
         }
@@ -58,11 +64,17 @@ impl TonePayload {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct EditFrame<'a>(pub(super) &'a TonePayload);
+pub(super) struct EditFrame<'a>(u8, &'a TonePayload);
+
+impl<'a> EditFrame<'a> {
+    pub(super) fn live(tone: &'a TonePayload) -> Self {
+        Self(PODXT_LIVE_TONE_MEMBER, tone)
+    }
+}
 
 impl Request for EditFrame<'_> {
     fn bytes(self) -> Vec<u8> {
-        self.0.frame(0x74, None)
+        self.1.frame(self.0, 0x74, None)
     }
 
     fn path(self) -> Path {
@@ -96,10 +108,18 @@ pub fn send_editor_patch<L: Link>(
     session: &mut Session<L>,
     tone: &TonePayload,
 ) -> Result<(), String> {
+    send_member_patch(session, PODXT_LIVE_TONE_MEMBER, tone)
+}
+
+pub(super) fn send_member_patch<L: Link>(
+    session: &mut Session<L>,
+    member: u8,
+    tone: &TonePayload,
+) -> Result<(), String> {
     if !session.allows(Operation::PodxtKeepEditBufferChanges) {
         return Err("The PODxt edit-buffer send is closed.".into());
     }
-    session.send(EditFrame(tone))
+    session.send(EditFrame(member, tone))
 }
 
 pub enum WholeToneSource<'a> {
@@ -166,7 +186,7 @@ pub fn send_whole_tone<L: Link>(
     check_channel(session, expected.channel)?;
     check_stop(&cancelled)?;
     session
-        .send(EditFrame(payload))
+        .send(EditFrame::live(payload))
         .map_err(|error| format!("{error} Edit-buffer state unknown."))?;
     let tone = read_after_write(session, expected.channel)
         .map_err(|error| format!("{error} Edit-buffer state unknown."))?;

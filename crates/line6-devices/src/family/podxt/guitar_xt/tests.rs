@@ -203,3 +203,251 @@ fn static_members_do_not_expand_verified_firmware_admission() {
         assert!(GuitarXtMember::from_identity(&identity(member, version)).is_none());
     }
 }
+
+const STORE_ACK: &[u8] = &[0xf0, 0, 1, 0x0c, 3, 0x50, 0xf7];
+const STORE_REFUSAL: &[u8] = &[0xf0, 0, 1, 0x0c, 3, 0x51, 0xf7];
+
+fn blank_write_dump(member: u8) -> EditBuffer {
+    let mut frame = vec![0xf0, 0, 1, 0x0c, 3, 0x74, member];
+    frame.extend([b' '; 32]);
+    frame.extend([0; 128]);
+    frame.push(0xf7);
+    EditBuffer::parse(frame).unwrap()
+}
+
+fn addressed_write(member: u8, address: [u8; 2], amp: u8, cab: u8) -> Vec<u8> {
+    let mut frame = vec![0xf0, 0, 1, 0x0c, 3, 0x71, member];
+    frame.extend(address);
+    frame.extend([b' '; 32]);
+    let mut ccs = [0; 128];
+    ccs[12] = amp;
+    ccs[71] = cab;
+    frame.extend(ccs);
+    frame.push(0xf7);
+    assert_eq!(frame.len(), 170);
+    frame
+}
+
+#[test]
+fn guitar_xt_edit_sends_one_member_dump_without_waiting_for_a_reply() {
+    for member in [0x02, 0x05] {
+        let guitar = synthetic_member(member);
+        let mut tone = blank_write_dump(member);
+        let mut expected = vec![0xf0, 0, 1, 0x0c, 3, 0x74, member];
+        expected.extend([b' '; 32]);
+        expected.extend([0; 128]);
+        expected.push(0xf7);
+        assert_eq!(expected.len(), 168);
+
+        let mut changed = expected.clone();
+        tone.raw[39 + 12] = 20;
+        tone.raw[39 + 71] = 3;
+        changed[51] = 20;
+        changed[110] = 3;
+        let mut log = Quiet;
+        let mut session = Session::new(
+            Fake::from_bytes(Path::PodxtMidi, vec![(expected, vec![]), (changed, vec![])]),
+            &AllowAll,
+            &mut log,
+        );
+        assert!(guitar.send_patch(&mut session, &tone, || true).is_err());
+        guitar
+            .send_patch(&mut session, &blank_write_dump(member), || false)
+            .unwrap();
+        guitar.send_patch(&mut session, &tone, || false).unwrap();
+        assert_eq!(session.link.elapsed(), Duration::ZERO);
+        session.link.assert_finished();
+    }
+}
+
+#[test]
+fn guitar_xt_store_stages_each_address_and_commits_once_without_readback() {
+    for member in [0x02, 0x05] {
+        let guitar = synthetic_member(member);
+        let blank = blank_write_dump(member);
+        let mut tone = blank.clone();
+        tone.raw[39 + 12] = 20;
+        tone.raw[39 + 71] = 3;
+        let original = tone.clone();
+        let patches = [
+            (Location::new(BankKind::Tones, 0).unwrap(), &blank),
+            (Location::new(BankKind::Tones, 64).unwrap(), &tone),
+            (Location::new(BankKind::AmpSetups, 106).unwrap(), &tone),
+            (Location::new(BankKind::FxSetups, 63).unwrap(), &tone),
+        ];
+        let script = vec![
+            (addressed_write(member, [0, 0], 0, 0), vec![]),
+            (addressed_write(member, [1, 0x40], 20, 3), vec![]),
+            (addressed_write(member, [2, 0x2a], 106, 3), vec![]),
+            (addressed_write(member, [1, 0x3f], 20, 3), vec![]),
+            (BLOCK_END.to_vec(), vec![STORE_ACK.to_vec()]),
+        ];
+        let mut log = Quiet;
+        let mut session = Session::new(
+            Fake::from_bytes(Path::PodxtMidi, script),
+            &AllowAll,
+            &mut log,
+        );
+        guitar
+            .store_patches(&mut session, &patches, || false)
+            .unwrap();
+        assert_eq!(tone, original);
+        session.link.assert_finished();
+    }
+}
+
+#[test]
+fn guitar_xt_store_rejects_refusal_foreign_dump_and_noncanonical_receipts() {
+    for (member, other) in [(0x02, 0x05), (0x05, 0x02)] {
+        let guitar = synthetic_member(member);
+        let tone = blank_write_dump(member);
+        let slot = Location::new(BankKind::Tones, 0).unwrap();
+        for (reply, error, wait) in [
+            (vec![STORE_REFUSAL.to_vec()], "03 51", 4),
+            (vec![], "within 7 seconds", 7000),
+            (
+                vec![vec![0xf0, 0, 1, 0x0c, 3, 0x50, member, 0xf7]],
+                "within 7 seconds",
+                7004,
+            ),
+            (
+                vec![vec![0xf0, 0, 1, 0x0c, 3, 0x50, 0x0a, 0xf7]],
+                "within 7 seconds",
+                7004,
+            ),
+            (
+                vec![[dump(0x0a, 0), STORE_ACK.to_vec()].concat()],
+                "wrong member",
+                4,
+            ),
+            (vec![dump(other, 0)], "wrong member", 4),
+        ] {
+            let mut log = Quiet;
+            let mut session = Session::new(
+                Fake::from_bytes(
+                    Path::PodxtMidi,
+                    vec![
+                        (addressed_write(member, [0, 0], 0, 0), vec![]),
+                        (BLOCK_END.to_vec(), reply),
+                    ],
+                ),
+                &AllowAll,
+                &mut log,
+            );
+            let result = guitar.store_patches(&mut session, &[(slot, &tone)], || false);
+            assert!(result.unwrap_err().contains(error), "{error}");
+            assert_eq!(session.link.elapsed(), Duration::from_millis(wait));
+            session.link.assert_finished();
+        }
+    }
+}
+
+#[test]
+fn guitar_xt_store_cancellation_suppresses_remaining_tones_and_commit() {
+    use std::cell::Cell;
+
+    for member in [0x02, 0x05] {
+        let guitar = synthetic_member(member);
+        let tone = blank_write_dump(member);
+        let first = (Location::new(BankKind::Tones, 0).unwrap(), &tone);
+        let second = (Location::new(BankKind::Tones, 1).unwrap(), &tone);
+        for (patches, staged_count) in [
+            (&[first, second][..], 0),
+            (&[first, second], 1),
+            (&[first], 1),
+        ] {
+            let checks = Cell::new(0);
+            let stopping = || {
+                let check = checks.get();
+                checks.set(check + 1);
+                check > staged_count
+            };
+            let script = (0..staged_count)
+                .map(|_| (addressed_write(member, [0, 0], 0, 0), vec![]))
+                .collect();
+            let mut log = Quiet;
+            let mut session = Session::new(
+                Fake::from_bytes(Path::PodxtMidi, script),
+                &AllowAll,
+                &mut log,
+            );
+            let result = guitar.store_patches(&mut session, patches, stopping);
+            assert!(result.unwrap_err().contains("cancelled"));
+            session.link.assert_finished();
+        }
+    }
+}
+
+#[test]
+fn guitar_xt_writes_validate_every_payload_before_sending_any_frames() {
+    for (member, other) in [(0x02, 0x05), (0x05, 0x02)] {
+        let guitar = synthetic_member(member);
+        let good = blank_write_dump(member);
+        let wrong = blank_write_dump(other);
+        let first = (Location::new(BankKind::Tones, 0).unwrap(), &good);
+        let next = Location::new(BankKind::Tones, 1).unwrap();
+        let mut log = Quiet;
+        let mut session = Session::new(
+            Fake::from_bytes(Path::PodxtMidi, vec![]),
+            &AllowAll,
+            &mut log,
+        );
+        for cc in (96..=101).chain(120..=127) {
+            let mut linked = good.clone();
+            linked.raw[39 + cc] = 1;
+            for result in [
+                guitar.send_patch(&mut session, &linked, || false),
+                guitar.store_patches(&mut session, &[first, (next, &linked)], || false),
+            ] {
+                assert!(result.unwrap_err().contains("linked Variax"), "CC {cc}");
+            }
+        }
+        assert!(guitar.send_patch(&mut session, &wrong, || false).is_err());
+        assert!(
+            guitar
+                .store_patches(&mut session, &[first, (next, &wrong)], || false)
+                .is_err()
+        );
+        session.link.assert_finished();
+    }
+}
+
+#[test]
+fn guitar_xt_frames_obey_the_existing_edit_and_store_session_gates() {
+    use crate::gate::AllClosed;
+
+    for member in [0x02, 0x05] {
+        let guitar = synthetic_member(member);
+        let tone = blank_write_dump(member);
+        let slot = Location::new(BankKind::Tones, 0).unwrap();
+        let mut log = Quiet;
+        let mut session = Session::new(
+            Fake::from_bytes(Path::PodxtMidi, vec![]),
+            &AllClosed,
+            &mut log,
+        );
+        assert!(guitar.send_patch(&mut session, &tone, || false).is_err());
+        assert!(
+            guitar
+                .store_patches(&mut session, &[(slot, &tone)], || false)
+                .is_err()
+        );
+        session.link.assert_finished();
+    }
+
+    let live = GuitarXtMember::from_verified_identity(&identity(0x0a, [0, 3, 0, 1])).unwrap();
+    let tone = blank_write_dump(0x0a);
+    let slot = Location::new(BankKind::Tones, 0).unwrap();
+    let mut log = Quiet;
+    let mut session = Session::new(
+        Fake::from_bytes(Path::PodxtMidi, vec![]),
+        &AllowAll,
+        &mut log,
+    );
+    assert!(live.send_patch(&mut session, &tone, || false).is_err());
+    assert!(
+        live.store_patches(&mut session, &[(slot, &tone)], || false)
+            .is_err()
+    );
+    session.link.assert_finished();
+}

@@ -880,7 +880,7 @@ fn send_dump<L: Link>(
     cancelled: &impl Fn() -> bool,
 ) -> Result<(), String> {
     let draft = TonePayload::from_dump(&project(before, changes))?;
-    session.send_chunked_sysex(transfer::EditFrame(&draft), 32, Some(7), || {
+    session.send_chunked_sysex(transfer::EditFrame::live(&draft), 32, Some(7), || {
         if cancelled() {
             Err("PODxt edit-buffer transfer cancelled.")
         } else {
