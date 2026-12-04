@@ -38,6 +38,11 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 Editors and CLI:
 
+- The Variax connection card labels a retained library from an earlier
+  attachment as unverified and points to Refresh. Offline fixtures cover
+  same-attachment revalidation, changed-attachment reuse, checked Refresh,
+  and the existing refusal to use historical data for live preset actions
+  ([#240](https://github.com/guirossibrum/VariaxWorkbench/issues/240)).
 - The Workbench HD desktop tab and `preset inspect FILE` share the read-only
   WB2P, WB2K and WB2B name preview. The adaptive layout replaces the HD500X
   desktop tab and its discovery entry. The HD500X CLI remains available ([#524](https://github.com/guirossibrum/VariaxWorkbench/issues/524)).

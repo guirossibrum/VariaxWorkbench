@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use eframe::egui::{self, Align2, Color32, Rect, RichText, Stroke, StrokeKind, vec2};
 
-use super::{Attachment, Connections, Detection, Row, Status};
+use super::{Attachment, Connections, Detection, LibraryStatus, Row, Status};
 use crate::session_log::ConnectionCardState as Card;
 use crate::ui::theme;
 
@@ -327,7 +327,7 @@ fn device_row(
                                     | Status::Skipped(_)
                                     | Status::Waiting
                                     | Status::Reading { .. }
-                                    | Status::Complete { .. }
+                                    | Status::Complete(_)
                                     | Status::Failed(_)
                             );
                         let title = if connected {
@@ -354,7 +354,7 @@ fn device_row(
             })
             .inner
     };
-    if !startup || row.presence_uncertain || !matches!(row.status, Status::Complete { .. }) {
+    if !startup || row.presence_uncertain || !matches!(row.status, Status::Complete(_)) {
         return draw(ui);
     }
 
@@ -457,13 +457,21 @@ fn row_status(ui: &mut egui::Ui, row: &Row, startup: bool) -> Option<Action> {
             );
             return cancel(ui, row);
         }
-        Status::Complete { reused } => {
-            let (status, label) = if *reused {
-                (Card::SessionLibraryReused, "Session library reused")
-            } else {
-                (Card::SyncComplete, "Model Sync Complete")
+        Status::Complete(library) => {
+            let (status, label) = match library {
+                LibraryStatus::Checked => (Card::SyncComplete, "Model Sync Complete"),
+                LibraryStatus::Reused => (Card::SessionLibraryReused, "Session library reused"),
+                LibraryStatus::EarlierAttachment => (
+                    Card::SessionLibraryReused,
+                    "Earlier session library · source guitar unverified",
+                ),
             };
             status_label(ui, row, status, label);
+            if *library == LibraryStatus::EarlierAttachment {
+                ui.label(
+                    "To read the current guitar, choose Download from guitar… in Guitar actions.",
+                );
+            }
             return (startup && ui.add(action_button("Open editor")).clicked())
                 .then_some(Action::OpenEditor(row.attachment));
         }

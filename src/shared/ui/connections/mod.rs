@@ -81,11 +81,16 @@ enum Status {
         done: usize,
         total: NonZeroUsize,
     },
-    Complete {
-        reused: bool,
-    },
+    Complete(LibraryStatus),
     Failed(String),
     Disconnected,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LibraryStatus {
+    Checked,
+    Reused,
+    EarlierAttachment,
 }
 
 struct Row {
@@ -216,7 +221,7 @@ impl Connections {
                     | Status::Consent(_)
                     | Status::Skipped(_)
                     | Status::Reading { .. }
-                    | Status::Complete { .. }
+                    | Status::Complete(_)
                     | Status::Failed(_)
             )
         {
@@ -301,15 +306,30 @@ impl Connections {
 
     /// An editor can restore an exact, checked library without a new read.
     pub fn library_restored(&mut self, attachment: Attachment) {
-        self.checked_library(attachment, true);
+        self.checked_library(attachment, LibraryStatus::Reused);
+    }
+
+    /// Preserve the session library after a verified return on a new attachment.
+    pub fn library_retained(&mut self, attachment: Attachment) {
+        self.checked_library(attachment, LibraryStatus::EarlierAttachment);
     }
 
     /// Show a checked fetch on the current attachment that finished in the editor.
     pub fn library_already_checked(&mut self, attachment: Attachment) {
-        self.checked_library(attachment, false);
+        self.checked_library(attachment, LibraryStatus::Checked);
     }
 
-    fn checked_library(&mut self, attachment: Attachment, reused: bool) {
+    /// Update the card after an editor Refresh verifies the new attachment's library.
+    pub fn retained_library_refreshed(&mut self, attachment: Attachment) {
+        if let Some(row) = self.row_mut(attachment)
+            && !row.presence_uncertain
+            && row.status == Status::Complete(LibraryStatus::EarlierAttachment)
+        {
+            row.status = Status::Complete(LibraryStatus::Checked);
+        }
+    }
+
+    fn checked_library(&mut self, attachment: Attachment, library: LibraryStatus) {
         let Some(row) = self.row_mut(attachment) else {
             return;
         };
@@ -319,7 +339,7 @@ impl Connections {
                 Status::Connected | Status::Waiting | Status::Consent(_)
             )
         {
-            row.status = Status::Complete { reused };
+            row.status = Status::Complete(library);
             row.wait_reason = None;
             self.completed_read |= self.visible;
         }
@@ -393,7 +413,7 @@ impl Connections {
         };
         row.wait_reason = None;
         row.status = match result {
-            Ok(()) => Status::Complete { reused: false },
+            Ok(()) => Status::Complete(LibraryStatus::Checked),
             Err(reason) => Status::Failed(reason),
         };
         self.completed_read |= self.visible && succeeded;
@@ -415,7 +435,7 @@ impl Connections {
                     | Status::Waiting
                     | Status::Consent(_)
                     | Status::Skipped(_)
-                    | Status::Complete { .. }
+                    | Status::Complete(_)
                     | Status::Failed(_)
             )
         {
@@ -481,7 +501,7 @@ impl Connections {
             || !self.shown_rows().all(|row| {
                 !row.presence_uncertain
                     && !row.offer_guitar_editor
-                    && matches!(row.status, Status::Complete { .. } | Status::Unsupported)
+                    && matches!(row.status, Status::Complete(_) | Status::Unsupported)
             })
         {
             self.close_at = None;
@@ -525,7 +545,7 @@ impl Connections {
         self.rows.iter().any(|row| {
             row.attachment == attachment
                 && !row.presence_uncertain
-                && matches!(row.status, Status::Complete { .. })
+                && matches!(row.status, Status::Complete(_))
         })
     }
 
@@ -538,7 +558,7 @@ impl Connections {
                 row.presence_uncertain
                     || !matches!(
                         row.status,
-                        Status::Complete { .. } | Status::Skipped(_) | Status::Unsupported
+                        Status::Complete(_) | Status::Skipped(_) | Status::Unsupported
                     )
             });
         if needs_progress {

@@ -300,19 +300,24 @@ impl Workbench {
                     )
                 {
                     entry.remember_connection_library();
+                    if key.family_id == "variax" {
+                        self.connections.retained_library_refreshed(row.attachment);
+                    }
                 }
                 continue;
             }
             if reuse {
-                if key.family_id != "variax" {
+                if key.family_id == "variax" {
+                    self.connections.library_retained(row.attachment);
+                } else {
                     let endpoint = endpoint(key.family_id);
                     trace_root.child(endpoint).connection(
                         diagnostics::route(&key.attachment, endpoint),
                         ConnectionStage::Sweep,
                         ConnectionOutcome::SessionLibraryReused,
                     );
+                    self.connections.library_restored(row.attachment);
                 }
-                self.connections.library_restored(row.attachment);
                 row.finish_podxt_wait(ConnectionReason::NoOffer);
                 row.trace = None;
                 row.sync = Sync::Settled;

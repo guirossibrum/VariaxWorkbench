@@ -60,6 +60,40 @@ fn started(connections: &mut Connections, attachment: Attachment, total: usize) 
 }
 
 #[test]
+fn a_checked_library_survives_temporary_uncertainty_and_refresh_replaces_retained_provenance() {
+    let mut connections = Connections::default();
+    connections.arrived(GUITAR, guitar(None));
+    connections.verified(GUITAR, Verification::Verified);
+    connections.library_already_checked(GUITAR);
+
+    connections.presence_uncertain(GUITAR);
+    connections.verified(GUITAR, Verification::Verified);
+    assert_eq!(
+        status(&connections, GUITAR),
+        &Status::Complete(LibraryStatus::Checked)
+    );
+
+    let replacement = Attachment {
+        generation: GUITAR.generation + 1,
+        ..GUITAR
+    };
+    connections.arrived(replacement, guitar(None));
+    connections.verified(replacement, Verification::Verified);
+    connections.library_retained(replacement);
+    connections.retained_library_refreshed(GUITAR);
+    assert_eq!(
+        status(&connections, replacement),
+        &Status::Complete(LibraryStatus::EarlierAttachment)
+    );
+
+    connections.retained_library_refreshed(replacement);
+    assert_eq!(
+        status(&connections, replacement),
+        &Status::Complete(LibraryStatus::Checked)
+    );
+}
+
+#[test]
 fn simultaneous_arrivals_keep_transport_waiting_and_use_the_selected_read_totals() {
     let mut connections = Connections::default();
     connections.detection(Detection::Checking);
