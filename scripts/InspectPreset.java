@@ -2,13 +2,15 @@
 import cmn.l6java.patch.*;
 import cmn.l6java.io.iff.L6IFFUtils;
 import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 class InspectPreset {
     public static void main(String[] args) throws Exception {
-        L6Patch patch = L6PatchUtils.LoadPatch(new File(args[0]));
+        boolean metadata = args.length == 2 && args[0].equals("--metadata");
+        L6Patch patch = L6PatchUtils.LoadPatch(new File(args[metadata ? 1 : 0]));
         if (patch == null) throw new IllegalArgumentException("not a patch");
-        if (args.length == 2) {
+        if (args.length == 2 && !metadata) {
             File output = new File(args[1]);
             if (output.exists()) throw new IllegalArgumentException("output must not exist");
             L6IFFUtils.SaveFile(output, patch);
@@ -28,5 +30,15 @@ class InspectPreset {
             for (L6ModelParam param : params)
                 System.out.printf("param\t%08x\t%06x\t%08x\t%08x%n", model.GetSlot(), param.GetID(), param.GetValueType(), param.GetValue());
         }
+        if (metadata) {
+            var tags = patch.GetValidMeta();
+            printText("author", L6PatchMetaTagWrapper.GetAuthor(tags));
+            printText("notes", L6PatchMetaTagWrapper.GetComments(tags));
+        }
+    }
+
+    private static void printText(String key, String text) {
+        byte[] utf8 = Objects.toString(text, "").getBytes(StandardCharsets.UTF_8);
+        System.out.println(key + "\t" + HexFormat.of().formatHex(utf8));
     }
 }
