@@ -1,0 +1,166 @@
+use std::{cell::Cell, fs, path::Path};
+
+use line6_devices::family::workbench_hd::PresetSlot;
+
+use super::*;
+use crate::shared::document::failure::{Stage, fail_at};
+
+const LOCAL_NOON: LocalCalendar = LocalCalendar {
+    year: 2026,
+    month: 12,
+    day: 4,
+    hour: 12,
+    minute: 3,
+    second: 9,
+};
+const BASENAME: &str = "User Backup Dec-04-2026 12.03.09pm.bun";
+
+enum FileAtCommit<'a> {
+    Bytes(&'a Path, &'a [u8]),
+    Absent(&'a Path),
+}
+
+struct FakeTransport<'a> {
+    slots: &'a [usize],
+    file_at_commit: FileAtCommit<'a>,
+    steps: &'a Cell<u8>,
+    commit: Result<(), String>,
+    release: Result<(), String>,
+}
+
+impl UploadTransport for FakeTransport<'_> {
+    fn commit_presets(&mut self, presets: &[UploadPreset<'_>]) -> Result<(), String> {
+        assert_eq!(self.steps.replace(1), 0);
+        match self.file_at_commit {
+            FileAtCommit::Bytes(path, expected) => assert_eq!(fs::read(path).unwrap(), expected),
+            FileAtCommit::Absent(path) => assert!(!path.exists()),
+        }
+        assert_eq!(presets.len(), self.slots.len());
+        for (item, &slot) in presets.iter().zip(self.slots) {
+            assert_eq!(
+                item.slot,
+                PresetSlot::new(slot / PRESETS_PER_BANK, slot % PRESETS_PER_BANK).unwrap()
+            );
+            assert_eq!(item.record.preset().parameters[0].value_bits, slot as u32);
+        }
+        self.commit.clone()
+    }
+
+    fn checked_release(self) -> Result<(), String> {
+        assert_eq!(self.steps.replace(2), 1);
+        self.release
+    }
+}
+
+#[test]
+fn upload_all_attempts_a_dated_user_backup_before_each_commit_including_a_collision() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join(BASENAME);
+    let bytes = bundle();
+    let library = Wb2Bundle::parse(&bytes).unwrap();
+    let updated = Wb2Bundle::new(b"new backup header", library.banks().clone()).unwrap();
+    let steps = Cell::new(0);
+    let clock_reads = Cell::new(0);
+    let slots: Vec<_> = (0..BANKS_PER_BUNDLE * PRESETS_PER_BANK).collect();
+    for collision in [false, true] {
+        steps.set(0);
+        let result = upload_presets(
+            Upload::All(if collision { &updated } else { &library }),
+            temp.path(),
+            || {
+                assert_eq!(steps.get(), 0);
+                clock_reads.set(clock_reads.get() + 1);
+                Ok(LOCAL_NOON)
+            },
+            FakeTransport {
+                slots: &slots,
+                file_at_commit: FileAtCommit::Bytes(&path, &bytes),
+                steps: &steps,
+                commit: Ok(()),
+                release: Ok(()),
+            },
+        );
+        if collision {
+            assert!(matches!(result.backup, Some(Err(_))));
+        } else {
+            assert_eq!(result.backup, Some(Ok(path.clone())));
+        }
+        assert_eq!(result.commit, Ok(()));
+        assert_eq!(result.release, Ok(()));
+        assert_eq!(steps.get(), 2);
+    }
+
+    assert_eq!(clock_reads.get(), 2);
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
+    let reopened = fs::read(path).unwrap();
+    assert_eq!(
+        Wb2Bundle::parse(&reopened).unwrap().to_bytes().unwrap(),
+        bytes
+    );
+}
+
+#[test]
+fn upload_all_commits_after_failed_publication_and_keeps_the_source() {
+    let temp = tempfile::tempdir().unwrap();
+    let bytes = bundle();
+    let library = Wb2Bundle::parse(&bytes).unwrap();
+    let slots: Vec<_> = (0..BANKS_PER_BUNDLE * PRESETS_PER_BANK).collect();
+    let steps = Cell::new(0);
+    let result = fail_at(Stage::Publish, || {
+        upload_presets(
+            Upload::All(&library),
+            temp.path(),
+            || Ok(LOCAL_NOON),
+            FakeTransport {
+                slots: &slots,
+                file_at_commit: FileAtCommit::Absent(&temp.path().join(BASENAME)),
+                steps: &steps,
+                commit: Ok(()),
+                release: Ok(()),
+            },
+        )
+    });
+
+    assert!(matches!(result.backup, Some(Err(_))));
+    assert_eq!(result.commit, Ok(()));
+    assert_eq!(result.release, Ok(()));
+    assert_eq!(steps.get(), 2);
+    assert_eq!(library.to_bytes().unwrap(), bytes);
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn upload_selected_skips_the_backup_and_preserves_commit_and_release_failures() {
+    let temp = tempfile::tempdir().unwrap();
+    let bytes = bundle();
+    let library = Wb2Bundle::parse(&bytes).unwrap();
+    let steps = Cell::new(0);
+    let selected = [
+        UploadPreset {
+            slot: PresetSlot::new(0, 4).unwrap(),
+            record: &library.banks()[0].presets()[4],
+        },
+        UploadPreset {
+            slot: PresetSlot::new(11, 2).unwrap(),
+            record: &library.banks()[11].presets()[2],
+        },
+    ];
+    let result = upload_presets(
+        Upload::Selected(&selected),
+        temp.path(),
+        || panic!("Upload Selected must not ask for a backup timestamp"),
+        FakeTransport {
+            slots: &[4, 57],
+            file_at_commit: FileAtCommit::Absent(&temp.path().join(BASENAME)),
+            steps: &steps,
+            commit: Err("commit did not complete".into()),
+            release: Err("release could not be verified".into()),
+        },
+    );
+
+    assert_eq!(result.backup, None);
+    assert_eq!(result.commit, Err("commit did not complete".into()));
+    assert_eq!(result.release, Err("release could not be verified".into()));
+    assert_eq!(steps.get(), 2);
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 0);
+}
