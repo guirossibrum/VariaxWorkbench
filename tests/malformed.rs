@@ -1,25 +1,12 @@
 //! Deterministic malformed-input coverage; no transport or external resources.
 use variax_workbench::{bundle::BundleFile, midi::SysexDecoder, preset::PresetFile};
 
+#[path = "common/vwm_mutations.rs"]
+mod vwm_mutations;
+
 #[test]
 fn mutated_and_arbitrary_files_do_not_panic() {
-    let fixture = include_bytes!("fixtures/editor-preset.vwm");
-    let mut state = 0x600_u64;
-    for index in 0..4096 {
-        let mut bytes = if index % 2 == 0 {
-            fixture.to_vec()
-        } else {
-            vec![0; index % 1024]
-        };
-        for _ in 0..8 {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            if !bytes.is_empty() {
-                let offset = state as usize % bytes.len();
-                bytes[offset] = (state >> 32) as u8;
-            }
-        }
+    for (index, bytes) in vwm_mutations::mutated_inputs().enumerate() {
         let result = std::panic::catch_unwind(|| {
             let _ = PresetFile::parse(bytes.clone());
             let _ = BundleFile::parse(bytes.clone());

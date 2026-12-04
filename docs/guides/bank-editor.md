@@ -85,3 +85,53 @@ The GUI bank fixtures contain only the committed synthetic host preset,
 synthetic names and artificial unknown chunks. This proves tested file/editor
 behavior, not a guitar backup, sound equivalence, hardware recovery or permission
 to send a bank to equipment.
+
+## Individual legacy VWM file coverage
+
+The #33 matrix applies to individual legacy Variax `FORM/L6PA`, `L6FS` and
+`L6AS` synthetic files. Its version 1 baseline has 4,432 distinct parser
+inputs: the 333 historical structural truncation and oversized-field cases,
+the 4,096 inputs from `tests/malformed.rs` using xorshift64 seed `0x600`, and
+three complete synthetic controls. The historical smoke test expects the
+parser to return without panicking. The manifest records its current accepted
+and rejected counts separately from expected results for the new inputs.
+
+The expanded matrix has 44,170 distinct operations and inputs combined.
+It adds 144 expected-success cases and 39,594 expected-rejection cases.
+The inputs vary outer lengths, nested headers and declared payload bounds,
+fixed model and parameter fields, and extension placement and padding.
+Name and metadata cases cover UTF-16 boundaries, ASCII INFO and Unicode UNFO,
+malformed text, and preservation of file bytes after rejected edits.
+Each case identity consists of its normalized operation (parse, author read or
+notes read) and exact bytes. The manifest hashes the sorted identities as an
+operation byte, big-endian 64-bit input length and input bytes per case.
+
+```sh
+cargo test --offline --locked --test vwm_file_coverage \
+  vwm_file_matrix_reaches_fivefold_distinct_inputs -- --nocapture
+```
+
+The version 1 baseline digest is
+`bb511bfff97cbc85a01ed7ed2f767ebca8b473c115fa9fd84dfeb1292017cd26`.
+The expanded total digest is
+`6c02d915c75fce9f4a8b19687d96281d060339f4e7f0a329e0031b6624375cf6`.
+The command prints counts by case class and measured runtime.
+
+The optional original-reader check uses the local Workbench 1.75 macOS JAR
+and its reader only. Set `VARIAX_WORKBENCH_JDK` to the local JDK's `bin`
+directory and `VARIAX_WORKBENCH_JAR` to the extracted original JAR.
+
+```sh
+cargo test --offline --locked --test vwm_file_coverage \
+  vwm_file_matrix_matches_original_read_scope -- --ignored --nocapture
+```
+
+Of 24 bounded synthetic files, nine matched exactly on the reported name,
+device/version, models, parameters, author and notes. Nine matched after
+accounting for the original's filename fallback for an empty stored name.
+Rust returns the stored empty name. Six files with the selected odd-padded
+unknown model extensions produced `EOFException` in the original and were
+preserved byte for byte in Rust. The original container loop counts declared
+chunk sizes while the leaf reader consumes word padding. This evidence covers
+the selected layouts, and the malformed-input safety expectations come from
+the Rust tests.
