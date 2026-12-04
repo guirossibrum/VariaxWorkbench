@@ -339,6 +339,34 @@ pub fn read_live_after_identity<L: Link>(
     )
 }
 
+/// Follow on the checked reader and apply an optional replacement for each
+/// physical channel selection before publishing it. The caller owns the
+/// working-buffer policy and can use this same verified session for replay.
+pub fn follow_after_identity<L: Link>(
+    session: &mut Session<L>,
+    cancelled: impl Fn() -> bool,
+    outstanding: &mut bool,
+    mut publish: impl FnMut(ReadUpdate),
+    proceed: impl FnOnce() -> bool,
+    mut select: impl FnMut(&mut Session<'_, L>, Location) -> Result<Option<EditBuffer>, String>,
+) -> Result<(), String> {
+    let mut proceed = Some(proceed);
+    let mut proceed = || proceed.take().expect("identity callback runs once")();
+    read_live_on(
+        session,
+        ReadCommand::Follow,
+        None,
+        true,
+        cancelled,
+        outstanding,
+        Updates {
+            proceed: Some(&mut proceed),
+            select: Some(&mut select),
+            ..Updates::new(&mut publish, true)
+        },
+    )
+}
+
 /// Read the editor library on the receiver that already verified this link.
 pub fn read_library_on_verified_session<L: Link>(
     session: &mut Session<L>,
@@ -554,7 +582,7 @@ fn read_live_on<L: Link>(
     verify: bool,
     cancelled: impl Fn() -> bool,
     outstanding: &mut bool,
-    updates: Updates<'_>,
+    updates: Updates<'_, L>,
 ) -> Result<(), String> {
     if *outstanding {
         return Err(
@@ -596,15 +624,19 @@ struct Reader<'a, 's, 'u, L: Link> {
     cancelled: &'a dyn Fn() -> bool,
     outstanding: &'a mut bool,
     recover: bool,
-    updates: Updates<'u>,
+    updates: Updates<'u, L>,
 }
 
-struct Updates<'a> {
+type SelectChannel<'a, L> =
+    dyn FnMut(&mut Session<'_, L>, Location) -> Result<Option<EditBuffer>, String> + 'a;
+
+struct Updates<'a, L: Link> {
     publish: &'a mut dyn FnMut(ReadUpdate),
     follow: bool,
     notices: VecDeque<(Duration, FollowNotice)>,
     notify: Option<&'a mut dyn FnMut(FollowNotice)>,
     proceed: Option<&'a mut dyn FnMut() -> bool>,
+    select: Option<&'a mut SelectChannel<'a, L>>,
 }
 
 impl<L: Link> Reader<'_, '_, '_, L> {
@@ -1086,8 +1118,20 @@ impl<L: Link> Reader<'_, '_, '_, L> {
             if read_due.is_none()
                 && let Some((_, notice)) = self.updates.notices.pop_front()
             {
+                let mut replacement = None;
+                if let FollowNotice::Channel(channel) = notice
+                    && let Some(select) = &mut self.updates.select
+                    // A newer PC already in this receive queue has superseded this slot.
+                    && !self.updates.notices.iter().any(|(_, next)| matches!(next, FollowNotice::Channel(_)))
+                {
+                    check_cancel(self.cancelled)?;
+                    replacement = select(self.session, channel)?;
+                }
                 if let Some(update) = notice.update() {
                     (self.updates.publish)(update);
+                }
+                if let Some(tone) = replacement {
+                    (self.updates.publish)(ReadUpdate::Current(tone));
                 }
                 read_due = notice.read().map(|(delay, read)| (now + delay, read));
                 continue;
@@ -1144,14 +1188,15 @@ impl<L: Link> Reader<'_, '_, '_, L> {
     }
 }
 
-impl Updates<'_> {
-    fn new(publish: &mut dyn FnMut(ReadUpdate), follow: bool) -> Updates<'_> {
+impl<L: Link> Updates<'_, L> {
+    fn new(publish: &mut dyn FnMut(ReadUpdate), follow: bool) -> Updates<'_, L> {
         Updates {
             publish,
             follow,
             notices: VecDeque::new(),
             notify: None,
             proceed: None,
+            select: None,
         }
     }
 

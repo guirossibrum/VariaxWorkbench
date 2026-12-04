@@ -47,6 +47,10 @@ const DESKTOP_METADATA: &[(&str, Coverage)] = &[
         "PODxt Live channel recall · linked Variax model",
         workbench(W::DeviceRecallLinked),
     ),
+    (
+        "PodxtAction::ReplaySessionDraft · physical channel selection",
+        workbench(W::DeviceFollow),
+    ),
     ("Atomic file copy", workbench(W::FileCopy)),
     (
         "ShellAction::OpenFile · Workbench HD preview",

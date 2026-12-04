@@ -2,7 +2,7 @@ use super::*;
 use crate::identity_stage::{bridge_reply, guitar_reply};
 use line6_devices::{
     family::podxt::{Global, Location as Slot, PodxtRequest},
-    session::{Path, Request as _},
+    session::{Path, Request as _, RouteClass},
 };
 use serde_json::{Value, json};
 use std::{cell::RefCell, collections::VecDeque, time::Duration};
@@ -12,6 +12,7 @@ type Step = (Vec<u8>, Vec<Vec<u8>>);
 #[derive(Default)]
 struct Fake {
     steps: Vec<Step>,
+    pod_route: Option<RouteClass>,
     opened: RefCell<Vec<(String, ProductProfile)>>,
     released: Cell<bool>,
     stop: Cell<bool>,
@@ -41,6 +42,10 @@ struct Script<'a> {
 impl Link for Script<'_> {
     fn path(&self) -> Path {
         self.path
+    }
+
+    fn route_class(&self) -> RouteClass {
+        self.fake.pod_route.unwrap_or(RouteClass::Unspecified)
     }
 
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
@@ -90,6 +95,7 @@ impl Link for Script<'_> {
         }
         let (expected, packets) = self.steps.pop_front().expect("unexpected device request");
         assert_eq!(bytes, expected);
+        self.fake.writes_log.borrow_mut().push(bytes.to_vec());
         self.packets.extend(packets);
         self.writes += 1;
         if self.fake.tuner_off_failure && bytes == PodxtRequest::TunerMode(false).bytes() {
@@ -853,6 +859,7 @@ fn variax_follow_replays_only_the_settled_draft_before_publishing_the_slot() {
                         }
                     },
                     FollowDecisions {
+                        podxt_drafts: &podxt_draft::Drafts::new(),
                         proceed: || true,
                         choose_unsaved: || Err("unexpected unsaved prompt".into()),
                     },
@@ -954,6 +961,7 @@ fn variax_follow_without_backup_downloads_library_before_draft_replay() {
                         }
                     },
                     FollowDecisions {
+                        podxt_drafts: &podxt_draft::Drafts::new(),
                         proceed: || {
                             let writes = fake.writes_log.borrow();
                             assert_eq!(
@@ -1081,6 +1089,7 @@ fn dirty_standalone_cancel_keeps_selection_replays_buffer_and_logs_cancelled() {
                         }
                     },
                     FollowDecisions {
+                        podxt_drafts: &podxt_draft::Drafts::new(),
                         proceed: || true,
                         choose_unsaved: || Ok(FollowUnsavedChoice::Cancel),
                     },
@@ -1198,6 +1207,7 @@ fn ctrl_c_during_unsaved_prompt_cancels_stream_and_checks_release() {
                     }
                 },
                 FollowDecisions {
+                    podxt_drafts: &podxt_draft::Drafts::new(),
                     proceed: || true,
                     choose_unsaved: || {
                         let line = read_cancellable_prompt_line(
@@ -1349,6 +1359,7 @@ fn clean_standalone_follow_restores_library_without_prompt() {
                         }
                     },
                     FollowDecisions {
+                        podxt_drafts: &podxt_draft::Drafts::new(),
                         proceed: || true,
                         choose_unsaved: || panic!("clean standalone model must not prompt"),
                     },
@@ -1374,4 +1385,180 @@ fn variax_follow_requires_explicit_draft_consent_before_discovery() {
     );
     assert!(result.unwrap_err().detail.contains("--confirm"));
     assert!(fake.opened.borrow().is_empty());
+}
+
+#[test]
+fn podxt_follow_replays_the_addressed_draft_without_echoing_a_clean_channel() {
+    for route in [RouteClass::LinuxPodxtRawMidi, RouteClass::MacPodxtInterrupt] {
+        check_podxt_draft_follow(route, false);
+    }
+}
+
+#[test]
+fn podxt_draft_follow_reports_checked_release_failure() {
+    check_podxt_draft_follow(RouteClass::LinuxPodxtRawMidi, true);
+}
+
+fn check_podxt_draft_follow(route: RouteClass, release_failure: bool) {
+    // #517: a supplied draft changes only its addressed physical selection.
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("private-draft.l6t");
+    let dump = podxt::EditBuffer::parse(tone(b"Private draft")).unwrap();
+    let draft = crate::pod_preset::podxt_tone_from_dump(&dump, podxt::BankKind::Tones).unwrap();
+    draft.save_copy(&path).unwrap();
+    let payload = podxt::TonePayload::from_bytes(draft.to_podxt_payload().unwrap()).unwrap();
+    let request = request(
+        WorkbenchCommand::DeviceFollow,
+        &[
+            "podxt",
+            "--yes",
+            "--unit",
+            "podxt:8-3",
+            "--draft",
+            path.to_str().unwrap(),
+            "--draft-channel",
+            "5B",
+            "--confirm",
+        ],
+    )
+    .unwrap();
+    let frame = payload.edit_dump().raw;
+    let fake = Fake {
+        pod_route: Some(route),
+        release_failure,
+        steps: vec![
+            wire(PodxtRequest::Identity, vec![bridge_reply()]),
+            wire(
+                PodxtRequest::EditBuffer,
+                vec![tone(b"Private current"), vec![0xc0, 18, 0xc0, 17]],
+            ),
+            (frame.clone(), vec![]),
+        ],
+        ..Fake::default()
+    };
+    let (log, guard) = crate::session_log::SessionLog::open_lossless_for_test(
+        Some(folder.path().into()),
+        crate::session_log::Severity::Trace,
+    );
+    let mut labels = Vec::new();
+    let result = run(
+        &request,
+        &Trace::with_log(&log, Endpoint::Podxt),
+        || Ok(inventory()),
+        &fake,
+        |_, event| {
+            match event {
+                Event::Channel { label } => {
+                    let writes = fake.writes_log.borrow();
+                    if label == "5B" {
+                        assert_eq!(writes.last(), Some(&frame));
+                    } else {
+                        assert_eq!(writes.len(), 2);
+                    }
+                    labels.push(label);
+                }
+                Event::CurrentTone { name } if name == "Private draft" => fake.stop.set(true),
+                _ => {}
+            }
+            Ok(())
+        },
+    );
+    if release_failure {
+        assert!(
+            result
+                .unwrap_err()
+                .detail
+                .contains("Fake checked release failed")
+        );
+    } else {
+        result.unwrap();
+    }
+    assert_eq!(labels, ["5C", "5B"]);
+    assert!(fake.released.get());
+    drop(guard);
+    let contents = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    assert!(!contents.contains("Private"));
+    assert!(!contents.contains("private-draft.l6t"));
+    let rows: Vec<Value> = contents
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let release = rows
+        .iter()
+        .find(|row| row["category"] == "checked_release")
+        .unwrap();
+    assert_eq!(release["success"], !release_failure);
+    for disposition in ["accepted", "applied"] {
+        assert!(
+            rows.iter()
+                .any(|row| row["operation"] == release["operation"]
+                    && row["podxt_action"] == "replay_session_draft"
+                    && row["disposition"] == disposition
+                    && row["action"]["input"] == "cli")
+        );
+    }
+}
+
+#[test]
+fn podxt_draft_follow_needs_confirmation_and_honors_stop_before_replay() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("draft.l6t");
+    let args = [
+        "podxt",
+        "--yes",
+        "--draft",
+        path.to_str().unwrap(),
+        "--draft-channel",
+        "5B",
+        "--unit",
+        "podxt:8-3",
+    ];
+    let unconfirmed = request(WorkbenchCommand::DeviceFollow, &args).unwrap();
+    let trace = Trace::begin(Endpoint::Podxt);
+    let error = run(
+        &unconfirmed,
+        &trace,
+        || panic!("draft Follow entered discovery without --confirm"),
+        &Fake::default(),
+        |_, _| Ok(()),
+    )
+    .unwrap_err();
+    assert!(error.detail.contains("--confirm"));
+
+    let dump = podxt::EditBuffer::parse(tone(b"Private draft")).unwrap();
+    crate::pod_preset::podxt_tone_from_dump(&dump, podxt::BankKind::Tones)
+        .unwrap()
+        .save_copy(&path)
+        .unwrap();
+    let request = request(
+        WorkbenchCommand::DeviceFollow,
+        &[args.as_slice(), &["--confirm"]].concat(),
+    )
+    .unwrap();
+    let fake = Fake {
+        steps: vec![
+            wire(PodxtRequest::Identity, vec![bridge_reply()]),
+            wire(
+                PodxtRequest::EditBuffer,
+                vec![tone(b"Private current"), vec![0xc0, 17]],
+            ),
+        ],
+        ..Fake::default()
+    };
+    run(
+        &request,
+        &trace,
+        || Ok(inventory()),
+        &fake,
+        |_, event| {
+            match event {
+                Event::CurrentTone { .. } => fake.stop.set(true),
+                Event::Channel { .. } => panic!("cancelled selection was published"),
+                _ => {}
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(fake.released.get());
 }
