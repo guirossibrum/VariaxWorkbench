@@ -46,6 +46,11 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
   exports and explicit event recovery after drain errors. See the
   [synthetic stream matrix](guides/recording.md#synthetic-stream-expansion-33) (#33).
 
+- The offline Variax main-code receiver matrix covers 1,793 distinct
+  inputs against a 236-case baseline. Refusal, interruption and retained
+  model intent are covered. See the
+  [receiver simulation](research/receiver-simulation.md#main-code-receiver-fault-expansion-33) (#33).
+
 Editors and CLI:
 
 - The Variax connection card labels a retained library from an earlier
