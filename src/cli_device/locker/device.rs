@@ -23,11 +23,80 @@ impl Locker {
     ))]
     pub(super) fn read_native(
         &mut self,
-        slots: &[Slot],
-        unit: Option<&str>,
+        args: &[String],
         trace: &Operation,
+        terminal: DownloadTerminal<'_>,
     ) -> Result<String, String> {
-        self.read_with(slots, unit, trace, system_inventory, &Native)
+        self.read_attached(
+            args,
+            trace,
+            system_inventory,
+            &Native,
+            crate::session_log::default_data_root().as_deref(),
+            terminal,
+        )
+    }
+
+    #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+    pub(in crate::cli_device) fn read_attached<B: Backend>(
+        &mut self,
+        args: &[String],
+        trace: &Operation,
+        inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
+        backend: &B,
+        root: Option<&Path>,
+        terminal: DownloadTerminal<'_>,
+    ) -> Result<String, String> {
+        let ReadRequest {
+            slots,
+            unit,
+            startup,
+        } = self.read_request(args)?;
+        let mut observed = Vec::new();
+        let summary = self.read_with(
+            &slots,
+            unit.as_deref(),
+            trace,
+            || {
+                let bridges = inventory()?;
+                observed.clone_from(&bridges);
+                Ok(bridges)
+            },
+            backend,
+        )?;
+
+        // The binding is installed before opening, so it only proves this read
+        // after read_with has published the successful result and dropped its lease.
+        // The CLI backup also requires the Device Check identity and read gates.
+        if let Some(root) = root
+            && !crate::hardware_gates::is_locked(Gate::IdentityRequest)
+            && !crate::hardware_gates::is_locked(Gate::DeviceCheckCurrentSettingsRead)
+            && !backend.stopping()
+            && let Some((id, location)) = self.attachment.as_ref()
+            && let Some(bridge) = observed.iter().find(|bridge| {
+                id.strip_prefix("podxt:") == Some(bridge.id.as_str())
+                    && bridge.location.as_ref() == Some(location)
+            })
+        {
+            let mut input = terminal.input;
+            let report = startup_backup::after_verified(
+                crate::rig::DeviceFamily::PodXt,
+                bridge,
+                root,
+                trace,
+                startup.as_ref(),
+                backend,
+                |unit| {
+                    startup_backup::prompt(unit, input.take(), terminal.errors, || {
+                        backend.stopping()
+                    })
+                },
+            );
+            report
+                .and_then(|report| startup_backup::write_alternate(report, terminal.errors))
+                .map_err(|error| format!("{} Startup backup: {error}", summary.trim_end()))?;
+        }
+        Ok(summary)
     }
 
     #[cfg(all(

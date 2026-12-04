@@ -459,7 +459,7 @@ impl Session {
             }
             ("podxt", [command, args @ ..]) if command == "device-locker" => {
                 let trace = operation.child(Endpoint::Podxt);
-                let result = self.device_locker_command(args, &trace);
+                let result = self.device_locker_command(args, &trace, terminal);
                 trace.finished(result.is_ok());
                 Ok(result?)
             }
@@ -490,12 +490,13 @@ impl Session {
         &mut self,
         args: &[String],
         trace: &Operation,
+        terminal: DownloadTerminal<'_>,
     ) -> Result<String, String> {
         if args == ["help"] || args == ["--help"] {
             return Ok(format!("{}\n{}", locker::HELP, locker::PATCH_TRANSFER_HELP));
         }
         let mut active = self.active.and_then(|id| self.tabs.get_mut(&id));
-        match self.device_locker.command(
+        match self.device_locker.command_with_terminal(
             args,
             || {
                 active
@@ -504,6 +505,7 @@ impl Session {
                     .podxt_tone()
             },
             trace,
+            terminal,
         )? {
             locker::Output::Text(text) => Ok(text),
             locker::Output::ApplyPatch {
