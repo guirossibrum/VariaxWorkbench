@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 
 use line6_devices::family::workbench_hd::PresetSlot;
 
-use super::{BackupLabel, LocalCalendar, Wb2Bundle, Wb2PresetRecord, dated_backup_basename};
+use super::{
+    BackupLabel, LocalCalendar, Wb2Bundle, Wb2PresetRecord, dated_backup_basename, host_calendar,
+};
 
 pub struct UploadPreset<'a> {
     pub slot: PresetSlot,
@@ -33,10 +35,19 @@ pub struct UploadOutcome {
     pub release: Result<(), String>,
 }
 
-/// Apply the original upload order on an admitted transport. Upload All asks
-/// for one local calendar snapshot just before attempting the backup. An
-/// ordinary backup error is reported separately and the commit still runs.
+/// Apply the original upload order with one host-local clock snapshot for Upload All.
 pub fn upload_presets(
+    upload: Upload<'_>,
+    backup_dir: &Path,
+    transport: impl UploadTransport,
+) -> UploadOutcome {
+    upload_presets_with_calendar(upload, backup_dir, host_calendar::now, transport)
+}
+
+/// Apply the same upload workflow with a supplied calendar source. Upload All
+/// calls it once just before attempting the backup. An ordinary backup error
+/// is reported separately and the commit still runs.
+pub fn upload_presets_with_calendar(
     upload: Upload<'_>,
     backup_dir: &Path,
     local_calendar: impl FnOnce() -> Result<LocalCalendar, String>,

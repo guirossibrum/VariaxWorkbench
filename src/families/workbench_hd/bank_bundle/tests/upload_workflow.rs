@@ -18,6 +18,8 @@ const BASENAME: &str = "User Backup Dec-04-2026 12.03.09pm.bun";
 enum FileAtCommit<'a> {
     Bytes(&'a Path, &'a [u8]),
     Absent(&'a Path),
+    #[cfg(any(unix, windows))]
+    OnlyBackup(&'a Path, &'a [u8]),
 }
 
 struct FakeTransport<'a> {
@@ -34,6 +36,15 @@ impl UploadTransport for FakeTransport<'_> {
         match self.file_at_commit {
             FileAtCommit::Bytes(path, expected) => assert_eq!(fs::read(path).unwrap(), expected),
             FileAtCommit::Absent(path) => assert!(!path.exists()),
+            #[cfg(any(unix, windows))]
+            FileAtCommit::OnlyBackup(directory, expected) => {
+                let entries = fs::read_dir(directory)
+                    .unwrap()
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap();
+                assert_eq!(entries.len(), 1);
+                assert_eq!(fs::read(entries[0].path()).unwrap(), expected);
+            }
         }
         assert_eq!(presets.len(), self.slots.len());
         for (item, &slot) in presets.iter().zip(self.slots) {
@@ -64,7 +75,7 @@ fn upload_all_attempts_a_dated_user_backup_before_each_commit_including_a_collis
     let slots: Vec<_> = (0..BANKS_PER_BUNDLE * PRESETS_PER_BANK).collect();
     for collision in [false, true] {
         steps.set(0);
-        let result = upload_presets(
+        let result = upload_presets_with_calendar(
             Upload::All(if collision { &updated } else { &library }),
             temp.path(),
             || {
@@ -107,7 +118,7 @@ fn upload_all_commits_after_failed_publication_and_keeps_the_source() {
     let slots: Vec<_> = (0..BANKS_PER_BUNDLE * PRESETS_PER_BANK).collect();
     let steps = Cell::new(0);
     let result = fail_at(Stage::Publish, || {
-        upload_presets(
+        upload_presets_with_calendar(
             Upload::All(&library),
             temp.path(),
             || Ok(LOCAL_NOON),
@@ -145,7 +156,7 @@ fn upload_selected_skips_the_backup_and_preserves_commit_and_release_failures() 
             record: &library.banks()[11].presets()[2],
         },
     ];
-    let result = upload_presets(
+    let result = upload_presets_with_calendar(
         Upload::Selected(&selected),
         temp.path(),
         || panic!("Upload Selected must not ask for a backup timestamp"),
@@ -163,4 +174,132 @@ fn upload_selected_skips_the_backup_and_preserves_commit_and_release_failures() 
     assert_eq!(result.release, Err("release could not be verified".into()));
     assert_eq!(steps.get(), 2);
     assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn upload_all_uses_the_supplied_local_day_and_collides_on_a_repeated_local_hour() {
+    let temp = tempfile::tempdir().unwrap();
+    let bytes = bundle();
+    let library = Wb2Bundle::parse(&bytes).unwrap();
+    let slots: Vec<_> = (0..BANKS_PER_BUNDLE * PRESETS_PER_BANK).collect();
+    let local_new_year = LocalCalendar {
+        year: 2026,
+        month: 12,
+        day: 31,
+        hour: 22,
+        minute: 0,
+        second: 6,
+    };
+    let repeated_hour = LocalCalendar {
+        year: 2026,
+        month: 11,
+        day: 1,
+        hour: 1,
+        minute: 30,
+        second: 5,
+    };
+    let repeated_name = "User Backup Nov-01-2026 1.30.05am.bun";
+    for (local, name, collision) in [
+        // 2027-01-01 04:00:06 UTC at UTC-06 still names the prior local year.
+        (
+            local_new_year,
+            "User Backup Dec-31-2026 10.00.06pm.bun",
+            false,
+        ),
+        // 06:30:05 UTC at UTC-05 and 07:30:05 UTC at UTC-06 on the same day.
+        (repeated_hour, repeated_name, false),
+        (repeated_hour, repeated_name, true),
+    ] {
+        let path = temp.path().join(name);
+        let steps = Cell::new(0);
+        let result = upload_presets_with_calendar(
+            Upload::All(&library),
+            temp.path(),
+            || Ok(local),
+            FakeTransport {
+                slots: &slots,
+                file_at_commit: FileAtCommit::Bytes(&path, &bytes),
+                steps: &steps,
+                commit: Ok(()),
+                release: Ok(()),
+            },
+        );
+        if collision {
+            assert!(matches!(result.backup, Some(Err(_))));
+        } else {
+            assert_eq!(result.backup, Some(Ok(path)));
+        }
+        assert_eq!(result.commit, Ok(()));
+        assert_eq!(result.release, Ok(()));
+        assert_eq!(steps.get(), 2);
+    }
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 2);
+}
+
+#[test]
+fn upload_all_reports_clock_failure_and_still_commits_and_releases() {
+    let temp = tempfile::tempdir().unwrap();
+    let bytes = bundle();
+    let library = Wb2Bundle::parse(&bytes).unwrap();
+    let slots: Vec<_> = (0..BANKS_PER_BUNDLE * PRESETS_PER_BANK).collect();
+    let steps = Cell::new(0);
+    let result = upload_presets_with_calendar(
+        Upload::All(&library),
+        temp.path(),
+        || {
+            assert_eq!(steps.get(), 0);
+            Err("fixture clock failure".into())
+        },
+        FakeTransport {
+            slots: &slots,
+            file_at_commit: FileAtCommit::Absent(&temp.path().join(BASENAME)),
+            steps: &steps,
+            commit: Ok(()),
+            release: Ok(()),
+        },
+    );
+    assert_eq!(result.backup, Some(Err("fixture clock failure".into())));
+    assert_eq!(result.commit, Ok(()));
+    assert_eq!(result.release, Ok(()));
+    assert_eq!(steps.get(), 2);
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 0);
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn upload_all_shared_entry_point_publishes_and_reopens_a_host_dated_backup() {
+    let temp = tempfile::tempdir().unwrap();
+    let bytes = bundle();
+    let library = Wb2Bundle::parse(&bytes).unwrap();
+    let slots: Vec<_> = (0..BANKS_PER_BUNDLE * PRESETS_PER_BANK).collect();
+    let steps = Cell::new(0);
+    let result = upload_presets(
+        Upload::All(&library),
+        temp.path(),
+        FakeTransport {
+            slots: &slots,
+            file_at_commit: FileAtCommit::OnlyBackup(temp.path(), &bytes),
+            steps: &steps,
+            commit: Ok(()),
+            release: Ok(()),
+        },
+    );
+    let path = result.backup.unwrap().unwrap();
+    assert_eq!(path.parent(), Some(temp.path()));
+    assert!(
+        path.file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("User Backup ")
+    );
+    assert_eq!(path.extension().unwrap(), "bun");
+    let reopened = fs::read(path).unwrap();
+    assert_eq!(
+        Wb2Bundle::parse(&reopened).unwrap().to_bytes().unwrap(),
+        bytes
+    );
+    assert_eq!(result.commit, Ok(()));
+    assert_eq!(result.release, Ok(()));
+    assert_eq!(steps.get(), 2);
 }

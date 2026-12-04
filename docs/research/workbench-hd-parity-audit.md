@@ -61,7 +61,7 @@ rule to H27.
 | H24 | Invalid body or pickup, and a failed string-level read, use `EMDB`, `EMDP`, and `ESLG`. The producers were not opened. | None. | Session-log them only after a producer is traced. | Open |
 | H25 | Extract all models is command 3. No English menu title was recovered. | None. | Leave it out. | Open |
 | H26 | Static macOS evidence traces startup reads and fixed exit writes for `LastGuitarPresets.bun` and `AltTunings.dat`. `FactoryPresets.bun` is a startup input. | Owner answer 8 requires consent before exit writes. | Read the factory bundle locally. Ask before writing the other two on exit. | Factory preview, offline WBAT codec and consent-controlled exit publication implemented. Native-emitted byte comparison pending. |
-| H27 | A dated `.bun` name, labelled with the model or with `User`. Static Windows and macOS 2.15 evidence shows a local calendar, fixed English months and a 12-hour clock with lowercase `am` or `pm`. | #241: a new copy does not replace an existing file. | Apply #241. Use HD's name for the H13 file. | Offline H13 publication from supplied local calendar fields is covered by #527. Original runtime output is unobserved. |
+| H27 | A dated `.bun` name, labelled with the model or with `User`. Static Windows and macOS 2.15 evidence shows a local calendar, fixed English months and a 12-hour clock with lowercase `am` or `pm`. | #241: a new copy does not replace an existing file. | Apply #241. Use HD's name for the H13 file. | Offline H13 publication uses one host-local calendar snapshot and has deterministic clock fixtures (#527). Original runtime output is unobserved. |
 
 ### Startup and backup files (#529)
 
@@ -86,9 +86,10 @@ for native-emitted WBAT comparison. Dated backup naming is tracked under #527.
   successful companion writes. Quit proceeds after acknowledgment with no
   retry or rollback. Refreshing an occupied fixed path requires an approved
   exception to #241.
-- **Dated backup.** The shared H13 caller supplies local calendar fields and
-  uses atomic non-overwriting publication. The native route needs a host
-  calendar provider and an admitted upload transport.
+- **Dated backup.** The shared H13 caller reads the host calendar using
+  `time` and `localtime_r` on Unix and `GetLocalTime` on Windows.
+  It uses atomic non-overwriting publication and reports clock errors as
+  backup failures. The native route still needs an admitted upload transport.
 
 Changed model names are red with an asterisk in the Pilot's Guide. That
 marker is not its own action row. Question 3 asks which wording to use.

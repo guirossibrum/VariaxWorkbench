@@ -71,12 +71,12 @@ Editors and CLI:
   shared picker and matching CLI commands. Save As preserves the source and
   publishes a new file atomically. Synthetic tests cover lossless parameter
   patches, retry after failed publication and typed action logs ([#527](https://github.com/guirossibrum/VariaxWorkbench/issues/527)).
-- The Workbench HD H27 formatter uses supplied local calendar fields and the
-  statically traced Windows and macOS 2.15 basename rules. Three additional
-  tests exercise the shared Upload All and Upload Selected workflow with a
-  fake commit and checked release. Upload All attempts an atomic,
-  non-overwriting dated User backup before commit and continues on ordinary
-  file errors. The native upload route remains unavailable
+- Workbench HD Upload All samples the host-local calendar once and uses the
+  statically traced Windows and macOS 2.15 basename rules. Fake-transport tests
+  cover reopened backup bytes, local date rollover, repeated local time,
+  atomic non-overwriting creation and continued commit after clock or file
+  errors. Upload Selected bypasses the clock and backup. The native upload
+  route remains unavailable
   ([#527](https://github.com/guirossibrum/VariaxWorkbench/issues/527)).
 - The Workbench HD 12-by-5 librarian supports selection, Select All, and
   offline copy and paste with per-slot history. Edited rows show
