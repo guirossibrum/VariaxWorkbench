@@ -59,6 +59,11 @@ directory. Scripts can pass `--startup-backup [DIRECTORY]` or
 prints an advisory to stderr and defers the choice. Streams report a completed
 or partial backup before sending normal stream events.
 
+Variax preset selection and linked recall have no startup backup offer.
+A switching backup requires continuous evidence of the exact active saved
+slot on the verified attachment through the sweep and checked return.
+A sent Program Change or matching model metadata cannot supply that evidence.
+
 ```sh
 variax-workbench device status podxt --yes --startup-backup
 variax-workbench device status variax --yes --skip-startup-backup
