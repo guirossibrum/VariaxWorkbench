@@ -288,6 +288,7 @@ pub fn engine_lines(report: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    mod trajectory;
     use super::*;
     use crate::recording::write_wav;
 
