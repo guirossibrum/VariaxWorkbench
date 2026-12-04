@@ -5,7 +5,6 @@
 pub mod pod2;
 pub mod podxt;
 pub mod variax;
-pub mod vetta;
 pub mod workbench_hd;
 
 use crate::identity::Identity;
