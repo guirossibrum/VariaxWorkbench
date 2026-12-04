@@ -20,7 +20,16 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 - [ ] [#445](https://github.com/guirossibrum/VariaxWorkbench/issues/445) tracks native macOS checks and power-cycle and hot-plug verification. Verify automatic configuration, publication of USB interfaces 0 and 1, and ordinary PODxt Live identity with no extra interaction.
 - [ ] [#428](https://github.com/guirossibrum/VariaxWorkbench/issues/428) awaits a native Hyprland Wayland run. Switch workspaces for at least 30 seconds with the guitar connected and verify that Workbench stays responsive and shows current Follow and status on return. Repeat the workspace and minimize checks in Rig Check practice and correlate the window records with worker progress.
 
-- [ ] [#424](https://github.com/guirossibrum/VariaxWorkbench/issues/424) awaits the Gatekeeper’s native macOS build check and repeat of the Apple-silicon replay after the Linux/macOS package switch. [Offline replay and tangent limits](reference/math-profiles.md#pinned-glibc-corpus-candidate-424).
+- [ ] [#424](https://github.com/guirossibrum/VariaxWorkbench/issues/424) awaits
+  owner rig acceptance on the exact package and route, and verification of the
+  real public and owner Flatpak bundles. Both Flatpak recipes select
+  `pinned-glibc-corpus-v1`. Full bundles require `flatpak-builder` and the
+  Freedesktop Platform and SDK 25.08 for x86-64. Desktop installation and
+  checked device release are tracked in
+  [#408](https://github.com/guirossibrum/VariaxWorkbench/issues/408).
+  The scoped Linux and Apple-silicon replays and the separate Linux release
+  program comparison are recorded in the [verified status history](status-history.md)
+  and [package evidence reconciliation](https://github.com/guirossibrum/VariaxWorkbench/issues/424#issuecomment-7426565933).
 
 - [ ] [#421](https://github.com/guirossibrum/VariaxWorkbench/issues/421) tracks hardware startup sync with an edited Variax buffer. Refresh playback is enabled under #463. Verify that normal startup restores the edited working model and that a bank-boundary stop follows the name-based Program Change and buffer restore sequence.
 

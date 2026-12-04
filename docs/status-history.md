@@ -52,7 +52,23 @@ See the [generated switch state](switch-state.md) for current build availability
 
 - [x] The shell toolbar shares one button height, baseline and spacing on Home, PODxt Live and Variax Workbench. Whole buttons wrap to the left edge of the menu when space runs out. The offline fixture covers 36 frames at four widths, including the macOS title-bar inset at 2× and the Detect devices confirmation. Native macOS verification is pending. [#427](https://github.com/guirossibrum/VariaxWorkbench/issues/427).
 
-- [x] [#424](https://github.com/guirossibrum/VariaxWorkbench/issues/424) inventories the 13 original coefficient imports and adds an opt-in Rust profile that matches 206,228 recorded scalar tuples, 110 generator cases and 60 original Java/native factory programs on Linux x86-64. Native Apple silicon matches the same recorded corpus. Double tangent uses two exact lookups and differs from host glibc on 544 of 262,143 unrecorded grid inputs. A seeded Linux comparison found zero differing packed programs in 100,000 valid editor presets. Linux and macOS owner USB builds, both Flatpak profiles and the hosted Linux archive select the pinned profile. Rendered live and stored-write preparation accept it alongside the host reference. Store, Write to device and Sync remain switch-closed. [Sources, licences and offline replay](reference/math-profiles.md#pinned-glibc-corpus-candidate-424).
+- [x] [#424](https://github.com/guirossibrum/VariaxWorkbench/issues/424) inventories
+  the 13 coefficient imports and verifies `pinned-glibc-corpus-v1` against the
+  recorded corpus. Linux x86-64 at the implementation candidate and Apple
+  silicon at the post-switch merge `5795017e` each matched **206,228 scalar
+  tuples, 110 whole-generator programs and 60 original Java/native factory
+  programs** in both debug and release. A separate Linux x86-64 release
+  comparison found **0 of 100,000 full programs** differing from `host-std-v1`.
+  The Linux tangent grid showed one-ULP differences on 544 of 262,143
+  unrecorded inputs. General tangent equivalence remains unverified. Linux and
+  macOS owner USB builds, both Flatpak recipes and the hosted Linux archive
+  select the pinned profile. Rendered live and stored-write preparation accept
+  it alongside the host reference. Owner rig acceptance, rig audio and real
+  Flatpak artifacts remain pending.
+  [Linux and Mac corpus evidence](https://github.com/guirossibrum/VariaxWorkbench/issues/424#issuecomment-7426565933)
+  · [Post-switch Apple-silicon replay](https://github.com/guirossibrum/VariaxWorkbench/issues/424#issuecomment-7269986445)
+  · [Linux release comparison](https://github.com/guirossibrum/VariaxWorkbench/issues/424#issuecomment-7269800409)
+  · [Sources and packaged routes](reference/math-profiles.md#owner-package-and-editor-profile-policy).
 
 - [x] [#421](https://github.com/guirossibrum/VariaxWorkbench/issues/421) publishes a complete startup Variax library with zero, one or several starting-name matches. Fake transports cover the last matching preset or program 55, admitted working-buffer and post-refresh playback, and publication with a separate, logged playback warning. Hardware verification with an edited buffer is pending.
 
