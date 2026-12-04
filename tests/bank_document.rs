@@ -1,9 +1,13 @@
-use variax_workbench::{bundle::BundleFile, document::EditorDocument, preset::PresetFile};
+use variax_workbench::{
+    bundle::BundleFile,
+    document::EditorDocument,
+    preset::{PresetFile, PresetText},
+};
 
+#[path = "common/bank_history.rs"]
+mod bank_history;
 #[path = "common/bank_matrix.rs"]
 mod matrix;
-#[path = "common/bank_truncations.rs"]
-mod truncations;
 use matrix::Cases;
 
 fn chunk(id: &[u8; 4], payload: &[u8]) -> Vec<u8> {
@@ -233,7 +237,7 @@ fn historical_cases() -> Cases {
     resize_cases(&mut cases);
     unsupported_cases(&mut cases);
     legacy_target_cases(&mut cases);
-    for bytes in truncations::rejected_inputs() {
+    for bytes in bank_history::rejected_inputs() {
         cases.add(true, "parse", (), &bytes);
         assert!(BundleFile::parse(bytes).is_err());
     }
@@ -250,5 +254,77 @@ fn historical_cases() -> Cases {
         cases.add(fixed, "parse", (), bytes);
         assert_eq!(BundleFile::parse(bytes.to_vec()).unwrap().as_bytes(), bytes);
     }
+    historical_bundle_unit_cases(&mut cases);
     cases
+}
+
+fn historical_bundle_unit_cases(cases: &mut Cases) {
+    use bank_history::{
+        FIXED_BANK_ACCEPTED_NAME, FIXED_BANK_REJECTED_NAMES, FIXED_BANK_RENAME_INDEX,
+        FORM_ROUNDTRIP_NAME, RESIZE_BANK_INDEX, SINGLE_SLOT_EDIT, WORKBENCH_PATCH_FORMS,
+        example_with_patch_kind, two_slot_replacements,
+    };
+
+    let embedded = WORKBENCH_PATCH_FORMS.map(|kind| (kind, FORM_ROUNDTRIP_NAME));
+    for (kind, name) in embedded.into_iter().chain([(*b"L6PA", SINGLE_SLOT_EDIT)]) {
+        let bytes = example_with_patch_kind(kind);
+        cases.add(true, "parse", (), &bytes);
+        let mut file = BundleFile::parse(bytes).unwrap();
+        let mut replacement = file.banks()[0].presets()[0].clone();
+        replacement.rename(name).unwrap();
+        cases.add(
+            true,
+            "replace",
+            (0, 0, replacement.as_bytes()),
+            file.as_bytes(),
+        );
+        file.replace(0, 0, &replacement).unwrap();
+        cases.add(true, "parse", (), file.as_bytes());
+        let reopened = BundleFile::parse(file.as_bytes().to_vec()).unwrap();
+        assert_eq!(
+            reopened.banks()[0].presets()[0].as_bytes(),
+            replacement.as_bytes()
+        );
+        if name == SINGLE_SLOT_EDIT {
+            cases.add(
+                true,
+                "replace",
+                (0, 4, replacement.as_bytes()),
+                file.as_bytes(),
+            );
+            assert!(file.replace(0, 4, &replacement).is_err());
+        }
+    }
+
+    let bank = BundleFile::parse(include_bytes!("fixtures/synthetic-bank.vwb").to_vec()).unwrap();
+    for (name, accepted) in FIXED_BANK_REJECTED_NAMES
+        .map(|name| (name, false))
+        .into_iter()
+        .chain([(FIXED_BANK_ACCEPTED_NAME, true)])
+    {
+        let mut document =
+            EditorDocument::from_bundle(bank.clone(), "synthetic-bank.vwb".into()).unwrap();
+        document.select_bank(FIXED_BANK_RENAME_INDEX).unwrap();
+        cases.add(
+            true,
+            "rename-bank",
+            (FIXED_BANK_RENAME_INDEX, name),
+            bank.as_bytes(),
+        );
+        assert_eq!(document.rename_selected_bank(name).is_ok(), accepted);
+    }
+
+    let collection =
+        BundleFile::parse(include_bytes!("fixtures/synthetic-collection.l6c").to_vec()).unwrap();
+    let [first, second] = two_slot_replacements(&collection);
+    // The BundleFile unit test exercises this exact two-slot transaction.
+    cases.add(
+        false,
+        "replace-models",
+        (
+            RESIZE_BANK_INDEX,
+            [(0, first.as_bytes()), (1, second.as_bytes())],
+        ),
+        collection.as_bytes(),
+    );
 }

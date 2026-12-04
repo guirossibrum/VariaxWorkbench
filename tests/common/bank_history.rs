@@ -32,3 +32,30 @@ pub fn rejected_inputs() -> impl Iterator<Item = Vec<u8>> {
         .map(move |end| bytes[..end].to_vec())
         .chain([invalid])
 }
+
+pub const WORKBENCH_PATCH_FORMS: [[u8; 4]; 3] = [*b"L6PA", *b"L6FS", *b"L6AS"];
+pub const SINGLE_SLOT_EDIT: &str = "Changed";
+pub const FORM_ROUNDTRIP_NAME: &str = "POD copy";
+pub const FIXED_BANK_RENAME_INDEX: usize = 1;
+pub const FIXED_BANK_REJECTED_NAMES: [&str; 5] = [
+    "1234567890123456789",
+    "démo",
+    "line\nbreak",
+    "tab\t",
+    "\u{7f}",
+];
+pub const FIXED_BANK_ACCEPTED_NAME: &str = "123456789012345678";
+pub const RESIZE_BANK_INDEX: usize = 1;
+
+pub fn two_slot_replacements(bundle: &super::BundleFile) -> [super::PresetFile; 2] {
+    let source = &bundle.banks()[RESIZE_BANK_INDEX];
+    let mut first = source.presets()[1].clone();
+    first
+        .set_metadata(super::PresetText::Notes, "A larger first model")
+        .unwrap();
+    let mut second = source.presets()[0].clone();
+    second
+        .set_metadata(super::PresetText::Notes, "A larger second model, too")
+        .unwrap();
+    [first, second]
+}

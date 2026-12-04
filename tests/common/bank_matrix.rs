@@ -593,14 +593,14 @@ fn bank_and_collection_matrices_each_expand_fivefold() {
         (
             true,
             "vwb",
-            246,
-            "42aa712cf71834fc67142af5e2f19a2a7f97fd52ad0714c0fb964acf5375ca67",
+            264,
+            "a5140b3bac6dbdbfa36662894f3a59ea2a8077adbb0d4748b3dfc2df19b28da2",
         ),
         (
             false,
             "l6c",
-            22,
-            "acc8cbfed31194c35214dc42e4919c545c97c3201f6f4a5c2d3cd3410b85c222",
+            23,
+            "4f68491ee3b8df042434b5eecb85b7c4dd38dbafec47c5f9ddde06ca024489ee",
         ),
     ] {
         let historical = manifest(baseline.0.iter().filter(|key| key.fixed == fixed).cloned());

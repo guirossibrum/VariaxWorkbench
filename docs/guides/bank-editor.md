@@ -89,17 +89,20 @@ to send a bank to equipment.
 
 ## Distinct bank and collection coverage
 
-The #33 baseline uses the existing bank document workflows, the historical
-synthetic bank truncation inputs, and the committed VWB/L6C fixtures. Version 1
-counts each format separately by exact source bytes, operation, and normalized
-options such as bank and slot, replacement bytes, or destination state.
-Standalone VWM inputs and the shared arbitrary-file smoke sweep belong to the
-separate preset-file inventory.
+The #33 baseline uses the existing bank document workflows and the comparable
+synthetic `BundleFile` unit cases. It includes the historical bank truncations,
+the committed fixtures, embedded FORM parse and replacement, fixed-bank rename
+boundaries, and the two-slot collection replacement. Version 1 counts each
+format separately by exact source bytes, operation, and options such as bank
+and slot, replacement bytes, or destination state. The standalone VWM inventory
+covers the shared arbitrary-file smoke sweep. Factory ordering and backup
+import are device topology and provenance checks. CLI dispatch and library
+transfers have their own workflow suites.
 
 | File type | Baseline | Expanded total |
 | --- | ---: | ---: |
-| VWB (L6BA) | 246 | 4,372 |
-| L6C (L6CO) | 22 | 4,249 |
+| VWB (L6BA) | 264 | 4,390 |
+| L6C (L6CO) | 23 | 4,250 |
 
 Fixed layouts without a random seed cover empty banks and folders, mixed bank
 and slot counts, unknown chunks and their padding, longer and shorter slot
