@@ -2498,6 +2498,7 @@ dependencies = [
  "syn 2.0.119",
  "tempfile",
  "variax-workbench",
+ "windows-sys 0.61.2",
  "winit",
 ]
 
