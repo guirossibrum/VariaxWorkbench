@@ -2,6 +2,8 @@ use super::*;
 use line6_devices::{backup::verified_manifest_entries, family::variax::VariaxRequest};
 use std::path::Path as FilePath;
 
+mod variax_selection;
+
 type Step = (Vec<u8>, Option<Vec<u8>>);
 type ScriptedLink = (ProductProfile, Vec<Step>);
 
