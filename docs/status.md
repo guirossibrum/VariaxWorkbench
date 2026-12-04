@@ -45,6 +45,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
   parsed tone content after reopening, and refusal of unsupported mappings.
   Two more generated round trips verify Swell time and Tremolo speed and depth,
   including selector aliases, enable flags and omitted parameters.
+  Two additional tests verify all Chorus and Flanger selectors and Rotary's
+  shared depth/slow-speed parameter against generated, reopened tones.
 
 Editors and CLI:
 

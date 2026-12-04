@@ -21,37 +21,65 @@ pub struct NormalizedPod2Tone {
     pub file: PresetFile,
 }
 
-/// Convert a decoded tone in memory. Supported effects are Compressor (7/11),
-/// Swell (14) and Tremolo (5/9) with post-amp volume and ASCII names. A pre-amp volume
-/// move can produce duplicate slot records in the original and needs separate
-/// verification. Nonzero bytes with no traced mapping are refused.
+/// Convert a decoded tone in memory. Supports Compressor, Swell, Tremolo,
+/// Chorus, Flanger and Rotary with post-amp volume and ASCII names. A pre-amp
+/// volume move can produce duplicate slot records in the original and needs
+/// separate verification. Nonzero bytes with no traced mapping are refused.
 pub fn normalize_pod2_tone(
     read: &ReadTone,
     metadata: Pod2ToneMetadata<'_>,
 ) -> Result<NormalizedPod2Tone, String> {
     let bytes = &read.packed;
     // DecodePatch calls MapFXType in decode mode before FXModelCoder. The
-    // combined-delay aliases 7 and 5 select the same models as 11 and 9,
-    // independently of the delay-enable byte.
+    // Its combined-delay aliases select the same models independently of
+    // the delay-enable byte.
     let half_knob = |offset: usize| (f32::from(bytes[offset]) / 63.0).to_bits();
     let unit = |offset: usize| (f32::from(bytes[offset]) / 127.0).to_bits();
+    let word = |offset: usize| u16::from_be_bytes([bytes[offset], bytes[offset + 1]]);
     let (effect_id, effect_parameters) = match bytes[46] {
         7 | 11 => {
             let ratio = (f32::from(bytes[48]) / 127.0 * 5.0) as u32;
             (0x02000000, vec![(0x100000, ratio)])
         }
         14 => (0x02000008, vec![(0x100000, half_knob(48))]),
-        5 | 9 => {
-            // ModSpeedCoder.Decode in SysEx mode applies the 12-bit mask,
-            // then converts milliseconds to seconds before reciprocating.
-            let period = u16::from_be_bytes([bytes[48], bytes[49]]) & 0x0fff;
-            let seconds = f32::from(period) / 1000.0;
-            let speed = if seconds == 0.0 { 0.0 } else { 1.0 / seconds };
+        5 | 9 => (
+            0x02030003,
+            vec![
+                (0x100000, modulation_speed(word(48) & 0x0fff)),
+                (0x100001, unit(50)),
+            ],
+        ),
+        selector @ (4 | 8 | 0 | 12 | 1 | 13 | 3 | 15) => {
+            let model = match selector {
+                4 | 8 => 0x02030000,
+                0 | 12 => 0x0203000f,
+                1 | 13 => 0x02030001,
+                _ => 0x02030010,
+            };
+            let depth = f32::from(word(50) & 0x01ff) / 312.0;
+            let feedback = f32::from(bytes[52]) / 127.0 * 2.0 - 1.0;
+            let predelay = (f32::from(word(53) & 0x03ff) - 1.0) / 779.0;
             (
-                0x02030003,
-                vec![(0x100000, speed.to_bits()), (0x100001, unit(50))],
+                model,
+                vec![
+                    (0x100000, modulation_speed(word(48) & 0x1fff)),
+                    (0x100001, depth.to_bits()),
+                    (0x100002, feedback.to_bits()),
+                    (0x100003, predelay.to_bits()),
+                ],
             )
         }
+        2 => (
+            0x02030002,
+            vec![
+                (0x100000, u32::from(bytes[48] != 0)),
+                (0x100001, modulation_speed(word(49) & 0x0fff)),
+                // DecodePatch visits slow speed and then depth. Both
+                // definitions use the same ID, so FindParam reuses the
+                // record and only the depth from byte 47 survives.
+                (0x100002, half_knob(47)),
+            ],
+        ),
         selector => {
             return Err(format!(
                 "POD2 effect selector {selector} is outside the verified mappings"
@@ -205,6 +233,13 @@ pub fn normalize_pod2_tone(
         location: read.location,
         file: PresetFile::parse(iff_chunk(b"FORM", &form))?,
     })
+}
+
+// ModSpeedCoder.Decode in SysEx mode takes a masked millisecond period.
+fn modulation_speed(period: u16) -> u32 {
+    let seconds = f32::from(period) / 1000.0;
+    let speed = if seconds == 0.0 { 0.0 } else { 1.0 / seconds };
+    speed.to_bits()
 }
 
 fn utf16(value: &str, width: Option<usize>) -> Vec<u8> {
