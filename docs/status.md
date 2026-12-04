@@ -114,8 +114,10 @@ Editors and CLI:
   six stored ALTT float bit patterns. Six synthetic offline tests cover
   round-trip, slot mapping and malformed streams ([#522](https://github.com/guirossibrum/VariaxWorkbench/issues/522)).
 - The offline Workbench HD tuning collection codec reads FORM/WBAT with two
-  raw target words and ordered LIST/TUNE records. Six synthetic tests cover
-  round trips, version handling and malformed framing
+  raw target words and ordered LIST/TUNE records. Seven synthetic tests cover
+  version handling, malformed framing, and exact round-trip bytes derived
+  from the original writer trace. Original-app byte equivalence remains
+  unverified and is outside the owner-approved closure scope
   ([#529](https://github.com/guirossibrum/VariaxWorkbench/issues/529)).
 - Workbench HD 2.15 model bytes select the Device Info label, eleven editor
   tuning knob names and twelve editor bank names. Five offline fixture tests
