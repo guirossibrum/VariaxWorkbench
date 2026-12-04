@@ -1,3 +1,5 @@
+mod receiver_matrix;
+
 use super::*;
 use crate::read_session::{ControlTransport, IDENTITY_REQUEST, MIDI_DISABLE, read_current_on};
 use sha2::{Digest, Sha256};

@@ -131,13 +131,58 @@ that comparison are synthetic.
 
 ## Validation scope
 
-Sixteen module tests include independent host-reference hashes at word/chunk
-boundaries, a complete synthetic boot transfer, full user/factory shapes,
-checksum corruption and checksum collisions, wrong product/version declarations,
-truncation, bounds and stage errors, partial programming intent under all three
-fault kinds, unsupported recovery, cleanup failures and duplicate ambiguity.
-A 26-byte main transfer is also tested under all 208 single-bit mutations.
-This is a bounded regression set, not the late-project fivefold expansion in #33.
+The existing regression tests compare independent host-reference hashes
+and cover the boot, user/factory, erase and virtual metadata cases.
+
+### Main-code receiver fault expansion (#33)
+
+The [original stage and receiver ledger](update-recovery.md#factory-sender-and-normal-firmware-receiver-ledger)
+traces the 3.10 application main-code handler at `P:0x14687` into
+`P:0x127E`. It buffers low-first words, then checks the terminator and
+additive sum before programming-like calls. The private host-method oracle
+for `0x100D46F0` independently derived the synthetic send boundaries.
+The count field is six nibbles and includes the checksum word. The Rust
+model's nonempty payload requirement, 32,768-word cap and strict rejection
+of noncanonical values are simulator rules.
+
+Baseline v1 pins the main-code cases in `src/simulation/tests.rs` at
+`cf065f059cc235505c43fe370cc93c3f17b5c1b0` (source blob
+`a531ca2000d6587aebf172703449ae27365fa527`). The test replays the original
+fixtures and keys each case by the fixed main-code stage, mode, operation
+and SHA-256 of the exact synthetic input supplied to the model. Truncated
+or interrupted inputs include only their supplied prefix. Fragmentation
+replays and follow-up assertions add no cases. The 236 baseline cases
+include 208 single-bit mutations of the 26-byte synthetic frame.
+
+| Additional main-code inputs | Cases |
+| --- | ---: |
+| Complete, checksum-matching frames | 31 |
+| Truncated prefixes finalized without a terminator | 465 |
+| Checksum mismatches in payload or checksum nibbles | 310 |
+| Timeout, disconnect or power loss after the count or payload, before reply | 558 |
+| Timeout, disconnect or power loss during the header or count | 42 |
+| Timeout, disconnect or power loss after a modeled reply | 93 |
+| Malformed headers, commands or nibbles | 24 |
+| Other modeled commands presented to the main-code stage | 8 |
+| Unsupported counts | 8 |
+| Terminator before all expected nibbles | 18 |
+| Total additional cases | 1,557 |
+
+The 1,793 distinct cases are 7.60 times the baseline. The matrix reuses
+the fixed `main_payload` word sequence and the existing private sender
+fixture, with no random input. It exercises both mode assumptions and
+payloads from 3 to 32,768 words. It checks buffered progress, absence of
+new programming intent on refusal or interruption before reply, and
+retention of prior modeled reply and intent after interrupting a completed
+frame. Diagnostics identify mode, frame size and byte or fault position.
+
+```sh
+cargo test --offline --locked --all-features --lib main_receiver_fault_matrix -- --nocapture
+```
+
+The test prints the counts and elapsed times for both the v1 replay and
+the expansion. Boot entry, physical flash behavior and ROM recovery remain
+unsupported.
 
 No DSP audio, sustain, bending, alternate tuning, knob/switch measurement,
 physical flash, persistent backup, complete update sequence or ROM recovery was
