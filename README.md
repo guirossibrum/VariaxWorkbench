@@ -9,6 +9,26 @@ Offline alpha packages are available to build for Windows and macOS. The
 Windows hardware connection is untested. One macOS owner session completed
 library sync; broader macOS acceptance is still open. [Product vision](docs/product-vision.md)
 
+## Rig 1 status
+
+Rig 1 is a Variax 600 connected by VDI to a PODxt Live on Linux.
+
+- [x] Edit Variax presets offline and save copies.
+- [x] Edit PODxt Live tones offline and save copies.
+- [x] Discover and identify both devices on the Linux rig.
+- [x] Read current Variax settings and a complete current preset program
+  through the PODxt Live. Settings and the full program are separate reads.
+- [ ] Record PODxt Live USB audio to WAV. The recorder currently accepts
+  synthetic audio and WAV files offline ([#98](https://github.com/guirossibrum/VariaxWorkbench/issues/98)).
+
+The hardware gates cover G1 discovery, G2 identity, G3 current settings,
+G4 audio capture, G5 full backup reads, G6 working-buffer writes and G7
+stored writes or restore. The [generated switch state](docs/switch-state.md)
+shows current gate and path availability. Route capabilities, consent and
+the [hardware gate notes](docs/hardware-gates.md) also apply.
+See [verified status](docs/status.md) and the [roadmap](docs/roadmap.md)
+for evidence and pending hardware verification.
+
 ## License
 
 The project's original source code and documentation are available under the
@@ -95,8 +115,10 @@ Earlier captures from floating windows using test presets with device discovery 
 - **PODxt editor.** Verified connections open on the playing tone, with saved
   channels beside the stage. The stage, file editor and Tone Locker offer
   Undo, Redo and Revert to original. Verified edits are retained as per-channel session
-  drafts. Channel switches play the saved tone. The paired Linux and macOS USB
-  routes can reuse downloaded settings while the same receiver covers the
+  drafts. Clean channel switches play the saved tone. Returning to an edited
+  channel auditions its retained draft, with native verification pending.
+  The paired Linux and macOS USB routes can reuse downloaded settings while the
+  same receiver covers the
   library, with an addressed check when that evidence expires. A tone or FX
   setup saved on the PODxt refreshes its librarian name after 2.5 seconds.
   Offline, the editor opens a remembered library backup or a labelled default. Edit amp, cab, and effect settings and save copies.
