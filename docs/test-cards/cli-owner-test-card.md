@@ -353,8 +353,11 @@ capture folders. Run each separately.
   verify the original selection returns. `--retry` only repeats silent
   or incomplete preflight after checked release. If a retry occurs,
   check its reason and delay in the log. Do not induce failure to force a
-  retry. Edit Buffer is Linux-only. On macOS expect `refused` with
-  `That Variax editor operation requires Linux.` before discovery.
+  retry.
+- Edit Buffer is available on supported Linux and macOS USB routes.
+  On macOS use the verified PODxt Live relay described below. An opened
+  route without working-buffer read support refuses the capture before
+  issuing the two settings reads.
 - PODxt reads leave the current channel and tone unchanged. The tone
   bank contains saved channels, the full library contains tones and
   setups, and the startup capture represents the playing tone. Check the
@@ -402,6 +405,36 @@ then a new tab and the named saved copy. The playing tone stays unchanged.
 Check the startup read and release followed by the local editor actions.
 If the read stops or fails, stop the test before opening a capture.
 Session progress can contain JSON lines alongside text messages.
+
+#### Paired macOS Variax Get check (#435)
+
+Use the same macOS USB package and verified PODxt Live relay throughout.
+Keep the Variax attached with a known saved preset selected and no unsaved
+working-buffer edits. Record the build, revision, route, guitar bank and
+slot, and starting model. Follow the card's private output and backup
+instructions.
+
+1. With Workbench and other device clients closed, run the
+   `--edit-buffer` command above with a fresh private `current.vwm` path.
+   Record the terminal result and checked release, and confirm the guitar
+   still has the starting preset selected.
+2. Open Workbench from the same package. Let startup finish, then confirm
+   the starting preset and working settings before using
+   **Guitar actions → Read current model from guitar…**. Save the captured
+   model to a fresh private `gui-current.vwm` with **Save As…**. Confirm
+   the preset remains selected and record the held connection's checked
+   release when Workbench closes.
+3. Compare decoded names, body and pickup choices, controls, and tuning in
+   the two models. Correlate each explicit read with its two 32-word
+   metadata requests at 851 and 883 and check that neither read sends a
+   Program Change. Record any intervening startup activity and any GUI
+   audition after adoption separately. If startup leaves a different
+   preset or working model, record the comparison as incomplete.
+
+Keep the model files and raw session logs private. Record the results against
+the [native acceptance criteria](https://github.com/guirossibrum/VariaxWorkbench/issues/435).
+The [merged offline and macOS compile checks](https://github.com/guirossibrum/VariaxWorkbench/issues/435#issuecomment-7269149866)
+verified the shared two-span procedure.
 
 ### PODxt read-only preparation
 
