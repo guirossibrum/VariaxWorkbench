@@ -65,6 +65,10 @@ const DESKTOP_METADATA: &[(&str, Coverage)] = &[
     ("Desktop launcher version and build", workbench(W::Version)),
     ("Desktop screenshot output", workbench(W::Gui)),
     (
+        "ShellAction::OpenConnectedEditors · completed captures via open-downloaded-group",
+        workbench(W::Session),
+    ),
+    (
         "Saved Device Check report copy",
         workbench(W::CheckReportCopy),
     ),

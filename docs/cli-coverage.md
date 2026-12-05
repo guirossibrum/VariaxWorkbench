@@ -970,7 +970,14 @@ family or a numbered capture in a new tab. The session keeps earlier captures
 and existing tabs through cancelled and failed reads. Use Save As to keep a
 downloaded document. Standalone captures require a new output path and use
 atomic, non-overwriting saves. Native verification is pending.
-Remaining connection-window actions are tracked on
+Use `open-downloaded-group FAMILY CAPTURE [FAMILY CAPTURE ...]` to adopt
+explicitly listed, already completed captures in the supplied order. The
+session reports each result and focuses the first tab opened. If every
+capture fails, the command fails and leaves no active tab. Invalid command
+syntax leaves the session unchanged. This covers completed-capture
+adoption for **Open connected editors**. Discovery and starting downloads
+for the selected group remain pending on its inventory row. Other
+connection-window actions are tracked on
 [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316).
 
 #### Device diagnostics and string volume (#379)

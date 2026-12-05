@@ -72,6 +72,10 @@ comparisons remain pending.
 
 Editors and CLI:
 
+- `session open-downloaded-group` opens explicitly listed completed captures
+  in order and focuses the first successful tab. A synthetic CLI fixture
+  verifies partial success and typed results. Native group discovery and
+  download remain pending ([#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316)).
 - The Variax connection card labels a retained library from an earlier
   attachment as unverified and points to Refresh. Offline fixtures cover
   same-attachment revalidation, changed-attachment reuse, checked Refresh,
