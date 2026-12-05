@@ -1,10 +1,10 @@
 # Variax editor working-buffer test (#204)
 
-The editor has separate compile-time switches for automatic live editing,
-physical draft replay and manual Send Edit Buffer. #410 decision 1 opens
-automatic live editing and explicit preset selection for the first owner run.
-Live editing is the standard behavior, including with Follow selector off.
-Offline tests check the editor sequences against Workbench 1.75.
+See [generated switch availability](../switch-state.md) for automatic live
+editing, physical draft replay and manual Send Edit Buffer. #410 decision 1
+covers automatic live editing and explicit preset selection. Live editing is
+the standard behavior, including with Follow selector off. Offline tests
+check the editor sequences against Workbench 1.75.
 
 Use a verified recorded library backup and the
 [owner USB package](../release-build.md#private-owner-usb-build).
@@ -29,10 +29,9 @@ intermediate image for each tuning transition tested.
    final program and listen for the resulting tuning.
 3. Select another position in the editor, then click the dirty position
    to audition its draft. Turn the guitar selector to a clean position
-   and confirm the editor follows. Turn back to the dirty position and
-   confirm the physical selector recalls the saved sound while the local
-   draft remains in the editor. Physical draft replay and manual **Send
-   Edit Buffer** require their separate approved builds.
+   and confirm the editor follows. Use the separate
+   [Follow draft replay check](https://github.com/guirossibrum/VariaxWorkbench/issues/469)
+   for the physical return to a dirty position.
 4. Turn Follow selector off. Repeat a model change, a string shift, a
    saved tone position change and a saved preset click. Check that each
    plays and the editor keeps its selection when the guitar selector moves.
@@ -45,6 +44,41 @@ intermediate image for each tuning transition tested.
 
 This path addresses the guitar working buffer. Stored-bank operations are
 covered separately by #205.
+
+## Manual Send Edit Buffer (#460)
+
+Use this step only during an already approved owner run with
+[G6 edit-buffer write](../hardware-gates.md#g6--edit-buffer-write) available.
+Use the supported rig and owner USB package above. Wait for verified
+connection and startup to finish before recording the manual action.
+
+1. Turn **Follow selector** off. Select a known clean library position A in
+   the editor and note its sound. Use the physical selector to recall a
+   different saved position B. Check that B sounds distinct and that the
+   editor still shows A.
+2. Mark the time and choose **Guitar actions → Send Edit Buffer** once.
+   Expect the guitar to sound like A while the editor and physical selector
+   keep their positions. Correlate the typed `send_edit_buffer` result
+   with disposition `applied` and one full `0x43` working-buffer upload and zero Program Changes, read-backs
+   or stores in that action. This is the Workbench 1.75
+   `SendDeviceEditBuffer` sequence.
+3. Move the physical selector away from B and back to recall it. Confirm the
+   saved B sound returns. Stop on unexpected sound, a busy rig or an error.
+   Record the build, source revision, route, action time, audible result and
+   checked release when the editor closes. If release reports a warning,
+   record it and stop. Keep the session log private.
+
+The [CLI equivalent](../cli-coverage.md#variax-playback-and-backup) runs in
+`session` on supported Linux USB with a Variax model selected.
+`variax send-edit-buffer [--unit ID] --yes --confirm` requires both device
+consent and confirmation. If the owner run includes this CLI action,
+record its checked release separately.
+See the [offline evidence and remaining native acceptance](https://github.com/guirossibrum/VariaxWorkbench/issues/460#issuecomment-7434140525).
+
+Use [#399](https://github.com/guirossibrum/VariaxWorkbench/issues/399#issuecomment-7426627969)
+for Get adoption and Backup Bundle playback, and the
+[paired macOS Get card](cli-owner-test-card.md#paired-macos-variax-get-check-435)
+for the GUI and CLI read comparison.
 
 ## Prepare the optional local override offline
 
