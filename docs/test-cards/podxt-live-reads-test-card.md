@@ -96,9 +96,9 @@ GUI notification reads. The notification test can run with automatic draft
 replay disabled. Save checks require a verified backup, a restore
 procedure and the selected test slots.
 
-1. Select two saved channels rapidly on the PODxt. Check that the sidebar
-   and playing tone follow the hardware. The app should send neither a
-   Program Change nor a current-tone read for either physical selection.
+1. Select two clean, saved channels rapidly on the PODxt. Check that the
+   sidebar and playing tone follow the hardware. The app should send neither
+   a Program Change nor a current-tone read for either physical selection.
    Click a covered, clean sidebar channel and confirm that the #386 flow
    sends one Program Change before the selection is displayed. An echo
    from the PODxt must cause no further sends.
@@ -122,9 +122,15 @@ procedure and the selected test slots.
    the active tone selected. For an approved amp setup save, the app
    updates an existing local setup without reading the stored address.
    Restore the test slots using the approved procedure.
-5. With a retained local draft, select its channel on the PODxt. Confirm
-   that the draft remains available locally and the editor sends no Program
-   Change or draft replay.
+5. Check [automatic draft replay availability](../switch-state.md) for the
+   build under test. On a build with replay disabled, select the channel of
+   a retained local draft on the PODxt. Confirm that the draft remains
+   available locally and the editor sends no Program Change or draft replay.
+   On a build with replay enabled, use the separate
+   [PODxt Live draft replay test card](podxt-draft-replay-test-card.md).
+   Physical selection of the edited channel sends one `03 74` working-buffer
+   frame through the held session before the editor displays the draft, with
+   zero outgoing Program Changes.
 
 This trace follows `L6SharcTonePatchManager.OnPC`, `OnCC` and `OnSysex`,
 `L6Editor.OnMIDIPatchChange`, `OnMIDIParamChange` and `OnMIDISave`, and
