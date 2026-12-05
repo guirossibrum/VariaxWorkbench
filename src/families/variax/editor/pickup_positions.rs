@@ -30,7 +30,7 @@ impl VariaxEditor {
         }
     }
 
-    fn open_pickup_positions(&mut self, slot: u32) {
+    pub(super) fn open_pickup_positions(&mut self, slot: u32) {
         let Some(body) = self.model_id(BODY) else {
             return;
         };

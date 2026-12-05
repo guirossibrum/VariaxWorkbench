@@ -78,6 +78,13 @@ Editors and CLI:
   pixel-center sampling. Offline fixtures cover the Special Bird edge case
   and preserve drag values and Undo. Owner visual acceptance remains open
   ([#190](https://github.com/guirossibrum/VariaxWorkbench/issues/190)).
+- Variax Pickup Positions confirmation applies angle and position in one
+  Undo step and auditions through the normal working-buffer path. A held
+  fake verifies pointer and keyboard confirmation, full and difference
+  sends, and zero sends on browsing, no-op, Cancel, or Escape. Native Follow
+  observations remain tracked in [#202](https://github.com/guirossibrum/VariaxWorkbench/issues/202)
+  and [#275](https://github.com/guirossibrum/VariaxWorkbench/issues/275)
+  ([#400](https://github.com/guirossibrum/VariaxWorkbench/issues/400)).
 - The Workbench HD desktop tab and `preset inspect FILE` share the read-only
   WB2P, WB2K and WB2B name preview. The adaptive layout replaces the HD500X
   desktop tab and its discovery entry. The HD500X CLI remains available ([#524](https://github.com/guirossibrum/VariaxWorkbench/issues/524)).
