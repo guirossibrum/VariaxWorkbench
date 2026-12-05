@@ -125,9 +125,11 @@ Editors and CLI:
   route remains unavailable
   ([#527](https://github.com/guirossibrum/VariaxWorkbench/issues/527)).
 - The Workbench HD 12-by-5 librarian supports selection, Select All, and
-  offline copy and paste with per-slot history. Edited rows show
-  “Modified · not stored on device.” Synthetic desktop and CLI tests cover
-  clipboard edits and lossless Save As ([#528](https://github.com/guirossibrum/VariaxWorkbench/issues/528)).
+  offline copy and paste with per-slot history. “Modified from original”
+  compares the row with the loaded file revision and “Unsaved” tracks changes
+  since the last save. Synthetic desktop and CLI tests cover clipboard edits
+  and lossless Save As ([#528](https://github.com/guirossibrum/VariaxWorkbench/issues/528),
+  [#411](https://github.com/guirossibrum/VariaxWorkbench/issues/411)).
 - Three Guitar XT profiles record file and identity targets, tone members,
   static USB IDs, Java firmware floors, banks and capabilities. Five offline
   tests cover profile data, refusal of deferred IDs and fake admission.

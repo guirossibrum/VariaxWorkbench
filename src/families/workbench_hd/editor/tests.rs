@@ -404,7 +404,14 @@ fn librarian_buttons_copy_a_retained_draft_and_paint_the_shared_status() {
         draw(editor, vec![egui::Event::PointerMoved(pos), pointer(true)]);
         draw(editor, vec![pointer(false)]);
     };
+    let assert_status = |editor: &mut WorkbenchHdTab, modified: bool, unsaved: bool| {
+        let shapes = draw(editor, vec![]);
+        assert_eq!(label(&shapes, "Modified from original").is_some(), modified);
+        assert_eq!(label(&shapes, "Unsaved").is_some(), unsaved);
+        assert!(label(&shapes, "Modified · not stored on device").is_none());
+    };
 
+    assert_status(&mut editor, false, false);
     click(&mut editor, "Select All");
     for slot in 0..PRESETS_PER_BANK {
         assert!(editor.drafts.is_selected(PresetSlot::new(0, slot).unwrap()));
@@ -417,25 +424,13 @@ fn librarian_buttons_copy_a_retained_draft_and_paint_the_shared_status() {
     let destination = PresetSlot::new(0, 1).unwrap();
     assert_eq!(editor.drafts.selected(), Some(destination));
     assert_eq!(editor.drafts.entry(destination), Some(("Source", true)));
-    assert!(
-        label(
-            &draw(&mut editor, vec![]),
-            "Modified · not stored on device"
-        )
-        .is_some()
-    );
+    assert_status(&mut editor, true, true);
     click(&mut editor, "Undo");
     assert_eq!(
         editor.drafts.entry(destination),
         Some(("Destination", false))
     );
-    assert!(
-        label(
-            &draw(&mut editor, vec![]),
-            "Modified · not stored on device"
-        )
-        .is_none()
-    );
+    assert_status(&mut editor, false, false);
     click(&mut editor, "Redo");
     assert_eq!(editor.drafts.entry(destination), Some(("Source", true)));
 
@@ -445,12 +440,15 @@ fn librarian_buttons_copy_a_retained_draft_and_paint_the_shared_status() {
     assert_eq!(editor.file.as_ref().unwrap().names()[1], "Source");
     assert_eq!(std::fs::read(original).unwrap(), bank);
     assert!(editor.drafts.is_modified(destination));
+    assert_status(&mut editor, true, false);
     click(&mut editor, "Undo");
     assert_eq!(
         editor.drafts.entry(destination),
         Some(("Destination", true))
     );
     assert!(!editor.drafts.is_modified(destination));
+    assert_status(&mut editor, false, true);
     click(&mut editor, "Redo");
     assert_eq!(editor.drafts.entry(destination), Some(("Source", false)));
+    assert_status(&mut editor, true, false);
 }
