@@ -721,15 +721,35 @@ fn synthetic_bean_usb_selection_refuses_pro_and_detects_detach() {
     assert!(unique_podxt(&tree.usb, expected).is_err());
     fs::write(physical.join("idProduct"), "5044\n").unwrap();
     let rig = tree.root.lock();
+    let admission = |reply: &crate::identity::Identity| {
+        unique_podxt(&tree.usb, expected)?;
+        if !profile.matches_identity(reply) {
+            return Err("wrong PODxt identity member".to_owned());
+        }
+        Ok(identity())
+    };
+    let wrong = ScopedRawMidiLink::open_with(
+        &selection(),
+        &rig,
+        || false,
+        || admission(&live_identity),
+        |_| panic!("wrong member must not open a link"),
+        |_| unreachable!(),
+        |_| unreachable!(),
+    )
+    .err()
+    .unwrap();
+    assert!(matches!(
+        wrong.failure,
+        RawMidiOpenFailure::Attachment(ref reason) if reason.contains("wrong PODxt identity member")
+    ));
+
     let (port, peer) = pair();
     let link = ScopedRawMidiLink::open_with(
         &selection(),
         &rig,
         || false,
-        || {
-            unique_podxt(&tree.usb, expected)?;
-            Ok(identity())
-        },
+        || admission(&bean_identity),
         |_| Ok(port),
         |_| Ok(node()),
         |_| unreachable!(),
