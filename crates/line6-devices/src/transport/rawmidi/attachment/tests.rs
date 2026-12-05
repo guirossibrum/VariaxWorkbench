@@ -1,6 +1,6 @@
 use super::*;
 use crate::device_lock::LockError;
-use inventory::{Inode, probe_with};
+use inventory::{Inode, probe_with, unique_podxt};
 use native::close_once;
 use std::cell::Cell;
 use std::fs;
@@ -692,4 +692,55 @@ fn passive_read_observations_discard_empty_polls_and_private_error_text() {
     }));
     assert_eq!(records[0].outcome, Outcome::Packet);
     assert_eq!(records[1].outcome, Outcome::Failed);
+}
+
+#[test]
+fn synthetic_bean_usb_selection_refuses_pro_and_detects_detach() {
+    use crate::family::podxt::profile::{SharcProduct, SharcProfile};
+
+    let tree = InventoryFixture::new();
+    let profile = SharcProfile::for_file_id(SharcProduct::Podxt.file_id()).unwrap();
+    let usb = profile.static_usb_id.unwrap();
+    let expected = (usb.vid, usb.pid);
+    let physical = tree.usb.join("8-2.1");
+    fs::write(physical.join("idProduct"), "5044\n").unwrap();
+    assert_eq!(unique_podxt(&tree.usb, expected).unwrap(), physical);
+    let bean_identity = crate::identity::Identity::parse(&[
+        0xf0, 0x7e, 0x7f, 0x06, 0x02, 0x00, 0x01, 0x0c, 0x03, 0x00, 0x02, 0x00, 0x00, 0x03, 0x00,
+        0x01, 0xf7,
+    ])
+    .unwrap();
+    assert!(profile.matches_identity(&bean_identity));
+    let live_identity = crate::identity::Identity::parse(&[
+        0xf0, 0x7e, 0x7f, 0x06, 0x02, 0x00, 0x01, 0x0c, 0x03, 0x00, 0x0a, 0x00, 0x00, 0x03, 0x00,
+        0x01, 0xf7,
+    ])
+    .unwrap();
+    assert!(!profile.matches_identity(&live_identity));
+    fs::write(physical.join("idProduct"), "5050\n").unwrap();
+    assert!(unique_podxt(&tree.usb, expected).is_err());
+    fs::write(physical.join("idProduct"), "5044\n").unwrap();
+    let rig = tree.root.lock();
+    let (port, peer) = pair();
+    let link = ScopedRawMidiLink::open_with(
+        &selection(),
+        &rig,
+        || false,
+        || {
+            unique_podxt(&tree.usb, expected)?;
+            Ok(identity())
+        },
+        |_| Ok(port),
+        |_| Ok(node()),
+        |_| unreachable!(),
+    )
+    .unwrap();
+    fs::remove_file(&physical).unwrap();
+    assert!(unique_podxt(&tree.usb, expected).is_err());
+    link.finish_with(|port| {
+        tree.root.assert_locked();
+        close_once(port)
+    })
+    .unwrap();
+    assert_closed_without_traffic(&peer);
 }
