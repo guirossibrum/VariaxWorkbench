@@ -79,6 +79,75 @@ fn click_pod(context: &egui::Context, app: &mut Workbench, id: &'static str) {
     );
 }
 
+#[test]
+fn file_stage_html_exports_the_active_draft_through_the_typed_picker() {
+    use crate::editor::FakeDialogs;
+    use std::fs;
+
+    let directory = tempfile::tempdir().unwrap();
+    let output = directory.path().join("draft.html");
+    let (ctx, mut app) = app();
+    let log = capture_close_log(&ctx);
+    click_pod(&ctx, &mut app, "open-pod");
+    let editor = app.podxt_mut();
+    editor.table_view_in_test = true;
+    editor.show_file_stage();
+    for name in ["Other tone", "Current tone"] {
+        editor.import_pod_document(
+            pod_preset::PodTone::new_podxt_tone(name)
+                .unwrap()
+                .into_bytes(),
+        );
+    }
+    let index = editor.pod_selected.unwrap();
+    editor
+        .edit_pod_tone(index, |tone| {
+            tone.set_metadata(
+                pod_preset::PodMetadata::Notes,
+                "Draft & <note>\rSecond line\r\nThird line\nFourth line",
+            )
+        })
+        .unwrap();
+    let draft = editor.pod_library.tone(index).unwrap().as_bytes().to_vec();
+    app.dialogs = Box::new(FakeDialogs {
+        save: [Some(output.clone())].into(),
+        ..Default::default()
+    });
+    let frame = ctx.run(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                Pos2::ZERO,
+                egui::vec2(1200.0, 8000.0),
+            )),
+            ..Default::default()
+        },
+        |ctx| app.render(ctx),
+    );
+    click_pod_at(
+        &ctx,
+        &mut app,
+        locker::tests::label_position(&frame, "File actions"),
+    );
+    click_pod(&ctx, &mut app, "export-file-tone-list");
+    recording_frame(&ctx, &mut app, vec![]);
+
+    let html = fs::read_to_string(output).unwrap();
+    assert!(html.contains(
+        "<td>1</td><td>Current tone</td><td>Draft &amp; &lt;note&gt;<br>Second line<br>Third line<br>Fourth line</td>"
+    ));
+    assert!(!html.contains("Other tone"));
+    assert_eq!(
+        app.podxt().pod_library.tone(index).unwrap().as_bytes(),
+        draft
+    );
+    assert!(app.podxt().pod_library.is_dirty(index));
+    assert_close_log(
+        log,
+        &["Draft &", "draft.html"],
+        &[("export_file_tone_list", "applied")],
+    );
+}
+
 fn click_pod_model_enable(
     context: &egui::Context,
     app: &mut Workbench,

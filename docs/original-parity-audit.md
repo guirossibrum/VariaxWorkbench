@@ -130,9 +130,9 @@ what is left.
 
 **Original:** `L6EditorApp.OnAction` → `L6BundleHTMLExport.ShowExportHTMLDlg` → `ExportHTML`, or `L6Librarian.SaveBundle` / `OpenFile` with bundle formats. HTML and reopening/exporting a downloaded image are local. Device download in P10/V07 is separate.
 
-**Workbench:** Variax's formatter and the PODxt Locker produce Location/Name/Notes lists. The PODxt file-stage Export file tone list still uses Location/Tone only. The editors export and reopen supported native bundles. Checked Backup Device and Save Backup Bundle are separate device actions.
+**Workbench:** Variax and PODxt file and library exports use Location, Name and Notes. PODxt file-stage and CLI exports use a single numbered row for a standalone tone or the ordered headings and locations of the active bundle or collection. Synthetic tests cover escaped notes, source preservation and destination collisions. The editors export and reopen supported native bundles. Checked Backup Device and Save Backup Bundle are separate device actions.
 
-**Finding:** **Open**. Reconcile the PODxt file-stage HTML fields and export scope, and complete the remaining library export/replace workflow in [#402](https://github.com/guirossibrum/VariaxWorkbench/issues/402). The full-program and manifest tools are separate from the original fixed-bundle path.
+**Finding:** **Open**. Complete native browser verification and the remaining library replacement workflow in [#402](https://github.com/guirossibrum/VariaxWorkbench/issues/402). The full-program and manifest tools are separate from the original fixed-bundle path.
 
 ### S08. AskSave on change of patch/file, close editor/browser, Quit
 
