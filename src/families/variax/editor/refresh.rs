@@ -1346,7 +1346,7 @@ fn read_on_companion(
                 }
                 #[cfg(not(test))]
                 let (result, cleanup_failed) =
-                    read_library_on(rig, &request, &progress, cancelled, &kind);
+                    read_library_on(rig, &request, &progress, cancelled, &kind, false);
                 #[cfg(test)]
                 let (result, cleanup_failed) = {
                     let link =
@@ -1417,11 +1417,29 @@ fn read_library_with_wait(
 ) -> ReadResult {
     use line6_devices::device_lock::DeviceLock;
     let cancelled = || stop.load(Ordering::Relaxed);
-    let rig = match acquired {
-        Some(acquired) => DeviceLock::acquire_for_download(cancelled, acquired),
-        None => DeviceLock::acquire().map_err(|error| error.to_string()),
-    }?;
-    read_library_on(&rig, attachment, progress, &cancelled, kind).0
+    with_checked_direct_fallback(
+        attachment,
+        || match acquired {
+            Some(acquired) => DeviceLock::acquire_for_download(cancelled, acquired),
+            None => DeviceLock::acquire().map_err(|error| error.to_string()),
+        },
+        |rig| read_library_on(&rig, attachment, progress, &cancelled, kind, true).0,
+    )
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+fn with_checked_direct_fallback<G, T>(
+    attachment: &Attachment,
+    acquire: impl FnOnce() -> Result<G, String>,
+    open: impl FnOnce(G) -> Result<T, ReadFailure>,
+) -> Result<T, ReadFailure> {
+    let rig = acquire()?;
+    if !attachment.direct_fallback_safe() {
+        return Err("The paired Variax companion is no longer available."
+            .to_owned()
+            .into());
+    }
+    open(rig)
 }
 
 #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
@@ -1431,6 +1449,7 @@ fn read_library_on(
     progress: &AtomicUsize,
     cancelled: &dyn Fn() -> bool,
     kind: &ReadKind,
+    direct: bool,
 ) -> (ReadResult, bool) {
     use variax_workbench::hardware_gates::run_if_unlocked;
     for gate in REFRESH_PREREQUISITES {
@@ -1445,7 +1464,7 @@ fn read_library_on(
         );
     }
     match run_if_unlocked(Gate::FullBackupRead, || {
-        Ok(native::open(rig, attachment, cancelled))
+        Ok(native::open(rig, attachment, cancelled, direct))
     }) {
         Ok(Ok(link)) if let ReadKind::Connection { preferences } = kind => {
             read_connection_exchange(
@@ -1667,6 +1686,37 @@ pub(super) mod tests {
     use super::*;
     use crate::editor::{Scan, detection, tests::app};
     use variax_workbench::device_probe::{OsMetadataSource, PODXT_LIVE_USB, SyntheticSysfs};
+
+    #[test]
+    fn direct_fallback_rechecks_companion_after_waiting_for_rig() {
+        use std::sync::mpsc;
+
+        let attachment = Attachment::verified(&verified_tab()).unwrap();
+        let companion = attachment.companion.as_ref().unwrap().clone();
+        assert!(attachment.direct_fallback_safe());
+        let (waiting_tx, waiting_rx) = mpsc::channel();
+        let (acquired_tx, acquired_rx) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(move || {
+                with_checked_direct_fallback(
+                    &attachment,
+                    || {
+                        waiting_tx.send(()).unwrap();
+                        acquired_rx.recv().unwrap();
+                        Ok(())
+                    },
+                    |_| -> Result<(), ReadFailure> {
+                        panic!("stale ownership must not open the route")
+                    },
+                )
+            });
+            waiting_rx.recv().unwrap();
+            companion.stop();
+            acquired_tx.send(()).unwrap();
+            let error = worker.join().unwrap().unwrap_err();
+            assert!(error.message.contains("companion is no longer available"));
+        });
+    }
 
     struct VerifiedRig {
         metadata: SyntheticSysfs,
