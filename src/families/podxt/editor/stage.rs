@@ -1433,7 +1433,6 @@ impl PodxtEditor {
                 }
             });
         } else {
-            let name_changed = self.pod_name != tone.name();
             let kind = tone.container();
             let context = self
                 .pod_selected
@@ -1459,24 +1458,16 @@ impl PodxtEditor {
                 #[cfg(test)]
                 self.pod_buttons.insert("stage-name", response.rect);
                 if response.changed() {
-                    self.stage
-                        .text_draft_log
-                        .get_or_insert_with(|| diagnostics::operation(ui.ctx()));
-                }
-                let input = if response.lost_focus()
-                    && ui.input(|input| input.key_pressed(egui::Key::Enter))
-                {
-                    Some(PodxtCommandInput::Keyboard)
-                } else if name_changed {
-                    diagnostics::click_input(&ui.button("Apply name")).map(Into::into)
-                } else {
-                    None
-                };
-                if let Some(input) = input {
                     let log = diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::ApplyName)
-                        .with_input(input);
+                        .with_input(PodxtCommandInput::Keyboard);
                     log.record(Disposition::Accepted);
-                    log.finish(self.apply_pod_name());
+                    let outcome = self.apply_pod_name();
+                    if outcome == Disposition::Failed {
+                        self.stage
+                            .text_draft_log
+                            .get_or_insert_with(|| diagnostics::operation(ui.ctx()));
+                    }
+                    log.finish(outcome);
                 }
                 ui.vertical(|ui| {
                     ui.push_id(("metadata", index), |ui| {
