@@ -31,6 +31,11 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
   program comparison are recorded in the [verified status history](status-history.md)
   and [package evidence reconciliation](https://github.com/guirossibrum/VariaxWorkbench/issues/424#issuecomment-7426565933).
 
+- [ ] [#423](https://github.com/guirossibrum/VariaxWorkbench/issues/423) awaits a
+  native VDI disconnect and return with the guitar tab closed and the PODxt USB
+  attachment still connected. Verify that **Open guitar editor** appears after
+  guitar verification and reopens the earlier session library without a second sweep.
+
 - [ ] [#421](https://github.com/guirossibrum/VariaxWorkbench/issues/421) tracks hardware startup sync with an edited Variax buffer. Refresh playback is enabled under #463. Verify that normal startup restores the edited working model and that a bank-boundary stop follows the name-based Program Change and buffer restore sequence.
 
 - [ ] [#420](https://github.com/guirossibrum/VariaxWorkbench/issues/420) awaits

@@ -564,8 +564,18 @@ impl Tabs {
             self.active = Some(entry.id);
             return Ok((entry.id, false));
         }
-        if let Some(mut entry) = self.parked.remove(&device.key) {
-            self.dismissed.remove(&device.key);
+        let dismissed = self.dismissed_key(&device.key).cloned();
+        let parked = self.parked.remove(&device.key).or_else(|| {
+            let previous = dismissed.as_ref()?;
+            self.parked
+                .get(previous)
+                .filter(|entry| entry.reuses_library(&device))?;
+            self.parked.remove(previous)
+        });
+        if let Some(mut entry) = parked {
+            if let Some(key) = &dismissed {
+                self.dismissed.remove(key);
+            }
             let reuse = entry.reuses_library(&device);
             entry.device = Some(DeviceTab::present(device, false, reuse));
             let id = entry.id;
@@ -579,14 +589,27 @@ impl Tabs {
             .find(|family| family.info().id == device.key.family_id)
             .ok_or_else(|| format!("No editor is registered for {}.", device.model))?;
         let id = self.open(family, defaults, TabSource::New)?;
-        self.dismissed.remove(&device.key);
+        if let Some(key) = &dismissed {
+            self.dismissed.remove(key);
+        }
         let entry = self.entries.last_mut().expect("the device tab just opened");
         entry.device = Some(DeviceTab::present(device, false, false));
         Ok((id, true))
     }
 
     pub fn is_dismissed(&self, key: &DeviceKey) -> bool {
-        self.dismissed.contains(key)
+        self.dismissed_key(key).is_some()
+    }
+
+    fn dismissed_key(&self, key: &DeviceKey) -> Option<&DeviceKey> {
+        self.dismissed.get(key).or_else(|| {
+            // A VDI notice can change the guitar key within one USB attachment.
+            let upstream = key.podxt_upstream()?;
+            self.dismissed.iter().find(|previous| {
+                previous.family_id == key.family_id
+                    && previous.podxt_upstream().as_ref() == Some(&upstream)
+            })
+        })
     }
 
     pub fn index(&self, id: TabId) -> Option<usize> {
@@ -606,8 +629,7 @@ impl Tabs {
                 && entry.has_session_library()
                 && !entry.editor.dirty()
             {
-                // Retain document and library state, and release the route.
-                // Only the exact currently verified key may recover this tab.
+                // Retain the document and library under their original key.
                 entry.closing = false;
                 entry.editor.observe_device(None);
                 self.parked.insert(key, entry);
@@ -649,7 +671,12 @@ impl Tabs {
             .into_iter()
             .map(|device| (device.key.clone(), device))
             .collect();
-        self.dismissed.retain(|key| remaining.contains_key(key));
+        self.dismissed.retain(|key| {
+            remaining.contains_key(key)
+                || key
+                    .podxt_upstream()
+                    .is_some_and(|upstream| remaining.contains_key(&upstream))
+        });
         self.parked
             .retain(|key, entry| remaining.contains_key(key) || entry.session_library.is_some());
         for entry in &mut self.entries {
@@ -688,11 +715,15 @@ impl Tabs {
             }
         }
         for (key, device) in remaining {
-            if self.dismissed.contains(&key) {
+            if let Some(previous) = self.dismissed_key(&key).cloned() {
+                if previous != key
+                    && let Some(entry) = self.parked.get_mut(&previous)
+                {
+                    entry.observe_library_identity(&device);
+                }
                 continue;
             }
-            // An explicitly closed editor stays closed on the same
-            // attachment. A verified return can recover a parked RAM library.
+            // A verified return on a new USB attachment can recover a parked RAM library.
             let parked = self.parked.iter().find_map(|(previous, entry)| {
                 (previous != &key && previous.same_session_route(&key))
                     .then_some((previous.clone(), entry.reuses_library(&device)))

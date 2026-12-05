@@ -751,7 +751,7 @@ fn unreadable_or_ambiguous_snapshots_keep_connected_tabs_until_a_valid_snapshot(
 }
 
 #[test]
-fn dismissal_lasts_only_for_the_current_logical_attachment() {
+fn guitar_dismissal_without_a_library_lasts_for_the_podxt_usb_attachment() {
     let (ctx, mut app, source) = fixture();
     source.usb(true, false);
     tick(&ctx, &mut app);
@@ -775,8 +775,22 @@ fn dismissal_lasts_only_for_the_current_logical_attachment() {
     source.notice(&parent, SimulatedNotice::Connected);
     source.guitar(parent.clone());
     tick(&ctx, &mut app);
+    assert_eq!(entries(&app).len(), 1);
+    let (_, offered) = app.guitar_editor_offers().next().unwrap();
+    assert_ne!(*offered, old_key);
+    assert_eq!(offered.attachment, parent);
+
+    source.usb(false, false);
+    tick(&ctx, &mut app);
+    source.usb(true, false);
+    tick(&ctx, &mut app);
+    let new_parent = app.detection.as_ref().unwrap().attachment_key("8-2.1");
+    assert_ne!(new_parent, parent);
+    source.guitar(new_parent.clone());
+    tick(&ctx, &mut app);
     assert_eq!(entries(&app).len(), 2);
-    assert_ne!(entries(&app)[1].2.device.key, old_key);
+    assert_eq!(entries(&app)[1].2.device.key.attachment, new_parent);
+    assert!(app.guitar_editor_offers().next().is_none());
 }
 
 #[test]
@@ -4553,6 +4567,60 @@ fn guitar_replug_offers_the_closed_editor_on_the_same_attachment() {
         &frame(&ctx, &mut app, vec![]).shapes,
         "Open guitar editor"
     ));
+}
+
+#[test]
+fn noticed_vdi_return_offers_the_closed_guitar_editor_after_verification() {
+    let StartupRig {
+        ctx,
+        mut app,
+        source,
+        pod,
+        guitar,
+    } = completed_startup_rig();
+    let (_, guitar_tab, device) = entries(&app)[1];
+    let previous = device.device.key.clone();
+    let relay = &previous.attachment;
+    let pod_tab = app.tabs.active;
+    click_tab_close(&ctx, &mut app, guitar_tab);
+
+    source.notice(relay, SimulatedNotice::Disconnected);
+    tick(&ctx, &mut app);
+    assert_eq!(entries(&app).len(), 1);
+    assert!(app.guitar_editor_offers().next().is_none());
+
+    source.notice(relay, SimulatedNotice::Connected);
+    tick(&ctx, &mut app);
+    assert_eq!(entries(&app).len(), 1);
+    assert!(app.guitar_editor_offers().next().is_none());
+
+    source.guitar(relay.clone());
+    tick(&ctx, &mut app);
+    let returned = frame(&ctx, &mut app, vec![]);
+    assert_eq!(entries(&app).len(), 1);
+    assert_eq!(app.tabs.active, pod_tab);
+    assert!(has_label(&returned.shapes, "Guitar: Variax 600 3.10"));
+    assert!(has_label(&returned.shapes, "Open guitar editor"));
+    let (_, offered) = app.guitar_editor_offers().next().unwrap();
+    let offered = offered.clone();
+    assert_ne!(offered, previous);
+    assert_eq!(&offered.attachment, relay);
+
+    click_sync_label(&ctx, &mut app, "Open guitar editor");
+    let opened = frame(&ctx, &mut app, vec![]);
+    assert_eq!(entries(&app).len(), 2);
+    assert_eq!(app.tabs.active, Some(guitar_tab));
+    let (_, reopened_tab, device) = entries(&app)[1];
+    assert_eq!(reopened_tab, guitar_tab);
+    assert_eq!(device.device.key, offered);
+    assert!(device.verified_attachment().is_some());
+    assert!(has_label(
+        &opened.shapes,
+        "Earlier session library · source guitar unverified"
+    ));
+    assert!(!has_label(&opened.shapes, "Open guitar editor"));
+    assert_eq!(guitar.borrow().starts, 1);
+    assert_eq!(pod.borrow().starts, 1);
 }
 
 #[cfg(feature = "usb")]
