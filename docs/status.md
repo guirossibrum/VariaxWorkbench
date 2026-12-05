@@ -190,10 +190,12 @@ Editors and CLI:
 - CLI librarian Cancel restores the retained Variax working buffer (#518).
   Fake transport verifies the full upload after successive auditions with a
   different open document, the typed restore event, and refusal on another route.
-- Follow draft replay: when the guitar selector reaches a slot with session
-  edits, the editor and CLI send that edited copy after the settle delay,
-  and the editor offers Save, Discard or Cancel (#469). Close and Sync list
-  modified positions from shared per-slot session copies (#453, #469).
+- Variax Follow offers Save, Discard or Cancel for an unsaved standalone
+  model at either destination sync state. Paired offline fixtures verify
+  that accepting a clean slot sends nothing, accepting an unsynchronized
+  slot replays its draft, and Cancel keeps the open model and restores its
+  working buffer. Checked release is covered offline (#469). Close and Sync
+  list modified positions from shared per-slot session copies (#453, #469).
 - CLI Variax Follow reports baseline download progress and offers the shared
   Save, Discard or Cancel choice for a dirty standalone model. An offline
   rapid-selection test verifies that Cancel retains the last applied slot

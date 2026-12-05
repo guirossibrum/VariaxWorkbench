@@ -1346,10 +1346,12 @@ impl VariaxEditor {
         self.dispatch_live_control();
     }
 
-    fn follow_selection_pending(&self) -> bool {
-        self.parked_follow_library()
+    pub(super) fn follow_selection_pending(&self) -> bool {
+        let parked = self.parked_follow_library();
+        let standalone = parked.is_some() && !FOLLOW_DRAFT_REPLAY_LOCKED;
+        parked
             .or(self.document.as_ref())
-            .is_some_and(|document| self.follow.pending_selection(document))
+            .is_some_and(|document| self.follow.pending_selection(document, standalone))
     }
 
     fn dispatch_live_control(&mut self) {
