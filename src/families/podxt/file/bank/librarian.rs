@@ -541,6 +541,7 @@ fn save_library_html(
 
 fn write_html_tone(html: &mut String, location: &str, tone: &PodTone) -> Result<(), ToneError> {
     let notes = tone.metadata(PodMetadata::Notes)?.unwrap_or_default();
+    let notes = notes.replace("\r\n", "\n").replace('\r', "\n");
     writeln!(
         html,
         "<tr><td>{location}</td><td>{}</td><td>{}</td></tr>",

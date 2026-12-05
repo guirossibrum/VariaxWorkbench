@@ -452,8 +452,11 @@ fn podxt_file_export_keeps_notes_in_standalone_and_ordered_library_html() {
     let temp = tempfile::tempdir().unwrap();
     let file = |name: &str| temp.path().join(name).to_str().unwrap().to_owned();
     let mut tone = PodTone::new_podxt_tone("Open & <tone>").unwrap();
-    tone.set_metadata(PodMetadata::Notes, "First & <note>\nSecond line")
-        .unwrap();
+    tone.set_metadata(
+        PodMetadata::Notes,
+        "First & <note>\rSecond line\r\nThird line\nFourth line",
+    )
+    .unwrap();
     let collection = pod_bundle_from_tones(
         false,
         &[
@@ -486,7 +489,7 @@ fn podxt_file_export_keeps_notes_in_standalone_and_ordered_library_html() {
         assert_eq!(fs::read(input).unwrap(), source);
     }
 
-    let tone_row = "<td>1</td><td>Open &amp; &lt;tone&gt;</td><td>First &amp; &lt;note&gt;<br>Second line</td>";
+    let tone_row = "<td>1</td><td>Open &amp; &lt;tone&gt;</td><td>First &amp; &lt;note&gt;<br>Second line<br>Third line<br>Fourth line</td>";
     let standalone = fs::read_to_string(file("tone.html")).unwrap();
     assert!(standalone.contains(tone_row));
     assert_eq!(standalone.matches("<tr><td>").count(), 1);

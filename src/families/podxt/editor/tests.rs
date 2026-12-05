@@ -104,7 +104,7 @@ fn file_stage_html_exports_the_active_draft_through_the_typed_picker() {
         .edit_pod_tone(index, |tone| {
             tone.set_metadata(
                 pod_preset::PodMetadata::Notes,
-                "Draft & <note>\nSecond line",
+                "Draft & <note>\rSecond line\r\nThird line\nFourth line",
             )
         })
         .unwrap();
@@ -133,7 +133,7 @@ fn file_stage_html_exports_the_active_draft_through_the_typed_picker() {
 
     let html = fs::read_to_string(output).unwrap();
     assert!(html.contains(
-        "<td>1</td><td>Current tone</td><td>Draft &amp; &lt;note&gt;<br>Second line</td>"
+        "<td>1</td><td>Current tone</td><td>Draft &amp; &lt;note&gt;<br>Second line<br>Third line<br>Fourth line</td>"
     ));
     assert!(!html.contains("Other tone"));
     assert_eq!(
