@@ -88,7 +88,7 @@ pub fn topics(family: EditorFamily) -> &'static [Topic] {
             topic!(
                 "variax-tuning",
                 "Tuning editor",
-                "Open Tuning to set an offset for each string. Choose a saved tuning preset or adjust the strings individually. Twelve-string controls set the shifted string's pitch, detune and mix on models that support them."
+                "In the Alternate tuning card below the guitar, adjust each string's offset or choose a tuning from Presets. Changing offsets or applying a preset preserves the Enable setting. Saved offsets stay inactive while Enable is off. Twelve-string controls set the shifted string's pitch, detune and mix on models that support them."
             ),
         ],
     }

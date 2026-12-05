@@ -438,6 +438,22 @@ fn editor_help_lists_local_family_topics_without_an_online_action() {
     let guitar = ok(&mut cli(root, &["editor-help", "variax"]));
     assert!(guitar.contains("Tuning editor"));
     assert!(!guitar.contains("Tips"));
+    let tuning = ok(&mut cli(
+        root,
+        &["editor-help", "variax", "--topic", "Tuning editor"],
+    ));
+    for expected in [
+        "Alternate tuning card below the guitar",
+        "choose a tuning from Presets",
+        "Changing offsets or applying a preset preserves the Enable setting.",
+        "Saved offsets stay inactive while Enable is off.",
+        "Twelve-string controls set the shifted string's pitch, detune and mix on models that support them.",
+    ] {
+        assert!(
+            tuning.contains(expected),
+            "missing {expected:?} in {tuning}"
+        );
+    }
     let online = ok(&mut cli(
         root,
         &["editor-help", "podxt", "--topic", "Online"],
