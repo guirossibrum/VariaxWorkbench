@@ -59,27 +59,34 @@ each refresh so the responses describe one playing tone.
    and accept. Verify the pack query and all 299 addressed reads. Check
    that this refresh sends neither the two post-refresh globals nor an
    edit-buffer request. Verify the local copy uses the stored values again.
-4. Use **Get** in Tone Locker. Confirm it reads all 299 entries with no
-   pack query, globals or edit-buffer request in that operation. If the
-   session already holds a complete library, disconnect and reconnect the
-   same recognized device. Check that the connection window reports reuse,
-   with no sweep or automatic edit-buffer read on return.
+4. In Tone Locker, choose **Backup Device…** and save a new bundle.
+   Confirm identity followed by reads of all 299 stored addresses in bank
+   order. Check that the operation sends no pack query, global queries or
+   working-buffer read. With a complete library in memory, choose
+   **Get Bundle…** and save a separate export of the current Locker image.
+   Confirm that the export sends no device requests.
+   Disconnect and reconnect the same recognized device in that session.
+   Check that the connection window reports reuse, with no sweep or
+   automatic working-buffer read on return.
 5. On a fresh paired startup, confirm the linked guitar waits while the
    PODxt refresh is active and starts its sweep automatically when PODxt
    Model Sync finishes. Check that the refresh operation records pack,
-   library and applicable post-refresh phases. The refresh and Locker Get
-   sequences issue no channel selections, working-buffer writes or stores.
+   library and applicable post-refresh phases. Refresh and **Backup Device…**
+   issue no channel selections, working-buffer writes or stores.
+   **Get Bundle…** exports the in-memory library without device traffic.
 
 `L6Librarian.Init` and `actionPerformed` expose and dispatch Refresh in
 the shipped editor. `L6EditorApp.RefreshDevice` invokes the refresh path.
 The reference methods below it include `L6PODxtDevice.OnInit` and
 `UpdateInstalledPacks`,
-`L6PatchManager.RefreshBundle` and `RequestBundle`,
+`L6PatchManager.RefreshBundle`,
 `L6SharcTonePatchManager.RequestDeviceBank` and `RequestPatch`,
 `L6SharcToneEditor.OnPostRefresh`, `L6SharcToneDevice.QueryCurrentProgramNumber`
 and `QueryEditedState`, and `L6PatchManager.RequestEditBuffer` and
-`SetCurrentPatchData`. The approved #306 silence recovery and attachment
-checks still govern retries and ambiguous replies.
+`SetCurrentPatchData`. Line 6 Edit's `L6EditorApp.BackupDeviceTask` calls
+`L6PatchManager.RequestBundle` to read the stored banks and save a separate
+bundle. It skips the first-refresh probes. The approved #306 silence
+recovery and attachment checks still govern retries and ambiguous replies.
 
 ## #390 physical PODxt notifications
 
