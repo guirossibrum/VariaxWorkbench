@@ -315,6 +315,14 @@ pub struct DownloadTerminal<'a> {
 pub struct DownloadOutcome {
     pub capture: Option<Download>,
     pub startup: Result<(), CommandError>,
+    pub execution: DownloadExecution,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DownloadExecution {
+    Completed,
+    Skipped,
+    Cancelled,
 }
 
 pub(super) fn standalone(args: &[OsString]) -> Result<(), CommandError> {
@@ -493,6 +501,11 @@ impl Downloads {
                 return Ok(DownloadOutcome {
                     capture: None,
                     startup: Ok(()),
+                    execution: if skip {
+                        DownloadExecution::Skipped
+                    } else {
+                        DownloadExecution::Cancelled
+                    },
                 });
             }
             Choice::Decline => {
@@ -637,6 +650,7 @@ pub(super) fn finish_completed<B: super::workflow::Backend>(
     DownloadOutcome {
         capture: completed.download,
         startup,
+        execution: DownloadExecution::Completed,
     }
 }
 

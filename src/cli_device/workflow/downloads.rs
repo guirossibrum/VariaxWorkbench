@@ -362,7 +362,12 @@ pub(in crate::cli_device) fn run<B: Backend>(
                     }
                 },
             );
-            Err(error)
+            let execution = match failure.state {
+                State::CleanupFailed => crate::cli_output::ExecutionFailure::CleanupFailed,
+                State::Cancelled => crate::cli_output::ExecutionFailure::Cancelled,
+                _ => crate::cli_output::ExecutionFailure::Failed,
+            };
+            Err(error.with_execution_failure(execution))
         }
     }
 }

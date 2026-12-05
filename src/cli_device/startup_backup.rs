@@ -337,11 +337,31 @@ pub(super) fn write_alternate(
     terminal: &mut dyn std::io::Write,
 ) -> Result<(), CommandError> {
     if let Some(report) = report {
-        writeln!(terminal, "{}", report.render(false)?).map_err(|error| error.to_string())?;
+        let execution = if report
+            .units
+            .iter()
+            .any(|unit| unit.state == State::CleanupFailed)
+        {
+            crate::cli_output::ExecutionFailure::CleanupFailed
+        } else if report
+            .units
+            .iter()
+            .any(|unit| unit.state == State::Cancelled)
+        {
+            crate::cli_output::ExecutionFailure::Cancelled
+        } else {
+            crate::cli_output::ExecutionFailure::Failed
+        };
+        let rendered = report
+            .render(false)
+            .map_err(|error| error.with_execution_failure(execution))?;
+        writeln!(terminal, "{rendered}").map_err(|error| {
+            CommandError::from(error.to_string()).with_execution_failure(execution)
+        })?;
         let status = report.status();
         if let Some(mut error) = report.error {
             error.status = status;
-            return Err(error.reported());
+            return Err(error.with_execution_failure(execution).reported());
         }
     }
     Ok(())
