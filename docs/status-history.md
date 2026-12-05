@@ -29,7 +29,11 @@ See the [generated switch state](switch-state.md) for current build availability
 
 - [x] [#457](https://github.com/guirossibrum/VariaxWorkbench/issues/457) schedules the PODxt Live library before the linked Variax library at startup and on connection. Headless tests simulate the Variax verifying first on macOS and Linux routes, check its waiting card through the PODxt’s last slot, and verify it starts after checked release. Hardware verification is pending.
 
-- [x] [#455](https://github.com/guirossibrum/VariaxWorkbench/issues/455) uses one compact header on Home and every editor tab. Headless layout checks compare exact shared command rectangles and title bounds across Home, PODxt, Variax and HD500X at five widths, with macOS window-control clearance, high DPI and a modal state. Family commands follow Help through the editor actions hook. The CLI source guard covers the relocated controls.
+- [x] [#455](https://github.com/guirossibrum/VariaxWorkbench/issues/455) uses one compact header on Home and every editor tab.
+  The merge fixture covered Home, PODxt, Variax and HD500X. [Merge verification](https://github.com/guirossibrum/VariaxWorkbench/issues/455#issuecomment-7293290913)
+  The current fixture compares exact title and shared command rectangles across Home, PODxt, Variax and Workbench HD at five widths, including simulated macOS window-control clearance at 2× and the Detect confirmation.
+  Family commands follow Help through the editor actions hook. The GUI source guard covers the relocated controls.
+  Native visual verification at wide and wrapping widths remains pending. Reuse matching [#427 evidence](https://github.com/guirossibrum/VariaxWorkbench/issues/427#issuecomment-7433885125).
 
 - [x] [#453](https://github.com/guirossibrum/VariaxWorkbench/issues/453) part 1 shares the editor selection policy for synchronized slots and session drafts. Before-and-after fake links check editor Program Change, full working-buffer sends and replay on a hardware Program Change. A clean hardware Program Change produces no echo. The Variax fixture exercises replay with its test-only admission and pins the full synthetic frame for the pinned math profile.
 
