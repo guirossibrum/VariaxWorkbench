@@ -310,6 +310,10 @@ pub(super) trait FamilyTab: std::any::Any {
     fn busy(&self) -> bool {
         false
     }
+    /// Work that must stop before the shell can begin checked close.
+    fn busy_for_close(&self) -> bool {
+        self.busy()
+    }
     /// Foreground work that blocks editor commands. Live sends still hold the device busy.
     fn menu_busy(&self) -> bool {
         self.busy()

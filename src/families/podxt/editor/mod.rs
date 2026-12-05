@@ -4126,6 +4126,10 @@ impl FamilyTab for PodxtEditor {
         self.live.busy()
     }
     #[cfg(feature = "usb")]
+    fn busy_for_close(&self) -> bool {
+        self.live.busy_for_close()
+    }
+    #[cfg(feature = "usb")]
     fn menu_busy(&self) -> bool {
         self.live.menu_busy()
     }

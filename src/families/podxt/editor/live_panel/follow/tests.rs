@@ -919,3 +919,201 @@ fn dropping_follow_signals_stop_and_defers_the_join_until_release() {
     crate::editor::worker_release::wait_after_event_loop();
     assert!(released.load(Ordering::Acquire));
 }
+
+#[test]
+fn close_and_quit_keep_rendering_while_a_podxt_notification_read_is_stopping() {
+    use super::super::connection::with_owned_linux_link;
+    use crate::editor::PodxtEditor;
+    use std::sync::mpsc;
+    use variax_workbench::session_log::{SessionLog, Severity};
+
+    for (quit, release_fails) in [(false, false), (true, false), (true, true)] {
+        let ctx = egui::Context::default();
+        let (mut app, _) = connected_fixture(&ctx);
+        let tab = app.test_editor_id::<PodxtEditor>();
+        let folder = tempfile::tempdir().unwrap();
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(folder.path().to_owned()), Severity::Trace);
+        app.session_log_panel.use_log(log.clone());
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker_stop = Arc::clone(&stop);
+        let released = Arc::new(AtomicBool::new(false));
+        let worker_released = Arc::clone(&released);
+        let (release, wait_for_release) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            let held = Cell::new(true);
+            let writes = Cell::new(0);
+            let time = Cell::new(Duration::ZERO);
+            let result = with_owned_linux_link(
+                FakeLink {
+                    held: &held,
+                    writes: &writes,
+                    time: &time,
+                    script: VecDeque::new(),
+                    reply: None,
+                },
+                &AtomicBool::new(false),
+                Box::new(|_| Err("PODxt read cancelled.".into())),
+                |_| {
+                    wait_for_release
+                        .recv_timeout(Duration::from_secs(5))
+                        .unwrap();
+                    assert!(worker_stop.load(Ordering::Acquire));
+                    assert_eq!(writes.get(), 0);
+                    assert!(!worker_released.swap(true, Ordering::AcqRel));
+                    if release_fails {
+                        Err("Synthetic release failed.")
+                    } else {
+                        Ok(())
+                    }
+                },
+            );
+            (result, VecDeque::new())
+        });
+        app.podxt_mut().live.follow_read = Some(NotificationRead {
+            stop: Arc::clone(&stop),
+            thread: Some(thread),
+        });
+        let (frame_returned, wait_for_frame) = mpsc::channel();
+        // Unblock the synthetic release even if the UI waits in a join.
+        let watchdog = std::thread::spawn(move || {
+            let responsive = wait_for_frame.recv_timeout(Duration::from_secs(2)).is_ok();
+            release.send(()).unwrap();
+            responsive
+        });
+
+        if quit {
+            app.request_close(&ctx);
+        } else {
+            app.close_tab(tab, &ctx);
+        }
+        assert!(!stage_frame(&ctx, &mut app).is_empty());
+        let waiting = app.tabs.index(tab).is_some()
+            && !app.permit_close
+            && app.close_request.is_some()
+            && !released.load(Ordering::Acquire);
+        let _ = frame_returned.send(());
+        assert!(
+            watchdog.join().unwrap(),
+            "frame blocked while waiting for release"
+        );
+        assert!(waiting, "closing must wait for the read's checked release");
+        assert!(stop.load(Ordering::Acquire));
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while if quit {
+            !app.permit_close
+        } else {
+            app.tabs.index(tab).is_some()
+        } {
+            assert!(
+                Instant::now() < deadline,
+                "close did not finish after release"
+            );
+            stage_frame(&ctx, &mut app);
+            std::thread::yield_now();
+        }
+        assert!(released.load(Ordering::Acquire));
+        drop(guard);
+        let rows = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let releases: Vec<serde_json::Value> = rows
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|row| row["category"] == "checked_release" && row["endpoint"] == "podxt")
+            .collect();
+        assert_eq!(releases.len(), 1);
+        assert_eq!(releases[0]["success"], !release_fails);
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn cancelled_notification_read_discards_the_late_tone_and_notices() {
+    enum Scenario {
+        Active,
+        Cancel,
+        Reattach,
+    }
+
+    let ctx = egui::Context::default();
+    let (app, _) = connected_fixture(&ctx);
+    let attachment = app.tabs.entries[0].device.as_ref();
+    let playing = buffer("Original", 0);
+    let drive = podxt::Control::Drive.cc();
+    let original = playing.tone.cc(drive);
+    let edited = original ^ 1;
+    let seed_playing = |panel: &mut LivePanel| {
+        panel.editor.accept_follow(playing.clone());
+        panel.accept_editor_read(playing.clone(), &ctx);
+        panel.initial_refresh = false;
+        panel.live_editing = true;
+    };
+    for scenario in [Scenario::Active, Scenario::Cancel, Scenario::Reattach] {
+        let mut panel = LivePanel::default();
+        assert!(panel.set_device(attachment));
+        seed_playing(&mut panel);
+        let (finish, wait) = std::sync::mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            wait.recv_timeout(Duration::from_secs(5)).unwrap();
+            let mut late = valid_dump("Late tone");
+            late.raw[39 + usize::from(drive)] = edited;
+            (
+                Ok(NotificationUpdate::Read(ReadUpdate::Current(late))),
+                [(Instant::now(), podxt::FollowNotice::Clip)].into(),
+            )
+        });
+        panel.follow_read = Some(NotificationRead {
+            stop: Arc::default(),
+            thread: Some(thread),
+        });
+        match scenario {
+            Scenario::Active => {}
+            Scenario::Cancel => panel.cancel(),
+            Scenario::Reattach => {
+                panel.set_device(None);
+                assert!(panel.set_device(attachment));
+                seed_playing(&mut panel);
+            }
+        }
+        let cancelled = !matches!(scenario, Scenario::Active);
+        assert_eq!(panel.follow_read.as_ref().unwrap().cancelled(), cancelled);
+        finish.send(()).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while panel.follow_read.is_some() {
+            assert!(Instant::now() < deadline);
+            panel.poll_follow(&ctx);
+            std::thread::yield_now();
+        }
+        let tone = panel.snapshot.tone.as_ref().unwrap();
+        assert_eq!(tone.name(), "Original");
+        assert_eq!(tone.cc(drive), if cancelled { original } else { edited });
+        assert_eq!(panel.follow_notices.is_empty(), cancelled);
+    }
+}
+
+#[test]
+fn dropping_notification_read_defers_the_join_until_after_the_event_loop() {
+    let stop = Arc::new(AtomicBool::new(false));
+    let worker_stop = Arc::clone(&stop);
+    let (release, wait) = std::sync::mpsc::channel();
+    let (finished, completion) = std::sync::mpsc::channel();
+    let thread = std::thread::spawn(move || {
+        wait.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(worker_stop.load(Ordering::Acquire));
+        finished.send(()).unwrap();
+        (Err("PODxt read cancelled.".into()), VecDeque::new())
+    });
+    drop(NotificationRead {
+        stop: Arc::clone(&stop),
+        thread: Some(thread),
+    });
+    assert!(stop.load(Ordering::Acquire));
+    assert!(matches!(
+        completion.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    ));
+    release.send(()).unwrap();
+    crate::editor::worker_release::wait_after_event_loop();
+    completion.try_recv().unwrap();
+}

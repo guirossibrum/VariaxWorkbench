@@ -419,6 +419,14 @@ impl LivePanel {
         if self.follow_read.is_some() {
             return true;
         }
+        self.foreground_menu_busy()
+    }
+
+    pub(super) fn busy_for_close(&self) -> bool {
+        self.foreground_menu_busy() || self.editor.background_send()
+    }
+
+    fn foreground_menu_busy(&self) -> bool {
         self.worker.is_some()
             || self.editor.menu_busy()
             || self.store.busy()
@@ -494,16 +502,29 @@ impl LivePanel {
             return std::task::Poll::Pending;
         }
         #[cfg(any(test, target_os = "linux", target_os = "macos"))]
-        if let Some(read) = &mut self.follow_read {
-            let Some((result, _)) = read.poll(&egui::Context::default()) else {
-                return std::task::Poll::Pending;
-            };
-            self.follow_read = None;
-            return std::task::Poll::Ready(tabs::CloseRelease::Checked(result.map(|_| ())));
+        if self
+            .follow_read
+            .as_ref()
+            .is_some_and(|read| !read.is_finished())
+        {
+            return std::task::Poll::Pending;
         }
-        match self.follow.poll_close() {
-            std::task::Poll::Ready(tabs::CloseRelease::Idle) => {}
-            release => return release,
+        let std::task::Poll::Ready(follow_release) = self.follow.poll_close() else {
+            return std::task::Poll::Pending;
+        };
+        #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+        if let Some(mut read) = self.follow_read.take() {
+            let result = read.finish_close();
+            let result = match follow_release {
+                tabs::CloseRelease::Idle => result,
+                tabs::CloseRelease::Checked(follow) => result.and(follow),
+            };
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            let result = result.and(receiver_release.unwrap_or(Ok(())));
+            return std::task::Poll::Ready(tabs::CloseRelease::Checked(result));
+        }
+        if let tabs::CloseRelease::Checked(result) = follow_release {
+            return std::task::Poll::Ready(tabs::CloseRelease::Checked(result));
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if let Some(result) = receiver_release {
@@ -874,7 +895,9 @@ impl LivePanel {
         self.follow_notices.clear();
         self.tuner.device_notice(false);
         #[cfg(any(test, target_os = "linux", target_os = "macos"))]
-        drop(self.follow_read.take());
+        if let Some(read) = &self.follow_read {
+            read.cancel();
+        }
     }
 
     fn select_physical_channel(&mut self, target: Location, ctx: &egui::Context, log: CommandLog) {
@@ -1053,8 +1076,9 @@ impl LivePanel {
             let Some((result, mut notices)) = read.poll(ctx) else {
                 return;
             };
+            let cancelled = read.cancelled();
             self.follow_read = None;
-            if eligible {
+            if eligible && !cancelled {
                 match result {
                     Ok(update) => {
                         if let Some(update) = update.into_read(&self.save_ingress) {

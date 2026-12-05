@@ -413,6 +413,15 @@ impl NotificationUpdate {
 }
 
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+fn notification_cancelled(error: &str) -> bool {
+    // Release errors are appended by the transport and must still surface.
+    matches!(
+        error,
+        "PODxt Live operation cancelled." | "PODxt read cancelled."
+    )
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 type ReadResult = (
     Result<NotificationUpdate, String>,
     VecDeque<(Instant, podxt::FollowNotice)>,
@@ -427,9 +436,9 @@ pub(super) struct NotificationRead {
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 impl Drop for NotificationRead {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
+        self.cancel();
         if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+            crate::editor::worker_release::defer(thread);
         }
     }
 }
@@ -459,7 +468,17 @@ impl NotificationRead {
                     &worker_stop,
                     &log,
                 );
-                log.result(result.0.is_ok());
+                if worker_stop.load(Ordering::Acquire)
+                    && (result.0.is_ok()
+                        || result
+                            .0
+                            .as_ref()
+                            .is_err_and(|error| notification_cancelled(error)))
+                {
+                    log.finish(Disposition::Cancelled);
+                } else {
+                    log.result(result.0.is_ok());
+                }
                 repaint.request_repaint();
                 result
             })
@@ -474,17 +493,46 @@ impl NotificationRead {
         self.stop.store(true, Ordering::Release);
     }
 
+    pub(super) fn cancelled(&self) -> bool {
+        self.stop.load(Ordering::Acquire)
+    }
+
+    pub(super) fn is_finished(&self) -> bool {
+        self.thread
+            .as_ref()
+            .is_some_and(std::thread::JoinHandle::is_finished)
+    }
+
     pub(super) fn poll(&mut self, ctx: &egui::Context) -> Option<ReadResult> {
-        if !self.thread.as_ref()?.is_finished() {
+        if !self.is_finished() {
             ctx.request_repaint_after(REPAINT_WHILE_READING);
             return None;
         }
-        Some(self.thread.take()?.join().unwrap_or_else(|_| {
-            (
-                Err("PODxt notification read stopped unexpectedly.".into()),
-                VecDeque::new(),
-            )
-        }))
+        Some(self.finish())
+    }
+
+    pub(super) fn finish_close(&mut self) -> Result<(), String> {
+        let (result, _) = self.finish();
+        result.map(|_| ()).or_else(|error| {
+            if self.cancelled() && notification_cancelled(&error) {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        })
+    }
+
+    fn finish(&mut self) -> ReadResult {
+        self.thread
+            .take()
+            .expect("finished notification read")
+            .join()
+            .unwrap_or_else(|_| {
+                (
+                    Err("PODxt notification read stopped unexpectedly.".into()),
+                    VecDeque::new(),
+                )
+            })
     }
 }
 
@@ -583,7 +631,13 @@ fn ordered_notification_read(
                 })
             },
         )
-        .unwrap_or_else(|| Err("The PODxt Follow receiver became unavailable.".into()));
+        .unwrap_or_else(|| {
+            Err(if stop.load(Ordering::Acquire) {
+                "PODxt Live operation cancelled.".into()
+            } else {
+                "The PODxt Follow receiver became unavailable.".into()
+            })
+        });
     let notices = std::mem::take(&mut *notices.lock().expect("Follow notices"));
     (result, notices)
 }
