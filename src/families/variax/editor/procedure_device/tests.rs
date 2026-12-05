@@ -663,6 +663,71 @@ fn write_and_sync_use_one_dsp_block_and_ack_per_slot() {
 }
 
 #[test]
+fn write_and_sync_upload_edited_shifts_with_alternate_tuning_disabled() {
+    use variax_workbench::{
+        edit::TUNING,
+        variax_device_sync::{Action, Batch, prepare_editor_stores},
+        variax_live_buffer::editor_math_profile_allowed,
+        variax_tuning::set_shifts,
+    };
+
+    if !editor_math_profile_allowed() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let preferences = root.path().join("editor-preferences.txt");
+    let mut edited = target(0);
+    edited.model.set_enabled(TUNING, false).unwrap();
+    set_shifts(&mut edited.model, [-7, -3, -1, 2, 5, 9], false).unwrap();
+    let targets = [edited];
+    let batch = Batch {
+        models: &targets,
+        banks: &[],
+        stores: None,
+    };
+
+    for action in [Action::WriteSelected, Action::Sync] {
+        // GUI Write to Device and Sync share this preparation and store path.
+        // The CLI uses the same candidate renderer and batch implementation.
+        let stores = prepare_editor_stores(action, Some(&preferences), &batch, || Ok(()))
+            .unwrap()
+            .unwrap();
+        let [upload] = stores.as_slice() else {
+            panic!("expected one full-program candidate for {action:?}");
+        };
+        // Workbench metadata byte 68 is Enable. The next six signed bytes
+        // are the stored shifts in string order (program words 874–875).
+        let enable_byte = procedures::METADATA.start + 68;
+        assert_eq!(
+            &upload[enable_byte..enable_byte + 7],
+            &[0, 0xf9, 0xfd, 0xff, 2, 5, 9],
+            "{action:?}"
+        );
+
+        // The low-level store still requires the caller's store permission.
+        let mut denied_wire = Wire::default();
+        let denied = sync_on(
+            &mut Session::new(&mut denied_wire, &EditOnly, &mut Quiet),
+            &targets,
+            Some(&stores),
+            || false,
+            |_| {},
+        );
+        assert!(denied.verified.is_empty());
+        assert!(denied.error.unwrap().contains("VariaxStoreRestore"));
+
+        let mut wire = Wire::default();
+        wire.enter_block();
+        wire.store(14, upload, ACK);
+        wire.leave_block();
+        let (report, _) = wire.run_sync(&targets, Some(&stores));
+        assert!(report.error.is_none(), "{:?}: {:?}", action, report.error);
+        assert_eq!(report.verified.len(), 1);
+        assert_eq!(wire.store_delays, [Duration::from_millis(100)]);
+    }
+}
+
+#[test]
 fn silent_or_wrong_store_ack_stops_the_batch_without_resending() {
     let targets = [target(0), target(1), target(2)];
     let stores = [1, 2, 3].map(image);
