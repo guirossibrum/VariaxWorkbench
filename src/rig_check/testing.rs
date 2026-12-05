@@ -790,6 +790,71 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_inventory_step_preserves_unavailability_and_redacts_descriptors() {
+        use crate::rig_check::{computer::linux::synthetic_machine, redact::Redactor, report};
+
+        let inventory = StepId(0, 2);
+        let scope = RigScope::default();
+        let mut person = Script::run_all();
+        person.default = Decision::Skip;
+        person.overrides = vec![(inventory, Decision::Run)];
+        let mut unavailable = RealPort::with_system(
+            &scope,
+            Box::new(crate::rig_check::computer::MemFs::default()),
+        );
+        let (run, data) = run_on(
+            &mut unavailable,
+            &mut person,
+            &mut NoReport,
+            RunData::default(),
+        );
+        assert_eq!(
+            run.step(inventory).outcome,
+            Outcome::Failed("USB inventory unavailable.".into())
+        );
+        assert!(data.usb.is_none());
+        assert!(
+            report::render(&run, &Redactor::default(), "fixture")
+                .contains("USB devices: unavailable")
+        );
+
+        let serial = "SYNTHETIC-SERIAL-250";
+        let mut tree = synthetic_machine(true, true);
+        tree.file("sys/bus/usb/devices/1-2/serial", serial)
+            .file(
+                "sys/bus/usb/devices/1-2/product",
+                &format!("Fixture PODxt {serial}"),
+            )
+            .file(
+                "sys/bus/usb/devices/1-2/manufacturer",
+                &format!("Fixture maker {serial}"),
+            );
+        let mut port = RealPort::with_system(&scope, Box::new(tree));
+        let mut person = Script::run_all();
+        person.default = Decision::Skip;
+        person.overrides = vec![(inventory, Decision::Run)];
+        let (run, data) = run_on(&mut port, &mut person, &mut NoReport, RunData::default());
+        assert!(run.step(inventory).outcome.passed());
+        let label = format!("Fixture PODxt {}", Redactor::serial_tag(serial));
+        assert!(
+            run.step(inventory)
+                .result
+                .contains(&format!("Port 1-2: {label}"))
+        );
+        let view = data.usb.unwrap();
+        let device = view.podxt_lives()[0];
+        assert_eq!(device.serial.as_deref(), Some(serial));
+        assert_eq!(
+            device.manufacturer.as_deref(),
+            Some(format!("Fixture maker {}", Redactor::serial_tag(serial)).as_str())
+        );
+        let report = report::render(&run, &Redactor::default(), "fixture");
+        assert!(report.contains(&label));
+        assert!(!report.contains(serial));
+    }
+
     #[test]
     fn real_mode_never_offers_audio_cards() {
         let mut person = Script::run_all();

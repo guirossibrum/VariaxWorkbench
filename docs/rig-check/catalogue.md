@@ -233,16 +233,20 @@ so they can be read from where the guitar is.
 - **You do:** Nothing. **SEE:** a short summary. **HEAR:** nothing.
 - **Risk:** None. Nothing is sent to any device.
 - **Evidence:** OS, kernel, architecture, CPU model and flags, build target,
-  rustc version (if recorded at build time), maths profile.
+  rustc version (if recorded at build time), maths profile. Missing Linux CPU
+  model, feature or count data is reported as unknown.
 
 ### 0.2 USB devices and drivers on this computer
 - **What it does:** Reads what the operating system already knows about
   connected USB devices: IDs, port, speed, which driver holds each PODxt
-  interface (`snd-usb-pod`, `snd-usb-variax`) and the device permissions.
-  Also the libusb version.
+  interface (`snd-usb-pod`, `snd-usb-variax`) and the libusb version.
+  On Linux it reports device and MIDI node metadata (mode, UID and GID) and
+  matches udev rule filenames. The inventory says when it is unavailable.
+  A readable empty inventory reports zero devices.
 - **You do:** Nothing. **SEE:** the list. **HEAR:** nothing.
 - **Risk:** None. No device is opened.
-- **Evidence:** device list (serial numbers hashed), drivers, permissions.
+- **Evidence:** device list (known serials are hashed, including in device
+  labels), drivers, node metadata and udev rule filename matches.
 
 ### 0.3 Engine check (no device)
 - **What it does:** Builds reference guitar models on this computer and

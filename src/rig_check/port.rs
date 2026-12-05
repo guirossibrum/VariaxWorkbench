@@ -252,8 +252,8 @@ impl FileSource for Borrowed<'_> {
     fn link_name(&self, path: &str) -> Option<String> {
         self.0.link_name(path)
     }
-    fn list(&self, dir: &str) -> Vec<String> {
-        self.0.list(dir)
+    fn directory_entries(&self, dir: &str) -> Option<Vec<String>> {
+        self.0.directory_entries(dir)
     }
     fn mode(&self, path: &str) -> Option<(u32, u32, u32)> {
         self.0.mode(path)

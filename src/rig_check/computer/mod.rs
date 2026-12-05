@@ -7,7 +7,7 @@
 pub mod linux;
 pub mod other;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 /// Read-only access to a file tree, with paths relative to its root
@@ -16,8 +16,11 @@ pub trait FileSource {
     fn read(&self, path: &str) -> Option<String>;
     /// The final component of a symbolic link's target.
     fn link_name(&self, path: &str) -> Option<String>;
-    /// Entry names in a directory, sorted.
-    fn list(&self, dir: &str) -> Vec<String>;
+    /// Sorted entries, or `None` when the directory is unavailable.
+    fn directory_entries(&self, dir: &str) -> Option<Vec<String>>;
+    fn list(&self, dir: &str) -> Vec<String> {
+        self.directory_entries(dir).unwrap_or_default()
+    }
     /// Permission bits, owner and group IDs.
     fn mode(&self, path: &str) -> Option<(u32, u32, u32)>;
 }
@@ -40,18 +43,14 @@ impl FileSource for RootFs {
             .map(|name| name.to_string_lossy().into_owned())
     }
 
-    fn list(&self, dir: &str) -> Vec<String> {
-        let mut names: Vec<String> = std::fs::read_dir(self.root.join(dir))
-            .map(|entries| {
-                entries
-                    .filter_map(Result::ok)
-                    .take(1024)
-                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                    .collect()
-            })
-            .unwrap_or_default();
+    fn directory_entries(&self, dir: &str) -> Option<Vec<String>> {
+        let mut names = std::fs::read_dir(self.root.join(dir))
+            .ok()?
+            .take(1024)
+            .map(|entry| Some(entry.ok()?.file_name().to_string_lossy().into_owned()))
+            .collect::<Option<Vec<_>>>()?;
         names.sort();
-        names
+        Some(names)
     }
 
     fn mode(&self, path: &str) -> Option<(u32, u32, u32)> {
@@ -79,8 +78,8 @@ impl FileSource for RootFs {
         None
     }
 
-    fn list(&self, _: &str) -> Vec<String> {
-        Vec::new()
+    fn directory_entries(&self, _: &str) -> Option<Vec<String>> {
+        None
     }
 
     fn mode(&self, _: &str) -> Option<(u32, u32, u32)> {
@@ -94,9 +93,15 @@ pub struct MemFs {
     pub files: BTreeMap<String, String>,
     pub links: BTreeMap<String, String>,
     pub modes: BTreeMap<String, (u32, u32, u32)>,
+    directories: BTreeSet<String>,
 }
 
 impl MemFs {
+    pub fn directory(&mut self, path: &str) -> &mut Self {
+        self.directories.insert(path.trim_end_matches('/').into());
+        self
+    }
+
     pub fn file(&mut self, path: &str, text: &str) -> &mut Self {
         self.files.insert(path.into(), text.into());
         self
@@ -124,20 +129,22 @@ impl FileSource for MemFs {
             .and_then(|target| target.rsplit('/').next().map(str::to_owned))
     }
 
-    fn list(&self, dir: &str) -> Vec<String> {
-        let prefix = format!("{}/", dir.trim_end_matches('/'));
+    fn directory_entries(&self, dir: &str) -> Option<Vec<String>> {
+        let dir = dir.trim_end_matches('/');
+        let prefix = format!("{dir}/");
         let mut names: Vec<String> = self
             .files
             .keys()
             .chain(self.links.keys())
             .chain(self.modes.keys())
+            .chain(self.directories.iter())
             .filter_map(|path| path.strip_prefix(&prefix))
             .filter_map(|rest| rest.split('/').next())
             .map(str::to_owned)
             .collect();
         names.sort();
         names.dedup();
-        names
+        (!names.is_empty() || self.directories.contains(dir)).then_some(names)
     }
 
     fn mode(&self, path: &str) -> Option<(u32, u32, u32)> {
@@ -216,13 +223,14 @@ impl UsbDevice {
             )),
             self.node
                 .as_deref()
-                .map_or(String::new(), |n| format!(" node {n}")),
+                .map_or(String::new(), |n| format!(" node metadata {n}")),
         )
     }
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct UsbView {
+    pub inventory_available: bool,
     pub devices: Vec<UsbDevice>,
     pub lines: Vec<Line>,
 }
