@@ -10,7 +10,7 @@ use variax_workbench::{
     pod_preset::{
         PodBundleLibrary, PodMetadata, PodModelChange, PodTone, ToneError, list_podxt_files,
         load_complete_podxt_backup, new_podxt_bundle_with_author, podxt_tone_from_dump,
-        read_podxt_file, save_podxt_html,
+        read_podxt_file,
     },
     session_log::{
         Disposition, Operation, PodxtEditValue, PodxtFileControl, PodxtGesture, PodxtInput,
@@ -121,18 +121,10 @@ impl Document {
         }
     }
 
-    fn entries(&self) -> Result<Vec<(String, String)>, ToneError> {
+    fn save_html(self, output: &Path) -> Result<(), ToneError> {
         match self {
-            Self::Tone(tone) => Ok(vec![("1".into(), tone.name().into())]),
-            Self::Bundle(bundle) => (0..bundle.entry_count())
-                .map(|index| {
-                    let (bank, tone) = bundle.entry_location(index).expect("parsed entry");
-                    Ok((
-                        bundle.entry_label(bank, tone).expect("parsed bank"),
-                        bundle.tone(bank, tone)?.name().into(),
-                    ))
-                })
-                .collect(),
+            Self::Tone(tone) => tone.save_html(output),
+            Self::Bundle(bundle) => bundle.save_html(output),
         }
     }
 }
@@ -281,18 +273,7 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
         (W::PodxtSaveSelected, [input, directory, selection @ ..]) if !selection.is_empty() => {
             librarian::save_selected(input, directory, selection)
         }
-        (W::PodxtExport, [input, output]) => write_document(input, output, |document, path| {
-            if let Document::Bundle(bundle) = &document {
-                return bundle.save_html(path);
-            }
-            let entries = document.entries()?;
-            save_podxt_html(
-                path,
-                entries
-                    .iter()
-                    .map(|(label, name)| (label.as_str(), name.as_str())),
-            )
-        }),
+        (W::PodxtExport, [input, output]) => write_document(input, output, Document::save_html),
         (W::PodxtFiles, args) => {
             let directory = match args {
                 [directory] => Path::new(directory).to_path_buf(),

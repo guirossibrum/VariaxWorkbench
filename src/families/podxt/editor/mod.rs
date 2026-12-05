@@ -3856,41 +3856,44 @@ impl PodxtEditor {
                     }
                 }
             }
-            if ui
-                .add_enabled(
-                    !self.pod_library.is_empty(),
-                    egui::Button::new("Export file tone list"),
+            let selected_tone = self
+                .pod_selected
+                .is_some_and(|index| self.pod_library.tone(index).is_some());
+            if let Some(log) = self
+                .pod_button_response(
+                    ui,
+                    "export-file-tone-list",
+                    "Export file tone list",
+                    self.pod_bundle.is_some() || selected_tone,
                 )
-                .clicked()
+                .podxt_command(PodxtAction::ExportFileToneList)
             {
-                let entries: Vec<_> = (0..self.pod_library.len())
-                    .filter_map(|index| {
-                        let tone = self.pod_library.tone(index)?;
-                        let location = self
-                            .pod_bundle
-                            .as_ref()
-                            .and_then(|bundle| {
-                                let (bank, slot) = bundle.entry_location(index)?;
-                                bundle.entry_label(bank, slot)
-                            })
-                            .unwrap_or_else(|| (index + 1).to_string());
-                        Some((location, tone.name().to_owned()))
-                    })
-                    .collect();
-                diagnostics::pick_logged(
+                // The picker may finish after selection changes. Capture the
+                // active file and its applied edits when the action starts.
+                let bundle = self.pod_bundle.clone();
+                let tone = if bundle.is_none() {
+                    self.pod_selected
+                        .and_then(|index| self.pod_library.tone(index))
+                        .cloned()
+                } else {
+                    None
+                };
+                diagnostics::pick_with_log(
                     services,
                     ui.ctx(),
-                    PodxtAction::ExportFileToneList,
-                    PickRequest::SaveTone {
+                    log,
+                    PickRequest::SaveWorkbenchFile {
                         name: "PODxt Tones.html".into(),
+                        extension: "html".into(),
                     },
                     move |editor, path, _, log| {
-                        let result = pod_preset::save_podxt_html(
-                            &path,
-                            entries
-                                .iter()
-                                .map(|(location, name)| (location.as_str(), name.as_str())),
-                        );
+                        let result = match (bundle, tone) {
+                            (Some(bundle), _) => bundle.save_html(&path),
+                            (None, Some(tone)) => tone.save_html(&path),
+                            (None, None) => {
+                                Err(pod_preset::ToneError::format("No PODxt file selected"))
+                            }
+                        };
                         log.result(result.is_ok());
                         editor.pod_message = match result {
                             Ok(()) => "Exported tone list.".into(),

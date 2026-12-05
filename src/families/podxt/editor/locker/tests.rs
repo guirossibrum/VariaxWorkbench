@@ -162,7 +162,7 @@ fn visible_text(output: &egui::FullOutput) -> Vec<(String, egui::Pos2)> {
     labels
 }
 
-fn label_position(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
+pub(in crate::editor) fn label_position(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
     let labels = visible_text(output);
     labels
         .iter()

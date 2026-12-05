@@ -446,6 +446,77 @@ fn locker_library_cli_copies_a_selected_tone_and_exports_original_columns() {
 }
 
 #[test]
+fn podxt_file_export_keeps_notes_in_standalone_and_ordered_library_html() {
+    use variax_workbench::pod_preset::{new_podxt_bundle, pod_bundle_from_tones};
+
+    let temp = tempfile::tempdir().unwrap();
+    let file = |name: &str| temp.path().join(name).to_str().unwrap().to_owned();
+    let mut tone = PodTone::new_podxt_tone("Open & <tone>").unwrap();
+    tone.set_metadata(PodMetadata::Notes, "First & <note>\nSecond line")
+        .unwrap();
+    let collection = pod_bundle_from_tones(
+        false,
+        &[
+            ("First & set", vec![tone.clone()]),
+            ("Empty folder", vec![]),
+            ("Second <set>", vec![tone.clone(), tone.clone()]),
+        ],
+    )
+    .unwrap();
+    let fixed = new_podxt_bundle(true).unwrap();
+    tone.save_copy(Path::new(&file("tone.l6t"))).unwrap();
+    collection.save_copy(Path::new(&file("set.l6c"))).unwrap();
+    fixed.save_copy(Path::new(&file("fixed.l6b"))).unwrap();
+
+    for (input, output) in [
+        ("tone.l6t", "tone.html"),
+        ("set.l6c", "set.html"),
+        ("fixed.l6b", "fixed.html"),
+    ] {
+        let (input, output) = (file(input), file(output));
+        let source = fs::read(&input).unwrap();
+        success(cli(["export", &input, &output]));
+        let html = fs::read(&output).unwrap();
+        assert!(
+            String::from_utf8_lossy(&html).contains("<th>Location</th><th>Name</th><th>Notes</th>")
+        );
+        refusal(cli(["export", &input, &output]), "exist");
+        assert_eq!(fs::read(&output).unwrap(), html);
+        refusal(cli(["export", &input, &input]), "exist");
+        assert_eq!(fs::read(input).unwrap(), source);
+    }
+
+    let tone_row = "<td>1</td><td>Open &amp; &lt;tone&gt;</td><td>First &amp; &lt;note&gt;<br>Second line</td>";
+    let standalone = fs::read_to_string(file("tone.html")).unwrap();
+    assert!(standalone.contains(tone_row));
+    assert_eq!(standalone.matches("<tr><td>").count(), 1);
+    assert!(!standalone.contains("colspan"));
+
+    let collection = fs::read_to_string(file("set.html")).unwrap();
+    let ordered = [
+        "First &amp; set",
+        tone_row,
+        "Empty folder",
+        "Second &lt;set&gt;",
+        tone_row,
+        "<td>2</td>",
+    ];
+    let mut remaining = collection.as_str();
+    for expected in ordered {
+        remaining = remaining
+            .split_once(expected)
+            .unwrap_or_else(|| panic!("missing {expected}"))
+            .1;
+    }
+
+    let fixed = fs::read_to_string(file("fixed.html")).unwrap();
+    for label in ["<td>1A</td>", "<td>Amp 0</td>", "<td>FX1</td>"] {
+        assert!(fixed.contains(label), "{label}");
+    }
+    assert_eq!(fixed.matches("colspan").count(), 3);
+}
+
+#[test]
 fn guitar_xt_file_commands_preserve_bytes_and_only_translate_on_request() {
     let temp = tempfile::tempdir().unwrap();
     let path = |name: &str| temp.path().join(name).to_str().unwrap().to_owned();

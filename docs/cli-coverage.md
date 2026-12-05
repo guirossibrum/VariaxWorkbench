@@ -349,7 +349,7 @@ a library, working drafts and staged choices open across commands.
 
 #### Librarian parity (#402)
 
-`podxt library --help` lists offline collection commands. `library new` creates an empty folder. Use `browse` or `preview` to inspect a library, `extract` to choose a destination for one tone and `save-selected` to generate separate filenames for a selection. Bundle and collection HTML uses bank headings and the original Location, Name and Notes columns.
+`podxt library --help` lists offline collection commands. `library new` creates an empty folder. Use `browse` or `preview` to inspect a library, `extract` to choose a destination for one tone and `save-selected` to generate separate filenames for a selection. File-stage **Export file tone list** and `podxt export INPUT OUTPUT` use Location, Name and Notes. A standalone tone is one numbered row. Fixed bundles and collections keep their ordered headings and location labels. The GUI exports the active in-memory draft.
 
 ```text
 podxt library browse set.l6c

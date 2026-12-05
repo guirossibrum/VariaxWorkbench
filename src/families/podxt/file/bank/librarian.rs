@@ -450,38 +450,29 @@ impl PodBundleLibrary {
     }
 
     pub fn save_html(&self, path: &Path) -> Result<(), ToneError> {
-        let mut html = String::from(
-            "<!doctype html>\n<meta charset=\"utf-8\">\n<title>PODxt Live library</title>\n<table>\n<tr><th>Location</th><th>Name</th><th>Notes</th></tr>\n",
-        );
-        for (bank, data) in self.banks.iter().enumerate() {
-            writeln!(
-                html,
-                "<tr><th colspan=\"3\">{}</th></tr>",
-                escape_html(&data.name)
-            )
-            .unwrap();
-            for slot in 0..data.entry_ranges.len() {
-                let tone = self.tone(bank, slot)?;
-                let location = match (self.collection, bank) {
-                    (false, 0) => {
-                        format!("{}{}", slot / 4 + 1, char::from(b'A' + (slot % 4) as u8))
-                    }
-                    (false, 1) => format!("Amp {slot}"),
-                    (false, 2) => format!("FX{}", slot + 1),
-                    _ => (slot + 1).to_string(),
-                };
-                let notes = tone.metadata(PodMetadata::Notes)?.unwrap_or_default();
+        save_library_html(path, |html| {
+            for (bank, data) in self.banks.iter().enumerate() {
                 writeln!(
                     html,
-                    "<tr><td>{location}</td><td>{}</td><td>{}</td></tr>",
-                    escape_html(tone.name()),
-                    escape_html(&notes).replace('\n', "<br>"),
+                    "<tr><th colspan=\"3\">{}</th></tr>",
+                    escape_html(&data.name)
                 )
                 .unwrap();
+                for slot in 0..data.entry_ranges.len() {
+                    let tone = self.tone(bank, slot)?;
+                    let location = match (self.collection, bank) {
+                        (false, 0) => {
+                            format!("{}{}", slot / 4 + 1, char::from(b'A' + (slot % 4) as u8))
+                        }
+                        (false, 1) => format!("Amp {slot}"),
+                        (false, 2) => format!("FX{}", slot + 1),
+                        _ => (slot + 1).to_string(),
+                    };
+                    write_html_tone(html, &location, &tone)?;
+                }
             }
-        }
-        html.push_str("</table>\n");
-        document::save_new(path, html.as_bytes()).map_err(ToneError::format)
+            Ok(())
+        })
     }
 
     fn folder(&self, index: usize) -> Result<&PodBundleBank, ToneError> {
@@ -528,6 +519,36 @@ fn chunk(tag: &[u8; 4], data: &[u8]) -> Vec<u8> {
         chunk.push(0);
     }
     chunk
+}
+
+impl PodTone {
+    pub fn save_html(&self, path: &Path) -> Result<(), ToneError> {
+        save_library_html(path, |html| write_html_tone(html, "1", self))
+    }
+}
+
+fn save_library_html(
+    path: &Path,
+    write_rows: impl FnOnce(&mut String) -> Result<(), ToneError>,
+) -> Result<(), ToneError> {
+    let mut html = String::from(
+        "<!doctype html>\n<meta charset=\"utf-8\">\n<title>PODxt Live library</title>\n<table>\n<tr><th>Location</th><th>Name</th><th>Notes</th></tr>\n",
+    );
+    write_rows(&mut html)?;
+    html.push_str("</table>\n");
+    document::save_new(path, html.as_bytes()).map_err(ToneError::format)
+}
+
+fn write_html_tone(html: &mut String, location: &str, tone: &PodTone) -> Result<(), ToneError> {
+    let notes = tone.metadata(PodMetadata::Notes)?.unwrap_or_default();
+    writeln!(
+        html,
+        "<tr><td>{location}</td><td>{}</td><td>{}</td></tr>",
+        escape_html(tone.name()),
+        escape_html(&notes).replace('\n', "<br>"),
+    )
+    .unwrap();
+    Ok(())
 }
 
 fn escape_html(text: &str) -> String {
