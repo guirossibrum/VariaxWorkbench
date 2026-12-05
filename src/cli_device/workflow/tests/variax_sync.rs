@@ -222,6 +222,124 @@ fn write_selected_and_multi_slot_sync_only_wait_for_acks() {
     }
 }
 
+// Characterize the shared call boundary for #434. These are observations of
+// the current #463 caller, including where it defers Stop past the ACK wait.
+#[test]
+fn sync_stop_boundaries_classify_the_active_store_and_release_the_route() {
+    use crate::variax_device_sync::{Batch, TaskPlayback, sync_with_playback};
+    use line6_devices::{
+        gate::Operation,
+        session::{Outcome, Quiet, Session, Stage, with_observer},
+    };
+    use std::rc::Rc;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let request = request(
+        W::DeviceVariaxSync,
+        tmp.path(),
+        &["--slot", "2", "0", "--slot", "2", "1", "--yes", "--confirm"],
+    );
+    let prepared = prepared_stores(&request);
+    let stores = prepared.stores.as_deref().unwrap();
+    let first = &prepared.targets[0];
+    let playback = TaskPlayback::prepare(None, &first.model, Some(first.position), true).unwrap();
+    let bridges = fixture();
+    let location = bridges[0].location.as_ref().unwrap();
+
+    for (case, stop_stage, stop_outcome, ack, expected_polls) in [
+        (
+            "between patches",
+            Stage::WaitForReply,
+            Outcome::Reply,
+            true,
+            1,
+        ),
+        ("pending ACK", Stage::Poll, Outcome::NoPacket, false, 150),
+        ("same-poll ACK", Stage::Poll, Outcome::Packet, true, 1),
+    ] {
+        let mut script = Vec::new();
+        enter_block(&mut script);
+        store_script(&mut script, first.position, &stores[0], ack);
+        wrapped(&mut script, &[0x4c, 0]);
+        if ack {
+            script.push((vec![0xc0, first.position.program_number()], None));
+        }
+        wrapped(&mut script, &[0x2a, 0]);
+        script.push((BRIDGE_OFF.into(), None));
+
+        let fake = Fake {
+            guitar_script: RefCell::new(Some(script)),
+            ..Default::default()
+        };
+        let stopped_after_polls = Rc::new(Cell::new(None));
+        let polls = Rc::new(Cell::new(0));
+        let observer = {
+            let stopped_after_polls = Rc::clone(&stopped_after_polls);
+            let polls = Rc::clone(&polls);
+            Rc::new(move |event: line6_devices::session::Observation| {
+                if event.request != Some(Operation::VariaxStoreRestore) {
+                    return;
+                }
+                if event.stage == Stage::Poll
+                    && matches!(event.outcome, Outcome::Packet | Outcome::NoPacket)
+                {
+                    polls.set(polls.get() + 1);
+                }
+                if event.stage == stop_stage
+                    && event.outcome == stop_outcome
+                    && stopped_after_polls.get().is_none()
+                {
+                    stopped_after_polls.set(Some(polls.get()));
+                }
+            })
+        };
+        let trace = trace();
+        let report = with_observer(observer, || {
+            fake.with_link(&(), location, ProductProfile::Variax600, &trace, |link| {
+                verify_on(link, ProductProfile::Variax600, &|| false)?;
+                let mut log = Quiet;
+                let mut session = Session::new(link, &request.action, &mut log);
+                Ok(sync_with_playback(
+                    &mut session,
+                    Batch {
+                        models: &prepared.targets,
+                        banks: &[],
+                        stores: Some(stores),
+                    },
+                    Some(&playback),
+                    || stopped_after_polls.get().is_some(),
+                    |_| {},
+                ))
+            })
+        })
+        .unwrap();
+
+        assert_eq!(stopped_after_polls.get(), Some(1), "{case}");
+        assert_eq!(polls.get(), expected_polls, "{case}");
+        assert_eq!(report.store_unknown, !ack, "{case}");
+        if ack {
+            let [(bank, slot, _)] = report.verified.as_slice() else {
+                panic!("{case}: expected only the acknowledged slot");
+            };
+            assert_eq!((*bank, *slot), (2, 0), "{case}");
+            assert_eq!(
+                report.error.as_deref(),
+                Some("Cancelled remaining guitar library work."),
+                "{case}"
+            );
+        } else {
+            assert!(report.verified.is_empty(), "{case}");
+            assert!(
+                report.error.unwrap().contains(
+                    "Timed out waiting for the Variax store reply. Slot state is unknown."
+                ),
+                "{case}"
+            );
+        }
+        assert_eq!(fake.closed.get(), 1, "{case}: checked release");
+    }
+}
+
 #[test]
 fn silent_store_keeps_pending_slots_and_warning_even_if_release_fails() {
     let tmp = tempfile::tempdir().unwrap();
