@@ -462,6 +462,100 @@ fn modified_playing_channel_hover_keeps_the_click_hint() {
 }
 
 #[test]
+fn ordinary_gui_tap_sends_only_tempo_and_updates_both_note_displays() {
+    let ctx = egui::Context::default();
+    let (mut app, _) = current_fixture(&ctx);
+    let mut tone = valid_dump("Note-synced tone");
+    // Both NOTE axes start at quarter notes and 120 BPM (2 Hz and 500 ms).
+    for (cc, value) in [
+        (51, 6),
+        (31, 6),
+        (89, 9),
+        (90, 48),
+        (29, 16),
+        (61, 41),
+        (30, 31),
+        (62, 4),
+    ] {
+        tone.raw[39 + cc] = value;
+    }
+
+    let writes = Rc::new(Cell::new(0));
+    let writes_for_link = Rc::clone(&writes);
+    let requests: VecDeque<_> = LiveControl::Additional(Setting::Tempo)
+        .messages(800)
+        .map(|(_, _, request)| (request, vec![]))
+        .collect();
+    assert_eq!(
+        requests
+            .iter()
+            .map(|(request, _)| request.bytes())
+            .collect::<Vec<_>>(),
+        [vec![0xb0, 89, 6], vec![0xb0, 90, 32]]
+    );
+    let script = RefCell::new(Some(requests));
+    let panel = &mut app.podxt_mut().live;
+    panel.advanced_edits = false;
+    panel.live_editing = true;
+    let before = podxt::EditorBuffer {
+        channel: panel.snapshot.channel.unwrap(),
+        tone,
+        packs: Packs(15),
+    };
+    panel.editor.accept_follow(before.clone());
+    panel.update_playing(before.clone());
+    panel.test_direct_transport = Some(Box::new(move |transaction, amp_defaults| {
+        let held = Cell::new(true);
+        let time = Cell::new(Duration::ZERO);
+        let mut quiet = Quiet;
+        let mut session = MidiSession::new(
+            FakeLink {
+                held: &held,
+                script: script
+                    .borrow_mut()
+                    .take()
+                    .expect("one accepted Tap transaction"),
+                reply: None,
+                time: &time,
+                writes: &writes_for_link,
+            },
+            &hardware_gates::PodxtEditorWrite,
+            &mut quiet,
+        );
+        let buffer = transaction.send(&mut session, amp_defaults, &mut false)?;
+        assert_eq!(writes_for_link.get(), 2);
+        assert_eq!(time.get(), Duration::ZERO, "Tap must not read or wait");
+        Ok(buffer)
+    }));
+    assert!(app.podxt().live.can_edit_directly());
+
+    let start = Instant::now();
+    for ms in [0, 0, 2400] {
+        app.podxt_mut().stage.direct_tap_now = Some(start + Duration::from_millis(ms));
+        click_text(&ctx, &mut app, "Tap");
+        assert_eq!(writes.get(), 0);
+        assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&before.tone));
+    }
+    app.podxt_mut().stage.direct_tap_now = Some(start + Duration::from_millis(3150));
+    click_text(&ctx, &mut app, "Tap");
+    assert_eq!(writes.get(), 2);
+    rendered(&ctx, &mut app, &["80.0 BPM"]);
+
+    let after = app.podxt().live.editor.direct_current().unwrap();
+    assert_eq!(after.tone.cc(51), 6);
+    assert_eq!(after.tone.cc(31), 6);
+    for (block, label, value) in [
+        ("pod-block-mod", "Mod Speed", "1.33Hz"),
+        ("pod-block-delay", "Delay Time", "750ms"),
+    ] {
+        let position = app.podxt().pod_buttons[block].center();
+        click_position(&ctx, &mut app, position);
+        rendered(&ctx, &mut app, &[label, value]);
+    }
+    assert_eq!(writes.get(), 2);
+}
+
+#[test]
 fn direct_drive_edit_marks_playing_channel_until_save_readback() {
     use variax_workbench::podxt_live_actions::direct::Edit;
 
