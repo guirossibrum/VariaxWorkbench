@@ -1023,6 +1023,27 @@ pub fn with_verified_workbench_link<T>(
     release_log: Option<&crate::session_log::Operation>,
     run: impl FnOnce(&mut dyn Link) -> Result<T, String>,
 ) -> Result<T, String> {
+    with_verified_workbench_link_for_download(
+        rig,
+        path,
+        address,
+        registry_id,
+        release_log,
+        &mut false,
+        run,
+    )
+}
+
+#[cfg(all(target_os = "macos", not(test), feature = "usb"))]
+pub fn with_verified_workbench_link_for_download<T>(
+    rig: &line6_devices::device_lock::DeviceLock,
+    path: &str,
+    address: u8,
+    registry_id: u64,
+    release_log: Option<&crate::session_log::Operation>,
+    cleanup_failed: &mut bool,
+    run: impl FnOnce(&mut dyn Link) -> Result<T, String>,
+) -> Result<T, String> {
     use line6_devices::transport::usb::macos;
 
     if !workbench_link_available() {
@@ -1040,6 +1061,7 @@ pub fn with_verified_workbench_link<T>(
         |link| {
             let started = std::time::Instant::now();
             let result = link.finish();
+            *cleanup_failed = result.is_err();
             if let Some(log) = release_log {
                 log.checked_release(result.is_ok(), started.elapsed());
             }

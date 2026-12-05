@@ -14,6 +14,7 @@ mod linux;
 #[cfg(all(not(test), target_os = "linux"))]
 pub(super) use linux::{
     SCOPED_ROUTE, open_platform, with_platform_link, with_verified_platform_link,
+    with_verified_platform_link_for_download,
 };
 #[cfg(any(test, target_os = "linux"))]
 pub(super) use linux::{checked_release, run_owned_linux_link, with_owned_linux_link};
@@ -23,6 +24,7 @@ mod macos;
 #[cfg(all(not(test), target_os = "macos"))]
 pub(super) use macos::{
     SCOPED_ROUTE, with_verified_platform_link, with_verified_platform_link as with_platform_link,
+    with_verified_platform_link_for_download,
 };
 
 #[cfg(not(test))]

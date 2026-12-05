@@ -77,6 +77,32 @@ pub(in super::super) fn with_verified_platform_link<T>(
     with_platform_link(device, rig, reply_pending, release_log, run)
 }
 
+#[cfg(not(test))]
+pub(in super::super) fn with_verified_platform_link_for_download<T>(
+    device: &detection::DeviceKey,
+    _rig: &line6_devices::device_lock::DeviceLock,
+    reply_pending: &AtomicBool,
+    release_log: Option<&TraceOperation>,
+    cleanup_failed: &mut bool,
+    run: RunOnLink<'_, T>,
+) -> Result<T, String> {
+    use variax_workbench::device_probe::LinuxSysfs;
+    let (path, address) = super::verified_usb_location(device)?;
+    if LinuxSysfs::new().usb_device_address(path) != Some(address) {
+        return Err("The PODxt Live USB attachment changed.".into());
+    }
+    let (result, release) =
+        run_owned_linux_link(open_platform(device)?, reply_pending, run, |link| {
+            checked_release(release_log, || link.finish())
+        });
+    *cleanup_failed = release.is_err();
+    match (result, release) {
+        (result, Ok(())) => result,
+        (Ok(_), Err(error)) => Err(format!("Device release failed: {error}")),
+        (Err(error), Err(release)) => Err(format!("{error} Cleanup also failed: {release}")),
+    }
+}
+
 pub(in super::super) fn with_owned_linux_link<L: Link, T, E: std::fmt::Display>(
     link: L,
     reply_pending: &AtomicBool,

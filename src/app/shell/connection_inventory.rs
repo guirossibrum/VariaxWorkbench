@@ -48,6 +48,7 @@ enum Sync {
     RetryAt(Instant),
     Settled,
     Skipped,
+    CleanupFailed,
 }
 
 #[derive(Default)]
@@ -183,7 +184,7 @@ impl Workbench {
                         .as_ref()
                         .filter(|key| key.family_id == "podxt")?;
                     let pending = match row.sync {
-                        Sync::Running(_) => true,
+                        Sync::Running(_) | Sync::CleanupFailed => true,
                         Sync::Pending | Sync::Approved => {
                             self.verified_connection_tab(key).is_some()
                                 || self.connection_inventory.devices.get(key).is_some_and(
@@ -236,6 +237,7 @@ impl Workbench {
                     .is_some_and(|device| &device.device.key == key)
             }) else {
                 if let Sync::Running(read) = row.sync {
+                    let is_podxt = key.family_id == "podxt";
                     self.connections
                         .finished(read, Err("The device tab was closed.".into()));
                     row.record_sync_reason(
@@ -244,7 +246,11 @@ impl Workbench {
                     );
                     row.finish_podxt_wait(ConnectionReason::StaleAttempt);
                     row.trace = None;
-                    row.sync = Sync::Settled;
+                    row.sync = if is_podxt {
+                        Sync::CleanupFailed
+                    } else {
+                        Sync::Settled
+                    };
                 }
                 continue;
             };
@@ -256,19 +262,14 @@ impl Workbench {
                     entry.editor.connection_sync_update()
                 } else {
                     entry.editor.cancel_connection_sync();
-                    if key.family_id == "variax" {
-                        // The retired worker must report checked cleanup before
-                        // any retry is considered.
-                        entry.editor.connection_sync_update()
-                    } else {
-                        Some(SyncUpdate::Finished(Err(
-                            "Device verification was lost.".into()
-                        )))
-                    }
-                }
-                .unwrap_or_else(|| {
-                    SyncUpdate::Finished(Err("The download is no longer active.".into()))
-                });
+                    // The retired worker must report checked cleanup before
+                    // any dependent operation is considered.
+                    entry.editor.connection_sync_update()
+                };
+                let Some(update) = update else {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(80));
+                    continue;
+                };
                 if verified && matches!(update, SyncUpdate::Finished(Ok(()))) {
                     entry.remember_connection_library();
                 }
@@ -479,7 +480,7 @@ impl Workbench {
                     row.cancelled_by_user = false;
                     row.sync = Sync::Skipped;
                 }
-                Sync::Settled | Sync::Skipped => {}
+                Sync::Settled | Sync::Skipped | Sync::CleanupFailed => {}
             }
         }
     }
@@ -552,7 +553,10 @@ impl Workbench {
                 row.sync = Sync::Skipped;
                 Disposition::Cancelled
             }
-            Action::Retry(_) if self.connections.accept_retry(attachment) => {
+            Action::Retry(_)
+                if !matches!(row.sync, Sync::CleanupFailed)
+                    && self.connections.accept_retry(attachment) =>
+            {
                 if let Some(key) = row.current.as_ref().filter(|key| key.family_id == "variax")
                     && let Some(entry) = self.tabs.entries.iter_mut().find(|entry| {
                         entry
@@ -723,6 +727,16 @@ impl Row {
                 self.trace = None;
                 connections.finished(read, Err(reason.reason().into()));
                 self.sync = Sync::Settled;
+            }
+            SyncUpdate::CleanupFailed(error) => {
+                self.record_sync_reason(
+                    ConnectionOutcome::CleanupFailed,
+                    ConnectionReason::TransportFailed,
+                );
+                self.finish_podxt_wait(ConnectionReason::TransportFailed);
+                self.trace = None;
+                connections.finished(read, Err(error));
+                self.sync = Sync::CleanupFailed;
             }
             SyncUpdate::Finished(result) => {
                 let cancelled = std::mem::take(&mut self.cancelled_by_user);
@@ -904,7 +918,12 @@ impl ConnectionInventory {
                 continue;
             };
             let verified = matches!(verification, Verification::Verified);
-            if !verified && !matches!(row.sync, Sync::Skipped | Sync::Running(_)) {
+            if !verified
+                && !matches!(
+                    row.sync,
+                    Sync::Skipped | Sync::Running(_) | Sync::CleanupFailed
+                )
+            {
                 row.sync = Sync::Pending;
             }
             connections.verified(row.attachment, verification);

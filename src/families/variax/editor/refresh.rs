@@ -1313,6 +1313,11 @@ fn read_on_companion(
             if stop.load(Ordering::Acquire) {
                 return Some(Err("Guitar download cancelled.".into()));
             }
+            if !companion.direct_fallback_safe(&attachment.key) {
+                return Some(Err(
+                    "The paired Variax companion is no longer available.".into()
+                ));
+            }
             if Instant::now() >= deadline {
                 return Some(Err(ReadFailure::retry(SyncRetry::RouteBusy)));
             }
@@ -1380,13 +1385,19 @@ fn read_on_companion(
                 .recv()
                 .unwrap_or_else(|_| Err(ReadFailure::retry(SyncRetry::VerificationInterrupted))),
         ),
-        Ok(None) if companion.owns(&attachment.key.attachment) => {
+        Ok(None) if companion.accepting(&attachment.key) => {
             Some(Err(ReadFailure::retry(SyncRetry::RouteBusy)))
         }
-        Ok(None) if attachment.key.attachment.usb_registry_id().is_some() => {
+        Ok(None)
+            if attachment.key.attachment.usb_registry_id().is_some()
+                && companion.direct_fallback_safe(&attachment.key) =>
+        {
             Some(Err(ReadFailure::retry(SyncRetry::RouteBusy)))
         }
-        Ok(None) => None,
+        Ok(None) if companion.direct_fallback_safe(&attachment.key) => None,
+        Ok(None) => Some(Err(
+            "The paired Variax companion is no longer available.".into()
+        )),
         Err(error) => Some(Err(error.into())),
     }
 }

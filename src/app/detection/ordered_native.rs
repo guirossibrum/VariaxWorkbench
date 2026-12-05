@@ -29,6 +29,7 @@ pub(super) fn run(
             presence: |notice| companion.observe_presence(notice),
         },
     );
+    companion.checked_parent_release(parent, &result);
     if result.is_err() {
         rig.cleanup_failed();
     }

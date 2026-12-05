@@ -147,6 +147,7 @@ fn listen_on(
             presence: |notice| companion.observe_presence(notice),
         },
     );
+    companion.checked_parent_release(&job.attachment, &result);
     if let Err(error) = result {
         rig.cleanup_failed();
         eprintln!("Paired PODxt and Variax USB receiver: {error}");

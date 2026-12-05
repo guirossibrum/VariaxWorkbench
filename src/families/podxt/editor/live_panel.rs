@@ -81,7 +81,7 @@ pub(super) struct LivePanel {
     show_values: bool,
     initial_refresh: bool,
     confirm_refresh: Option<CommandLog>,
-    sync_result: Option<Result<(), String>>,
+    sync_result: Option<SyncUpdate>,
     pub(super) live_editing: bool,
     advanced_edits: bool,
     panel: Option<StagePanel>,
@@ -145,6 +145,7 @@ impl Drop for Worker {
 
 #[derive(Clone, Default)]
 struct Snapshot {
+    cleanup_failed: bool,
     tone: Option<EditBuffer>,
     library: std::collections::BTreeMap<u16, EditBuffer>,
     library_count: Option<usize>,
@@ -255,7 +256,7 @@ fn platform_read(
     _stop: &AtomicBool,
     _reply_pending: &AtomicBool,
     _acquired: Option<&AtomicBool>,
-    _operation: &variax_workbench::session_log::Operation,
+    (_operation, _cleanup_failed): (&variax_workbench::session_log::Operation, &mut bool),
     _publish: impl FnMut(ReadUpdate),
 ) -> Result<(), String> {
     Err("PODxt Live reads are unavailable in this build.".into())
@@ -607,6 +608,7 @@ impl LivePanel {
         previous.tuner = None;
         previous.tuner_mode = false;
         if requires_library(command) {
+            previous.cleanup_failed = false;
             previous.library_count = None;
             previous.refresh_selection = None;
             previous.library_save_baseline = self.save_ingress.revision();
@@ -660,12 +662,16 @@ impl LivePanel {
                     // The current-tone read may have just checked close.
                     // Give discovery time to offer its next exact receiver.
                     let wait = Duration::from_secs(2);
-                    let ordered = ingress.ordered.submit_retained(
+                    let cleanup_failed = Arc::new(AtomicBool::new(false));
+                    let ordered = ingress.ordered.submit_retained_for_download(
                         &endpoint.attachment,
                         variax_workbench::device_stream::PodxtEditorReadPolicy(command),
                         Some(operation.clone()),
                         wait,
-                        || worker_stop.load(Ordering::Acquire),
+                        (
+                            || worker_stop.load(Ordering::Acquire),
+                            Arc::clone(&cleanup_failed),
+                        ),
                         move |session, listener| {
                             let cancelled = || stop.load(Ordering::Acquire);
                             hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
@@ -713,6 +719,10 @@ impl LivePanel {
                         },
                     );
                     if let Some(result) = ordered {
+                        worker_snapshot
+                            .lock()
+                            .expect("snapshot mutex")
+                            .cleanup_failed = cleanup_failed.load(Ordering::Acquire);
                         repaint.request_repaint();
                         return result;
                     }
@@ -735,15 +745,21 @@ impl LivePanel {
                 if let Some(script) = test_tuner {
                     return script.run(&worker_stop, &reply_pending, operation, publish());
                 }
-                platform_read(
+                let mut cleanup_failed = false;
+                let result = platform_read(
                     &endpoint,
                     command,
                     &worker_stop,
                     &reply_pending,
                     worker_acquired.as_deref(),
-                    &operation,
+                    (&operation, &mut cleanup_failed),
                     publish(),
-                )
+                );
+                worker_snapshot
+                    .lock()
+                    .expect("snapshot mutex")
+                    .cleanup_failed = cleanup_failed;
+                result
             });
         let thread = thread.map_err(|error| {
             log.finish(Disposition::Failed);
@@ -822,7 +838,7 @@ impl LivePanel {
 
     pub(super) fn connection_sync_update(&mut self) -> Option<SyncUpdate> {
         if let Some(result) = self.sync_result.take() {
-            return Some(SyncUpdate::Finished(result));
+            return Some(result);
         }
         let worker = self.worker.as_ref()?;
         let acquired = worker.acquired.as_deref()?;
@@ -1326,6 +1342,22 @@ impl LivePanel {
             if let Some(log) = &worker.log {
                 log.finish(Disposition::Cancelled);
             }
+            if worker.acquired.is_some() {
+                let cleanup_failed = worker
+                    .snapshot
+                    .lock()
+                    .expect("snapshot mutex")
+                    .cleanup_failed;
+                self.sync_result = Some(if cleanup_failed {
+                    SyncUpdate::CleanupFailed(
+                        result
+                            .err()
+                            .unwrap_or_else(|| "PODxt release failed.".into()),
+                    )
+                } else {
+                    SyncUpdate::Finished(Err("Device verification was lost.".into()))
+                });
+            }
         } else if requires_library(command) {
             let cancelled = stopped && (result.is_ok() || tuner::read_cancelled(&result));
             let result = if stopped {
@@ -1379,7 +1411,21 @@ impl LivePanel {
                 }
             }
             if worker.acquired.is_some() {
-                self.sync_result = Some(result.clone());
+                let cleanup_failed = worker
+                    .snapshot
+                    .lock()
+                    .expect("snapshot mutex")
+                    .cleanup_failed;
+                self.sync_result = Some(if cleanup_failed {
+                    SyncUpdate::CleanupFailed(
+                        result
+                            .clone()
+                            .err()
+                            .unwrap_or_else(|| "PODxt release failed.".into()),
+                    )
+                } else {
+                    SyncUpdate::Finished(result.clone())
+                });
             }
             self.message = Some(match result {
                 Ok(()) if saved_during_download => {
