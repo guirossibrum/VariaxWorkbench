@@ -1560,4 +1560,308 @@ mod group_fixture_tests {
         );
         next_backend.assert_finished(2);
     }
+
+    fn mac_key(
+        path: &str,
+        generation: u64,
+        registry: u64,
+        family: &'static str,
+        linked: Option<u64>,
+    ) -> DeviceKey {
+        fixture_device_key(
+            path,
+            if path == "8-2.1" { 7 } else { 11 },
+            generation,
+            Some(registry),
+            family,
+            linked,
+        )
+    }
+
+    fn fake_checked_open(
+        before_claim: &mut dyn FnMut() -> Result<(), CommandError>,
+        events: &RefCell<Vec<&'static str>>,
+        after_open: impl FnOnce(),
+        fail_release: bool,
+    ) -> Result<(), CommandError> {
+        use crate::cli_output::ExecutionFailure;
+        events.borrow_mut().push("open");
+        let fake = Fake::default();
+        let link = Script {
+            fake: &fake,
+            path: Path::VariaxViaPodxt,
+            route: RouteClass::MacVariaxViaPodxtUsb,
+            steps: VecDeque::new(),
+            queued: None,
+            elapsed: Duration::ZERO,
+        };
+        let trace = Trace::begin(Endpoint::Variax);
+        let result = checked_link(
+            link,
+            &trace,
+            |_| {
+                after_open();
+                before_claim().map_err(|error| Failure::refused(error.detail))?;
+                events.borrow_mut().extend(["claim", "transfer"]);
+                Ok(())
+            },
+            |_| {
+                events.borrow_mut().push("release");
+                if fail_release {
+                    Err("fake checked close failed".into())
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        result.map_err(|failure| {
+            let kind = match failure.state {
+                State::CleanupFailed => ExecutionFailure::CleanupFailed,
+                State::Cancelled => ExecutionFailure::Cancelled,
+                _ => ExecutionFailure::Failed,
+            };
+            CommandError::new(failure.state.status(), failure.detail).with_execution_failure(kind)
+        })
+    }
+
+    #[test]
+    fn admission_rechecks_registry_after_wait_and_fails_closed_without_linux_lifetime_proof() {
+        use crate::editor::shell::fixture_admission as admission;
+        let parent = mac_key("8-2.1", 1, 30, "podxt", None);
+        let guitar = mac_key("8-2.1", 1, 30, "variax", Some(91));
+        let snapshot = [binding(parent.clone()), binding(guitar.clone())];
+        let selected = binding(guitar.clone());
+        let bound = admission::bind(&snapshot, &selected).unwrap();
+        let observed_registry = Cell::new(Some(30));
+        let events = RefCell::new(Vec::new());
+        let result = admission::acquire(
+            &bound,
+            |_| true,
+            || observed_registry.get(),
+            || {
+                observed_registry.set(Some(31));
+                Ok(())
+            },
+            |before| fake_checked_open(before, &events, || {}, false),
+        );
+        assert!(result.is_err());
+        assert!(
+            events.borrow().is_empty(),
+            "replacement must fail before opening"
+        );
+
+        let linux_parent = key("8-2.1", 1, "podxt");
+        let linux_guitar = key("8-2.1", 1, "variax");
+        let replacement = key("8-2.1", 2, "variax");
+        let replacement_parent = key("8-2.1", 2, "podxt");
+        assert_eq!(
+            linux_guitar.attachment.usb_location(),
+            replacement.attachment.usb_location()
+        );
+        assert_ne!(linux_guitar, replacement);
+        let linux_snapshot = [binding(linux_parent), binding(linux_guitar.clone())];
+        let bound = admission::bind(&linux_snapshot, &binding(linux_guitar)).unwrap();
+        let after_replacement = BTreeSet::from([replacement_parent, replacement]);
+        let result = admission::acquire(
+            &bound,
+            |key| after_replacement.contains(key),
+            || panic!("no Linux selection-time lifetime observation exists"),
+            || panic!("must refuse before waiting or sampling inode"),
+            |_| panic!("must not open or claim"),
+        );
+        assert!(result.err().unwrap().detail.contains("lifetime proof"));
+    }
+
+    #[test]
+    fn admission_checks_linked_generation_after_open_and_checks_cleanup() {
+        use crate::{
+            cli_output::{ExecutionFailure, ResourceState},
+            editor::shell::fixture_admission as admission,
+        };
+        for fail_release in [false, true] {
+            let parent = mac_key("8-2.1", 1, 30, "podxt", None);
+            let guitar = mac_key("8-2.1", 1, 30, "variax", Some(91));
+            let replacement = mac_key("8-2.1", 1, 30, "variax", Some(92));
+            let snapshot = [binding(parent.clone()), binding(guitar.clone())];
+            let bound = admission::bind(&snapshot, &binding(guitar.clone())).unwrap();
+            let current = RefCell::new(BTreeSet::from([parent, guitar.clone()]));
+            let events = RefCell::new(Vec::new());
+            let result = admission::acquire(
+                &bound,
+                |key| current.borrow().contains(key),
+                || Some(30),
+                || Ok(()),
+                |before| {
+                    fake_checked_open(
+                        before,
+                        &events,
+                        || {
+                            let mut now = current.borrow_mut();
+                            now.remove(&guitar);
+                            now.insert(replacement);
+                        },
+                        fail_release,
+                    )
+                },
+            );
+            let error = result.unwrap_err();
+            assert_eq!(*events.borrow(), ["open", "release"]);
+            assert_eq!(
+                error.execution_failure(),
+                if fail_release {
+                    ExecutionFailure::CleanupFailed
+                } else {
+                    ExecutionFailure::Failed
+                }
+            );
+            assert_eq!(
+                error.resource_state(),
+                if fail_release {
+                    ResourceState::RequiresVerification
+                } else {
+                    ResourceState::NoUncertaintyObserved
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn admission_rechecks_registry_at_open_handle_before_claim() {
+        use crate::editor::shell::fixture_admission as admission;
+        let parent = mac_key("8-2.1", 1, 30, "podxt", None);
+        let guitar = mac_key("8-2.1", 1, 30, "variax", Some(91));
+        let snapshot = [binding(parent), binding(guitar.clone())];
+        let bound = admission::bind(&snapshot, &binding(guitar)).unwrap();
+        let registry = Cell::new(Some(30));
+        let events = RefCell::new(Vec::new());
+        let result = admission::acquire(
+            &bound,
+            |_| true,
+            || registry.get(),
+            || Ok(()),
+            |before| fake_checked_open(before, &events, || registry.set(Some(31)), false),
+        );
+        assert!(result.is_err());
+        assert_eq!(*events.borrow(), ["open", "release"]);
+    }
+
+    #[test]
+    fn admission_accepts_exact_current_key_and_rejects_missing_or_ambiguous_bindings() {
+        use crate::editor::shell::fixture_admission as admission;
+        let parent = mac_key("8-2.1", 1, 30, "podxt", None);
+        let guitar = mac_key("8-2.1", 1, 30, "variax", Some(91));
+        let snapshot = [binding(parent.clone()), binding(guitar.clone())];
+        let selected = binding(guitar.clone());
+        assert!(admission::bind(&[binding(guitar.clone())], &selected).is_err());
+        assert!(
+            admission::bind(
+                &[binding(parent), binding(guitar.clone()), binding(guitar)],
+                &selected
+            )
+            .is_err()
+        );
+        let bound = admission::bind(&snapshot, &selected).unwrap();
+        let events = RefCell::new(Vec::new());
+        admission::acquire(
+            &bound,
+            |_| true,
+            || Some(30),
+            || Ok(()),
+            |before| fake_checked_open(before, &events, || {}, false),
+        )
+        .unwrap();
+        assert_eq!(*events.borrow(), ["open", "claim", "transfer", "release"]);
+        let error =
+            admission::acquire(&bound, |_| true, || Some(30), || Ok(()), |_| Ok(())).unwrap_err();
+        assert!(error.detail.contains("omitted the pre-claim check"));
+    }
+
+    #[test]
+    fn admission_cleanup_failure_blocks_paired_group_and_keeps_independent_captures() {
+        use crate::{cli_output::ResourceState, editor::shell::fixture_admission as admission};
+        let a = mac_key("8-2.1", 1, 30, "podxt", None);
+        let ag = mac_key("8-2.1", 1, 30, "variax", Some(91));
+        let replacement = mac_key("8-2.1", 1, 30, "variax", Some(92));
+        let b = key("8-2.2", 2, "podxt");
+        let bg = key("8-2.2", 2, "variax");
+        let snapshot: Vec<_> = [&b, &ag, &a, &bg]
+            .into_iter()
+            .cloned()
+            .map(binding)
+            .collect();
+        let current = RefCell::new(
+            snapshot
+                .iter()
+                .map(|b| b.key.clone())
+                .collect::<BTreeSet<_>>(),
+        );
+        let members = [
+            member(&b, Decision::Read),
+            member(&ag, Decision::Read),
+            member(&a, Decision::Read),
+            member(&bg, Decision::Read),
+        ];
+        let mut backend = CaptureBackend::new(vec![
+            pod_complete(),
+            pod(vec![pod_identity()]),
+            guitar(guitar_sweep(false)),
+        ]);
+        let events = RefCell::new(Vec::new());
+        let opened = RefCell::new(Vec::new());
+        let outcome = group::run(
+            &mut Downloads::default(),
+            &snapshot,
+            &members,
+            |key| current.borrow().contains(key),
+            |key| {
+                let mut opened = opened.borrow_mut();
+                opened.push(key.clone());
+                Some(opened.len())
+            },
+            |downloads, member| {
+                if member.binding.key == ag {
+                    let bound = admission::bind(&snapshot, &member.binding).unwrap();
+                    let result = admission::acquire(
+                        &bound,
+                        |key| current.borrow().contains(key),
+                        || Some(30),
+                        || Ok(()),
+                        |before| {
+                            fake_checked_open(
+                                before,
+                                &events,
+                                || {
+                                    let mut now = current.borrow_mut();
+                                    now.remove(&ag);
+                                    now.insert(replacement.clone());
+                                },
+                                true,
+                            )
+                        },
+                    );
+                    return Execution {
+                        result: result
+                            .and_then(|()| panic!("stale guitar must not run downloader")),
+                        interrupted: false,
+                    };
+                }
+                execute(downloads, member, &mut backend, Mode::Normal)
+            },
+        )
+        .unwrap();
+        assert_eq!(outcome.first_opened, Some(1));
+        assert!(
+            matches!(&outcome.items[0], Item::Executed(e) if e.result.as_ref().unwrap().capture.is_some())
+        );
+        assert!(
+            matches!(&outcome.items[1], Item::Executed(e) if e.result.as_ref().err().unwrap().resource_state() == ResourceState::RequiresVerification)
+        );
+        assert!(matches!(&outcome.items[2], Item::Blocked));
+        assert!(
+            matches!(&outcome.items[3], Item::Executed(e) if e.result.as_ref().unwrap().capture.is_some())
+        );
+        assert_eq!(*events.borrow(), ["open", "release"]);
+        assert_eq!(*opened.borrow(), vec![b.clone(), ag, bg]);
+        backend.assert_finished(3);
+    }
 }
