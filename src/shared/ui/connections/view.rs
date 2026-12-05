@@ -14,6 +14,7 @@ pub enum Action {
     EditOffline,
     OpenEditor(Attachment),
     OpenOfflineEditor(&'static str),
+    RetryDetection,
     Retry(Attachment),
     RetryPodxtIdentity(Attachment),
     AllowDownload(Attachment),
@@ -254,7 +255,7 @@ fn show_rows(
     grouped: bool,
     startup: bool,
 ) -> Option<Action> {
-    let mut action = detection_summary(ui, connections, !grouped);
+    let mut action = detection_summary(ui, connections, grouped);
     for diagnostic in &connections.diagnostics {
         ui.label(RichText::new(diagnostic).color(theme::DANGER));
     }
@@ -275,7 +276,7 @@ fn show_rows(
 fn detection_summary(
     ui: &mut egui::Ui,
     connections: &Connections,
-    offline_action: bool,
+    grouped: bool,
 ) -> Option<Action> {
     let (title, details) = match &connections.detection {
         Detection::Idle | Detection::Checking => ("Checking for devices…", None),
@@ -283,14 +284,20 @@ fn detection_summary(
         Detection::Failed(reason) => ("Device check failed", Some(reason.as_str())),
         Detection::Complete if !connections.shown_rows().any(row_is_connecting) => (
             "No device connected",
-            offline_action.then_some("No supported device is connected"),
+            (!grouped).then_some("No supported device is connected"),
         ),
         _ => return None,
     };
     ui.label(RichText::new(title).size(theme::SECTION).strong());
     if let Some(details) = details {
         ui.label(details);
-        if offline_action && ui.add(action_button("Edit offline")).clicked() {
+        if grouped
+            && matches!(connections.detection, Detection::Failed(_))
+            && ui.add(action_button("Retry")).clicked()
+        {
+            return Some(Action::RetryDetection);
+        }
+        if !grouped && ui.add(action_button("Edit offline")).clicked() {
             return Some(Action::EditOffline);
         }
     }

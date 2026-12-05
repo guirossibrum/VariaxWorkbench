@@ -2171,6 +2171,65 @@ fn connection_window_distinguishes_unavailable_failed_and_empty_inventory() {
 }
 
 #[test]
+fn failed_inventory_retry_requests_one_scan_on_startup_and_home() {
+    use super::super::shell_tests::session_log::shell_records;
+    use variax_workbench::session_log::{SessionLog, Severity};
+
+    for startup in [true, false] {
+        let (ctx, mut app, source) = fixture();
+        let root = tempfile::tempdir().unwrap();
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(root.path().join("logs")), Severity::Trace);
+        app.session_log_panel.use_log(log.clone());
+        app.startup_connection = startup;
+        source.0.borrow_mut().fail = true;
+        tick(&ctx, &mut app);
+        let failed = frame(&ctx, &mut app, vec![]);
+        assert!(has_label(&failed.shapes, "Device check failed"));
+        assert!(visible_label_position(&failed, "Retry").is_some());
+        let reads = source.0.borrow().reads;
+
+        click_sync_label(&ctx, &mut app, "Retry");
+        let failed_again = frame(&ctx, &mut app, vec![]);
+        assert!(has_label(&failed_again.shapes, "Device check failed"));
+        assert!(visible_label_position(&failed_again, "Retry").is_some());
+        assert_eq!(source.0.borrow().reads, reads + 1);
+
+        source.0.borrow_mut().fail = false;
+        click_sync_label(&ctx, &mut app, "Retry");
+        let empty = frame(&ctx, &mut app, vec![]);
+        assert!(has_label(&empty.shapes, "No device connected"));
+        assert!(!has_label(&empty.shapes, "Device check failed"));
+        assert!(!has_label(&empty.shapes, "Retry"));
+        assert_eq!(source.0.borrow().reads, reads + 2);
+        assert_eq!(app.startup_connection, startup);
+        assert!(source.0.borrow().completed.is_empty());
+
+        app.detection = None;
+        app.connections.detection(connections::Detection::Idle);
+        let unavailable = frame(&ctx, &mut app, vec![]);
+        assert!(has_label(
+            &unavailable.shapes,
+            "Device detection unavailable"
+        ));
+        assert!(!has_label(&unavailable.shapes, "Retry"));
+
+        drop(guard);
+        let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let records = shell_records(&text);
+        assert_eq!(records.len(), 2);
+        for record in records {
+            assert_eq!(record["action"]["id"], "detect_devices");
+            assert_eq!(record["action"]["input"], "button");
+            assert_eq!(record["endpoint"], "workbench");
+            assert_eq!(record["disposition"], "queued");
+        }
+        assert!(!text.contains("injected USB metadata"));
+        assert!(!text.contains("\"category\":\"transport\""));
+    }
+}
+
+#[test]
 fn connection_window_updates_after_startup_and_keeps_the_open_editor() {
     let (ctx, mut app, source) = fixture();
     app.new_tab(registry::LEGACY_STARTUP);

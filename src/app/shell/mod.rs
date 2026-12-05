@@ -1624,6 +1624,7 @@ impl Workbench {
                 }
             }
             Action::EnterWorkbench => {}
+            Action::RetryDetection => self.retry_detection(ctx),
             Action::EditOffline => {
                 self.tabs.active = None;
                 self.shell_button(ShellAction::EditOffline, "", Disposition::Applied);
