@@ -243,6 +243,8 @@ impl Drop for Armed<'_> {
 }
 #[cfg(test)]
 mod tests {
+    mod recall_window;
+
     use super::*;
     use line6_devices::session::Path;
     use std::{
