@@ -672,7 +672,11 @@ impl VariaxEditor {
             | EditorAction::ParameterSwitch { .. }
             | EditorAction::ParameterInteger { .. }
             | EditorAction::ParameterNumber { .. }
-            | EditorAction::PickupPosition { .. }
+            | EditorAction::Decision {
+                dialog: Dialog::PickupPositions,
+                decision: Decision::Confirm,
+                ..
+            }
             | EditorAction::AutoSelectControls { .. } => Action::Automatic,
             _ => return,
         };

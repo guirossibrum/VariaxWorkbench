@@ -43,6 +43,243 @@ fn isolated_runtime(test: &str) -> Option<std::path::PathBuf> {
 }
 
 #[test]
+fn pickup_position_confirmation_auditions_one_grouped_edit_on_the_held_route() {
+    use crate::editor::{
+        tests::{click_prompt, prompt_frame},
+        variax_panel::PICKUP2,
+    };
+    use variax_workbench::{
+        host::ModelLibrary, variax_live_buffer::render, variax_pickups::standard_positions,
+    };
+
+    let Some(runtime) = isolated_runtime(
+        "pickup_position_confirmation_auditions_one_grouped_edit_on_the_held_route",
+    ) else {
+        return;
+    };
+    let (ctx, mut app) = app();
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let mut detection = verified_rig();
+    let tab = verified_tab_for(&mut detection);
+    let parent = &tab.device.key.attachment;
+    let companion = detection.variax_companion_for_test(parent);
+    let attachment = Attachment::verified(&tab).unwrap();
+    let editor = app.variax_mut();
+    editor.observe_device(Some(&tab));
+    editor.follow.use_held_fixture(true);
+    editor.live_edit.device = Some(Arc::new(EditorDevice::new(Some(
+        &runtime.join("editor-preferences.txt"),
+    ))));
+    let mut bundle = BundleFile::new_default_bundle().unwrap();
+    let mut original = bundle.banks()[0].presets()[0].clone();
+    let body = 0x0310_0003;
+    original.select_model(BODY, body).unwrap();
+    original.set_enabled(PICKUP2, true).unwrap();
+    original
+        .set_parameter(PICKUP2, 0x200000, 1, 3.0_f32.to_bits())
+        .unwrap();
+    original
+        .set_parameter(PICKUP2, 0x200001, 1, 30.0_f32.to_bits())
+        .unwrap();
+    bundle.replace(0, 0, &original).unwrap();
+    editor
+        .adopt_startup_library(
+            bundle,
+            LibraryOrigin::AttachedDownload(
+                std::time::SystemTime::UNIX_EPOCH,
+                tab.device.key.clone(),
+            ),
+        )
+        .unwrap();
+    assert!(editor.has_current_guitar_library());
+
+    let capture = TestCapture::open();
+    let trace = capture.activate();
+    let stop = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let worker = scope.spawn(|| {
+            let rig = DeviceLock::acquire().unwrap();
+            companion
+                .serve(parent, &rig, &|| stop.load(Ordering::Acquire))
+                .unwrap();
+        });
+        let finish = scopeguard(&stop, &companion);
+        let deadline = Instant::now() + WAIT;
+        while !companion.owns(parent) {
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+        app.variax_mut().advance_follow(&ctx);
+        while !app
+            .variax()
+            .follow
+            .held(&attachment)
+            .is_some_and(|held| held.ready())
+        {
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+
+        let choices = standard_positions(body, None).unwrap();
+        let models = ModelLibrary::built_in().unwrap();
+        let mut previous = original.clone();
+        for (label, opcode) in [("Bridge", 0x43), ("Neck", 0x3b)] {
+            let start = companion.fixture_writes().len();
+            app.variax_mut().open_pickup_positions(PICKUP2);
+            if label == "Bridge" {
+                click_prompt(&ctx, &mut app, "pickup-position-choices");
+                click_prompt(&ctx, &mut app, label);
+                complete(app.variax_mut());
+                assert_eq!(companion.fixture_writes().len(), start);
+                click_prompt(&ctx, &mut app, "confirm-pickup-position");
+            } else {
+                prompt_frame(&ctx, &mut app, vec![]);
+                prompt_frame(&ctx, &mut app, vec![]);
+                let ok = app.pending_buttons["confirm-pickup-position"];
+                for _ in 0..4 {
+                    if ctx
+                        .memory(|memory| memory.focused())
+                        .and_then(|id| ctx.read_response(id))
+                        .is_some_and(|response| response.rect == ok)
+                    {
+                        break;
+                    }
+                    press_dialog_key(&ctx, &mut app, egui::Key::Tab);
+                }
+                assert_eq!(
+                    ctx.memory(|memory| memory.focused())
+                        .and_then(|id| ctx.read_response(id))
+                        .map(|response| response.rect),
+                    Some(ok),
+                );
+                press_dialog_key(&ctx, &mut app, egui::Key::Enter);
+            }
+            let editor = app.variax_mut();
+            complete(editor);
+            assert!(editor.error.is_none(), "{:?}", editor.error);
+            let mut expected = previous.clone();
+            choices
+                .iter()
+                .find(|choice| choice.label == label)
+                .unwrap()
+                .apply(&mut expected, PICKUP2)
+                .unwrap();
+            for field in [0x200000, 0x200001] {
+                assert_ne!(
+                    previous.parameter(PICKUP2, field),
+                    expected.parameter(PICKUP2, field)
+                );
+            }
+            let document = editor.document.as_ref().unwrap();
+            assert!(document.preset().as_bytes() == expected.as_bytes());
+            let mut history = document.clone();
+            history.undo();
+            assert!(history.preset().as_bytes() == previous.as_bytes());
+            assert_eq!(history.can_undo(), label == "Neck");
+            let (sent, image) = editor
+                .live_edit
+                .sent
+                .as_ref()
+                .expect("one admitted pickup audition");
+            assert!(sent.preset.as_bytes() == expected.as_bytes());
+            let mut rendered = render(&expected, models, false).unwrap();
+            if opcode == 0x3b {
+                // Differences retain the baseline's three-byte checksum word.
+                let baseline = render(&previous, models, false).unwrap();
+                let checksum = rendered.len() - 3;
+                rendered[checksum..].copy_from_slice(&baseline[checksum..]);
+            }
+            assert!(image.as_ref() == &rendered);
+            let mut assembler = Assembler::default();
+            let events: Vec<_> = companion.fixture_writes()[start..]
+                .iter()
+                .flat_map(|packet| assembler.feed(packet).unwrap())
+                .collect();
+            assert!(matches!(events.as_slice(), [Event::Sysex(bytes)] if bytes[6] == opcode));
+            previous = expected;
+        }
+
+        // Neck is already applied and is the dialog's default for Pickup 2.
+        let start = companion.fixture_writes().len();
+        for dismissal in [
+            "confirm-pickup-position",
+            "cancel-pickup-position",
+            "escape",
+        ] {
+            app.variax_mut().open_pickup_positions(PICKUP2);
+            if dismissal != "confirm-pickup-position" {
+                click_prompt(&ctx, &mut app, "pickup-position-choices");
+                click_prompt(&ctx, &mut app, "Bridge");
+            }
+            if dismissal == "escape" {
+                press_dialog_key(&ctx, &mut app, egui::Key::Escape);
+            } else {
+                click_prompt(&ctx, &mut app, dismissal);
+            }
+            let editor = app.variax_mut();
+            complete(editor);
+            assert!(editor.pickup_position_dialog.is_none());
+            assert_eq!(companion.fixture_writes().len(), start);
+            let mut history = editor.document.as_ref().unwrap().clone();
+            assert!(history.preset().as_bytes() == previous.as_bytes());
+            history.undo();
+            history.undo();
+            assert!(history.preset().as_bytes() == original.as_bytes());
+            assert!(!history.can_undo());
+        }
+
+        let editor = app.variax_mut();
+        editor.follow.stop();
+        let deadline = Instant::now() + WAIT;
+        while editor.follow.busy() {
+            editor.observe_follow(&ctx);
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+        drop(finish);
+        worker.join().unwrap();
+    });
+    drop(trace);
+    let (_, rows) = capture.finish();
+    let confirmations: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            row["action"]["dialog"] == "pickup_positions" && row["disposition"] == "applied"
+        })
+        .collect();
+    assert_eq!(confirmations.len(), 2);
+    let rendered: Vec<_> = rows
+        .iter()
+        .filter(|row| row["action"]["id"] == "rendered_send")
+        .collect();
+    assert_eq!(rendered.len(), 2);
+    for ((confirm, send), input) in confirmations
+        .into_iter()
+        .zip(rendered)
+        .zip(["pointer", "keyboard"])
+    {
+        assert_eq!(confirm["action"]["input"], input);
+        assert_eq!(confirm["operation"], send["operation"]);
+    }
+}
+
+fn press_dialog_key(ctx: &egui::Context, app: &mut crate::editor::Workbench, key: egui::Key) {
+    for pressed in [true, false] {
+        crate::editor::tests::prompt_frame(
+            ctx,
+            app,
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+    }
+}
+
+#[test]
 fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
     let Some(runtime) =
         isolated_runtime("default_live_gestures_borrow_the_companion_with_or_without_follow")
