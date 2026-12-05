@@ -42,6 +42,11 @@ pub(super) fn open<'rig>(
     rig: &'rig DeviceLock,
     attachment: &Attachment,
     cancelled: &dyn Fn() -> bool,
+    direct: bool,
 ) -> Result<UsbInterfaceLink<&'rig DeviceLock>, OpenFailure> {
-    attachment.open_checked(rig, cancelled)
+    if direct {
+        attachment.open_direct_checked(rig, cancelled)
+    } else {
+        attachment.open_checked(rig, cancelled)
+    }
 }

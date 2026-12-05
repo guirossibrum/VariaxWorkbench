@@ -158,9 +158,13 @@ impl Dispatch {
         log: Option<variax_workbench::session_log::Operation>,
         run: impl FnOnce(&mut MidiSession<'_, '_>) -> Result<T, String> + Send + 'static,
     ) -> Option<Result<T, String>> {
-        let (work, receive) = Self::work(InputMode::Released, policy, log.clone(), |session, _| {
-            run(session).map(AfterExchange::Release)
-        });
+        let (work, receive) = Self::work(
+            InputMode::Released,
+            policy,
+            log.clone(),
+            None,
+            |session, _| run(session).map(AfterExchange::Release),
+        );
         self.send_and_receive(
             attachment,
             work,
@@ -184,7 +188,35 @@ impl Dispatch {
         + Send
         + 'static,
     ) -> Option<Result<T, String>> {
-        let (work, receive) = Self::work(InputMode::Retained, policy, log.clone(), run);
+        let (work, receive) = Self::work(InputMode::Retained, policy, log.clone(), None, run);
+        self.send_and_receive(
+            attachment,
+            work,
+            receive,
+            await_offer,
+            cancelled,
+            log.as_ref(),
+        )
+    }
+
+    pub(in crate::editor) fn submit_retained_for_download<T: Send + 'static>(
+        &self,
+        attachment: &AttachmentKey,
+        policy: impl GatePolicy + Send + 'static,
+        log: Option<TraceOperation>,
+        await_offer: Duration,
+        (cancelled, cleanup_failed): (impl Fn() -> bool, Arc<AtomicBool>),
+        run: impl FnOnce(&mut MidiSession<'_, '_>, &SaveListener) -> Result<AfterExchange<T>, String>
+        + Send
+        + 'static,
+    ) -> Option<Result<T, String>> {
+        let (work, receive) = Self::work(
+            InputMode::Retained,
+            policy,
+            log.clone(),
+            Some(cleanup_failed),
+            run,
+        );
         self.send_and_receive(
             attachment,
             work,
@@ -206,7 +238,7 @@ impl Dispatch {
         + Send
         + 'static,
     ) -> Option<Result<T, String>> {
-        let (work, receive) = Self::work(InputMode::Recall, policy, log.clone(), run);
+        let (work, receive) = Self::work(InputMode::Recall, policy, log.clone(), None, run);
         self.send_and_receive(
             attachment,
             work,
@@ -221,6 +253,7 @@ impl Dispatch {
         input: InputMode,
         policy: impl GatePolicy + Send + 'static,
         log: Option<variax_workbench::session_log::Operation>,
+        cleanup_failed: Option<Arc<AtomicBool>>,
         run: impl FnOnce(&mut MidiSession<'_, '_>, &SaveListener) -> Result<AfterExchange<T>, String>
         + Send
         + 'static,
@@ -263,6 +296,11 @@ impl Dispatch {
                     let checked = match boundary {
                         CompletionBoundary::Retained => Ok(()),
                         CompletionBoundary::Released(release) => {
+                            if release.result.is_err()
+                                && let Some(failed) = cleanup_failed
+                            {
+                                failed.store(true, Ordering::Release);
+                            }
                             if outcome.is_some()
                                 && let Some(log) = log
                             {
@@ -1071,6 +1109,32 @@ mod tests {
     use super::*;
     use crate::editor::detection::PodxtSaveIngress;
     use std::sync::Arc;
+
+    #[test]
+    fn managed_completion_records_checked_release_failure_separately() {
+        for failed in [false, true] {
+            let cleanup = Arc::new(AtomicBool::new(false));
+            let (work, result) = Dispatch::work(
+                InputMode::Retained,
+                Passive,
+                None,
+                Some(Arc::clone(&cleanup)),
+                |_, _| Ok(AfterExchange::Release(())),
+            );
+            let (complete, _, _) = (work.run)(None);
+            complete(CompletionBoundary::Released(Release {
+                result: if failed {
+                    Err("release".into())
+                } else {
+                    Ok(())
+                },
+                elapsed: Duration::ZERO,
+                continuity: Ok(()),
+            }));
+            assert_eq!(cleanup.load(Ordering::Acquire), failed);
+            let _ = result.recv().unwrap();
+        }
+    }
 
     struct Idle(Option<mpsc::Sender<()>>);
 

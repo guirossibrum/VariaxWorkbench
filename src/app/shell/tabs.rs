@@ -185,6 +185,7 @@ pub(super) enum SyncUpdate {
     Reading(usize),
     Retry(SyncRetry),
     Finished(Result<(), String>),
+    CleanupFailed(String),
 }
 
 #[derive(Clone, Copy, Debug)]

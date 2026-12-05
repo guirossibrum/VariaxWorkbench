@@ -46,11 +46,47 @@ impl Attachment {
         true
     }
 
+    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    pub(super) fn direct_fallback_safe(&self) -> bool {
+        self.companion
+            .as_ref()
+            .is_none_or(|companion| companion.direct_fallback_safe(&self.key))
+    }
+
     #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
     pub(super) fn open_checked<'rig>(
         &self,
         rig: &'rig line6_devices::device_lock::DeviceLock,
         cancelled: &dyn Fn() -> bool,
+    ) -> Result<
+        line6_devices::transport::usb::UsbInterfaceLink<
+            &'rig line6_devices::device_lock::DeviceLock,
+        >,
+        OpenFailure,
+    > {
+        self.open_checked_with_route(rig, cancelled, false)
+    }
+
+    #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+    pub(super) fn open_direct_checked<'rig>(
+        &self,
+        rig: &'rig line6_devices::device_lock::DeviceLock,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<
+        line6_devices::transport::usb::UsbInterfaceLink<
+            &'rig line6_devices::device_lock::DeviceLock,
+        >,
+        OpenFailure,
+    > {
+        self.open_checked_with_route(rig, cancelled, true)
+    }
+
+    #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+    fn open_checked_with_route<'rig>(
+        &self,
+        rig: &'rig line6_devices::device_lock::DeviceLock,
+        cancelled: &dyn Fn() -> bool,
+        direct: bool,
     ) -> Result<
         line6_devices::transport::usb::UsbInterfaceLink<
             &'rig line6_devices::device_lock::DeviceLock,
@@ -80,7 +116,10 @@ impl Attachment {
                     self.address,
                     self.key.attachment.usb_registry_id(),
                     || {
-                        if cancelled() || !self.current_for_companion() {
+                        if cancelled()
+                            || !self.current_for_companion()
+                            || (direct && !self.direct_fallback_safe())
+                        {
                             return Err(
                                 "The verified Variax attachment changed before interface 1 claim."
                                     .into(),

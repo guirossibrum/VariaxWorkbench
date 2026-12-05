@@ -83,6 +83,8 @@ struct Active {
 #[derive(Default)]
 struct State {
     parent: Option<AttachmentKey>,
+    last_parent: Option<AttachmentKey>,
+    parent_released: bool,
     guitar: Option<DeviceKey>,
     invalidated: Option<DeviceKey>,
     waiting_for_identity: Option<DeviceKey>,
@@ -253,6 +255,39 @@ impl Dispatch {
 
     pub(in crate::editor) fn owns(&self, parent: &AttachmentKey) -> bool {
         self.state.lock().expect("Variax companion").parent.as_ref() == Some(parent)
+    }
+
+    pub(in crate::editor) fn accepting(&self, guitar: &DeviceKey) -> bool {
+        let state = self.state.lock().expect("Variax companion");
+        !state.failed
+            && !state.stopping
+            && state.parent.as_ref() == Some(&guitar.attachment)
+            && state.guitar.as_ref() == Some(guitar)
+    }
+
+    /// A vacant slot is safe only before ownership starts or after the exact
+    /// parent receiver and companion have both completed checked release.
+    pub(in crate::editor) fn direct_fallback_safe(&self, guitar: &DeviceKey) -> bool {
+        let state = self.state.lock().expect("Variax companion");
+        !state.failed
+            && state.parent.is_none()
+            && state.guitar.as_ref() == Some(guitar)
+            && match &state.last_parent {
+                None => !state.stopping,
+                Some(parent) => parent == &guitar.attachment && state.parent_released,
+            }
+    }
+
+    pub(super) fn checked_parent_release(
+        &self,
+        parent: &AttachmentKey,
+        result: &Result<(), String>,
+    ) {
+        let mut state = self.state.lock().expect("Variax companion");
+        if state.last_parent.as_ref() == Some(parent) && state.parent.is_none() {
+            state.failed |= result.is_err();
+            state.parent_released = result.is_ok() && !state.failed;
+        }
     }
 
     pub(super) fn follow_active(&self) -> bool {
@@ -530,6 +565,8 @@ impl Dispatch {
         }
         let route = Self::route(parent);
         state.parent = Some(parent.clone());
+        state.last_parent = Some(parent.clone());
+        state.parent_released = false;
         state.stopping = false;
         self.changed.notify_all();
         while !state.stopping && !cancelled() {
@@ -630,6 +667,43 @@ mod tests {
         fn drop(&mut self) {
             self.0.stop();
         }
+    }
+
+    #[test]
+    fn direct_fallback_requires_current_attachment_and_checked_parent_release() {
+        let guitar = DeviceKey {
+            attachment: AttachmentKey {
+                path: "fake-port".into(),
+                address: Some(10),
+                generation: 1,
+                standalone_variax: false,
+                registry_id: None,
+            },
+            family_id: "variax",
+            linked_generation: Some(2),
+        };
+        let companion = Dispatch::default();
+        companion.register(Some(guitar.clone()));
+        assert!(companion.direct_fallback_safe(&guitar));
+        {
+            let mut state = companion.state.lock().unwrap();
+            state.last_parent = Some(guitar.attachment.clone());
+            state.parent = Some(guitar.attachment.clone());
+        }
+        assert!(!companion.direct_fallback_safe(&guitar));
+        companion.stop();
+        companion.state.lock().unwrap().parent = None;
+        assert!(!companion.direct_fallback_safe(&guitar));
+        companion.checked_parent_release(&guitar.attachment, &Ok(()));
+        assert!(companion.direct_fallback_safe(&guitar));
+        let mut other = guitar.clone();
+        other.attachment.generation += 1;
+        assert!(!companion.direct_fallback_safe(&other));
+        companion.checked_parent_release(&guitar.attachment, &Err("failed".into()));
+        companion.checked_parent_release(&guitar.attachment, &Ok(()));
+        assert!(!companion.direct_fallback_safe(&guitar));
+        companion.observe_presence(Notice::Disconnected);
+        assert!(!companion.direct_fallback_safe(&guitar));
     }
 
     #[test]

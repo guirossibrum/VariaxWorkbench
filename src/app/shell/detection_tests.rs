@@ -3208,6 +3208,25 @@ struct StartupRig {
     guitar: Rc<RefCell<FakeSync>>,
 }
 
+#[test]
+fn group_checked_release_failure_does_not_start_paired_download() {
+    let StartupRig {
+        ctx,
+        mut app,
+        pod,
+        guitar,
+        ..
+    } = startup_rig_with_fake_downloads();
+    assert_eq!(guitar.borrow().starts, 0);
+    pod.borrow_mut().update = Some(tabs::SyncUpdate::CleanupFailed(
+        "Checked release failed".into(),
+    ));
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![]);
+    }
+    assert_eq!(guitar.borrow().starts, 0);
+}
+
 // Exercise a guitar that appears while the PODxt is already reading.
 fn startup_rig_with_fake_downloads() -> StartupRig {
     startup_rig_with_log(None)
