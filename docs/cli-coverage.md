@@ -829,6 +829,8 @@ physical CLI run on the Linux and macOS owner builds.
 
 [#349](https://github.com/guirossibrum/VariaxWorkbench/issues/349) covers
 passive discovery, checked identity and Variax current settings.
+The startup and Home inventory **Retry** action uses the existing Detect
+devices mapping to `device list`.
 
 ```sh
 variax-workbench device list --json

@@ -54,6 +54,20 @@ impl Workbench {
         }
     }
 
+    pub(super) fn retry_detection(&mut self, ctx: &egui::Context) {
+        if self.detection.is_none()
+            || self.inventory_refresh.busy()
+            || self.has_prompt()
+            || self.permit_close
+        {
+            self.shell_button(ShellAction::DetectDevices, "", Disposition::Blocked);
+            return;
+        }
+        self.shell_button(ShellAction::DetectDevices, "", Disposition::Queued);
+        self.connections.detection(connections::Detection::Checking);
+        self.request_detection(ctx, Scan::Automatic);
+    }
+
     fn request_detection(&mut self, ctx: &egui::Context, scan: Scan) {
         self.inventory_refresh.startup(self.session_log_panel.log());
         self.inventory_refresh.request(scan);
