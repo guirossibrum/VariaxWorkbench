@@ -190,6 +190,7 @@ fn session_help_and_inventory_cover_close_and_family_actions() {
     let help = success(fixture.command().arg("--help").output().unwrap());
     for command in [
         "session [SCRIPT]",
+        "open-downloaded-group FAMILY CAPTURE [FAMILY CAPTURE ...]",
         "close [--cancel",
         "quit  [--cancel",
         "variax paste BUFFER --confirm",
@@ -210,6 +211,10 @@ fn session_help_and_inventory_cover_close_and_family_actions() {
             .output()
             .unwrap(),
     );
+    assert!(coverage.contains(
+        "| `ShellAction::OpenConnectedEditors · completed captures via open-downloaded-group` | Implemented · `session` |"
+    ));
+    assert!(coverage.contains("| `ShellAction::OpenConnectedEditors` | Pending · [#316]"));
     for row in [
         "UiAction::ShellCloseTab",
         "ShellAction::Quit",

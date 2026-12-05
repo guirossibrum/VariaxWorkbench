@@ -30,6 +30,8 @@ Paths are relative to the working directory. Use single quotes around Windows pa
   device download FAMILY ...            Capture a checked editor document
     --startup-backup [DIRECTORY] | --skip-startup-backup
   open-downloaded FAMILY [CAPTURE]      Open an in-memory capture as a new tab
+  open-downloaded-group FAMILY CAPTURE [FAMILY CAPTURE ...]
+                                        Open completed captures in order and focus the first success
   open FAMILY FILE                      Open a new tab
   new FAMILY KIND FILE [OPTIONS]        Create and open a new file
   tab [ID]                              List tabs or select one
@@ -426,6 +428,7 @@ impl Session {
                 Some(id.parse().map_err(|_| "Expected a capture number.")?),
                 operation,
             )?),
+            ("open-downloaded-group", _) => Ok(self.open_downloaded_group(args, operation)?),
             ("open", [family, path]) => Ok(self.open(family, Path::new(path), None, operation)?),
             ("new", [family, kind, path, options @ ..]) => {
                 Ok(self.open(family, output_path(path)?, Some((kind, options)), operation)?)
@@ -576,7 +579,63 @@ impl Session {
         id: Option<u64>,
         operation: &Operation,
     ) -> Result<String, String> {
-        let family = Family::find(family)?;
+        let (tab, message) = self.adopt_downloaded(Family::find(family)?, id, operation)?;
+        self.active = Some(tab);
+        Ok(message)
+    }
+
+    fn open_downloaded_group(
+        &mut self,
+        args: &[String],
+        operation: &Operation,
+    ) -> Result<String, String> {
+        let (pairs, remainder) = args.as_chunks::<2>();
+        if pairs.is_empty() || !remainder.is_empty() {
+            return Err("Use open-downloaded-group FAMILY CAPTURE [FAMILY CAPTURE ...].".into());
+        }
+        let captures = pairs
+            .iter()
+            .map(|[family, id]| {
+                Ok((
+                    Family::find(family)?,
+                    id.parse::<u64>()
+                        .map_err(|_| "Expected a capture number.")?,
+                ))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let mut first = None;
+        let mut message = String::new();
+        for (family, id) in captures {
+            match self.adopt_downloaded(family, Some(id), operation) {
+                Ok((tab, opened)) => {
+                    first.get_or_insert(tab);
+                    message.push_str(&opened);
+                }
+                Err(error) => {
+                    writeln!(message, "Cannot open {} capture {id}: {error}", family.id()).unwrap();
+                }
+            }
+        }
+        self.active = first;
+        let result = if first.is_some() {
+            Ok(message)
+        } else {
+            Err(message.trim_end().to_owned())
+        };
+        record_shell(
+            operation,
+            ShellAction::OpenConnectedEditors,
+            outcome(&result),
+        );
+        result
+    }
+
+    fn adopt_downloaded(
+        &mut self,
+        family: Family,
+        id: Option<u64>,
+        operation: &Operation,
+    ) -> Result<(TabId, String), String> {
         let operation = operation.child(family.endpoint());
         let result = (|| {
             let (id, capture) = self
@@ -598,11 +657,13 @@ impl Session {
             }?;
             self.last_id += 1;
             self.tabs.insert(self.last_id, document);
-            self.active = Some(self.last_id);
-            Ok(format!(
-                "Opened tab {} ({}) from capture {id}.\n",
+            Ok((
                 self.last_id,
-                family.id()
+                format!(
+                    "Opened tab {} ({}) from capture {id}.\n",
+                    self.last_id,
+                    family.id()
+                ),
             ))
         })();
         let disposition = outcome(&result);
@@ -947,6 +1008,101 @@ fn finish(failures: usize) -> Result<(), String> {
 mod download_tests {
     use super::*;
     use variax_workbench::{bundle::BundleFile, rig::DeviceFamily};
+
+    #[test]
+    fn downloaded_group_opens_in_order_and_focuses_the_first_success() {
+        let root = tempfile::tempdir().unwrap();
+        let (log, guard) = session_log::SessionLog::open(
+            Some(root.path().to_owned()),
+            session_log::Severity::Trace,
+        );
+        let trace = Operation::with_log(&log, Endpoint::Workbench);
+        let mut session = Session::default();
+        let variax = include_bytes!("../../tests/fixtures/editor-preset.vwm").to_vec();
+        let podxt = PodTone::new_podxt_tone_with_author("Offline tone", "")
+            .unwrap()
+            .as_bytes()
+            .to_vec();
+        for (id, family, bytes) in [
+            (2, DeviceFamily::VariaxWorkbench, vec![0]),
+            (4, DeviceFamily::PodXt, podxt),
+            (9, DeviceFamily::VariaxWorkbench, variax),
+        ] {
+            session.captures.insert(
+                id,
+                Download {
+                    family,
+                    bytes,
+                    selection: None,
+                    edited_tone: None,
+                },
+            );
+        }
+        let mut output = Vec::new();
+        let mut errors = Vec::new();
+        session
+            .run(
+                b"open-downloaded-group variax 99 podxt 4 variax 2 variax 9\n".as_slice(),
+                &mut output,
+                &mut errors,
+                &trace,
+                false,
+            )
+            .unwrap();
+        assert!(errors.is_empty());
+        let output = String::from_utf8(output).unwrap();
+        let lines: Vec<_> = output.lines().collect();
+        assert_eq!(lines.len(), 4, "{output}");
+        assert!(lines[0].starts_with("Cannot open variax capture 99:"));
+        assert_eq!(lines[1], "Opened tab 1 (podxt) from capture 4.");
+        assert!(lines[2].starts_with("Cannot open variax capture 2:"));
+        assert_eq!(lines[3], "Opened tab 2 (variax) from capture 9.");
+        assert_eq!(session.active, Some(1));
+        assert_eq!(session.captures.len(), 3);
+
+        drop(guard);
+        let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let events: Vec<_> = text
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|row| {
+                matches!(
+                    row["action"]["id"].as_str(),
+                    Some("open_connected_editor" | "open_connected_editors")
+                )
+            })
+            .collect();
+        assert_eq!(events.len(), 5, "{text}");
+        let group = &events[4];
+        assert_eq!(group["action"]["id"], "open_connected_editors");
+        assert_eq!(group["disposition"], "applied");
+        for (event, expected) in events[..4]
+            .iter()
+            .zip(["failed", "applied", "failed", "applied"])
+        {
+            assert_eq!(event["action"]["id"], "open_connected_editor");
+            assert_eq!(event["disposition"], expected);
+            assert_eq!(event["parent_operation"], group["operation"]);
+        }
+        assert!(events.iter().all(|row| row["action"]["input"] == "cli"));
+
+        assert_eq!(
+            session.open_downloaded("variax", None, &trace).unwrap(),
+            "Opened tab 3 (variax) from capture 9.\n"
+        );
+        assert_eq!(session.active, Some(3));
+        let invalid = ["variax", "9", "podxt", "bad"].map(str::to_owned);
+        assert!(session.open_downloaded_group(&invalid, &trace).is_err());
+        assert_eq!(session.active, Some(3));
+        assert_eq!(session.tabs.len(), 3);
+
+        let missing = ["podxt", "9", "variax", "99"].map(str::to_owned);
+        let error = session.open_downloaded_group(&missing, &trace).unwrap_err();
+        assert!(error.contains("Cannot open podxt capture 9:"));
+        assert!(error.contains("Cannot open variax capture 99:"));
+        assert_eq!(session.active, None);
+        assert_eq!(session.tabs.len(), 3);
+    }
 
     #[test]
     fn offline_history_keeps_the_selected_slot_in_a_downloaded_library() {
