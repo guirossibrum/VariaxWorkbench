@@ -60,12 +60,20 @@ impl Status {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ExecutionFailure {
+    Cancelled,
+    Failed,
+    CleanupFailed,
+}
+
 #[derive(Debug)]
 pub struct CommandError {
     pub status: Status,
     pub detail: String,
     pub reported: bool,
     stdout_error: Option<io::ErrorKind>,
+    pub(crate) execution_failure: ExecutionFailure,
 }
 
 impl CommandError {
@@ -75,6 +83,11 @@ impl CommandError {
             detail: detail.into(),
             reported: false,
             stdout_error: None,
+            execution_failure: if status == Status::Cancelled {
+                ExecutionFailure::Cancelled
+            } else {
+                ExecutionFailure::Failed
+            },
         }
     }
 
@@ -92,6 +105,10 @@ impl CommandError {
         self.stdout_error.is_some()
     }
 
+    pub fn execution_failure(&self) -> ExecutionFailure {
+        self.execution_failure
+    }
+
     /// A checked release failure remains reportable even if the output is gone.
     #[cfg(any(
         test,
@@ -101,6 +118,13 @@ impl CommandError {
         self.detail.push_str(". ");
         self.detail.push_str(detail);
         self.stdout_error = Some(io::ErrorKind::Other);
+        self.execution_failure = ExecutionFailure::CleanupFailed;
+        self
+    }
+
+    #[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
+    pub(crate) fn with_execution_failure(mut self, failure: ExecutionFailure) -> Self {
+        self.execution_failure = failure;
         self
     }
 

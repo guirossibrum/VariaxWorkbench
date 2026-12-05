@@ -697,6 +697,14 @@ fn injected_command_uses_real_consent_download_and_backup_orchestration() {
             .unwrap();
         assert!(result.capture.is_none());
         assert!(result.startup.is_ok());
+        assert_eq!(
+            result.execution,
+            if choice == "--skip" {
+                crate::cli_device::DownloadExecution::Skipped
+            } else {
+                crate::cli_device::DownloadExecution::Cancelled
+            }
+        );
         assert_eq!(discovered.get(), 0);
         assert!(backend.state.opened.borrow().is_empty());
         assert!(
@@ -710,11 +718,12 @@ fn injected_command_uses_real_consent_download_and_backup_orchestration() {
         );
     }
 
-    for (release_fails, backup_fails, backup_saved) in [
-        (false, false, false),
-        (true, false, false),
-        (false, true, false),
-        (false, false, true),
+    for (release_fails, backup_fails, backup_saved, backup_cleanup_failed) in [
+        (false, false, false, false),
+        (true, false, false, false),
+        (false, true, false, false),
+        (false, false, true, false),
+        (false, false, true, true),
     ] {
         let root = tempfile::tempdir().unwrap();
         let blocked = root.path().join("not-a-directory");
@@ -756,6 +765,9 @@ fn injected_command_uses_real_consent_download_and_backup_orchestration() {
         if release_fails {
             backend.state.release_fails = Some(ProductProfile::PodxtLive);
         }
+        if backup_cleanup_failed {
+            backend.fail_release_on_close = Some(2);
+        }
         let discovered = Cell::new(0);
         let mut errors = Vec::new();
         let mut output = Vec::new();
@@ -793,15 +805,32 @@ fn injected_command_uses_real_consent_download_and_backup_orchestration() {
         backend.assert_finished(if backup_saved { 2 } else { 1 });
         let stdout = String::from_utf8(output).unwrap();
         if release_fails {
-            assert!(outcome.is_err());
+            let error = outcome.err().unwrap();
+            assert_eq!(
+                error.execution_failure(),
+                crate::cli_output::ExecutionFailure::CleanupFailed
+            );
+            assert_eq!(error.status, Status::Failed);
             assert!(stdout.contains("cleanup_failed"));
             assert!(!stdout.contains("\"state\":\"complete\""));
         } else {
             let result = outcome.unwrap();
+            assert_eq!(
+                result.execution,
+                crate::cli_device::DownloadExecution::Completed
+            );
             assert!(result.capture.is_some());
-            assert_eq!(result.startup.is_err(), backup_fails);
+            assert_eq!(
+                result.startup.is_err(),
+                backup_fails || backup_cleanup_failed
+            );
             assert!(stdout.contains("\"state\":\"complete\""));
-            if backup_fails {
+            if backup_cleanup_failed {
+                assert_eq!(
+                    result.startup.err().unwrap().execution_failure(),
+                    crate::cli_output::ExecutionFailure::CleanupFailed
+                );
+            } else if backup_fails {
                 assert!(!errors.is_empty());
                 assert_eq!(std::fs::read(&blocked).unwrap(), b"keep");
             } else {
@@ -816,5 +845,83 @@ fn injected_command_uses_real_consent_download_and_backup_orchestration() {
                 }
             }
         }
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn injected_command_distinguishes_cancellation_from_ordinary_read_failure() {
+    use crate::{cli_device::download::DownloadTerminal, cli_output::ExecutionFailure};
+    for (cancelled, cleanup_failed) in [(false, false), (true, false), (true, true)] {
+        let slot = podxt::Location::all(&[BankKind::Tones]).next().unwrap();
+        let script = if cancelled {
+            vec![pod_identity(), stored(slot, Some(tone_reply()))]
+        } else {
+            std::iter::once(pod_identity())
+                .chain((0..3).map(|_| stored(slot, None)))
+                .collect()
+        };
+        let mut backend = CaptureBackend::new(vec![pod(script)]);
+        if cancelled {
+            backend.state.cancel_on = Some(PodxtRequest::Stored(slot).bytes());
+        }
+        if cleanup_failed {
+            backend.fail_release_on_close = Some(1);
+        }
+        let args = ["podxt", "--yes", "--json", "--skip-startup-backup"].map(OsString::from);
+        let mut output = Vec::new();
+        let mut errors = Vec::new();
+        let result = Downloads::default().execute_with(
+            &args,
+            &Trace::begin(Endpoint::Workbench),
+            &mut output,
+            false,
+            (
+                DownloadTerminal {
+                    input: None,
+                    errors: &mut errors,
+                },
+                || Ok(()),
+            ),
+            |downloads, request, trace, output, decision, terminal| {
+                downloads.execute_approved(
+                    request,
+                    trace,
+                    output,
+                    decision,
+                    terminal,
+                    (|| Ok(fixture()), &backend, || None),
+                )
+            },
+        );
+        let error = result
+            .err()
+            .expect("incomplete reads do not publish a capture");
+        assert_eq!(
+            error.execution_failure(),
+            if cleanup_failed {
+                ExecutionFailure::CleanupFailed
+            } else if cancelled {
+                ExecutionFailure::Cancelled
+            } else {
+                ExecutionFailure::Failed
+            }
+        );
+        assert_eq!(
+            error.status,
+            if cleanup_failed {
+                Status::Failed
+            } else if cancelled {
+                Status::Cancelled
+            } else {
+                Status::Incomplete
+            }
+        );
+        backend.assert_finished(1);
+        assert!(
+            !String::from_utf8(output)
+                .unwrap()
+                .contains("\"state\":\"complete\"")
+        );
     }
 }

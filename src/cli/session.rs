@@ -1191,6 +1191,7 @@ mod download_tests {
         let mut output = Vec::new();
         let result = session.retain_download(
             DownloadOutcome {
+                execution: variax_workbench::cli_device::DownloadExecution::Completed,
                 capture: Some(Download {
                     edited_tone: None,
                     family: DeviceFamily::VariaxWorkbench,
