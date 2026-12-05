@@ -254,12 +254,17 @@ pub(super) fn run_on_receiver(
             Some(log.clone()),
             Duration::ZERO,
             || stop.load(Ordering::Acquire),
-            move |session, _| {
+            move |session, listener| {
                 let cancelled = || worker_stop.load(Ordering::Acquire);
                 let result = hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
                     hardware_gates::run_if_unlocked(Gate::CurrentSettingsRead, || {
                         check_session_admission(cancelled, &pending)?;
-                        podxt::tuner_on_verified_session(session, cancelled, publish)
+                        podxt::tuner_on_verified_session(session, cancelled, publish, |notice| {
+                            // The ordered receive observer already queues saves.
+                            if !matches!(notice, podxt::FollowNotice::Save(_)) {
+                                listener.observe_follow(notice, Instant::now());
+                            }
+                        })
                     })
                 });
                 // Ordinary cancellation includes successful tuner-off. Return it
