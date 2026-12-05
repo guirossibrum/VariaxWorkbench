@@ -1,5 +1,8 @@
-//! Test-only checks for #175 host traffic. The updater receiver does not
-//! implement the application write handlers, so this replay records those gaps.
+//! Test-only #175 host checks and #25 application receiver observations.
+
+#[path = "../../crates/line6-devices/src/family/variax/write/receiver_model.rs"]
+mod receiver_model;
+use receiver_model::{EditReceiver, Effect, Outcome};
 
 use super::{ModelError, Profile, Receiver, Stage, VirtualControl, VirtualSessionState};
 use std::collections::BTreeSet;
@@ -17,7 +20,10 @@ enum ReplayError {
     StoreWithoutFull,
 }
 
-fn replay(chunks: impl IntoIterator<Item = Vec<u8>>) -> Result<BTreeSet<u8>, ReplayError> {
+fn replay(
+    chunks: impl IntoIterator<Item = Vec<u8>>,
+    mut observe_frame: impl FnMut(&[u8]),
+) -> Result<BTreeSet<u8>, ReplayError> {
     let mut control = VirtualControl::new([0; 192]).unwrap();
     // The virtual read-session fixture requires identification before 0x2A.
     // #175 assumes a known target and contains no identity request.
@@ -42,6 +48,7 @@ fn replay(chunks: impl IntoIterator<Item = Vec<u8>>) -> Result<BTreeSet<u8>, Rep
                         full_seen = false;
                     } else {
                         check_frame(&frame, &mut control, &mut full_seen, &mut gaps)?;
+                        observe_frame(&frame);
                     }
                     frame.clear();
                 }
@@ -146,7 +153,121 @@ fn host_shape_checks_reject_short_full_wrong_count_missing_eox_and_store_without
         let chunks = frames
             .into_iter()
             .flat_map(|frame| frame.chunks(256).map(<[u8]>::to_vec).collect::<Vec<_>>());
-        assert_eq!(replay(chunks), Err(expected));
+        assert_eq!(replay(chunks, |_| {}), Err(expected));
+    }
+}
+
+// Static trace expectations use literal words and effects. No production
+// encoder prepares these bodies. Send-side checks live in replay() above.
+fn receiver() -> EditReceiver {
+    EditReceiver {
+        words: [9; 1092],
+        session_enabled: false,
+    }
+}
+
+#[test]
+fn application_session_flag_changes_before_the_trailing_read() {
+    for (body, initial, enabled, outcome) in [
+        (&[][..], true, true, Outcome::Waiting),
+        (&[1][..], false, true, Outcome::Waiting),
+        (&[1, 0xff, 0xff][..], false, true, Outcome::Waiting),
+        (&[0, 0xff, 0xf7][..], true, false, Outcome::Complete(&[])),
+        (&[0, 0xf7][..], true, false, Outcome::Complete(&[])),
+        (&[1, 0xf7][..], false, true, Outcome::Complete(&[])),
+        (&[2, 0][..], true, false, Outcome::Complete(&[])),
+    ] {
+        let mut model = receiver();
+        model.session_enabled = initial;
+        assert_eq!(model.receive(0x2a, body), outcome);
+        assert_eq!(model.session_enabled, enabled);
+        assert_eq!(model.words, [9; 1092]);
+    }
+}
+
+#[test]
+fn application_full_upload_keeps_accepted_words_across_rejection_and_waiting() {
+    let valid = [3, 0, 0, 0, 0, 0];
+    let mut body = [FULL_COUNT, &[0; 1092 * 6], &[0xf7]].concat();
+    body[6..12].copy_from_slice(&valid);
+    body[6 * 1092..6 * 1093].copy_from_slice(&valid);
+
+    // The checksum covers indices 1089 and 1090 as well as the host sum.
+    let mut bad_checksum = body.clone();
+    bad_checksum[6 * 1091] = 1;
+    let mut bad_trailer = body.clone();
+    *bad_trailer.last_mut().unwrap() = 0;
+
+    let mut expected = [0; 1092];
+    expected[0] = 3;
+    expected[1091] = 3;
+    for (body, outcome) in [
+        (body.as_slice(), Outcome::Complete(&[Effect::Reload])),
+        (&body[..body.len() - 1], Outcome::Waiting),
+        (&bad_trailer, Outcome::Complete(&[Effect::Reply(0x66)])),
+    ] {
+        let mut model = receiver();
+        // The static dispatcher does not require the editor-session flag
+        // for 0x43. Keep it off in these fixtures.
+        assert_eq!(model.receive(0x43, body), outcome);
+        assert_eq!(model.words, expected);
+        assert!(!model.session_enabled);
+    }
+
+    let mut model = receiver();
+    assert_eq!(model.receive(0x43, &bad_checksum), Outcome::Complete(&[]));
+    expected[1090] = 1;
+    assert_eq!(model.words, expected);
+
+    let mut model = receiver();
+    let prefix = [&body[..12], &[0xf7]].concat();
+    assert_eq!(model.receive(0x43, &prefix), Outcome::Waiting);
+    let mut expected = [9; 1092];
+    expected[0] = 3;
+    assert_eq!(model.words, expected);
+}
+
+#[test]
+fn application_difference_distinguishes_run_boundaries_from_partial_words() {
+    let run = [
+        1, 0, 0, 0, 0, 0, // count
+        2, 0, 0, 0, 0, 0, // start
+        5, 0, 0, 0, 0, 0, // data
+    ];
+    let terminal = [
+        1, 0, 0, 0, 0, 0, // count
+        2, 4, 4, 0, 0, 0, // last editable word, 1090
+        8, 0, 0, 0, 0, 0, // data
+    ];
+
+    let empty_run = [0; 12];
+    for (body, terminal_word, outcome) in [
+        (
+            [&empty_run[..], &run, &terminal, &[0xf7]].concat(),
+            8,
+            Outcome::Complete(&[Effect::Reply(0x71), Effect::Reload]),
+        ),
+        ([&run[..], &terminal[..8]].concat(), 9, Outcome::Waiting),
+        (
+            [&run[..], &terminal[..13], &[0xf7]].concat(),
+            9,
+            Outcome::Waiting,
+        ),
+        (
+            [&run[..], &terminal[..17], &[0xf7]].concat(),
+            0x700008,
+            Outcome::Waiting,
+        ),
+        (run.to_vec(), 9, Outcome::Waiting),
+    ] {
+        let mut model = receiver();
+        model.session_enabled = true;
+        assert_eq!(model.receive(0x3b, &body), outcome);
+        let mut expected = [9; 1092];
+        expected[2] = 5;
+        expected[1090] = terminal_word;
+        assert_eq!(model.words, expected);
+        assert!(model.session_enabled);
     }
 }
 
@@ -180,9 +301,39 @@ fn original_write_transcripts() {
                     _ => panic!("unknown transcript event {action}"),
                 }
             });
-            let gaps =
-                replay(chunks).unwrap_or_else(|error| panic!("slot {index} {kind}: {error:?}"));
+            let mut model = receiver();
+            let mut sessions = Vec::new();
+            let mut edits = Vec::new();
+            let gaps = replay(chunks, |frame| {
+                let command = frame[6];
+                let expected = match command {
+                    0x2a => &[][..],
+                    0x43 => &[Effect::Reload],
+                    0x3b => &[Effect::Reply(0x71), Effect::Reload],
+                    _ => return,
+                };
+                assert_eq!(
+                    model.receive(command, &frame[7..]),
+                    Outcome::Complete(expected),
+                    "slot {index} {kind}, opcode {command:#04x}"
+                );
+                if command == 0x2a {
+                    sessions.push(model.session_enabled);
+                } else {
+                    assert!(model.session_enabled);
+                    edits.push(command);
+                }
+            })
+            .unwrap_or_else(|error| panic!("slot {index} {kind}: {error:?}"));
             assert_eq!(gaps, expected.iter().copied().collect());
+            assert_eq!(sessions, [true, false], "slot {index} {kind}");
+            let expected_edits: &[_] = match kind {
+                "edit" => &[0x43, 0x3b, 0x3b, 0x43],
+                "store" => &[0x43],
+                "bank" => &[],
+                _ => unreachable!(),
+            };
+            assert_eq!(edits, expected_edits, "slot {index} {kind}");
         }
     }
 }

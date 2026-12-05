@@ -734,43 +734,9 @@ fn store_refuses_a_queued_or_delayed_unread_reply_on_an_edit_link() {
     }
 }
 
-// Bounded edit-buffer projection of P:0x14433 and P:0x14668 in #181.
-// Read a whole six-nibble word even if F7 appears inside it. Only the
-// command loop recognizes F7. Stop when the transcript runs out or a write
-// would leave the modeled buffer.
-fn replay_buffer(message: &[u8], buffer: &mut [u64; WORDS]) -> Option<u8> {
-    fn read_word(bytes: &mut &[u8]) -> Option<usize> {
-        let (word, rest) = bytes.split_first_chunk::<6>()?;
-        *bytes = rest;
-        Some(
-            word.iter()
-                .enumerate()
-                .map(|(i, nibble)| usize::from(nibble & 15) << (i * 4))
-                .sum(),
-        )
-    }
-    let mut bytes = &message[7..];
-    if message[6] == 0x43 {
-        let count = read_word(&mut bytes)?;
-        for index in 0..count {
-            *buffer.get_mut(index)? = read_word(&mut bytes)? as u64;
-        }
-        assert_eq!(bytes, [0xf7]);
-        assert_eq!(buffer[..1091].iter().sum::<u64>() & 0xff_ffff, buffer[1091]);
-        return None; // A valid full upload reloads without 0x71.
-    }
-    assert_eq!(message[6], 0x3b);
-    loop {
-        if bytes.first() == Some(&0xf7) {
-            return Some(0x71);
-        }
-        let count = read_word(&mut bytes)? & 0xffff;
-        let start = read_word(&mut bytes)?;
-        for index in start..start + count {
-            *buffer.get_mut(index)? = read_word(&mut bytes)? as u64;
-        }
-    }
-}
+#[path = "receiver_model.rs"]
+mod receiver_model;
+use receiver_model::{EditReceiver, Effect, Outcome};
 
 fn legacy_run(start: u64, count: u64, data: impl IntoIterator<Item = u64>) -> Vec<u8> {
     let mut payload = Vec::new();
@@ -790,19 +756,22 @@ fn receiver_replay_terminal_runs_follow_firmware_count_start_order() {
     let previous = Program::new("", &old).unwrap();
     let next = Program::new("", &new).unwrap();
 
-    let mut old_buffer = std::array::from_fn(|index| previous.word(index));
+    let mut legacy = EditReceiver {
+        words: std::array::from_fn(|index| previous.word(index)),
+        session_enabled: true,
+    };
     let old_frame = legacy_run(1089, 2, [3, 0xfffffd]);
-    assert_eq!(replay_buffer(&old_frame, &mut old_buffer), None);
-    assert_eq!(old_buffer[2..4], [3, 0xfffffd]);
-    assert_eq!(old_buffer[1089..1091], [0, 0]);
+    assert_eq!(legacy.receive(0x3b, &old_frame[7..]), Outcome::Waiting);
+    assert_eq!(legacy.words[2..4], [3, 0xfffffd]);
+    assert_eq!(legacy.words[1089..1091], [0, 0]);
 
-    let mut single_word = std::array::from_fn(|index| previous.word(index));
+    legacy.words = std::array::from_fn(|index| previous.word(index));
     assert_eq!(
-        replay_buffer(&legacy_run(1090, 1, [0x789abc]), &mut single_word),
-        None
+        legacy.receive(0x3b, &legacy_run(1090, 1, [0x789abc])[7..]),
+        Outcome::Waiting
     );
-    assert_eq!(single_word[1], 0x789abc);
-    assert_eq!(single_word[1090], 0);
+    assert_eq!(legacy.words[1], 0x789abc);
+    assert_eq!(legacy.words[1090], 0);
 
     let mut log = Quiet;
     let mut session = Session::new(
@@ -822,9 +791,18 @@ fn receiver_replay_terminal_runs_follow_firmware_count_start_order() {
         || false,
     )
     .unwrap();
-    let mut new_buffer = std::array::from_fn(|index| previous.word(index));
-    assert_eq!(replay_buffer(&session.sent[2], &mut new_buffer), Some(0x71));
-    assert_eq!(new_buffer, std::array::from_fn(|index| next.word(index)));
+    let mut receiver = EditReceiver {
+        words: std::array::from_fn(|index| previous.word(index)),
+        session_enabled: true,
+    };
+    assert_eq!(
+        receiver.receive(session.sent[2][6], &session.sent[2][7..]),
+        Outcome::Complete(&[Effect::Reply(0x71), Effect::Reload])
+    );
+    assert_eq!(
+        receiver.words,
+        std::array::from_fn(|index| next.word(index))
+    );
     assert_eq!(session.link.reply_read_at, [7]);
 }
 
@@ -840,13 +818,30 @@ fn receiver_replay_unknown_baseline_requires_a_full_upload() {
         Program(&packed("")).word(CHECKSUM_WORD) + 22,
     );
     let next = Program::new("", &bytes).unwrap();
-    let mut buffer = [0; WORDS];
+    let mut receiver = EditReceiver {
+        words: [0; WORDS],
+        session_enabled: true,
+    };
     let legacy = legacy_run(0, 1091, (0..1091).map(|index| next.word(index)));
-    let _ = replay_buffer(&legacy, &mut buffer);
-    assert_eq!(buffer[0], 0);
-    assert_eq!(buffer[4], 17, "legacy data is parsed as a second run");
-    assert_eq!(replay_buffer(&full(&next), &mut buffer), None);
-    assert_eq!(buffer, std::array::from_fn(|index| next.word(index)));
+    assert_eq!(receiver.receive(0x3b, &legacy[7..]), Outcome::Unknown);
+    assert_eq!(receiver.words[0], 0);
+    assert_eq!(
+        receiver.words[4], 17,
+        "legacy data is parsed as a second run"
+    );
+    let mut receiver = EditReceiver {
+        words: [0; WORDS],
+        session_enabled: true,
+    };
+    let message = full(&next);
+    assert_eq!(
+        receiver.receive(message[6], &message[7..]),
+        Outcome::Complete(&[Effect::Reload])
+    );
+    assert_eq!(
+        receiver.words,
+        std::array::from_fn(|index| next.word(index))
+    );
 }
 
 /// The private differential corpus is supplied by verify_variax_write.py.
