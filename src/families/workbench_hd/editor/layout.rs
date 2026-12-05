@@ -171,11 +171,11 @@ fn library(
                                     guitar.as_deref_mut(),
                                 );
                             }
-                            chrome::DocumentStatus {
-                                unsaved: dirty,
-                                differs_from_device_slot: editor.drafts.is_modified(key),
-                            }
-                            .show(ui);
+                            chrome::DocumentStatus::show_file_revision(
+                                ui,
+                                dirty,
+                                editor.drafts.is_modified(key),
+                            );
                         } else {
                             let name = editor.factory_name(bank, slot).unwrap_or("—");
                             ui.add(egui::Label::new(format!("{}  {name}", slot + 1)).truncate());

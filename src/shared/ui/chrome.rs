@@ -218,16 +218,30 @@ pub struct DocumentStatus {
 
 impl DocumentStatus {
     pub fn show(self, ui: &mut egui::Ui) {
-        if self.unsaved || self.differs_from_device_slot {
+        Self::show_labels(
+            ui,
+            self.unsaved,
+            self.differs_from_device_slot
+                .then_some("Modified · not stored on device"),
+        );
+    }
+
+    pub fn show_file_revision(ui: &mut egui::Ui, unsaved: bool, differs_from_original: bool) {
+        Self::show_labels(
+            ui,
+            unsaved,
+            differs_from_original.then_some("Modified from original"),
+        );
+    }
+
+    fn show_labels(ui: &mut egui::Ui, unsaved: bool, modification: Option<&str>) {
+        if unsaved || modification.is_some() {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                if self.differs_from_device_slot {
-                    ui.add(
-                        egui::Label::new(RichText::new("Modified · not stored on device").small())
-                            .extend(),
-                    );
+                if let Some(label) = modification {
+                    ui.add(egui::Label::new(RichText::new(label).small()).extend());
                 }
-                if self.unsaved {
+                if unsaved {
                     ui.colored_label(AMBER, UNSAVED_DOCUMENT);
                 }
             });
