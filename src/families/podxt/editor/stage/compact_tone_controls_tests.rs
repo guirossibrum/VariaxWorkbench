@@ -424,6 +424,112 @@ fn file_strip_edits_and_metadata_stay_with_selected_tone_and_undo() {
 }
 
 #[test]
+fn unsubmitted_metadata_discards_without_changing_tone_bytes_or_history() {
+    use serde_json::Value;
+    use variax_workbench::session_log::{SessionLog, Severity};
+
+    let mut first = linked_tone("First");
+    first.set_metadata(PodMetadata::Song, "First song").unwrap();
+    let mut second = linked_tone("Second");
+    second
+        .set_metadata(PodMetadata::Song, "Second song")
+        .unwrap();
+    let mut gui = StageGui::new(VIEWPORTS[0], vec![first.clone(), second.clone()]);
+    let dir = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open_lossless_for_test(Some(dir.path().into()), Severity::Trace);
+    diagnostics::use_log(&gui.ctx, log.clone());
+    let open_metadata = |gui: &mut StageGui| {
+        gui.click("Tone metadata");
+        for _ in 0..16 {
+            gui.frame(vec![]);
+        }
+    };
+
+    let type_draft = |gui: &mut StageGui, committed, draft: &str| {
+        gui.click(committed);
+        gui.frame(vec![
+            Event::Key {
+                key: Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::COMMAND,
+            },
+            Event::Text(draft.into()),
+        ]);
+        assert!(gui.label(draft).is_some());
+    };
+    open_metadata(&mut gui);
+    type_draft(&mut gui, "First song", "Switch draft");
+    let row = gui.app.podxt().pod_rows[&1].center();
+    gui.frame(vec![Event::PointerMoved(row), pointer(row, true)]);
+    gui.frame(vec![pointer(row, false)]);
+    gui.frame(vec![]);
+    assert_eq!(gui.app.podxt().pod_selected, Some(1));
+    assert_eq!(gui.tone(0).as_bytes(), first.as_bytes());
+    assert_eq!(gui.tone(1).as_bytes(), second.as_bytes());
+    assert!(!gui.app.podxt().pod_dirty());
+    for index in [0, 1] {
+        assert!(
+            !gui.app
+                .podxt()
+                .file_history_available_at(Some(index), HistoryAction::Undo)
+        );
+    }
+
+    open_metadata(&mut gui);
+    type_draft(&mut gui, "Second song", "Replacement draft");
+    let mut replacement = second.clone();
+    replacement
+        .set_metadata(PodMetadata::Song, "New song")
+        .unwrap();
+    gui.app
+        .podxt_mut()
+        .table_edit(1, |tone| {
+            tone.set_metadata(PodMetadata::Song, "New song")?;
+            Ok(pod_preset::PodModelChange::default())
+        })
+        .unwrap();
+    open_metadata(&mut gui);
+    assert!(gui.label("New song").is_some());
+    assert!(gui.label("Replacement draft").is_none());
+    assert_eq!(gui.tone(1).as_bytes(), replacement.as_bytes());
+
+    type_draft(&mut gui, "New song", "Close draft");
+    tabs::FamilyTab::begin_close(gui.app.podxt_mut());
+    assert_eq!(gui.tone(0).as_bytes(), first.as_bytes());
+    assert_eq!(gui.tone(1).as_bytes(), replacement.as_bytes());
+    assert_eq!(
+        gui.app.podxt_mut().table_history(false),
+        Disposition::Applied
+    );
+    assert_eq!(gui.tone(1).as_bytes(), second.as_bytes());
+    assert_eq!(gui.app.podxt_mut().table_history(false), Disposition::NoOp);
+    assert_eq!(
+        gui.app.podxt_mut().table_history(true),
+        Disposition::Applied
+    );
+    assert_eq!(gui.tone(1).as_bytes(), replacement.as_bytes());
+    assert_eq!(gui.app.podxt_mut().table_history(true), Disposition::NoOp);
+
+    drop(guard);
+    let output = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    for draft in ["Switch draft", "Replacement draft", "Close draft"] {
+        assert!(!output.contains(draft));
+    }
+    let discards: Vec<Value> = output
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|row| row["podxt_action"] == "discard_text_draft")
+        .collect();
+    assert_eq!(discards.len(), 3, "{discards:?}");
+    for (row, input) in discards.iter().zip(["pointer", "other", "other"]) {
+        assert_eq!(row["action"]["input"], input);
+        assert_eq!(row["disposition"], "applied");
+    }
+}
+
+#[test]
 fn tap_does_not_reuse_a_different_tone_or_document_interval() {
     let a = linked_tone("First");
     let b = linked_tone("Second");
