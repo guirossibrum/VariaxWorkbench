@@ -163,6 +163,7 @@ fn receiver() -> EditReceiver {
     EditReceiver {
         words: [9; 1092],
         session_enabled: false,
+        dsp_bypass: 0,
     }
 }
 
@@ -181,6 +182,57 @@ fn application_session_flag_changes_before_the_trailing_read() {
         model.session_enabled = initial;
         assert_eq!(model.receive(0x2a, body), outcome);
         assert_eq!(model.session_enabled, enabled);
+        assert_eq!(model.words, [9; 1092]);
+    }
+}
+
+#[test]
+fn application_dsp_bypass_clear_requires_a_parsed_argument() {
+    let mut model = receiver();
+    let clear = guitar(0x4c, &[0]);
+    let chunks = [
+        guitar(0x2a, &[1]),
+        guitar(0x4c, &[1]),
+        clear.clone(),
+        guitar(0x2a, &[0]),
+    ];
+
+    // The host replay observes an attempted clear. Simulate that one frame
+    // failing to reach its handler while the other frames are delivered.
+    assert_eq!(
+        replay(chunks, |frame| {
+            if frame != clear.as_slice() {
+                assert_eq!(model.receive(frame[6], &frame[7..]), Outcome::Complete(&[]));
+            }
+        }),
+        Ok(BTreeSet::from([0x4c]))
+    );
+    assert!(!model.session_enabled);
+    assert_eq!(model.dsp_bypass, 1);
+
+    assert_eq!(model.receive(clear[6], &clear[7..]), Outcome::Complete(&[]));
+    assert_eq!(model.dsp_bypass, 0);
+    assert!(!model.session_enabled);
+    assert_eq!(model.words, [9; 1092]);
+}
+
+#[test]
+fn application_dsp_bypass_updates_before_the_trailing_poll_finishes() {
+    // Each row starts at handler entry. The next nonempty poll may be
+    // a byte other than EOX, and is consumed by the same handler.
+    for (body, bypass, outcome) in [
+        (&[][..], 1, Outcome::Waiting),
+        (&[2, 0xff, 0xff][..], 2, Outcome::Waiting),
+        (&[2, 0xff, 0x4c][..], 2, Outcome::Complete(&[])),
+        (&[0, 0xff][..], 0, Outcome::Waiting),
+        (&[0, 0xff, 0xf7][..], 0, Outcome::Complete(&[])),
+    ] {
+        let mut model = receiver();
+        model.session_enabled = true;
+        model.dsp_bypass = 1;
+        assert_eq!(model.receive(0x4c, body), outcome);
+        assert_eq!(model.dsp_bypass, bypass);
+        assert!(model.session_enabled);
         assert_eq!(model.words, [9; 1092]);
     }
 }

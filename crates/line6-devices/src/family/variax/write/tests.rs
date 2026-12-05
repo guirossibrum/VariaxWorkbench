@@ -759,6 +759,7 @@ fn receiver_replay_terminal_runs_follow_firmware_count_start_order() {
     let mut legacy = EditReceiver {
         words: std::array::from_fn(|index| previous.word(index)),
         session_enabled: true,
+        dsp_bypass: 0,
     };
     let old_frame = legacy_run(1089, 2, [3, 0xfffffd]);
     assert_eq!(legacy.receive(0x3b, &old_frame[7..]), Outcome::Waiting);
@@ -794,6 +795,7 @@ fn receiver_replay_terminal_runs_follow_firmware_count_start_order() {
     let mut receiver = EditReceiver {
         words: std::array::from_fn(|index| previous.word(index)),
         session_enabled: true,
+        dsp_bypass: 0,
     };
     assert_eq!(
         receiver.receive(session.sent[2][6], &session.sent[2][7..]),
@@ -821,6 +823,7 @@ fn receiver_replay_unknown_baseline_requires_a_full_upload() {
     let mut receiver = EditReceiver {
         words: [0; WORDS],
         session_enabled: true,
+        dsp_bypass: 0,
     };
     let legacy = legacy_run(0, 1091, (0..1091).map(|index| next.word(index)));
     assert_eq!(receiver.receive(0x3b, &legacy[7..]), Outcome::Unknown);
@@ -832,6 +835,7 @@ fn receiver_replay_unknown_baseline_requires_a_full_upload() {
     let mut receiver = EditReceiver {
         words: [0; WORDS],
         session_enabled: true,
+        dsp_bypass: 0,
     };
     let message = full(&next);
     assert_eq!(

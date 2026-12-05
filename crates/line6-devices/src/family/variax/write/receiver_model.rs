@@ -1,10 +1,10 @@
 //! Test-only projection of the 3.10 static receiver trace in
 //! docs/research/firmware-variax-dispatch.md. Inputs start at a known handler
-//! entry with bytes delivered to the handler. The session trailer is the
-//! exception: its suffix represents individual receive polls, including
-//! the empty-queue value. Observations describe only the supplied prefix.
-//! Re-entry, timing, async notifications and effects outside the working
-//! buffer are outside this projection.
+//! entry with bytes delivered to the handler. The session and DSP bypass
+//! trailers use individual receive polls, including the empty-queue value.
+//! Observations describe only the supplied prefix. Re-entry, timing,
+//! asynchronous notifications, and effects beyond the modeled flags and
+//! edit buffer are outside this projection.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Effect {
@@ -22,16 +22,21 @@ pub(crate) enum Outcome {
 pub(crate) struct EditReceiver {
     pub(crate) words: [u64; 1092],
     pub(crate) session_enabled: bool,
+    pub(crate) dsp_bypass: u8,
 }
 
 impl EditReceiver {
     pub(crate) fn receive(&mut self, opcode: u8, body: &[u8]) -> Outcome {
         match opcode {
-            0x2a => {
+            0x2a | 0x4c => {
                 let Some((&argument, rest)) = body.split_first() else {
                     return Outcome::Waiting;
                 };
-                self.session_enabled = argument & 1 == 1;
+                if opcode == 0x2a {
+                    self.session_enabled = argument & 1 == 1;
+                } else {
+                    self.dsp_bypass = argument;
+                }
                 // Empty queue polls deliver no trailer. The first received
                 // byte completes the handler without an EOX check.
                 if rest.iter().all(|&poll| poll == 0xff) {
