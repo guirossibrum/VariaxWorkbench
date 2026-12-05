@@ -45,20 +45,32 @@ The macOS app uses direct USB without a Line 6 MIDI driver.
   from the launch screen and keep their checkpoints and evidence in place
   when continuing them.
 
-## Building
+## Packages and approval
 
-- **Linux (portable folder):** `packaging/rig-check/build-linux.sh OUT` builds
-  the release binary with the git commit, compiler and target recorded, and
-  assembles `OUT/rig-check-<version>-linux-<arch>/` with `rig-check.sh`, the
-  catalogue, coverage, these notes and `SHA256SUMS`. It refuses to replace an existing
-  folder and does not publish anything. The folder needs no installation; the
-  window uses X11 or Wayland like Variax Workbench (see
-  [linux-package.md](../guides/linux-package.md)); `--text` runs in a terminal.
-- **Windows and macOS:** not built yet. They follow #209: unsigned builds
-  with guided OS approval (Windows SmartScreen "More info, Run anyway";
-  macOS right-click Open, or System Settings > Privacy & Security > Open
-  Anyway), one portable folder per platform with the same launcher rules. The device connection on these systems goes
-  through the Line 6 driver's MIDI ports; see
-  [transport-research.md](../research/rig-check/transport-research.md) (#262) for the adapter that
-  must exist first. `cargo check --target x86_64-pc-windows-gnu
-  --no-default-features --bin rig-check` passes today.
+The [unified release guide](../release-build.md) describes the current
+three-platform packages and their profiles. The separate Linux Rig Check
+portable folder can still be built with `packaging/rig-check/build-linux.sh
+OUT`; it includes a launcher, catalogue, coverage, these notes and checksums.
+
+- **Linux:** the release tarball includes Rig Check. The owner USB profile
+  includes the device connection; the offline profile supports Practice and
+  computer-only checks. See the [Linux package guide](../guides/linux-package.md)
+  and the unified guide for the current routes.
+- **macOS:** the universal DMG contains ad-hoc signed, non-notarized apps.
+  Drag the apps to Applications. On Catalina, right-click each app and choose
+  Open, then confirm. On current macOS, try to open each app once, then use
+  System Settings > Privacy & Security > Open Anyway. Each new downloaded
+  release needs approval again. The DMG also documents an `xattr` fallback for
+  a copy you trust. The offline profile supports Practice and computer-only
+  checks; the owner USB profile includes direct USB. See the
+  [macOS package guide](../guides/macos-package.md).
+- **Windows:** extract the complete unsigned offline ZIP. If SmartScreen
+  blocks an app you trust, choose More info, then Run anyway. Rig Check offers
+  Practice and computer-only checks; the Windows device connection is not
+  available in this package. See the
+  [Windows package guide](../guides/windows-package.md).
+
+Package availability and offline checks do not establish native startup or
+hardware acceptance. Native Windows smoke and broader macOS hardware
+acceptance remain pending. The final installer format, macOS settings shortcut
+and final-publication requirements remain open under #209.
