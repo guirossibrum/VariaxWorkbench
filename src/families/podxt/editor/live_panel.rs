@@ -85,7 +85,6 @@ pub(super) struct LivePanel {
     pub(super) live_editing: bool,
     advanced_edits: bool,
     panel: Option<StagePanel>,
-    scroll_to_panel: bool,
     waiting_for_live_send: bool,
     message: Option<String>,
     // Count intent before admission so the test transport cannot mask it.
@@ -849,7 +848,7 @@ impl LivePanel {
             && (self.snapshot.tone.as_ref() != Some(&buffer.tone)
                 || self.snapshot.channel != Some(buffer.channel))
         {
-            self.store.clear_preparation();
+            self.store.clear_current_preparation();
         }
         if let Some((slot, current)) = self.patch_models.take()
             && slot == buffer.channel
@@ -2062,33 +2061,6 @@ impl LivePanel {
                     && !self.locker.busy(),
             );
         }
-        if self.visible() && *current {
-            let help = "Review permanent storage of the playing tone in its PODxt channel.";
-            let selected = self.panel == Some(StagePanel::Store);
-            let enabled = connected
-                && idle
-                && !self.locker.syncing()
-                && !self.has_staged_edits()
-                && self.snapshot.channel.is_some();
-            if ui
-                .add_enabled(
-                    enabled || selected,
-                    egui::Button::selectable(selected, "Store to POD…"),
-                )
-                .on_hover_text(help)
-                .on_disabled_hover_text(help)
-                .podxt_clicked(if selected {
-                    PodxtAction::CloseCurrentStore
-                } else {
-                    PodxtAction::ReviewCurrentStore
-                })
-                && (selected || !self.wait_for_live_send())
-            {
-                self.store.clear_preparation();
-                self.panel = (!selected).then_some(StagePanel::Store);
-                self.scroll_to_panel = self.panel.is_some();
-            }
-        }
     }
 
     pub(super) fn initialize_tuner(&mut self, preferences: Option<&Path>) {
@@ -2190,19 +2162,6 @@ impl LivePanel {
         }
         if let Some(message) = &self.message {
             ui.weak(message);
-        }
-    }
-
-    pub(super) fn show_store_panel(
-        &mut self,
-        ui: &mut egui::Ui,
-        services: &mut EditorServices<'_>,
-    ) {
-        if self.panel == Some(StagePanel::Store) {
-            let view = ui.scope(|ui| self.show_current_store(ui, services));
-            if std::mem::take(&mut self.scroll_to_panel) {
-                view.response.scroll_to_me(Some(egui::Align::Min));
-            }
         }
     }
 
@@ -2386,7 +2345,36 @@ impl LivePanel {
     ) {
         let panel = ui.collapsing("PODxt Live diagnostics", |ui| {
             self.show_advanced(ui, services);
-            if !self.locker.syncing() && self.panel != Some(StagePanel::Store) {
+            if self.visible() {
+                let help = "Review permanent storage of the playing tone in its PODxt channel.";
+                let selected = self.panel == Some(StagePanel::Store);
+                let enabled = self.menu_device_ready()
+                    && !self.menu_busy()
+                    && !self.locker.syncing()
+                    && !self.has_staged_edits()
+                    && self.snapshot.channel.is_some();
+                if ui
+                    .add_enabled(
+                        enabled || selected,
+                        egui::Button::selectable(selected, "Store to POD…"),
+                    )
+                    .on_hover_text(help)
+                    .on_disabled_hover_text(help)
+                    .podxt_clicked(if selected {
+                        PodxtAction::CloseCurrentStore
+                    } else {
+                        PodxtAction::ReviewCurrentStore
+                    })
+                    && (selected || !self.wait_for_live_send())
+                {
+                    self.store.clear_current_preparation();
+                    self.panel = (!selected).then_some(StagePanel::Store);
+                }
+            }
+            if self.panel == Some(StagePanel::Store) {
+                self.show_current_store(ui, services);
+            }
+            if !self.locker.syncing() {
                 let ready = self.device_ready();
                 self.store.show(
                     ui,

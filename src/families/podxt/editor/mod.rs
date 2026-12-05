@@ -3936,8 +3936,6 @@ impl FamilyTab for PodxtEditor {
                 .id_salt("podxt-stage")
                 .show(ui, |ui| {
                     self.show_stage(ui, services);
-                    #[cfg(feature = "usb")]
-                    self.live.show_store_panel(ui, services);
                 });
             let document_pending = self.stage_has_pending_document();
             if let Some(document) = self.locker.show(

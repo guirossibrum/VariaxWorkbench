@@ -1866,7 +1866,7 @@ impl LiveEditor {
             && self.worker.is_none()
             && self.session.is_some()
             && !self.needs_get;
-        let help = "Apply staged edits to the playing edit buffer. Store to POD… saves to a hardware channel.";
+        let help = "Apply staged edits to the playing edit buffer. PODxt Live diagnostics offers storage of the playing tone.";
         if ui
             .add_enabled(
                 ready && self.has_pending() && Self::admitted(Action::Send),
