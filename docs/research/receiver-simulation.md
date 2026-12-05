@@ -133,10 +133,10 @@ transport timing remain unknown.
 The existing device-crate tests retain the legacy terminal-run and
 unknown-baseline comparisons against the corrected host output. The reference
 harness separately checks original host timing and chunk boundaries. Store
-reply provenance, flash operations and interruption, bank-name persistence,
-PODxt bridge behavior and physical recovery remain open. The bypass cleanup
-sequence records the host's attempted clear and omits that frame from the
-receiver inputs. Session off leaves bypass set. Delivering the clear to its
+reply provenance on a real link, physical flash changes and interruption
+effects, bank-name persistence, bridge behavior and physical recovery remain
+open. The bypass cleanup sequence records the host's attempted clear and
+omits that frame from the receiver inputs. Session off leaves bypass set. Delivering the clear to its
 handler changes the flag. These assertions cover handler flag and reload
 intent. Audible output and physical timing remain unknown.
 
@@ -146,6 +146,25 @@ establishes a whole-table commit call before the trailer and a read from RAM.
 The exact selected RAM offset and physical alias with the preset window
 remain unresolved. Partial RAM contents, flash contents after interruption,
 and the resulting restart behavior remain unknown.
+
+### Preset-store interruption and reply evidence
+
+The test-only `0x61` projection starts after the application handler accepts
+an in-range host fixture. The existing host shape checks and updater refusal
+remain separate. The [static call order](firmware-variax-dispatch.md#ordered-flash-steps)
+stages the spare, marks the target, erases and programs the target, and erases
+the spare. The seven path fixtures stop before the first call, stop
+during each call, or follow the returning path. An event records a call
+attempt. A touched target or spare stays unknown, including after normal
+return. The reply path issues `0x71` only after spare cleanup returns.
+
+The reply fixture includes normal completion with loss of the reply. Its
+missing observation is identical to the missing reply after an early stop.
+A different slot and the difference handler can supply the same unaddressed
+reply code, so the observed code alone cannot establish provenance or verify
+flash content. The existing host-side #434 tests retain an unknown slot result
+when cancellation occurs during the receive poll, even if a reply arrives.
+[#434](https://github.com/guirossibrum/VariaxWorkbench/issues/434)
 
 ## Validation scope
 
