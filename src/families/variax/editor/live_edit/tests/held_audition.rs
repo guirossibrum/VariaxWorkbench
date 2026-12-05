@@ -561,6 +561,178 @@ fn default_live_gestures_borrow_the_companion_with_or_without_follow() {
 }
 
 #[test]
+fn variax_standalone_follow_prompts_for_both_destination_sync_states() {
+    use crate::editor::tests::click_prompt;
+    use crate::editor::variax_panel::GuitarPending;
+    use variax_workbench::variax_live_buffer::prepare_send;
+
+    let Some(runtime) =
+        isolated_runtime("variax_standalone_follow_prompts_for_both_destination_sync_states")
+    else {
+        return;
+    };
+    let preferences = runtime.join("editor-preferences.txt");
+    let capture = TestCapture::open();
+    let _trace = capture.activate();
+    for registry_id in [None, Some(469)] {
+        let (ctx, mut app) = app();
+        ctx.style_mut(|style| style.animation_time = 0.0);
+        let mut detection = verified_rig_with_registry_id(registry_id);
+        let tab = verified_tab_for(&mut detection);
+        let parent = &tab.device.key.attachment;
+        let companion = detection.variax_companion_for_test(parent);
+        let stop = AtomicBool::new(false);
+        thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                let rig = DeviceLock::acquire().unwrap();
+                companion
+                    .serve(parent, &rig, &|| stop.load(Ordering::Acquire))
+                    .unwrap();
+            });
+            let finish = scopeguard(&stop, &companion);
+            let deadline = Instant::now() + WAIT;
+            while !companion.owns(parent) {
+                assert!(Instant::now() < deadline);
+                thread::yield_now();
+            }
+            let tab = verified_tab_for(&mut detection);
+            let attachment = Attachment::verified(&tab).unwrap();
+            let editor = app.variax_mut();
+            editor.observe_device(Some(&tab));
+            editor.follow.use_held_fixture(true);
+            editor.live_edit.device = Some(Arc::new(EditorDevice::new(Some(&preferences))));
+            editor
+                .adopt_startup_library(
+                    BundleFile::new_default_bundle().unwrap(),
+                    LibraryOrigin::AttachedDownload(
+                        std::time::SystemTime::UNIX_EPOCH,
+                        tab.device.key.clone(),
+                    ),
+                )
+                .unwrap();
+            editor.advance_follow(&ctx);
+            while !editor
+                .follow
+                .held(&attachment)
+                .is_some_and(|held| held.ready())
+            {
+                editor.observe_follow(&ctx);
+                assert!(Instant::now() < deadline);
+                thread::yield_now();
+            }
+
+            let position = (4, 2);
+            for unsent in [false, true] {
+                for choice in ["cancel", "discard"] {
+                    let editor = app.variax_mut();
+                    let library = editor.document.as_mut().unwrap();
+                    library.select(0, 0).unwrap();
+                    assert_eq!(library.slot_is_unsent(position.0, position.1), unsent);
+                    let destination =
+                        library.banks().unwrap()[position.0].presets()[position.1].clone();
+                    let source = runtime.join("retained.vwm");
+                    let draft = EditorDocument::from_preset(
+                        PresetFile::default_legacy_model().unwrap(),
+                        source.clone(),
+                    );
+                    editor.adopt_opened_document_with_library(draft, Some(&source), true);
+                    editor
+                        .document
+                        .as_mut()
+                        .unwrap()
+                        .apply(|preset| preset.rename("Retained model"))
+                        .unwrap();
+                    let expected = if choice == "cancel" {
+                        Some(editor.document.as_ref().unwrap().preset().clone())
+                    } else {
+                        unsent.then_some(destination)
+                    };
+
+                    let start = companion.fixture_writes().len();
+                    editor.follow.test_program(
+                        Preset::new(4, 2).unwrap(),
+                        Instant::now() - Duration::from_secs(2),
+                    );
+                    editor.advance_follow(&ctx);
+                    assert_eq!(editor.pending, Some(GuitarPending::Follow(position)));
+                    assert_eq!(companion.fixture_writes().len(), start);
+                    click_prompt(&ctx, &mut app, choice);
+                    let editor = app.variax_mut();
+                    complete(editor);
+                    let current = editor.document.as_ref().unwrap();
+                    if choice == "cancel" {
+                        assert!(current.is_dirty());
+                        assert_eq!(current.preset().name(), "Retained model");
+                        assert_eq!(current.selection(), None);
+                        assert_eq!(
+                            editor.parked_follow_library().unwrap().selection(),
+                            Some((0, 0))
+                        );
+                        editor.restore_parked_library();
+                    } else {
+                        assert_eq!(current.selection(), Some(position));
+                    }
+
+                    let mut assembler = Assembler::default();
+                    let writes = companion.fixture_writes();
+                    let events: Vec<_> = writes[start..]
+                        .iter()
+                        .flat_map(|packet| assembler.feed(packet).unwrap())
+                        .collect();
+                    if let Some(expected) = expected {
+                        let send = prepare_send(Some(&preferences), &expected, None).unwrap();
+                        let program = send.program().unwrap();
+                        let mut frame = vec![0xf0, 0, 1, 0x0c, 7, 0, 0x43, 4, 4, 4, 0, 0, 0];
+                        for word in program.bytes().as_chunks::<3>().0 {
+                            for byte in word.iter().rev() {
+                                frame.extend([byte & 0xf, byte >> 4]);
+                            }
+                        }
+                        frame.push(0xf7);
+                        assert_eq!(events, [Event::Sysex(frame)]);
+                    } else {
+                        assert!(events.is_empty(), "{events:?}");
+                    }
+                }
+                if !unsent {
+                    app.variax_mut()
+                        .document
+                        .as_mut()
+                        .unwrap()
+                        .apply(|preset| preset.rename("Destination draft"))
+                        .unwrap();
+                }
+            }
+
+            let editor = app.variax_mut();
+            let start = companion.fixture_writes().len();
+            editor.follow.stop();
+            while editor.follow.busy() {
+                editor.observe_follow(&ctx);
+                assert!(Instant::now() < deadline, "Follow did not release");
+                thread::yield_now();
+            }
+            assert_eq!(
+                &companion.fixture_writes()[start..],
+                &[
+                    VariaxRequest::SessionOff.bytes(),
+                    RELEASE_LIBRARY_BRIDGE.to_vec(),
+                ]
+            );
+            drop(finish);
+            worker.join().unwrap();
+        });
+    }
+    let (_, rows) = capture.finish();
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row["stage"] == "release" && row["outcome"] == "verified")
+            .count(),
+        2
+    );
+}
+
+#[test]
 fn mac_follow_retries_then_the_tab_edits_and_selects_on_the_held_route() {
     use line6_devices::session::RouteClass;
 

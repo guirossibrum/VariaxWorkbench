@@ -6,8 +6,8 @@ use crate::{
     variax_editor_library::prepare_connection_buffer,
     variax_library::open_verified_backup,
     variax_live_buffer::{
-        BufferWrite, FOLLOW_DRAFT_REPLAY_LOCK_REASON, FOLLOW_DRAFT_REPLAY_LOCKED, PreparedSend,
-        prepare_send,
+        BufferWrite, FOLLOW_DRAFT_REPLAY_LOCK_REASON, FOLLOW_DRAFT_REPLAY_LOCKED,
+        FOLLOW_DRAFT_SETTLE, FOLLOW_SLOT_SETTLE, PreparedSend, prepare_send,
     },
 };
 use line6_devices::{
@@ -17,6 +17,7 @@ use line6_devices::{
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 pub(super) struct Drafts {
@@ -56,6 +57,11 @@ impl Drafts {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn use_prepared_slot(&mut self, position: (usize, usize), send: PreparedSend) {
+        self.sends.insert(position, send);
+    }
+
     pub(super) fn selected_position(&self) -> Option<(usize, usize)> {
         self.selected
     }
@@ -77,6 +83,14 @@ impl Drafts {
         self.sends
             .get(&position)
             .map(|_| PatchSelection::EditBuffer)
+    }
+
+    pub(super) fn settle_time(&self, preset: variax::Preset) -> Duration {
+        if self.sends.contains_key(&position(preset)) {
+            FOLLOW_DRAFT_SETTLE
+        } else {
+            FOLLOW_SLOT_SETTLE
+        }
     }
 
     pub(super) fn send(&self, position: (usize, usize)) -> Option<&PreparedSend> {

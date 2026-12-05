@@ -1034,6 +1034,121 @@ fn variax_follow_without_backup_downloads_library_before_draft_replay() {
 }
 
 #[test]
+fn variax_standalone_follow_prompts_for_both_destination_sync_states() {
+    use crate::{document::EditorDocument, preset::PresetFile, variax_live_buffer::prepare_send};
+
+    // #469: AskSave depends on the standalone file, not the target's sync state.
+    let folder = tempfile::tempdir().unwrap();
+    let preferences = folder.path().join("editor-preferences.txt");
+    let target = variax::Preset::new(4, 2).unwrap();
+    let previous = Some((0, 0));
+    let mut destination = PresetFile::default_legacy_model().unwrap();
+    destination.rename("Destination draft").unwrap();
+
+    for unsent in [false, true] {
+        for choice in [FollowUnsavedChoice::Discard, FollowUnsavedChoice::Cancel] {
+            let mut document = EditorDocument::from_preset(
+                PresetFile::default_legacy_model().unwrap(),
+                folder.path().join("retained.vwm"),
+            );
+            document
+                .apply(|preset| preset.rename("Retained model"))
+                .unwrap();
+            let cancelled = choice == FollowUnsavedChoice::Cancel;
+            let expected = if cancelled {
+                Some(document.preset())
+            } else {
+                unsent.then_some(&destination)
+            };
+            let mut steps = variax_steps(vec![vec![0xc0, target.program_number()]]);
+            if let Some(expected) = expected {
+                let send = prepare_send(Some(&preferences), expected, None).unwrap();
+                let program = send.program().unwrap();
+                let mut frame = vec![0xf0, 0, 1, 0x0c, 7, 0, 0x43, 4, 4, 4, 0, 0, 0];
+                for word in program.bytes().as_chunks::<3>().0 {
+                    for byte in word.iter().rev() {
+                        frame.extend([byte & 0xf, byte >> 4]);
+                    }
+                }
+                frame.push(0xf7);
+                steps.splice(
+                    3..3,
+                    frame.chunks(256).map(|chunk| (chunk.to_vec(), vec![])),
+                );
+            }
+            let fake = Fake {
+                steps,
+                ..Fake::default()
+            };
+            let mut drafts = replay::Drafts::from_standalone(document, Some(preferences.clone()));
+            drafts.set_selected_position(previous);
+            if unsent {
+                drafts.use_prepared_slot(
+                    replay::position(target),
+                    prepare_send(Some(&preferences), &destination, None).unwrap(),
+                );
+            }
+            let trace = Trace::begin(Endpoint::Workbench);
+            let mut presets = Vec::new();
+            let prompts = Cell::new(0);
+            let cancelled_buffer_has_sent = || {
+                cancelled
+                    && prompts.get() > 0
+                    && fake.writes_log.borrow().len() == fake.steps.len() - 2
+            };
+            let result = fake
+                .with_link(
+                    &(),
+                    inventory()[0].location.as_ref().unwrap(),
+                    ProductProfile::Variax600,
+                    &trace,
+                    |link| {
+                        Stream::Variax.on_link(
+                            link,
+                            &trace,
+                            &mut drafts,
+                            || fake.stopping() || cancelled_buffer_has_sent(),
+                            |event| {
+                                if let Event::Preset { bank, slot } = event {
+                                    presets.push((bank, slot));
+                                    fake.stop.set(true);
+                                }
+                            },
+                            FollowDecisions {
+                                podxt_drafts: &podxt_draft::Drafts::new(),
+                                proceed: || true,
+                                choose_unsaved: || {
+                                    prompts.set(prompts.get() + 1);
+                                    Ok(choice)
+                                },
+                            },
+                        )
+                    },
+                )
+                .unwrap();
+            assert_eq!(result, "stopped");
+            assert_eq!(prompts.get(), 1);
+            assert_eq!(drafts.is_standalone(), cancelled);
+            assert_eq!(drafts.needs_save(), cancelled);
+            assert_eq!(
+                drafts.selected_position(),
+                if cancelled {
+                    previous
+                } else {
+                    Some(replay::position(target))
+                }
+            );
+            if cancelled {
+                assert!(presets.is_empty());
+            } else {
+                assert_eq!(presets, [(target.bank_name(), target.slot() + 1)]);
+            }
+            assert!(fake.released.get());
+        }
+    }
+}
+
+#[test]
 fn dirty_standalone_cancel_keeps_selection_replays_buffer_and_logs_cancelled() {
     use crate::{document::EditorDocument, preset::PresetFile, variax_live_buffer::prepare_send};
 

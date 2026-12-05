@@ -24,7 +24,8 @@ use variax_workbench::{
 };
 
 use variax_workbench::variax_live_buffer::{
-    FOLLOW_DRAFT_SETTLE as EDITED_SLOT_SETTLE, FOLLOW_SLOT_SETTLE as SLOT_SETTLE,
+    FOLLOW_DRAFT_REPLAY_LOCKED, FOLLOW_DRAFT_SETTLE as EDITED_SLOT_SETTLE,
+    FOLLOW_SLOT_SETTLE as SLOT_SETTLE,
 };
 const CLIP_PULSE: Duration = Duration::from_millis(200);
 const RESUME_DELAY: Duration = Duration::from_millis(100);
@@ -874,13 +875,15 @@ impl Follow {
         }
     }
 
-    pub(super) fn pending_selection(&self, document: &EditorDocument) -> bool {
+    pub(super) fn pending_selection(&self, document: &EditorDocument, standalone: bool) -> bool {
         self.snapshot.program.is_some_and(|(preset, at)| {
             self.consumed_program != Some((preset, at))
-                && document.selection().is_some_and(|position| {
-                    let destination = (usize::from(preset.bank()), usize::from(preset.slot()));
-                    position != destination || document.slot_is_unsent(destination.0, destination.1)
-                })
+                && (standalone
+                    || document.selection().is_some_and(|position| {
+                        let destination = (usize::from(preset.bank()), usize::from(preset.slot()));
+                        position != destination
+                            || document.slot_is_unsent(destination.0, destination.1)
+                    }))
                 && Self::matches_layout(document)
         })
     }
@@ -895,6 +898,7 @@ impl Follow {
     fn take_settled_slot(
         &mut self,
         document: &EditorDocument,
+        standalone: bool,
         now: Instant,
         ctx: &egui::Context,
     ) -> Option<(usize, usize)> {
@@ -907,7 +911,7 @@ impl Follow {
         let slot = usize::from(preset.slot());
         let unsent = document.slot_is_unsent(bank, slot);
         if !Self::matches_layout(document)
-            || (!unsent && document.selection() == Some((bank, slot)))
+            || (!standalone && !unsent && document.selection() == Some((bank, slot)))
         {
             self.consumed_program = Some(program);
             return None;
@@ -1193,10 +1197,7 @@ impl VariaxEditor {
         // its unsynchronized draft is waiting to be replayed.
         if !self.live_edit.selecting()
             && !self.waiting_for_follow_save()
-            && !self
-                .parked_follow_library()
-                .or(self.document.as_ref())
-                .is_some_and(|document| self.follow.pending_selection(document))
+            && !self.follow_selection_pending()
             && let Some((value, _)) = self.follow.take_tone_position()
         {
             self.follow_tone_position(value);
@@ -1246,8 +1247,15 @@ impl VariaxEditor {
             self.document.as_ref()
         };
         if let Some(document) = document
-            && let Some((bank, slot)) = self.follow.take_settled_slot(document, now, ctx)
-            && (!parked || document.slot_is_unsent(bank, slot))
+            && let Some((bank, slot)) = self.follow.take_settled_slot(
+                document,
+                parked && !FOLLOW_DRAFT_REPLAY_LOCKED,
+                now,
+                ctx,
+            )
+            // Workbench's OnMIDIPatchChange reaches AskSave for a verified
+            // destination regardless of its sync state.
+            && (!parked || !FOLLOW_DRAFT_REPLAY_LOCKED || document.slot_is_unsent(bank, slot))
             && let Err(error) = self.follow_physical_selection((bank, slot))
         {
             self.follow.error = Some(error);
@@ -2660,16 +2668,28 @@ mod tests {
         assert_eq!(follow.snapshot.tone.map(|(value, _)| value), Some(42));
 
         assert_eq!(
-            follow.take_settled_slot(&document, now + Duration::from_millis(299), &ctx),
+            follow.take_settled_slot(&document, false, now + Duration::from_millis(299), &ctx),
             None
         );
         assert_eq!(
-            follow.take_settled_slot(&document, now + SLOT_SETTLE, &ctx),
+            follow.take_settled_slot(&document, false, now + SLOT_SETTLE, &ctx),
             Some((1, 4))
         );
         assert_eq!(
-            follow.take_settled_slot(&document, now + SLOT_SETTLE, &ctx),
+            follow.take_settled_slot(&document, false, now + SLOT_SETTLE, &ctx),
             None
+        );
+
+        // The slot displayed before opening a standalone file is still
+        // a physical destination when that file is the active document.
+        document.select(1, 4).unwrap();
+        let repeat = now + Duration::from_secs(1);
+        follow.test_program(preset, repeat);
+        assert!(!follow.pending_selection(&document, false));
+        assert!(follow.pending_selection(&document, true));
+        assert_eq!(
+            follow.take_settled_slot(&document, true, repeat + SLOT_SETTLE, &ctx),
+            Some((1, 4))
         );
 
         document.select(2, 2).unwrap();
@@ -2689,11 +2709,11 @@ mod tests {
             next,
         );
         assert_eq!(
-            follow.take_settled_slot(&document, next + Duration::from_millis(999), &ctx),
+            follow.take_settled_slot(&document, false, next + Duration::from_millis(999), &ctx),
             None
         );
         assert_eq!(
-            follow.take_settled_slot(&document, next + EDITED_SLOT_SETTLE, &ctx),
+            follow.take_settled_slot(&document, false, next + EDITED_SLOT_SETTLE, &ctx),
             Some((2, 2))
         );
     }
