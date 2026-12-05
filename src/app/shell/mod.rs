@@ -11,6 +11,12 @@ mod detect;
 mod device_check_stage;
 mod editor_chrome;
 mod events;
+#[cfg(feature = "usb")]
+#[allow(
+    dead_code,
+    reason = "Internal fixture coordinator is not wired to native discovery or a public command"
+)]
+pub(crate) mod fixture_group;
 pub(super) use editor_chrome::{EditorChrome, LibrarianClicks, librarian_window_controls};
 mod session_log_panel;
 pub(super) use connection_inventory::ConnectionInventory;

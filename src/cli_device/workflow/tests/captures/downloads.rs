@@ -1010,3 +1010,554 @@ fn injected_clean_cancellation_after_reply_does_not_quarantine_resource() {
     assert_eq!(error.resource_state(), ResourceState::NoUncertaintyObserved);
     backend.assert_finished(1);
 }
+
+#[cfg(feature = "gui")]
+mod group_fixture_tests {
+    use super::*;
+    use crate::{
+        cli_device::download::DownloadTerminal,
+        editor::{
+            detection::{DeviceKey, fixture_device_key},
+            shell::fixture_group::{self as group, Binding, Decision, Execution, Item, Member},
+        },
+    };
+    use std::{
+        cell::{Cell, RefCell},
+        collections::BTreeSet,
+        io::Write,
+    };
+
+    #[derive(Clone, Copy, Eq, PartialEq)]
+    enum Mode {
+        Normal,
+        CancelClean,
+        CancelPending,
+        Interrupt,
+    }
+
+    fn key(path: &str, generation: u64, family: &'static str) -> DeviceKey {
+        fixture_device_key(
+            path,
+            if path == "8-2.1" { 7 } else { 11 },
+            generation,
+            None,
+            family,
+            (family == "variax").then_some(90 + generation),
+        )
+    }
+    fn binding(key: DeviceKey) -> Binding {
+        Binding {
+            unit: format!("{}:{}", key.family_id, key.attachment.path),
+            key,
+        }
+    }
+    fn member(key: &DeviceKey, decision: Decision) -> Member {
+        Member {
+            binding: binding(key.clone()),
+            decision,
+        }
+    }
+    fn pod_complete() -> ScriptedLink {
+        pod(std::iter::once(pod_identity())
+            .chain(
+                podxt::Location::all(&BankKind::ALL[..1])
+                    .map(|slot| stored(slot, Some(tone_reply()))),
+            )
+            .collect())
+    }
+    fn pod_partial() -> ScriptedLink {
+        let slot = podxt::Location::all(&[BankKind::Tones]).next().unwrap();
+        pod(vec![pod_identity(), stored(slot, Some(tone_reply()))])
+    }
+    struct ProgressWriter<'a> {
+        bytes: Vec<u8>,
+        cancel: Option<&'a Cell<bool>>,
+    }
+    impl Write for ProgressWriter<'_> {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.bytes.extend_from_slice(data);
+            if let Some(cancel) = self.cancel
+                && self
+                    .bytes
+                    .windows(b"\"state\":\"reading\"".len())
+                    .any(|w| w == b"\"state\":\"reading\"")
+                && self
+                    .bytes
+                    .windows(b"\"read\":1".len())
+                    .any(|w| w == b"\"read\":1")
+            {
+                cancel.set(true);
+            }
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    fn execute(
+        downloads: &mut Downloads,
+        member: &Member,
+        backend: &mut CaptureBackend,
+        mode: Mode,
+    ) -> Execution {
+        // Explicit fake binding: the current full DeviceKey was admitted by
+        // the coordinator, and its coordinates must match the injected bridge.
+        let inventory = fixture_multiple();
+        let (path, address) = member.binding.key.attachment.usb_location().unwrap();
+        let bridge = inventory.iter().find(|bridge| bridge.id == path).unwrap();
+        let location = bridge.location.as_ref().unwrap();
+        assert_eq!((location.path.as_str(), location.address), (path, address));
+        backend.state.cancelled.set(false);
+        backend.state.cancel_on = if mode == Mode::CancelPending {
+            Some(
+                PodxtRequest::Stored(podxt::Location::all(&[BankKind::Tones]).next().unwrap())
+                    .bytes(),
+            )
+        } else {
+            None
+        };
+        let choice = match member.decision {
+            Decision::Read => "--yes",
+            Decision::Skip => "--skip",
+            Decision::Cancel => "--cancel",
+        };
+        let args = [
+            member.binding.key.family_id,
+            "--unit",
+            member.binding.unit.as_str(),
+            choice,
+            "--json",
+            "--skip-startup-backup",
+        ]
+        .map(OsString::from);
+        let mut output = ProgressWriter {
+            bytes: Vec::new(),
+            cancel: matches!(mode, Mode::CancelClean | Mode::Interrupt)
+                .then_some(&backend.state.cancelled),
+        };
+        let mut errors = Vec::new();
+        let result = downloads.execute_with(
+            &args,
+            &Trace::begin(Endpoint::Workbench),
+            &mut output,
+            false,
+            (
+                DownloadTerminal {
+                    input: None,
+                    errors: &mut errors,
+                },
+                || Ok(()),
+            ),
+            |downloads, request, trace, output, decision, terminal| {
+                downloads.execute_approved(
+                    request,
+                    trace,
+                    output,
+                    decision,
+                    terminal,
+                    (|| Ok(inventory), &*backend, || None),
+                )
+            },
+        );
+        Execution {
+            result,
+            interrupted: mode == Mode::Interrupt,
+        }
+    }
+
+    #[test]
+    fn group_exact_bindings_keep_successes_and_block_only_failed_resource() {
+        let a = key("8-2.1", 1, "podxt");
+        let ag = key("8-2.1", 1, "variax");
+        let b = key("8-2.2", 2, "podxt");
+        let bg = key("8-2.2", 2, "variax");
+        let snapshot: Vec<_> = [&a, &b, &bg, &ag]
+            .into_iter()
+            .cloned()
+            .map(binding)
+            .collect();
+        let current: BTreeSet<_> = snapshot.iter().map(|b| b.key.clone()).collect();
+        let members = vec![
+            member(&a, Decision::Read),
+            member(&b, Decision::Read),
+            member(&bg, Decision::Read),
+            member(&ag, Decision::Read),
+        ];
+        let mut backend = CaptureBackend::new(vec![
+            pod_complete(),
+            pod_complete(),
+            pod(vec![pod_identity()]),
+            guitar(guitar_sweep(false)),
+        ]);
+        backend.fail_release_on_close = Some(2);
+        let opened = RefCell::new(Vec::new());
+        let outcome = group::run(
+            &mut Downloads::default(),
+            &snapshot,
+            &members,
+            |key| current.contains(key),
+            |key| {
+                let mut opened = opened.borrow_mut();
+                opened.push(key.clone());
+                Some(opened.len())
+            },
+            |downloads, member| execute(downloads, member, &mut backend, Mode::Normal),
+        )
+        .unwrap();
+        assert_eq!(outcome.first_opened, Some(1));
+        assert!(
+            matches!(&outcome.items[0], Item::Executed(e) if e.result.as_ref().unwrap().capture.is_some())
+        );
+        assert!(
+            matches!(&outcome.items[1], Item::Executed(e) if e.result.as_ref().err().unwrap().resource_state() == crate::cli_output::ResourceState::RequiresVerification)
+        );
+        assert!(matches!(&outcome.items[2], Item::Blocked));
+        assert!(
+            matches!(&outcome.items[3], Item::Executed(e) if e.result.as_ref().unwrap().capture.is_some())
+        );
+        assert_eq!(*opened.borrow(), vec![a.clone(), b.clone(), ag.clone()]);
+        assert_eq!(
+            backend
+                .state
+                .opened
+                .borrow()
+                .iter()
+                .map(|entry| entry.0.as_str())
+                .collect::<Vec<_>>(),
+            ["8-2.1", "8-2.2", "8-2.1", "8-2.1"]
+        );
+        backend.assert_finished(4);
+    }
+
+    #[test]
+    fn group_skip_cancel_never_open_and_rejects_stale_or_unbound_preflight() {
+        let a = key("8-2.1", 1, "podxt");
+        let ag = key("8-2.1", 1, "variax");
+        let snapshot: Vec<_> = [&a, &ag].into_iter().cloned().map(binding).collect();
+        let current: BTreeSet<_> = snapshot.iter().map(|b| b.key.clone()).collect();
+        let members = [member(&a, Decision::Skip), member(&ag, Decision::Cancel)];
+        let mut backend = CaptureBackend::default();
+        let outcome = group::run(
+            &mut Downloads::default(),
+            &snapshot,
+            &members,
+            |key| current.contains(key),
+            |_| -> Option<usize> { panic!("skip/cancel must not open") },
+            |downloads, member| execute(downloads, member, &mut backend, Mode::Normal),
+        )
+        .unwrap();
+        assert_eq!(outcome.first_opened, None);
+        assert!(
+            matches!(&outcome.items[0], Item::Executed(e) if e.result.as_ref().unwrap().execution == crate::cli_device::DownloadExecution::Skipped)
+        );
+        assert!(
+            matches!(&outcome.items[1], Item::Executed(e) if e.result.as_ref().unwrap().execution == crate::cli_device::DownloadExecution::Cancelled)
+        );
+        backend.assert_finished(0);
+        let mut bad = member(&a, Decision::Read);
+        bad.binding.unit = "podxt:8-2.2".into();
+        assert!(
+            group::run(
+                &mut Downloads::default(),
+                &snapshot,
+                &[bad],
+                |_| true,
+                |_| -> Option<usize> { panic!("unbound must not open") },
+                |_, _| panic!("unbound must not execute")
+            )
+            .is_err()
+        );
+        for invalid in [
+            vec![member(&a, Decision::Read), member(&a, Decision::Read)],
+            vec![member(&ag, Decision::Read), member(&a, Decision::Read)],
+        ] {
+            assert!(
+                group::run(
+                    &mut Downloads::default(),
+                    &snapshot,
+                    &invalid,
+                    |_| true,
+                    |_| -> Option<usize> { panic!("invalid order or duplicate opened") },
+                    |_, _| panic!("invalid order or duplicate executed"),
+                )
+                .is_err()
+            );
+        }
+        let same_route_new_generation = key("8-2.1", 3, "podxt");
+        let ambiguous_snapshot = [binding(a.clone()), binding(same_route_new_generation)];
+        assert!(
+            group::run(
+                &mut Downloads::default(),
+                &ambiguous_snapshot,
+                &[member(&a, Decision::Read)],
+                |_| true,
+                |_| -> Option<usize> { panic!("ambiguous unit opened") },
+                |_, _| panic!("ambiguous unit executed"),
+            )
+            .is_err()
+        );
+        assert!(
+            group::run(
+                &mut Downloads::default(),
+                &snapshot,
+                &[member(&a, Decision::Read)],
+                |_| false,
+                |_| -> Option<usize> { panic!("stale must not open") },
+                |_, _| panic!("stale must not execute")
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn group_open_failure_keeps_first_successful_focus_separate_from_capture() {
+        let a = key("8-2.1", 1, "podxt");
+        let b = key("8-2.2", 2, "podxt");
+        let snapshot: Vec<_> = [&a, &b].into_iter().cloned().map(binding).collect();
+        let members = [member(&a, Decision::Read), member(&b, Decision::Read)];
+        let mut backend = CaptureBackend::new(vec![pod_complete()]);
+        let outcome = group::run(
+            &mut Downloads::default(),
+            &snapshot,
+            &members,
+            |_| true,
+            |key| if *key == a { None } else { Some(42) },
+            |downloads, member| execute(downloads, member, &mut backend, Mode::Normal),
+        )
+        .unwrap();
+        assert_eq!(outcome.first_opened, Some(42));
+        assert!(matches!(&outcome.items[0], Item::OpenFailed));
+        assert!(
+            matches!(&outcome.items[1], Item::Executed(e) if e.result.as_ref().unwrap().capture.is_some())
+        );
+        backend.assert_finished(1);
+    }
+
+    #[test]
+    fn group_focus_stays_on_first_open_even_when_its_capture_fails() {
+        let a = key("8-2.1", 1, "podxt");
+        let b = key("8-2.2", 2, "podxt");
+        let snapshot: Vec<_> = [&a, &b].into_iter().cloned().map(binding).collect();
+        let members = [member(&a, Decision::Read), member(&b, Decision::Read)];
+        let mut backend = CaptureBackend::new(vec![pod_complete(), pod_complete()]);
+        backend.fail_release_on_close = Some(1);
+        let opened = Cell::new(0);
+        let outcome = group::run(
+            &mut Downloads::default(),
+            &snapshot,
+            &members,
+            |_| true,
+            |_| {
+                opened.set(opened.get() + 1);
+                Some(opened.get())
+            },
+            |downloads, member| execute(downloads, member, &mut backend, Mode::Normal),
+        )
+        .unwrap();
+        assert_eq!(outcome.first_opened, Some(1));
+        assert!(matches!(&outcome.items[0], Item::Executed(e) if e.result.is_err()));
+        assert!(
+            matches!(&outcome.items[1], Item::Executed(e) if e.result.as_ref().unwrap().capture.is_some())
+        );
+        backend.assert_finished(2);
+    }
+
+    #[test]
+    fn group_rejects_mac_registry_replacement_before_any_open() {
+        let old = fixture_device_key("8-2.1", 7, 1, Some(30), "podxt", None);
+        let new = fixture_device_key("8-2.1", 7, 2, Some(31), "podxt", None);
+        assert_eq!(old.attachment.usb_location(), new.attachment.usb_location());
+        let snapshot = [binding(old.clone())];
+        let members = [member(&old, Decision::Read)];
+        assert!(
+            group::run(
+                &mut Downloads::default(),
+                &snapshot,
+                &members,
+                |key| *key == new,
+                |_| -> Option<usize> { panic!("stale registry opened") },
+                |_, _| panic!("stale registry executed"),
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn group_clean_and_pending_cancellation_diverge_while_independent_work_continues() {
+        for pending in [false, true] {
+            let a = key("8-2.1", 1, "podxt");
+            let ag = key("8-2.1", 1, "variax");
+            let b = key("8-2.2", 2, "podxt");
+            let snapshot: Vec<_> = [&a, &ag, &b].into_iter().cloned().map(binding).collect();
+            let current: BTreeSet<_> = snapshot.iter().map(|b| b.key.clone()).collect();
+            let members = [
+                member(&a, Decision::Read),
+                member(&ag, Decision::Read),
+                member(&b, Decision::Read),
+            ];
+            let mut scripts = vec![pod_partial()];
+            if !pending {
+                scripts.extend([pod(vec![pod_identity()]), guitar(guitar_sweep(false))]);
+            }
+            scripts.push(pod_complete());
+            let mut backend = CaptureBackend::new(scripts);
+            let opened = RefCell::new(Vec::new());
+            let outcome = group::run(
+                &mut Downloads::default(),
+                &snapshot,
+                &members,
+                |key| current.contains(key),
+                |key| {
+                    let mut opened = opened.borrow_mut();
+                    opened.push(key.clone());
+                    Some(opened.len())
+                },
+                |downloads, member| {
+                    let mode = if member.binding.key == a {
+                        if pending {
+                            Mode::CancelPending
+                        } else {
+                            Mode::CancelClean
+                        }
+                    } else {
+                        Mode::Normal
+                    };
+                    execute(downloads, member, &mut backend, mode)
+                },
+            )
+            .unwrap();
+            assert_eq!(outcome.first_opened, Some(1));
+            assert!(
+                matches!(&outcome.items[0], Item::Executed(e) if e.result.as_ref().err().unwrap().execution_failure() == crate::cli_output::ExecutionFailure::Cancelled)
+            );
+            if pending {
+                assert!(matches!(&outcome.items[1], Item::Blocked));
+            } else {
+                assert!(
+                    matches!(&outcome.items[1], Item::Executed(e) if e.result.as_ref().unwrap().capture.is_some())
+                );
+            }
+            assert!(
+                matches!(&outcome.items[2], Item::Executed(e) if e.result.as_ref().unwrap().capture.is_some())
+            );
+            backend.assert_finished(if pending { 2 } else { 4 });
+        }
+    }
+
+    #[test]
+    fn group_interruption_stops_queue_after_cleanup_and_retains_earlier_capture() {
+        let a = key("8-2.1", 1, "podxt");
+        let ag = key("8-2.1", 1, "variax");
+        let b = key("8-2.2", 2, "podxt");
+        let bg = key("8-2.2", 2, "variax");
+        let snapshot: Vec<_> = [&b, &a, &ag, &bg]
+            .into_iter()
+            .cloned()
+            .map(binding)
+            .collect();
+        let current: BTreeSet<_> = snapshot.iter().map(|b| b.key.clone()).collect();
+        let members = [
+            member(&b, Decision::Read),
+            member(&a, Decision::Read),
+            member(&ag, Decision::Read),
+            member(&bg, Decision::Read),
+        ];
+        let mut backend = CaptureBackend::new(vec![pod_complete(), pod_partial()]);
+        let outcome = group::run(
+            &mut Downloads::default(),
+            &snapshot,
+            &members,
+            |key| current.contains(key),
+            |_| Some(99),
+            |downloads, member| {
+                let mode = if member.binding.key == a {
+                    Mode::Interrupt
+                } else {
+                    Mode::Normal
+                };
+                execute(downloads, member, &mut backend, mode)
+            },
+        )
+        .unwrap();
+        assert_eq!(outcome.first_opened, Some(99));
+        assert!(
+            matches!(&outcome.items[0], Item::Executed(e) if e.result.as_ref().unwrap().capture.is_some())
+        );
+        assert!(
+            matches!(&outcome.items[1], Item::Executed(e) if e.interrupted && e.result.as_ref().err().unwrap().execution_failure() == crate::cli_output::ExecutionFailure::Cancelled)
+        );
+        assert!(matches!(&outcome.items[2], Item::Interrupted));
+        assert!(matches!(&outcome.items[3], Item::Interrupted));
+        backend.assert_finished(2);
+    }
+
+    #[test]
+    fn group_observed_replacement_cannot_substitute_reused_coordinates() {
+        let a = key("8-2.1", 1, "podxt");
+        let ag = key("8-2.1", 1, "variax");
+        let b = key("8-2.2", 2, "podxt");
+        let new_a = key("8-2.1", 3, "podxt");
+        let new_ag = key("8-2.1", 3, "variax");
+        assert_eq!(a.attachment.usb_location(), new_a.attachment.usb_location());
+        assert_ne!(a, new_a);
+        let snapshot: Vec<_> = [&a, &ag, &b].into_iter().cloned().map(binding).collect();
+        let current = RefCell::new(
+            snapshot
+                .iter()
+                .map(|b| b.key.clone())
+                .collect::<BTreeSet<_>>(),
+        );
+        let members = [
+            member(&a, Decision::Read),
+            member(&ag, Decision::Read),
+            member(&b, Decision::Read),
+        ];
+        let mut backend = CaptureBackend::new(vec![pod_complete(), pod_complete()]);
+        let outcome = group::run(
+            &mut Downloads::default(),
+            &snapshot,
+            &members,
+            |key| current.borrow().contains(key),
+            |_| Some(1),
+            |downloads, member| {
+                let result = execute(downloads, member, &mut backend, Mode::Normal);
+                if member.binding.key == a {
+                    let mut now = current.borrow_mut();
+                    now.remove(&a);
+                    now.remove(&ag);
+                    now.insert(new_a.clone());
+                    now.insert(new_ag.clone());
+                }
+                result
+            },
+        )
+        .unwrap();
+        assert!(
+            matches!(&outcome.items[0], Item::Executed(e) if e.result.as_ref().unwrap().capture.is_some())
+        );
+        assert!(matches!(&outcome.items[1], Item::Stale));
+        assert!(
+            matches!(&outcome.items[2], Item::Executed(e) if e.result.as_ref().unwrap().capture.is_some())
+        );
+        backend.assert_finished(2);
+
+        // A separate invocation may use a newly supplied verified snapshot;
+        // the old fixed invocation never substitutes this generation.
+        let next_snapshot = [binding(new_a), binding(new_ag.clone())];
+        let mut next_backend =
+            CaptureBackend::new(vec![pod(vec![pod_identity()]), guitar(guitar_sweep(false))]);
+        let next = group::run(
+            &mut Downloads::default(),
+            &next_snapshot,
+            &[member(&new_ag, Decision::Read)],
+            |key| current.borrow().contains(key),
+            |_| Some(2),
+            |downloads, member| execute(downloads, member, &mut next_backend, Mode::Normal),
+        )
+        .unwrap();
+        assert!(
+            matches!(&next.items[0], Item::Executed(e) if e.result.as_ref().unwrap().capture.is_some())
+        );
+        next_backend.assert_finished(2);
+    }
+}
