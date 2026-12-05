@@ -29,13 +29,12 @@ fn clean_sidebar_round_trip_sends_one_program_per_click() {
             wait.recv_timeout(Duration::from_secs(5)).unwrap();
             Ok(())
         });
-        let before_toolbar = visible_text(&render_stage(&ctx, &mut app, vec![]), "Store to POD…");
         click_text(&ctx, &mut app, row);
         ready.recv_timeout(Duration::from_secs(5)).unwrap();
         let frame = render_stage(&ctx, &mut app, vec![]);
         assert!(visible_text(&frame, &format!("Playing · {}", source.label())).is_some());
         assert!(visible_text(&frame, "Cancel selection").is_none());
-        assert_eq!(visible_text(&frame, "Store to POD…"), before_toolbar);
+        assert!(visible_text(&frame, "Store to POD…").is_none());
         assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(before));
         release.send(()).unwrap();
         finish_action(&ctx, &mut app, &steps);

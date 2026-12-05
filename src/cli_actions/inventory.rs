@@ -59,6 +59,10 @@ const DESKTOP_METADATA: &[(&str, Coverage)] = &[
     ("Desktop launcher help", workbench(W::Help)),
     ("PODxt General preferences", workbench(W::PodxtPreferences)),
     (
+        "PodxtAction::ReviewCurrentStore · PODxt Live diagnostics",
+        workbench(W::DeviceReviewCurrentStore),
+    ),
+    (
         "PodxtAction::ApplyName and ApplyMetadata · text changes",
         workbench(W::PodxtEdit),
     ),

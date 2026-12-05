@@ -297,3 +297,5 @@ fails if any page states a switch wrongly (#462).
   nonzero start.
 
 - PODxt tone names and metadata update the working tone as valid text is entered. Device Locker slot Rename uses an explicit accept or cancel dialog and rejects an empty name in the desktop and session CLI. Offline headless coverage checks selection, focus, undo, invalid input and the dirty close prompt. [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316)
+
+- PODxt Live diagnostics groups the playing-tone and saved-slot Store actions, with separate preparation and typed destination confirmations. [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316#issuecomment-7441444443)

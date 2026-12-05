@@ -244,6 +244,12 @@ impl StorePanel {
         self.discard_confirmation_text();
     }
 
+    pub(super) fn clear_current_preparation(&mut self) {
+        if matches!(self.prepared, Some((StoreStage::Sync, _))) {
+            self.clear_preparation();
+        }
+    }
+
     pub(super) fn discard_confirmation_text(&mut self) {
         if let Some(log) = self.typed_draft.take()
             && !self.typed.is_empty()
@@ -548,7 +554,13 @@ impl StorePanel {
                             );
                         }
                     }
-                    if let Some((stage, prepared)) = &self.prepared {
+                    if let Some((stage, prepared)) = &self.prepared
+                        && matches!(
+                            (view, stage),
+                            (StoreView::Current, StoreStage::Sync)
+                                | (StoreView::Original, StoreStage::Tone | StoreStage::Setup)
+                        )
+                    {
                         let phrase = prepared.confirmation();
                         for line in
                             variax_workbench::podxt_inspection::store_confirmation_lines(prepared)
@@ -588,7 +600,13 @@ impl StorePanel {
                         }
                     }
                 });
-                if let Some(worker) = &self.worker {
+                if let Some(worker) = &self.worker
+                    && matches!(
+                        (view, worker.log.action),
+                        (StoreView::Current, PodxtAction::StoreCurrentTone)
+                            | (StoreView::Original, PodxtAction::StoreOriginalSlot)
+                    )
+                {
                     if worker.control.started() {
                         ui.label("Store dispatched. Waiting for acknowledgement.");
                     } else {

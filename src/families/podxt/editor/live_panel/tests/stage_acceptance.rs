@@ -65,6 +65,82 @@ fn click_position(ctx: &egui::Context, app: &mut Workbench, pos: Pos2) {
     render_stage(ctx, app, vec![pointer(pos, false)]);
 }
 
+fn render_diagnostics(
+    ctx: &egui::Context,
+    app: &mut Workbench,
+    events: Vec<egui::Event>,
+) -> egui::FullOutput {
+    ctx.run(
+        egui::RawInput {
+            events,
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 1000.0))),
+            ..Default::default()
+        },
+        |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let id = app.tabs.active.expect("PODxt editor tab");
+                app.with_tab(id, |entry, services| {
+                    let editor = (&mut *entry.editor as &mut dyn std::any::Any)
+                        .downcast_mut::<PodxtEditor>()
+                        .expect("PODxt editor");
+                    editor.device_check_panel(ui, services);
+                });
+            });
+        },
+    )
+}
+
+fn click_diagnostics(ctx: &egui::Context, app: &mut Workbench, label: &str) {
+    let frame = render_diagnostics(ctx, app, vec![]);
+    let pos = visible_text(&frame, label).unwrap_or_else(|| panic!("missing {label}"));
+    render_diagnostics(
+        ctx,
+        app,
+        vec![egui::Event::PointerMoved(pos), pointer(pos, true)],
+    );
+    render_diagnostics(ctx, app, vec![pointer(pos, false)]);
+    for _ in 0..16 {
+        render_diagnostics(ctx, app, vec![]);
+    }
+}
+
+#[test]
+fn diagnostics_contains_distinct_store_preparations_without_device_requests() {
+    let ctx = egui::Context::default();
+    let (mut app, _) = connected_fixture(&ctx);
+    let ordinary = render_stage(&ctx, &mut app, vec![]);
+    assert!(visible_text(&ordinary, "Store to POD…").is_none());
+    let requests = app.podxt().live.device_requests;
+    click_diagnostics(&ctx, &mut app, "PODxt Live diagnostics");
+    click_diagnostics(&ctx, &mut app, "Store to POD…");
+    let frame = render_diagnostics(&ctx, &mut app, vec![]);
+    assert!(visible_text(&frame, "Prepare store…").is_some());
+    assert!(visible_text(&frame, "Store original to slot").is_some());
+    click_diagnostics(&ctx, &mut app, "Prepare store…");
+    click_diagnostics(&ctx, &mut app, "Confirm Store to POD");
+    let frame = render_diagnostics(&ctx, &mut app, vec![]);
+    assert!(visible_text(&frame, "Store to POD").is_some());
+    click_diagnostics(&ctx, &mut app, "Store original to slot");
+    click_diagnostics(&ctx, &mut app, "Prepare saved slot…");
+    let frame = render_diagnostics(&ctx, &mut app, vec![]);
+    assert!(visible_text(&frame, "Store original to slot").is_some());
+    assert!(visible_text(&frame, "Store to POD").is_none());
+    let slot = Location::tone_from_label("5B").unwrap();
+    let mut staged = app.podxt().live.locker_cached_patch(slot).unwrap();
+    staged.rename("Keep staged").unwrap();
+    app.podxt_mut()
+        .live
+        .stage_locker_patch(slot, &staged)
+        .unwrap();
+    click_diagnostics(&ctx, &mut app, "Store to POD…");
+    assert!(app.podxt().live.locker_dirty());
+    assert_eq!(
+        app.podxt().live.locker_cached_patch(slot).unwrap().name(),
+        "Keep staged"
+    );
+    assert_eq!(app.podxt().live.device_requests, requests);
+}
+
 fn current_fixture(ctx: &egui::Context) -> (Workbench, Presence) {
     let (mut app, presence) = connected_fixture(ctx);
     let panel = &mut app.podxt_mut().live;
@@ -187,11 +263,7 @@ fn playing_tone_read_uses_one_command_for_pointer_recovery_and_keyboard_read() {
     let requests = live.device_requests;
 
     let label = "Read playing tone";
-    let visible = rendered(
-        &ctx,
-        &mut app,
-        &[label, "Apply to playing tone", "Store to POD…"],
-    );
+    let visible = rendered(&ctx, &mut app, &[label, "Apply to playing tone"]);
     assert_eq!(visible.lines().filter(|line| *line == label).count(), 1);
     assert!(!visible.contains("Open tone or bank…"));
     click_text(&ctx, &mut app, label);

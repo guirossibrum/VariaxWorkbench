@@ -53,13 +53,14 @@ src/families/podxt/editor/edit_buffer.rs PodxtEditor::edit_buffer_menu menu_butt
 src/families/podxt/editor/edit_buffer.rs PodxtEditor::edit_buffer_prompt button click_input
 src/families/podxt/editor/edit_buffer.rs model_packs_prompt button click_input
 src/families/podxt/editor/live_panel.rs LivePanel::advanced_edit_tools Checkbox::new changed click_input
-src/families/podxt/editor/live_panel.rs LivePanel::device_check_panel collapsing
+# Diagnostics Store selector records ReviewCurrentStore or CloseCurrentStore, mapped to device review-current-store.
+src/families/podxt/editor/live_panel.rs LivePanel::device_check_panel Button::selectable collapsing
 src/families/podxt/editor/live_panel.rs LivePanel::refresh_button Button::new button*2 click_input should_close
 src/families/podxt/editor/live_panel.rs LivePanel::show_advanced Button::new*2 click_input*2 collapsing
 src/families/podxt/editor/live_panel.rs LivePanel::show_current_store Button::new
 src/families/podxt/editor/live_panel.rs LivePanel::show_locker Button::new
 src/families/podxt/editor/live_panel.rs LivePanel::stage_status button clicked
-src/families/podxt/editor/live_panel.rs LivePanel::toolbar Button::new*3 Button::selectable button click_input*2
+src/families/podxt/editor/live_panel.rs LivePanel::toolbar Button::new*3 button click_input*2
 src/families/podxt/editor/live_panel.rs LivePanel::tuner_command Button::new click_input
 src/families/podxt/editor/live_panel.rs LivePanel::tuner_shortcut consume_shortcut
 src/families/podxt/editor/live_panel.rs tone_panel changed checkbox click_input
