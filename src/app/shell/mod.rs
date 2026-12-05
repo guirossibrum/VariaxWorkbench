@@ -14,6 +14,12 @@ mod events;
 #[cfg(feature = "usb")]
 #[allow(
     dead_code,
+    reason = "Internal fake admission is not wired to native discovery or a public command"
+)]
+pub(crate) mod fixture_admission;
+#[cfg(feature = "usb")]
+#[allow(
+    dead_code,
     reason = "Internal fixture coordinator is not wired to native discovery or a public command"
 )]
 pub(crate) mod fixture_group;
