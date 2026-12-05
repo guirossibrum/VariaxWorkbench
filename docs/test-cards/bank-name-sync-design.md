@@ -2,11 +2,12 @@
 
 This checkpoint records the original design and prerequisites. The #205
 implementation provides indexed bank-name rows and addressed device revert
-in Sync. Its bank-name write switch is closed. A file save satisfies the
+in Sync. A file save satisfies the
 shared #342 close warning while retaining pending guitar Sync state in the
 active attached document. The implemented read and send sequences follow
 `L6VariaxPatchManager.RequestBankName` and `L6VariaxPatchManager.SendBankName`.
-See the [current test card](device-sync-test-card.md#bank-name-rows).
+See the [current test card](device-sync-test-card.md#bank-name-rows) and
+the [generated switch state](../switch-state.md) for current availability.
 
 Offline design checkpoint for the Variax 600 on firmware 3.10 through PODxt
 Live 3.01. The proposed editor state and UI can be reviewed independently of
@@ -34,7 +35,7 @@ continues to cover the two existing preset store paths.
   comparison to the matching live attachment. Reopened downloads,
   imports, cached libraries and factory bundles lack that live provenance.
   [Document state](../../src/families/variax/file/document.rs) · [Sync](../../src/families/variax/editor/device_sync.rs) · [Library origin](../../src/families/variax/editor/startup_library.rs)
-- **Approved preset workflow.** To move an edit from Spank 1 to Spank 2,
+- **Preset workflow at the design checkpoint.** To move an edit from Spank 1 to Spank 2,
   Copy at Spank 1, Paste at Spank 2, Read unmodified at Spank 1 and Write to
   device at Spank 2. Sync targets each modified model’s existing position.
   The worker checks each target against its manifested byte-level restore
@@ -83,24 +84,35 @@ continues to cover the two existing preset store paths.
 The preset path sends `0x43`, waits 100 ms, attempts `0x61` once, waits for
 one `0x71`, then reloads and compares the complete firmware-stamped 3,276-byte
 program. Its silence and spare-group rules apply to that slot store.
-Bank-name storage needs its own result and recovery contract. The family
-helper `rename_bank` selects slot 0 of the bank, waits 200 ms, sends `0x6C`,
-waits 700 ms and compares a decoded `0x6D` reply. There is no bank-name
-acknowledgement. `0x6D` reads the selected name from RAM and carries no bank
-identifier. `rename_bank` leaves the changed selection in place. The current
-editor worker accepts only preset targets and its library policy omits
-`VariaxBankNameRead`. [#245 preset Store and Sync contract](../reference/variax-shared-procedures.md#store-and-sync-205) · [Family helper](../../crates/line6-devices/src/family/variax/write.rs) · [Wire evidence](../reference/variax-write-transactions.md)
+Bank-name storage has a separate result and recovery boundary. The editor
+store selects slot 0 of the bank, waits 200 ms, sends one `0x6C` and waits
+700 ms. The sequence ends without an acknowledgement or read-back. A
+separate `0x6D` reply carries the selected name from RAM without a bank
+identifier. [Family helper](../../crates/line6-devices/src/family/variax/write.rs) · [#461 merge record](https://github.com/guirossibrum/VariaxWorkbench/issues/461#issuecomment-7298954812)
 
-| Prerequisite | Evidence required before bank-name storage can be offered |
+[The #470 owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/470)
+replaced the verified backup prerequisite for ordinary stores with an
+optional first-connection library backup offer. The requirements below
+apply to separately approved owner verification and recovery.
+
+The twelve readable bank-name replies provide the name fields for the
+offline library. Whole-table device recovery remains unverified. The
+library backup excludes the six global string levels. The dedicated
+[String Volume owner procedure](string-volume-test-card.md) saves those
+six RAM words separately. String Volume flash persistence requires a
+separately approved post-reload comparison. Native persistence remains
+open in [#461](https://github.com/guirossibrum/VariaxWorkbench/issues/461).
+
+| Prerequisite | Evidence required for separately approved owner verification |
 | --- | --- |
-| G5 backup and fresh preflight | On the same verified rig, preserve a complete, manifest-verified capture with all 12 addressed raw name replies, all 60 settings pairs and all 60 checksum-verified full programs, plus starting selection, verified return and cleanup evidence. Check the current name table and relevant saved state against that backup before any approved write. Historical settings-only backups lack the exact programs and may lack name replies. Metadata snapshots with all 12 names still lack the programs. The #236 full-program format can preserve the readable names and programs, but it cannot capture the physical name sector, its marker or all 132 words through `0x6D`. No accepted bank-name restore source and procedure is recorded. [Backup layout](../guides/device-check.md#variax-library-backup) · [Snapshot checks](../reference/first-connection-cache.md) |
+| G5 backup and fresh preflight | On the same verified rig, preserve a complete, manifest-verified capture with all 12 addressed raw name replies, all 60 settings pairs and all 60 checksum-verified full programs, plus starting selection, verified return and cleanup evidence. Check the current names and relevant saved state against that backup before a write in the approved verification. Historical settings-only backups lack the exact programs and may lack name replies. Metadata snapshots with all 12 names still lack the programs. The #236 full-program format preserves the readable name fields and programs. The 132-word flash table and its marker are outside that capture's coverage. A verified whole-table recovery source and procedure remain open. [Backup layout](../guides/device-check.md#variax-library-backup) · [Snapshot checks](../reference/first-connection-cache.md) |
 | #181 flash and addressing proof | The firmware trace shows that `0x6C` erases and rewrites the whole name table before checking the trailer, with PE4 clear and no spare. A truncated transfer can commit once all 18 data bytes arrive. The bank-to-RAM offset remains unmeasured. Numeric erase index 8 with PE4 clear and preset index 8 (program 63) with PE4 set do not establish physical aliasing or isolation. An existing owner backup reads a valid program 63, which does not measure the effect of a rename. Require evidence for correct bank selection and table placement, and demonstrate that other names and saved presets survive the operation, including program 63. Require name and program comparison after an approved restart to establish persistence. A matching immediate `0x6D` or the static boot copy path alone establishes neither. [#181 bank-name trace](../research/firmware-variax-dispatch.md#bank-names-0x6c-and-0x6d) |
 | Recovery and unknown outcomes | Agree on a recovery source whose coverage is established. If recovery uses the 12 name replies, prove their mapping and round-trip restore coverage, including padding and any table data the replies omit. If required state cannot be reconstructed, identify an approved way to preserve and restore it before proceeding. Define separately approved recovery for both a completed rename and an uncertain interruption. Verify restored names, all saved programs, starting selection and cleanup against the backup. Stop the batch on silence, bad or mismatched read-back, a potentially partial send, an unverified selection, or loss of cleanup. Keep uncertain entries pending and prevent further writes until owner-directed verification resolves the state. No automatic resend, rollback, or continuation after an uncertain `0x6C`. The #177/#178 preset restore and #261 Rig Check recovery do not establish recovery for the name window. [Custom restore scope](variax-custom-restore-test-card.md) · [Rig Check coverage](../rig-check/coverage.md) |
-| Gate and owner decision | A future proposal must route the complete operation through `run_if_unlocked` with a narrowly scoped device policy, verified attachment and exclusive rig lock. It needs the existing identity/selection/read prerequisites, G5 `VariaxBankNameRead` and G7 `VariaxStoreRestore`, verified backup, the applicable #6/#22 decision and a separately approved restore procedure. Review how to reject or preserve a live edit before selecting a bank and verify safe return and cleanup. Obtain direct owner approval for a bounded first owner run and separate compile-time path approval before enabling bank-name storage for ordinary use. Open G5/G7 and either of the preset switches confer no bank-name approval. [Project hardware rules](../../AGENTS.md) · [Gate definitions](../hardware-gates.md) |
+| Gate and owner decision | The owner verification needs direct approval for the bounded run and a separately approved recovery procedure. Retain the existing identity, selection and read prerequisites, G5 `VariaxBankNameRead`, G7 `VariaxStoreRestore` and the applicable #6/#22 decision. The operation follows `run_if_unlocked` with a narrowly scoped device policy, verified attachment and exclusive rig lock. Review how to reject or preserve a live edit before selecting a bank and verify safe return and cleanup. [Project hardware rules](../../AGENTS.md) · [Gate definitions](../hardware-gates.md) |
 
 ## Acceptance cases
 
-These cases define future tests. This checkpoint changes documentation only.
+These cases record the test plan from the original design checkpoint.
 
 | Offline case | Expected result |
 | --- | --- |

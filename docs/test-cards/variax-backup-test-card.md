@@ -25,8 +25,12 @@ through PODxt Live · Device check G5
 
 ## Full program backup (#236)
 
-The first library-wide run is unverified. The single-slot #234 run verified the 35-chunk read on this rig. The tester
-runs this card. Keep both existing settings backups and any XP-era copies.
+The [#236 Linux owner run](https://github.com/guirossibrum/VariaxWorkbench/issues/236#issuecomment-7147820415)
+on 2026-11-24 at 23:42 UTC captured 60 checksum-verified program images,
+12 bank names and a checked switch-back to Reso 5 on the Variax 600 3.10
+through the PODxt Live 3.01. It establishes full-library read coverage and
+predates the [#461 double-read check](https://github.com/guirossibrum/VariaxWorkbench/commit/6ee3c532)
+for bank names. Keep both existing settings backups and any XP-era copies.
 
 1. Use the PODxt Live 3.01 and Variax 600 3.10. Wait for the Variax tab to
    show a verified identity. Note the starting guitar bank and selector
