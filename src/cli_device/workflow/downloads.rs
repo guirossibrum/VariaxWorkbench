@@ -217,6 +217,7 @@ pub(in crate::cli_device) fn run<B: Backend>(
         total: kind.total(),
     };
     let mut route = route_for(kind.profile(), false);
+    let mut selected_resource = None;
     kind.record(trace, Disposition::Accepted);
     shell(trace, ShellAction::ShowSyncProgress, Disposition::Applied);
     progress.show("discovering", None);
@@ -268,6 +269,7 @@ pub(in crate::cli_device) fn run<B: Backend>(
                     .unwrap_or("The device route is unavailable."),
             )
         })?;
+        selected_resource = Some((location.clone(), request.family));
         route = route_for(kind.profile(), location.standalone_variax);
         Selected {
             backend,
@@ -367,7 +369,17 @@ pub(in crate::cli_device) fn run<B: Backend>(
                 State::Cancelled => crate::cli_output::ExecutionFailure::Cancelled,
                 _ => crate::cli_output::ExecutionFailure::Failed,
             };
-            Err(error.with_execution_failure(execution))
+            let error = error.with_execution_failure(execution);
+            Err(
+                if selected_resource
+                    .as_ref()
+                    .is_some_and(|key| downloads.rearm.contains(key))
+                {
+                    error.with_uncertain_resource()
+                } else {
+                    error
+                },
+            )
         }
     }
 }

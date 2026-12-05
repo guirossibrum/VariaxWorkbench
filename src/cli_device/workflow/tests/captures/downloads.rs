@@ -811,6 +811,10 @@ fn injected_command_uses_real_consent_download_and_backup_orchestration() {
                 crate::cli_output::ExecutionFailure::CleanupFailed
             );
             assert_eq!(error.status, Status::Failed);
+            assert_eq!(
+                error.resource_state(),
+                crate::cli_output::ResourceState::RequiresVerification
+            );
             assert!(stdout.contains("cleanup_failed"));
             assert!(!stdout.contains("\"state\":\"complete\""));
         } else {
@@ -826,8 +830,13 @@ fn injected_command_uses_real_consent_download_and_backup_orchestration() {
             );
             assert!(stdout.contains("\"state\":\"complete\""));
             if backup_cleanup_failed {
+                let error = result.startup.err().unwrap();
                 assert_eq!(
-                    result.startup.err().unwrap().execution_failure(),
+                    error.resource_state(),
+                    crate::cli_output::ResourceState::RequiresVerification
+                );
+                assert_eq!(
+                    error.execution_failure(),
                     crate::cli_output::ExecutionFailure::CleanupFailed
                 );
             } else if backup_fails {
@@ -908,6 +917,10 @@ fn injected_command_distinguishes_cancellation_from_ordinary_read_failure() {
             }
         );
         assert_eq!(
+            error.resource_state(),
+            crate::cli_output::ResourceState::RequiresVerification
+        );
+        assert_eq!(
             error.status,
             if cleanup_failed {
                 Status::Failed
@@ -924,4 +937,76 @@ fn injected_command_distinguishes_cancellation_from_ordinary_read_failure() {
                 .contains("\"state\":\"complete\"")
         );
     }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn injected_clean_cancellation_after_reply_does_not_quarantine_resource() {
+    use crate::{
+        cli_device::download::DownloadTerminal,
+        cli_output::{ExecutionFailure, ResourceState},
+    };
+    use std::io::Write;
+    struct StopAfterRead<'a> {
+        bytes: Vec<u8>,
+        stop: &'a Cell<bool>,
+    }
+    impl Write for StopAfterRead<'_> {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.bytes.extend_from_slice(bytes);
+            if self
+                .bytes
+                .windows(b"\"state\":\"reading\"".len())
+                .any(|window| window == b"\"state\":\"reading\"")
+                && self
+                    .bytes
+                    .windows(b"\"read\":1".len())
+                    .any(|window| window == b"\"read\":1")
+            {
+                self.stop.set(true);
+            }
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let slot = podxt::Location::all(&[BankKind::Tones]).next().unwrap();
+    let backend = CaptureBackend::new(vec![pod(vec![
+        pod_identity(),
+        stored(slot, Some(tone_reply())),
+    ])]);
+    let args = ["podxt", "--yes", "--json", "--skip-startup-backup"].map(OsString::from);
+    let mut output = StopAfterRead {
+        bytes: Vec::new(),
+        stop: &backend.state.cancelled,
+    };
+    let mut errors = Vec::new();
+    let result = Downloads::default().execute_with(
+        &args,
+        &Trace::begin(Endpoint::Workbench),
+        &mut output,
+        false,
+        (
+            DownloadTerminal {
+                input: None,
+                errors: &mut errors,
+            },
+            || Ok(()),
+        ),
+        |downloads, request, trace, output, decision, terminal| {
+            downloads.execute_approved(
+                request,
+                trace,
+                output,
+                decision,
+                terminal,
+                (|| Ok(fixture()), &backend, || None),
+            )
+        },
+    );
+    let error = result.err().expect("the read was cancelled");
+    assert_eq!(error.execution_failure(), ExecutionFailure::Cancelled);
+    assert_eq!(error.resource_state(), ResourceState::NoUncertaintyObserved);
+    backend.assert_finished(1);
 }
