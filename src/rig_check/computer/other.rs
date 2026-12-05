@@ -432,40 +432,120 @@ pub(in crate::rig_check) fn mac_usb_view<'a>(
     view
 }
 
+// Accept only recognizable list formats; never publish raw command rows.
+fn mac_extension_id(token: &str) -> Option<&str> {
+    let token = token.trim();
+    (token.contains('.')
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_')))
+    .then_some(token)
+}
+
+fn mac_extension_version(parts: &[&str]) -> Option<String> {
+    let version = parts
+        .iter()
+        .find_map(|part| part.strip_prefix('(')?.strip_suffix(')'))?;
+    (!version.is_empty()
+        && version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'/')))
+    .then(|| version.to_owned())
+}
+
+fn mac_line6_id(token: &str) -> bool {
+    token.to_ascii_lowercase().starts_with("com.line6.")
+}
+
+fn mac_kext_list(text: &str) -> Option<Vec<String>> {
+    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    let header = lines.next()?;
+    if !header.split_whitespace().collect::<Vec<_>>().starts_with(&[
+        "Index",
+        "Refs",
+        "Address",
+        "Size",
+        "Wired",
+        "Name",
+        "(Version)",
+    ]) {
+        return None;
+    }
+    let mut matches = Vec::new();
+    for line in lines {
+        let parts: Vec<_> = line.split_whitespace().collect();
+        if parts.len() < 6 || parts[0].parse::<u32>().is_err() || parts[1].parse::<u32>().is_err() {
+            return None;
+        }
+        let id = parts.iter().find_map(|part| mac_extension_id(part))?;
+        let version = mac_extension_version(&parts)?;
+        if mac_line6_id(id) {
+            matches.push(format!("{id} ({version})"));
+        }
+    }
+    Some(matches)
+}
+
+fn mac_system_extension_list(text: &str) -> Option<Vec<String>> {
+    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    let first = lines.next()?;
+    let count = first.strip_suffix(" extension(s)")?.parse::<usize>().ok()?;
+    let mut rows = 0;
+    let mut group = false;
+    let mut header = false;
+    let mut matches = Vec::new();
+    for line in lines {
+        if line.starts_with("--- ") {
+            if !line.contains("system_extension.") {
+                return None;
+            }
+            group = true;
+            header = false;
+            continue;
+        }
+        if line.starts_with("enabled ") {
+            if !group || !line.contains("bundleID") || !line.contains("[state]") {
+                return None;
+            }
+            header = true;
+            continue;
+        }
+        if !group || !header {
+            return None;
+        }
+        let parts: Vec<_> = line.split_whitespace().collect();
+        let id = parts.iter().find_map(|part| mac_extension_id(part))?;
+        if !line.contains('[') || !line.ends_with(']') {
+            return None;
+        }
+        let version = mac_extension_version(&parts)?;
+        rows += 1;
+        if mac_line6_id(id) {
+            matches.push(format!("{id} ({version})"));
+        }
+    }
+    (rows == count && (!group || header)).then_some(matches)
+}
+
 fn mac_driver_status(commands: &dyn CommandRunner) -> String {
     let kexts = commands
         .run("kextstat", &["-l"])
-        .filter(|text| !text.trim().is_empty());
+        .as_deref()
+        .and_then(mac_kext_list);
     let extensions = commands
         .run("systemextensionsctl", &["list"])
-        .filter(|text| !text.trim().is_empty());
-    let matches = kexts
-        .iter()
-        .chain(&extensions)
-        .flat_map(|text| text.lines())
-        .filter(|row| row.to_ascii_lowercase().contains("line6"))
-        .map(|row| row.split_whitespace().collect::<Vec<_>>().join(" "))
-        .collect::<Vec<_>>();
-    match (kexts.is_some(), extensions.is_some(), matches.is_empty()) {
-        (false, false, _) => NOT_AVAILABLE.into(),
-        (true, true, true) => {
-            "none reported among loaded kernel or listed system extensions".into()
-        }
-        (true, true, false) => matches.join("; "),
-        (true, false, _) | (false, true, _) => {
-            let (checked, unavailable) = if kexts.is_some() {
-                ("loaded kernel extensions", "system extensions")
-            } else {
-                ("listed system extensions", "loaded kernel extensions")
-            };
-            let result = if matches.is_empty() {
-                format!("none reported among {checked}")
-            } else {
-                matches.join("; ")
-            };
-            format!("{result}; {unavailable} query unavailable")
-        }
-    }
+        .as_deref()
+        .and_then(mac_system_extension_list);
+    let describe = |name: &str, list: Option<Vec<String>>| match list {
+        None => format!("{name} query unavailable"),
+        Some(list) if list.is_empty() => format!("none reported among {name}"),
+        Some(list) => format!("{name}: {}", list.join(", ")),
+    };
+    format!(
+        "{}; {}",
+        describe("loaded kernel extensions", kexts),
+        describe("listed system extensions", extensions)
+    )
 }
 
 pub(in crate::rig_check) fn mac_host_devices(
@@ -810,7 +890,7 @@ mod tests {
                 "system_profiler SPUSBDataType".into(),
                 "USB:\n\n    USB 3.1 Bus:\n          Host Controller Driver: AppleUSBXHCI\n\n        PODxt Live:\n\n          Product ID: 0x4650\n          Vendor ID: 0x0e41  (Line 6)\n          Serial Number: ABC123456\n          Speed: Up to 12 Mb/s\n          Location ID: 0x01100000 / 2\n\n        Keyboard:\n\n          Product ID: 0x0250\n          Vendor ID: 0x05ac  (Apple Inc.)\n".into(),
             ),
-            ("kextstat -l".into(), "  101    0 0xffffff7f 0x1000 com.line6.driver.L6PODxtLive (1.0)\n".into()),
+            ("kextstat -l".into(), "Index Refs Address Size Wired Name (Version) UUID <Linked Against>\n101 0 0xffffff7f 0x1000 0x1000 com.line6.driver.L6PODxtLive (1.0)\n".into()),
         ]));
         let lines = mac(&canned);
         assert_eq!(value(&lines, "macOS version"), ["14.6"]);
@@ -871,7 +951,7 @@ mod tests {
     #[test]
     fn mac_report_distinguishes_absent_unavailable_and_unsupported() {
         let commands = Canned(BTreeMap::from([
-            ("kextstat -l".into(), "com.apple.driver.usb\n".into()),
+            ("kextstat -l".into(), "Index Refs Address Size Wired Name (Version) UUID <Linked Against>\n101 0 0xff 0x10 0x10 com.apple.driver.usb (1.0)\n".into()),
             ("systemextensionsctl list".into(), "0 extension(s)\n".into()),
             ("system_profiler SPUSBDataType".into(), "USB:\n".into()),
         ]));
@@ -879,7 +959,9 @@ mod tests {
         assert_eq!(value(&offline, "Line 6 USB device"), ["none detected"]);
         assert_eq!(
             value(&offline, "Line 6 driver or extension"),
-            ["none reported among loaded kernel or listed system extensions"]
+            [
+                "none reported among loaded kernel extensions; none reported among listed system extensions"
+            ]
         );
         let view = mac_usb_view([]);
         assert_eq!(value(&view.lines, "PODxt Live USB"), ["none detected"]);
@@ -890,7 +972,12 @@ mod tests {
         assert!(value(&live, "Device transport")[0].starts_with("Direct USB for PODxt Live"));
         assert!(value(&live, "CoreMIDI ports")[0].contains("does not query the MIDI server"));
         assert_eq!(value(&live, "USB host controller"), [NOT_AVAILABLE]);
-        assert_eq!(value(&live, "Line 6 driver or extension"), [NOT_AVAILABLE]);
+        assert_eq!(
+            value(&live, "Line 6 driver or extension"),
+            [
+                "loaded kernel extensions query unavailable; listed system extensions query unavailable"
+            ]
+        );
         assert!(value(&live, "Device firmware")[0].contains("Step 2.1 reads PODxt Live firmware"));
         assert!(value(&live, "Device firmware")[0].contains("step 3.1 reads Variax firmware"));
         assert_eq!(
@@ -949,6 +1036,64 @@ mod tests {
     }
 
     #[test]
+    fn mac_extension_sources_validate_lists_independently() {
+        let kext_header = "Index Refs Address Size Wired Name (Version) UUID <Linked Against>\n";
+        let kext = format!(
+            "{kext_header}101 0 0xff 0x10 0x10 com.line6.driver.L6PODxtLive (1.0) SECRET\n"
+        );
+        let unrelated = format!("{kext_header}101 0 0xff 0x10 0x10 com.apple.driver.usb (1.0)\n");
+        let extensions = "1 extension(s)\n--- com.apple.system_extension.driver_extension\nenabled active teamID bundleID (version) name [state]\n* * ABC123 com.line6.driver.Example (1.0/1) PRIVATE_NAME [activated enabled]\n";
+        let unrelated_extension = "1 extension(s)\n--- com.apple.system_extension.driver_extension\nenabled active teamID bundleID (version) name [state]\n* * ABC123 com.example.driver.Example (1.0/1) Example [activated enabled]\n";
+        assert_eq!(mac_kext_list(kext_header), Some(vec![]));
+        assert_eq!(mac_kext_list(&unrelated), Some(vec![]));
+        assert_eq!(mac_system_extension_list("0 extension(s)\n"), Some(vec![]));
+        assert_eq!(mac_system_extension_list(unrelated_extension), Some(vec![]));
+        let commands = Canned(BTreeMap::from([
+            ("kextstat -l".into(), kext),
+            ("systemextensionsctl list".into(), extensions.into()),
+        ]));
+        let status = mac_driver_status(&commands);
+        assert!(status.contains("com.line6.driver.L6PODxtLive (1.0)"));
+        assert!(status.contains("com.line6.driver.Example (1.0/1)"));
+        assert!(!status.contains("SECRET"));
+        assert!(!status.contains("PRIVATE_NAME"));
+        for text in [
+            "",
+            "error: unavailable",
+            "Index Refs Name (Version)\nmalformed\n",
+            "Index Refs Name (Version)\n101 0 missing\n",
+        ] {
+            assert_eq!(mac_kext_list(text), None);
+        }
+        for text in [
+            "",
+            "error: unavailable",
+            "1 extension(s)\n",
+            "0 extension(s)\nerror",
+            "1 extension(s)\ncom.line6.driver.Fake\n",
+            "0 extension(s)\n1 extension(s)\n",
+        ] {
+            assert_eq!(mac_system_extension_list(text), None);
+        }
+        let partial = Canned(BTreeMap::from([
+            ("kextstat -l".into(), unrelated),
+            (
+                "systemextensionsctl list".into(),
+                "error: unavailable".into(),
+            ),
+        ]));
+        assert_eq!(
+            mac_driver_status(&partial),
+            "none reported among loaded kernel extensions; listed system extensions query unavailable"
+        );
+        let both_failed = Canned(BTreeMap::new());
+        assert_eq!(
+            mac_driver_status(&both_failed),
+            "loaded kernel extensions query unavailable; listed system extensions query unavailable"
+        );
+    }
+
+    #[test]
     fn mac_driver_query_only_claims_what_was_checked() {
         let commands = Canned(BTreeMap::from([(
             "systemextensionsctl list".into(),
@@ -956,7 +1101,7 @@ mod tests {
         )]));
         assert_eq!(
             mac_driver_status(&commands),
-            "none reported among listed system extensions; loaded kernel extensions query unavailable"
+            "loaded kernel extensions query unavailable; none reported among listed system extensions"
         );
     }
 
