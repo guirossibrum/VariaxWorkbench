@@ -75,7 +75,7 @@ pub(super) struct DiscoveryProfile {
 }
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub(super) struct AttachmentKey {
+pub(crate) struct AttachmentKey {
     pub path: String,
     address: Option<u8>,
     generation: u64,
@@ -95,7 +95,7 @@ impl AttachmentKey {
 }
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub(super) struct DeviceKey {
+pub(crate) struct DeviceKey {
     pub attachment: AttachmentKey,
     pub family_id: &'static str,
     linked_generation: Option<u64>,
@@ -120,6 +120,32 @@ impl DeviceKey {
                 family_id: "podxt",
                 linked_generation: None,
             })
+    }
+}
+
+#[cfg(all(test, feature = "usb"))]
+#[allow(
+    dead_code,
+    reason = "Used by the library fixture; the GUI test binary has a separate module copy"
+)]
+pub(crate) fn fixture_device_key(
+    path: &str,
+    address: u8,
+    generation: u64,
+    registry_id: Option<u64>,
+    family: &'static str,
+    linked: Option<u64>,
+) -> DeviceKey {
+    DeviceKey {
+        attachment: AttachmentKey {
+            path: path.into(),
+            address: Some(address),
+            generation,
+            registry_id,
+            standalone_variax: false,
+        },
+        family_id: family,
+        linked_generation: linked,
     }
 }
 

@@ -46,13 +46,13 @@ mod picker;
 use picker::{FileFilter, PickFuture, PickRequest, Picker};
 
 #[path = "app/detection/mod.rs"]
-mod detection;
+pub(crate) mod detection;
 use detection::{DetectionService, Scan};
 
 #[path = "app/registry.rs"]
 mod registry;
 #[path = "app/shell/mod.rs"]
-mod shell;
+pub(crate) mod shell;
 #[path = "app/shell/tabs.rs"]
 mod tabs;
 #[path = "app/shell/worker_release.rs"]
