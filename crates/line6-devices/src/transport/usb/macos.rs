@@ -172,12 +172,29 @@ pub fn open_ready_variax_before_claim<'rig>(
         check_open(spec, true)?;
         with_ready_device(registry_id, expected, |device| {
             podxt::verify_descriptor(device, spec)?;
-            let mut link = UsbInterfaceLink::open_handle(spec, device, rig)?;
-            before_claim()?;
-            link.prepare_variax_input(rig)?;
-            link.prepare_checked(UsbInterfaceLink::prepare)
+            let link = UsbInterfaceLink::open_handle(spec, device, rig)?;
+            link.prepare_checked(|link| {
+                prepare_paired(
+                    link,
+                    before_claim,
+                    |link| link.prepare_variax_input(rig),
+                    UsbInterfaceLink::prepare,
+                )
+            })
         })
     })
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn prepare_paired<T>(
+    link: &mut T,
+    before_claim: impl FnOnce() -> Result<(), String>,
+    input: impl FnOnce(&mut T) -> Result<(), String>,
+    claim: impl FnOnce(&mut T) -> Result<(), String>,
+) -> Result<(), String> {
+    before_claim()?;
+    input(link)?;
+    claim(link)
 }
 
 /// Prepare the exact PODxt Live attachment for identity under the foreground
@@ -365,6 +382,71 @@ pub(super) fn open_error(error: rusb::Error) -> String {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn paired_post_open_failures_are_explicitly_finished() {
+        for failure in [None, Some("refused"), Some("cancelled"), Some("input")] {
+            for cleanup_fails in [false, true] {
+                let events = RefCell::new(vec!["open"]);
+                let result = super::super::checked_prepare(
+                    (),
+                    |link| {
+                        prepare_paired(
+                            link,
+                            || {
+                                events.borrow_mut().push("authorize");
+                                match failure {
+                                    Some("refused") => Err("refused".into()),
+                                    Some("cancelled") => Err("cancelled".into()),
+                                    _ => Ok(()),
+                                }
+                            },
+                            |_| {
+                                events.borrow_mut().push("input");
+                                if failure == Some("input") {
+                                    Err("input".into())
+                                } else {
+                                    Ok(())
+                                }
+                            },
+                            |_| {
+                                events.borrow_mut().push("claim");
+                                Ok(())
+                            },
+                        )
+                    },
+                    |_| {
+                        events.borrow_mut().push("finish");
+                        if cleanup_fails {
+                            Err("release failed".into())
+                        } else {
+                            Ok(())
+                        }
+                    },
+                );
+                if let Some(primary) = failure {
+                    let error = result.unwrap_err();
+                    assert_eq!(
+                        error,
+                        if cleanup_fails {
+                            format!("{primary} Cleanup: release failed")
+                        } else {
+                            primary.into()
+                        }
+                    );
+                    let expected = if primary == "input" {
+                        vec!["open", "authorize", "input", "finish"]
+                    } else {
+                        vec!["open", "authorize", "finish"]
+                    };
+                    assert_eq!(*events.borrow(), expected);
+                } else {
+                    assert!(result.is_ok());
+                    assert_eq!(*events.borrow(), ["open", "authorize", "input", "claim"]);
+                }
+            }
+        }
+    }
 
     #[test]
     fn test_build_refuses_mac_inventory_and_open_before_usb() {
