@@ -12,7 +12,7 @@ exercise full program payloads.
 | Variax live difference | `3B`, acknowledgement, full read-back with retained checksum | 4.4 |
 | Variax alternate-tuning Enable transition | Muted `3B`, acknowledgement, unmuted `43`, full read-back | 4.5 |
 | Variax Write to device (including Paste staged for Sync) | `43`, 100 ms, one `61`, one acknowledgement wait and verified reload | 5.1, 5.3 |
-| Variax Read unmodified / Sync revert | Program change, full stored-program read, verified return | 3.5 |
+| Variax Read unmodified / Sync revert | The editor selects the preset and reads two metadata spans, following Workbench 1.75. The diagnostic selects a preset, compares a full program with the backup and verifies the return. | 3.5 |
 | Variax Sync batch store | Two verified slot writes with the same shared store-and-reload operation, then verified return | 5.4 |
 | Variax bank-name and String Volume stores | Workbench bank-name `6C` and String Volume OK `56` enabled by #461 | Guided hardware coverage pending |
 | Variax Refresh library and Device Check Variax backup | Shared selection and return sweep, split metadata, twelve `6D` bank names and optional 35-chunk full programs | 3.4 |

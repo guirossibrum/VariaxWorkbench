@@ -1,6 +1,6 @@
 //! Compile-time safety gates for physical device operations.
 //!
-//! On 2026-11-23 the owner released every gate (G1-G8) by direct permission,
+//! On 2026-11-23 the owner released the hardware gates (G1–G7) by direct permission,
 //! after all earlier owner-run tests passed, so that the next owner-run test
 //! can write to stored banks on the Variax and the PODxt Live. Every lock
 //! below is therefore open. The gate structure stays: each device path still

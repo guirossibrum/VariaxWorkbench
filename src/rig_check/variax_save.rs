@@ -8,7 +8,7 @@
 //! repeated. A missing confirmation follows the silent-timeout procedure:
 //! no more MIDI, the rig kept untouched for 2 minutes, then instructions.
 
-use super::catalogue::{SaveNotice, StepId};
+use super::catalogue::{SaveEffect, SaveNotice, StepId};
 use super::diagnostics::{self, Choice, Procedure, Prompt, Status};
 use super::differences::{self, Severity};
 use super::practice::{Program, flash_index, packed, preset_label, program_name};
@@ -180,6 +180,7 @@ pub fn save_own_bytes(ctx: &mut Ctx<'_>) -> Result<(), String> {
     ));
     let notice = SaveNotice {
         device: "Variax",
+        effect: SaveEffect::OwnBytes,
         slot: format!(
             "{} (flash slot {})",
             preset_label(preset),
@@ -328,7 +329,12 @@ pub fn edit_and_restore(ctx: &mut Ctx<'_>) -> Result<(), String> {
     let backup = saved_program(ctx, start)?;
     let (edited, _) = edit_images(ctx, &backup, AuditionEdit::Trim)?;
     preflight(ctx, start, &backup)?;
-    confirm_batch(ctx, &[(start, backup)], "EDIT AND RESTORE VARIAX")?;
+    confirm_batch(
+        ctx,
+        &[(start, backup)],
+        "EDIT AND RESTORE VARIAX",
+        SaveEffect::TemporaryTrimThenRestore,
+    )?;
     let name = program_name(&backup);
     save_image(ctx, start, &name, &edited, true)?;
     ctx.rec.show(format!(
@@ -355,7 +361,7 @@ pub fn sync_own_bytes(ctx: &mut Ctx<'_>) -> Result<(), String> {
     let other = slot(super::variax_reads::other_preset(start))?;
     let original = saved_program(ctx, start)?;
     let targets = [(start, original), (other, saved_program(ctx, other)?)];
-    confirm_batch(ctx, &targets, "SYNC VARIAX")?;
+    confirm_batch(ctx, &targets, "SYNC VARIAX", SaveEffect::OwnBytes)?;
     let result = (|| {
         for (index, (preset, words)) in targets.into_iter().enumerate() {
             ctx.op.progress(Progress::counted(
@@ -497,6 +503,7 @@ fn confirm_batch(
     ctx: &mut Ctx<'_>,
     targets: &[(Preset, Program)],
     action: &str,
+    effect: SaveEffect,
 ) -> Result<(), String> {
     let label = targets
         .iter()
@@ -509,6 +516,7 @@ fn confirm_batch(
         .collect::<Vec<_>>();
     let notice = SaveNotice {
         device: "Variax",
+        effect,
         slot: label.clone(),
         backup_step: StepId(3, 4),
         backup_file: format!("{} backup for these slots", backup_folder(ctx)),
@@ -671,6 +679,58 @@ mod tests {
             .filter(|l| l.contains("OUT f0 00 01 0c 07 00 61"))
             .count();
         assert_eq!(stores, 1);
+    }
+
+    #[test]
+    fn the_trim_notice_describes_the_change_and_confirmed_restore() {
+        let id = StepId(5, 3);
+        for typing in [SaveTyping::Exact, SaveTyping::Wrong, SaveTyping::Skip] {
+            let mut person = Script::run_all();
+            person.save_overrides.push((id, typing));
+            let (run, _, rig) = run_practice(
+                Faults::default(),
+                &mut person,
+                &mut NoReport,
+                RunData::default(),
+            );
+            let notice = person
+                .saves
+                .iter()
+                .find(|notice| notice.contains("EDIT AND RESTORE VARIAX Spank 1"))
+                .expect("5.3 must ask for the exact confirmation");
+            assert!(notice.contains("temporarily changes the saved output level in slot Spank 1"));
+            assert!(notice.contains("restores the original program from the backup"));
+            assert!(notice.contains("backup taken in step 3.4"));
+            assert!(!notice.contains("with the bytes it already holds"));
+
+            let step = run.step(id);
+            let stores = step
+                .messages
+                .iter()
+                .filter(|line| line.contains("OUT f0 00 01 0c 07 00 61"))
+                .count();
+            if typing == SaveTyping::Exact {
+                assert!(step.outcome.passed(), "{step:?}");
+                assert_eq!(stores, 2);
+                assert!(
+                    step.result
+                        .iter()
+                        .any(|line| line.contains("verified the changed output trim"))
+                );
+                assert!(
+                    step.result
+                        .iter()
+                        .any(|line| line.contains("original backup verified"))
+                );
+            } else {
+                assert_eq!(step.outcome, Outcome::SkippedByPerson);
+                assert_eq!(stores, 0);
+            }
+            assert_eq!(
+                rig.borrow().variax.stored,
+                SimRig::new(Faults::default()).variax.stored
+            );
+        }
     }
 
     #[test]
