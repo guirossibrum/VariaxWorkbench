@@ -147,6 +147,16 @@ impl LockerWindow {
                         close = true;
                         close_input = input.into();
                     } else if escape_focused
+                        && {
+                            #[cfg(feature = "usb")]
+                            {
+                                !live.locker_rename_open()
+                            }
+                            #[cfg(not(feature = "usb"))]
+                            {
+                                true
+                            }
+                        }
                         && ctx
                             .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
                     {

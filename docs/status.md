@@ -296,4 +296,4 @@ fails if any page states a switch wrongly (#462).
 - Gate-threshold display scaling, and Wah Position restore from a
   nonzero start.
 
-- PODxt tone names and metadata update the working tone as valid text is entered. Offline headless coverage checks selection, focus, undo, invalid input and the dirty close prompt. [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316)
+- PODxt tone names and metadata update the working tone as valid text is entered. Device Locker slot Rename uses an explicit accept or cancel dialog and rejects an empty name in the desktop and session CLI. Offline headless coverage checks selection, focus, undo, invalid input and the dirty close prompt. [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316)

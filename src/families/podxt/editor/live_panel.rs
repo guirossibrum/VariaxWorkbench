@@ -1933,6 +1933,10 @@ impl LivePanel {
         self.locker.dirty()
     }
 
+    pub(super) fn locker_rename_open(&self) -> bool {
+        self.locker.rename_open()
+    }
+
     pub(super) fn locker_modified_items(&self) -> impl Iterator<Item = (Location, String)> + '_ {
         self.locker.modified_items()
     }

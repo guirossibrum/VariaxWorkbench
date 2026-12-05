@@ -58,7 +58,7 @@ pub const HELP: &str = "PODxt Tone Locker in an editor session (podxt device-loc
   save-selected DIRECTORY SLOT...          Save selected tones as separate files
   save-bundle OUTPUT                       Export the current (including staged) bundle
   export-html OUTPUT                       Export the full current library as HTML
-  rename SLOT NAME                         Stage the slot name
+  rename SLOT NAME                         Stage a nonempty slot name
   copy SLOT                                Copy the slot to the Locker clipboard
   open SLOT                                Open a device copy in a new editor tab
   queue selected | queue sync               Queue one selected slot or all staged slots
