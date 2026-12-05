@@ -1,9 +1,10 @@
 # String Volume Setup · #206 owner test card
 
-Read and RAM edit are enabled. Store and Piezo remain disabled. Use the verified Variax 600 firmware
-3.10 through the verified PODxt Live firmware 3.01 when the owner approves a
-test. These six calibration-like levels affect every model. A preset-library
-backup excludes them.
+See the [generated switch state](../switch-state.md) for current String
+Volume availability. Use the verified Variax 600 firmware 3.10 through the
+verified PODxt Live firmware 3.01 when the owner approves a test. These six
+calibration-like levels affect every model. A preset-library backup excludes
+them.
 
 ## Read, preview and Cancel
 
@@ -17,9 +18,9 @@ backup excludes them.
 3. Lower one string a small amount and listen to that string and a
    neighboring string. Each slider change sends six words with `0x54`.
 4. Press **Cancel** and check that the starting string balance returns.
-   The editor sends one `0x54` from the starting fractions using the legacy
-   polarity conversion. It then releases the bridge. Any separate RAM
-   observation belongs to the owner test.
+   The editor sends one `0x54` from the starting fractions it kept in memory,
+   using the legacy polarity conversion. It then releases the bridge. The
+   owner evidence procedure below saves and verifies the exact RAM words.
 5. Keep the private capture and original evidence. Stop if the starting
    balance fails to return or the connection is interrupted.
 
@@ -45,10 +46,15 @@ After an uncertain store delivery, preserve the evidence and stop.
    saved global levels before the first store test.
 2. Open the editor dialog, change a level, and press **OK**. Verify one
    `0x56` after the last slider update and before checked release. A
-   successful send reports delivery.
+   successful send establishes delivery only.
 3. Verify persistence using the separately approved procedure that reloads
    the six levels from flash. Compare against the expected saved words.
-   The `0x57` reply shows RAM.
+   A same-session `0x57` reply establishes RAM state only.
+
+Native Cancel, OK and release evidence remains open in
+[#206](https://github.com/guirossibrum/VariaxWorkbench/issues/206). Track
+persistence in the same owner verification under
+[#461](https://github.com/guirossibrum/VariaxWorkbench/issues/461).
 
 [#181's firmware trace](../reference/variax-string-levels.md) places
 `0x56` erase and programming in the PE4-clear window at numeric index 4,
@@ -60,6 +66,6 @@ unresolved.
 Both shipped Workbench 1.75 dialogs omit the Piezo checkbox from their
 layout. `L6VariaxStringVolumeDialog.OnAction` calls
 `L6VariaxDevice.SetDSPEnabled`; `L6VariaxDevice.OnClose` enables DSP at
-device close. The Rust hidden branch has its own closed switch. Testing it
-would require separate owner approval and a recovery procedure for an
-interrupted link while bypassed.
+device close. Piezo listening is outside this test. Testing it would require
+separate owner approval and a recovery procedure for an interrupted link
+while bypassed.
