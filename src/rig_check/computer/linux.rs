@@ -4,6 +4,7 @@
 
 use super::{FileSource, Line, MemFs, UsbDevice, UsbInterface, UsbView};
 use crate::device_probe::{EXPECTED_POD_DRIVER, EXPECTED_VARIAX_DRIVER, parse_sound_cards};
+use crate::rig_check::redact::Redactor;
 
 const USB: &str = "sys/bus/usb/devices";
 /// Runtime CPU features worth reporting for the maths profile.
@@ -12,16 +13,19 @@ const CPU_FEATURES: [&str; 8] = [
 ];
 
 fn os_release(source: &dyn FileSource) -> Vec<Line> {
-    let Some(text) = source
-        .read("etc/os-release")
-        .or_else(|| source.read("usr/lib/os-release"))
+    let Some(text) = text(source, "etc/os-release").or_else(|| text(source, "usr/lib/os-release"))
     else {
-        return vec![("Distribution".into(), "unknown (no os-release)".into())];
+        return vec![
+            ("Distribution".into(), "unknown (no os-release)".into()),
+            ("Distribution version".into(), "unknown".into()),
+        ];
     };
     let field = |key: &str| {
         text.lines()
-            .find_map(|line| line.strip_prefix(&format!("{key}=")))
-            .map(|value| value.trim().trim_matches('"').to_owned())
+            .filter_map(|line| line.strip_prefix(&format!("{key}=")))
+            .map(|value| value.trim().trim_matches('"').trim())
+            .find(|value| !value.is_empty())
+            .map(str::to_owned)
     };
     vec![
         (
@@ -45,50 +49,59 @@ pub fn system(source: &dyn FileSource) -> Vec<Line> {
     lines.extend(os_release(source));
     lines.push((
         "Kernel".into(),
-        source
-            .read("proc/sys/kernel/osrelease")
-            .map_or("unknown".into(), |t| t.trim().to_owned()),
+        text(source, "proc/sys/kernel/osrelease").unwrap_or_else(|| "unknown".into()),
     ));
     lines.push((
         "Architecture".into(),
-        source.read("proc/sys/kernel/arch").map_or_else(
-            || std::env::consts::ARCH.to_string(),
-            |t| t.trim().to_owned(),
-        ),
+        text(source, "proc/sys/kernel/arch").unwrap_or_else(|| std::env::consts::ARCH.into()),
     ));
     let cpuinfo = source.read("proc/cpuinfo").unwrap_or_default();
     let value = |keys: &[&str]| {
-        cpuinfo.lines().find_map(|line| {
-            let (key, value) = line.split_once(':')?;
-            keys.contains(&key.trim()).then(|| value.trim().to_owned())
-        })
+        cpuinfo
+            .lines()
+            .filter_map(|line| line.split_once(':'))
+            .map(|(key, value)| (key.trim(), value.trim()))
+            .find_map(|(key, value)| (keys.contains(&key) && !value.is_empty()).then_some(value))
     };
     lines.push((
         "CPU model".into(),
         value(&["model name", "Model", "Hardware", "cpu model"])
-            .unwrap_or_else(|| "unknown".into()),
+            .unwrap_or("unknown")
+            .into(),
     ));
-    let flags = value(&["flags", "Features"]).unwrap_or_default();
-    let present: Vec<&str> = CPU_FEATURES
-        .iter()
-        .copied()
-        .filter(|f| flags.split_whitespace().any(|x| x == *f))
-        .collect();
-    lines.push((
-        "CPU features (runtime)".into(),
-        if present.is_empty() {
-            "none of fma/avx/avx2/sse4_2/f16c/asimd".into()
-        } else {
-            present.join(", ")
+    let flags = value(&["flags", "Features"]).filter(|flags| {
+        flags.split_whitespace().all(|flag| {
+            flag.bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        })
+    });
+    let features = flags.map_or_else(
+        || "unknown".into(),
+        |flags| {
+            let present: Vec<_> = CPU_FEATURES
+                .into_iter()
+                .filter(|feature| flags.split_whitespace().any(|flag| flag == *feature))
+                .collect();
+            if present.is_empty() {
+                format!("none of {}", CPU_FEATURES.join(", "))
+            } else {
+                present.join(", ")
+            }
         },
-    ));
+    );
+    lines.push(("CPU features (runtime)".into(), features));
+    let count = cpuinfo
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .filter(|(key, value)| key.trim() == "processor" && value.trim().parse::<u32>().is_ok())
+        .count();
     lines.push((
         "CPU count".into(),
-        cpuinfo
-            .lines()
-            .filter(|line| line.starts_with("processor"))
-            .count()
-            .to_string(),
+        if count == 0 {
+            "unknown".into()
+        } else {
+            count.to_string()
+        },
     ));
     lines.extend(super::build_lines());
     lines
@@ -123,7 +136,10 @@ fn permissions(mode: u32) -> String {
 /// Step 0.2: USB devices, drivers per interface, nodes and permissions.
 pub fn usb(source: &dyn FileSource, libusb: &str) -> UsbView {
     let mut devices = Vec::new();
-    let entries = source.list(USB);
+    let entries = source.directory_entries(USB);
+    let inventory_available = entries.is_some();
+    let entries = entries.unwrap_or_default();
+    let mut incomplete_devices = 0;
     for name in entries
         .iter()
         .filter(|n| !n.contains(':') && !n.starts_with("usb"))
@@ -133,6 +149,7 @@ pub fn usb(source: &dyn FileSource, libusb: &str) -> UsbView {
             hex16(source.read(&format!("{base}/idVendor"))),
             hex16(source.read(&format!("{base}/idProduct"))),
         ) else {
+            incomplete_devices += 1;
             continue;
         };
         let bus = text(source, &format!("{base}/busnum")).and_then(|t| t.parse().ok());
@@ -142,7 +159,9 @@ pub fn usb(source: &dyn FileSource, libusb: &str) -> UsbView {
             .filter(|n| n.starts_with(&format!("{name}:")))
             .filter_map(|interface| {
                 let path = format!("{USB}/{interface}");
-                let number = hex16(source.read(&format!("{path}/bInterfaceNumber")))? as u8;
+                let number =
+                    u8::from_str_radix(&text(source, &format!("{path}/bInterfaceNumber"))?, 16)
+                        .ok()?;
                 Some(UsbInterface {
                     number,
                     driver: source.link_name(&format!("{path}/driver")),
@@ -165,21 +184,65 @@ pub fn usb(source: &dyn FileSource, libusb: &str) -> UsbView {
             name: text(source, &format!("{base}/product")),
             manufacturer: text(source, &format!("{base}/manufacturer")),
             serial: text(source, &format!("{base}/serial")),
-            speed: text(source, &format!("{base}/speed")),
+            speed: text(source, &format!("{base}/speed")).filter(|value| {
+                value
+                    .parse::<f64>()
+                    .is_ok_and(|speed| speed.is_finite() && speed > 0.0)
+            }),
             bus,
             address,
             interfaces,
             node,
         });
     }
-    let mut lines: Vec<Line> = vec![("libusb".into(), libusb.into())];
-    lines.push(("USB devices".into(), devices.len().to_string()));
+    let mut redactor = Redactor::default();
+    for serial in devices.iter().filter_map(|device| device.serial.as_deref()) {
+        redactor.add_serial(serial);
+    }
+    // Keep the serial for attachment matching, but sanitize every descriptor
+    // before the same device is used by step cards and the report.
+    for device in &mut devices {
+        for value in [&mut device.name, &mut device.manufacturer]
+            .into_iter()
+            .flatten()
+        {
+            *value = redactor.apply(value);
+        }
+    }
+    let mut lines = vec![
+        ("libusb".into(), libusb.into()),
+        (
+            "USB devices".into(),
+            if inventory_available {
+                devices.len().to_string()
+            } else {
+                "unavailable".into()
+            },
+        ),
+    ];
+    if incomplete_devices != 0 {
+        lines.push((
+            "USB entries without valid IDs".into(),
+            incomplete_devices.to_string(),
+        ));
+    }
     for device in &devices {
-        lines.push((format!("USB {}", device.port), device.describe()));
+        let mut description = device.describe();
+        if device.node.is_none() {
+            description.push_str(" (node metadata unavailable)");
+        }
+        lines.push((format!("USB {}", device.port), description));
     }
     for device in devices.iter().filter(|d| d.is_podxt_live()) {
         for (interface, expected) in [(0, EXPECTED_POD_DRIVER), (1, EXPECTED_VARIAX_DRIVER)] {
-            let bound = device.driver(interface).unwrap_or("(no driver)");
+            let bound = match device
+                .interfaces
+                .iter()
+                .find(|entry| entry.number == interface)
+            {
+                Some(entry) => entry.driver.as_deref().unwrap_or("(no driver)"),
+                None => "(interface information unavailable)",
+            };
             let ok = bound.replace('_', "-") == expected;
             lines.push((
                 format!("PODxt Live interface {interface} driver"),
@@ -200,12 +263,17 @@ pub fn usb(source: &dyn FileSource, libusb: &str) -> UsbView {
                 for card in cards {
                     lines.push((
                         format!("Sound card {}", card.index),
-                        format!("{} ({})", card.id, card.name),
+                        redactor.apply(&format!("{} ({})", card.id, card.name)),
                     ));
                 }
             }
-            Err(error) => lines.push(("Sound cards".into(), format!("unreadable: {error}"))),
+            Err(error) => lines.push((
+                "Sound cards".into(),
+                format!("unreadable: {}", redactor.apply(&error.to_string())),
+            )),
         }
+    } else {
+        lines.push(("Sound cards".into(), "unavailable".into()));
     }
     for node in source
         .list("dev/snd")
@@ -214,37 +282,50 @@ pub fn usb(source: &dyn FileSource, libusb: &str) -> UsbView {
     {
         if let Some((mode, uid, gid)) = source.mode(&format!("dev/snd/{node}")) {
             lines.push((
-                format!("MIDI node /dev/snd/{node}"),
+                format!("MIDI node metadata /dev/snd/{node}"),
                 format!("{} uid {uid} gid {gid}", permissions(mode)),
             ));
         }
     }
-    let rules: Vec<String> = [
+    let rules_dirs = [
         "etc/udev/rules.d",
         "usr/lib/udev/rules.d",
         "lib/udev/rules.d",
-    ]
-    .iter()
-    .flat_map(|dir| {
-        source
-            .list(dir)
-            .into_iter()
-            .filter(|name| {
-                let lower = name.to_ascii_lowercase();
-                lower.contains("line6") || lower.contains("variax") || lower.contains("pod")
-            })
-            .map(move |name| format!("/{dir}/{name}"))
-    })
-    .collect();
+    ];
+    let mut rules_available = false;
+    let rules: Vec<String> = rules_dirs
+        .iter()
+        .flat_map(|dir| {
+            let entries = source.directory_entries(dir);
+            rules_available |= entries.is_some();
+            entries
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|name| {
+                    let lower = name.to_ascii_lowercase();
+                    lower.ends_with(".rules")
+                        && (lower.contains("line6")
+                            || lower.contains("variax")
+                            || lower.contains("pod"))
+                })
+                .map(move |name| format!("/{dir}/{name}"))
+        })
+        .collect();
     lines.push((
-        "udev rules mentioning Line 6".into(),
-        if rules.is_empty() {
+        "udev rule filename matches".into(),
+        if !rules_available {
+            "unavailable".into()
+        } else if rules.is_empty() {
             "none found".into()
         } else {
-            rules.join(", ")
+            redactor.apply(&rules.join(", "))
         },
     ));
-    UsbView { devices, lines }
+    UsbView {
+        inventory_available,
+        devices,
+        lines,
+    }
 }
 
 /// A synthetic Linux machine with a PODxt Live, for practice mode and tests.
@@ -354,6 +435,105 @@ mod tests {
     }
 
     #[test]
+    fn missing_or_empty_system_values_are_unknown() {
+        let mut fs = MemFs::default();
+        let missing = system(&fs);
+        for field in [
+            "Kernel",
+            "Distribution version",
+            "CPU model",
+            "CPU features (runtime)",
+            "CPU count",
+        ] {
+            assert_eq!(value(&missing, field), "unknown", "{field}");
+        }
+        fs.file("usr/lib/os-release", "NAME=Fallback Linux\nVERSION_ID=1\n");
+        let fallback = system(&fs);
+        assert_eq!(value(&fallback, "Distribution"), "Fallback Linux");
+        assert_eq!(value(&fallback, "Distribution version"), "1");
+
+        fs.file(
+            "etc/os-release",
+            "PRETTY_NAME=\" \"\nNAME=Linux\nVERSION_ID=\"\"\n",
+        )
+        .file("proc/sys/kernel/osrelease", " \n")
+        .file(
+            "proc/cpuinfo",
+            "processor: bad\nmodel name: \nflags: invalid-list!\n",
+        );
+        let partial = system(&fs);
+        assert_eq!(value(&partial, "Distribution"), "Linux");
+        assert_eq!(
+            value(&partial, "Distribution version"),
+            "rolling or unknown"
+        );
+        for field in ["Kernel", "CPU model", "CPU features (runtime)", "CPU count"] {
+            assert_eq!(value(&partial, field), "unknown", "{field}");
+        }
+
+        fs.file("proc/cpuinfo", "processor: 0\nflags: fpu\n");
+        let valid = system(&fs);
+        assert_eq!(value(&valid, "CPU count"), "1");
+        assert!(value(&valid, "CPU features (runtime)").starts_with("none of "));
+    }
+
+    #[test]
+    fn empty_and_unavailable_usb_inventories_are_distinct() {
+        let mut fs = MemFs::default();
+        let unavailable = usb(&fs, "unavailable");
+        assert!(!unavailable.inventory_available);
+        assert_eq!(value(&unavailable.lines, "USB devices"), "unavailable");
+        assert_eq!(value(&unavailable.lines, "Sound cards"), "unavailable");
+        assert_eq!(
+            value(&unavailable.lines, "udev rule filename matches"),
+            "unavailable"
+        );
+
+        fs.directory(USB).directory("etc/udev/rules.d");
+        let empty = usb(&fs, "unavailable");
+        assert!(empty.inventory_available);
+        assert_eq!(value(&empty.lines, "USB devices"), "0");
+        assert_eq!(
+            value(&empty.lines, "udev rule filename matches"),
+            "none found"
+        );
+    }
+
+    #[test]
+    fn malformed_usb_values_cannot_pass_as_valid_metadata() {
+        let mut fs = synthetic_machine(true, true);
+        fs.file(&format!("{USB}/1-2:1.0/bInterfaceNumber"), "100\n")
+            .file(&format!("{USB}/1-2/devnum"), "invalid\n")
+            .file(&format!("{USB}/1-2/speed"), "NaN\n")
+            .file(&format!("{USB}/1-3/idVendor"), "not hex\n")
+            .file("etc/udev/rules.d/75-line6.rules", "fixture");
+        let view = usb(&fs, "unavailable");
+        assert_eq!(value(&view.lines, "USB entries without valid IDs"), "1");
+        let pod = view.podxt_lives()[0];
+        assert_eq!(pod.driver(0), None);
+        assert_eq!(pod.driver(1), Some("snd-usb-variax"));
+        assert_eq!(pod.address, None);
+        assert_eq!(pod.speed, None);
+        assert_eq!(
+            value(&view.lines, "PODxt Live interface 0 driver"),
+            "(interface information unavailable) (expected snd-usb-pod)"
+        );
+        let description = value(&view.lines, "USB 1-2");
+        assert!(
+            description.contains("address ?, speed ? Mbit/s"),
+            "{description}"
+        );
+        assert!(
+            description.contains("node metadata unavailable"),
+            "{description}"
+        );
+        assert_eq!(
+            value(&view.lines, "udev rule filename matches"),
+            "/etc/udev/rules.d/75-line6.rules"
+        );
+    }
+
+    #[test]
     fn usb_devices_drivers_and_permissions() {
         let fs = synthetic_machine(true, true);
         let view = usb(&fs, "1.0.27.11882");
@@ -375,7 +555,7 @@ mod tests {
         );
         assert_eq!(value(&view.lines, "Sound card 1"), "PODxtLive (PODxt Live)");
         assert_eq!(
-            value(&view.lines, "MIDI node /dev/snd/midiC1D0"),
+            value(&view.lines, "MIDI node metadata /dev/snd/midiC1D0"),
             "crw-rw---- uid 0 gid 92"
         );
         assert_eq!(value(&view.lines, "libusb"), "1.0.27.11882");

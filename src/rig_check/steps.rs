@@ -366,8 +366,8 @@ fn computer_os_usb(ctx: &mut Ctx<'_>) -> Result<(), String> {
             return Err("No computer collector for this operating system.".into());
         };
         UsbView {
-            devices: Vec::new(),
             lines,
+            ..UsbView::default()
         }
     };
     for (name, value) in &view.lines {
@@ -375,6 +375,10 @@ fn computer_os_usb(ctx: &mut Ctx<'_>) -> Result<(), String> {
         ctx.data.computer.push((name.clone(), value.clone()));
     }
     if local_usb {
+        if !view.inventory_available {
+            ctx.data.usb = None;
+            return Err("USB inventory unavailable.".into());
+        }
         ctx.rec
             .result
             .push(format!("USB devices: {}", view.devices.len()));

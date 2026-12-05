@@ -385,7 +385,10 @@ pub(in crate::rig_check) fn mac_usb_view<'a>(
 ) -> super::UsbView {
     use super::{UsbDevice, UsbView};
 
-    let mut view = UsbView::default();
+    let mut view = UsbView {
+        inventory_available: true,
+        ..UsbView::default()
+    };
     let (vendor, product) = crate::device_probe::PODXT_LIVE_USB;
     for attachment in attachments {
         let location = attachment.location_id.map(|id| format!("0x{id:08x}"));
