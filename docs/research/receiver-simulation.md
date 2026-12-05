@@ -114,12 +114,12 @@ uploads and 120 differences). The shared projection also runs against
 synthetic prefixes whose expected words, completion and ordered
 effects come from the [3.10 static trace](firmware-variax-dispatch.md).
 The fixtures enter at the handler with bytes delivered by the receive helper.
-The session and DSP bypass trailers are modeled at the helper's poll input.
-An empty queue returns `0xFF`. The respective flag is already updated while
-the helper waits for its first received byte. `Waiting` means the supplied
+The session, DSP bypass and bank-name write trailers use the helper's poll input.
+An empty queue returns `0xFF`. The flag updates or bank-name commit call
+precede the trailer read. `Waiting` means the supplied
 prefix ended before the handler could proceed. The model excludes asynchronous
-notifications during polling. Subsequent traffic after a stopped prefix, effects outside the
-working buffer and transport timing remain unknown.
+notifications during polling. Subsequent traffic after a stopped prefix and
+transport timing remain unknown.
 
 | Opcode | Model assertions | Synthetic cases |
 | --- | --- | ---: |
@@ -127,6 +127,8 @@ working buffer and transport timing remain unknown.
 | `0x4C` DSP bypass | The whole argument byte updates the flag before the trailing read. Empty polls wait. The next delivered byte completes the handler without an EOX check or a handler reply. A parsed zero argument clears the flag. | 5 prefix cases and 1 cleanup sequence |
 | `0x43` full buffer | Complete words change as they arrive. A bad checksum preserves the received words without reload or reply. A bad trailer emits `0x66`. A valid upload requests reload without a reply. | 5 |
 | `0x3B` difference | Count then start, zero-count continuation in the traced emulator, partial headers and words, and an early terminator treated as word data. At a run boundary the terminator produces `0x71` before reload intent. | 5 |
+| `0x6C` bank-name write | An incomplete name never reaches commit intent. A complete 18-byte name does, even without a trailer. The model records trailer availability on the path where the commit helper returns. | 5 prefix cases |
+| `0x6D` bank-name read | A terminated read observes the fixture's selected RAM name. The host trace can contain an attempted rename while the delivered read still observes the prior name. A matching read establishes the RAM value. The outcome after a wrong trailer stays unknown. | 1 sequence with mismatch, match, missing trailer and wrong trailer |
 
 The existing device-crate tests retain the legacy terminal-run and
 unknown-baseline comparisons against the corrected host output. The reference
@@ -136,7 +138,14 @@ PODxt bridge behavior and physical recovery remain open. The bypass cleanup
 sequence records the host's attempted clear and omits that frame from the
 receiver inputs. Session off leaves bypass set. Delivering the clear to its
 handler changes the flag. These assertions cover handler flag and reload
-intent. Audible output, physical timing and persistent state remain unknown.
+intent. Audible output and physical timing remain unknown.
+
+For bank names, the fixture supplies a symbolic RAM entry. The
+[static bank-name trace](firmware-variax-dispatch.md#bank-names-0x6c-and-0x6d)
+establishes a whole-table commit call before the trailer and a read from RAM.
+The exact selected RAM offset and physical alias with the preset window
+remain unresolved. Partial RAM contents, flash contents after interruption,
+and the resulting restart behavior remain unknown.
 
 ## Validation scope
 
