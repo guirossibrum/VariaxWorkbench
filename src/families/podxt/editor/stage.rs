@@ -222,6 +222,8 @@ pub(super) struct Stage {
     tap: Option<(ToneControlScope, Instant)>,
     tempo_drag: Option<(ToneControlScope, f64)>,
     direct_tap: Option<Instant>,
+    #[cfg(test)]
+    pub(super) direct_tap_now: Option<Instant>,
     direct_tempo_text: Option<(ToneControlScope, String)>,
     eq_drag: Option<(ToneControlScope, usize)>,
     amp_di: bool,
@@ -2751,6 +2753,8 @@ impl PodxtEditor {
                     chrome::toolbar_button(ui, "Tap", enabled, "").on_hover_text("Set tone tempo");
                 if let Some(input) = direct_tap_input(&tap) {
                     let now = Instant::now();
+                    #[cfg(test)]
+                    let now = self.stage.direct_tap_now.unwrap_or(now);
                     if let Some(bpm) = self.stage.direct_tap.replace(now).and_then(|prior| {
                         variax_workbench::podxt_live_actions::tapped_bpm(now.duration_since(prior))
                     }) && let Some(bits) = row.bits_from_display(bpm)

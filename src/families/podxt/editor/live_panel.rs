@@ -93,6 +93,8 @@ pub(super) struct LivePanel {
     device_requests: usize,
     #[cfg(test)]
     test_tuner: Option<tests::TunerScript>,
+    #[cfg(test)]
+    test_direct_transport: Option<tests::DirectTransport>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1713,9 +1715,13 @@ impl LivePanel {
         if !self.held_ready() {
             return false;
         }
+        #[cfg(not(test))]
+        let transport_available = platform_available();
+        #[cfg(test)]
+        let transport_available = self.test_direct_transport.is_some();
         self.live_editing
             && !self.advanced_editing()
-            && platform_available()
+            && transport_available
             && self.device_ready()
             && !self.busy()
             && self.editor.direct_current().is_some()

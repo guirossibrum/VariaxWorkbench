@@ -46,10 +46,14 @@ impl super::LivePanel {
     #[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
     pub(super) fn direct_transaction(
         &self,
-        _: super::Transaction,
-        _: bool,
+        _transaction: super::Transaction,
+        _amp_defaults: bool,
         _: &super::CommandLog,
     ) -> Result<podxt::EditorBuffer, String> {
+        #[cfg(test)]
+        if let Some(transport) = &self.test_direct_transport {
+            return transport(_transaction, _amp_defaults);
+        }
         Err("Direct editing is unavailable on this route.".to_owned())
     }
 }

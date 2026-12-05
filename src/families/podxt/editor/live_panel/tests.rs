@@ -238,6 +238,9 @@ impl Link for FakeLink<'_> {
     }
 }
 
+pub(super) type DirectTransport =
+    Box<dyn Fn(Transaction, bool) -> Result<podxt::EditorBuffer, String>>;
+
 pub(super) struct TunerScript(pub VecDeque<(PodxtRequest, Vec<u8>)>);
 
 impl TunerScript {
