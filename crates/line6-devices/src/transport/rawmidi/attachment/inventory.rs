@@ -89,7 +89,7 @@ pub(super) fn probe_with(
     }
 
     let usb_devices = sys.join("bus/usb/devices");
-    let usb = unique_podxt(&usb_devices)?;
+    let usb = unique_podxt(&usb_devices, PODXT_LIVE)?;
     let usb = canonical(&usb)?;
     let usb_inode = Inode::read(&usb)?;
     if usb.file_name().and_then(|name| name.to_str()) != Some(usb_path)
@@ -152,7 +152,7 @@ pub(super) fn probe_with(
 }
 
 #[cfg(any(test, not(feature = "test-support")))]
-fn unique_podxt(devices: &Path) -> Result<PathBuf, String> {
+pub(super) fn unique_podxt(devices: &Path, expected: (u16, u16)) -> Result<PathBuf, String> {
     let mut found = None;
     for entry in entries(devices)? {
         let entry = entry.map_err(|error| format!("{}: {error}", devices.display()))?;
@@ -166,7 +166,7 @@ fn unique_podxt(devices: &Path) -> Result<PathBuf, String> {
         ];
         let [vendor, product] = ids.map(|id| u16::from_str_radix(&id, 16).ok());
         match (vendor, product) {
-            (Some(vendor), Some(product)) if (vendor, product) == PODXT_LIVE => {
+            (Some(vendor), Some(product)) if (vendor, product) == expected => {
                 if found.replace(device).is_some() {
                     return Err("multiple PODxt Live USB attachments".into());
                 }
