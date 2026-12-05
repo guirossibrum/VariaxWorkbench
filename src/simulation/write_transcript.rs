@@ -1,5 +1,6 @@
 //! Test-only #175 host checks and #25 application receiver observations.
 
+mod preset_store;
 #[path = "../../crates/line6-devices/src/family/variax/write/receiver_model.rs"]
 mod receiver_model;
 use receiver_model::{EditReceiver, Effect, Outcome};

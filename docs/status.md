@@ -45,6 +45,7 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
   covers 17 synthetic session and edit-buffer cases and two existing terminal-run
   and unknown-baseline tests. DSP bypass adds five prefix cases and one cleanup
   sequence. Bank names add five write prefixes and a RAM readback sequence.
+  Preset-store adds seven abstract call paths and a reply-evidence test.
   Physical behavior remains unverified by this model.
 
 Each of the eight selected [#33 offline suites](https://github.com/guirossibrum/VariaxWorkbench/issues/33#issuecomment-7424641842)
