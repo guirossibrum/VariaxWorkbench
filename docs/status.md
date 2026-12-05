@@ -31,6 +31,10 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- PODxt tuner note and deviation waits pass channel and wrapped-controller
+  notices to Follow while the requested reading completes. A fake verifies
+  delivery order and physical tuner-off without an off echo ([#419](https://github.com/guirossibrum/VariaxWorkbench/issues/419)).
+
 - Linux allows one automatic guitar driver recovery on the eligible PODxt Live
   USB attachment observed at launch. Later unbound attachments require consented
   Retry. Injected tests cover launch readiness, replacement and manual recovery

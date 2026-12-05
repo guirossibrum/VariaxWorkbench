@@ -538,6 +538,7 @@ pub fn tuner_on_verified_session<L: Link>(
     session: &mut Session<L>,
     cancelled: impl Fn() -> bool,
     mut publish: impl FnMut(ReadUpdate),
+    mut notification: impl FnMut(FollowNotice),
 ) -> Result<(), String> {
     read_live_on(
         session,
@@ -546,7 +547,10 @@ pub fn tuner_on_verified_session<L: Link>(
         false,
         cancelled,
         &mut false,
-        Updates::new(&mut publish, false),
+        Updates {
+            notify: Some(&mut notification),
+            ..Updates::new(&mut publish, false)
+        },
     )
 }
 
@@ -1055,7 +1059,14 @@ impl<L: Link> Reader<'_, '_, '_, L> {
                     deviation,
                 }));
                 if matches!(
-                    tuner_input(self.session, CADENCE, None, physical_exit, self.cancelled)?,
+                    tuner_input(
+                        self.session,
+                        CADENCE,
+                        None,
+                        physical_exit,
+                        self.cancelled,
+                        |_, _| {}
+                    )?,
                     TunerInput::Off
                 ) {
                     return Ok(true);
@@ -1084,12 +1095,14 @@ impl<L: Link> Reader<'_, '_, '_, L> {
         let started = self.session.link.elapsed();
         self.session
             .observe_stage(Stage::WaitForReply, Outcome::Started);
+        let updates = &mut self.updates;
         let input = tuner_input(
             self.session,
             Duration::from_millis(100),
             Some(field),
             physical_exit,
             cancelled,
+            |event, now| updates.incoming(event, now),
         );
         let (outcome, kind) = match &input {
             Ok(TunerInput::Value(Some(_))) => (Outcome::Reply, Some(ReplyKind::PodxtGlobal)),
@@ -1236,6 +1249,7 @@ fn tuner_input<L: Link>(
     field: Option<Global>,
     physical_exit: bool,
     cancelled: &dyn Fn() -> bool,
+    mut observe: impl FnMut(&Event, Duration),
 ) -> Result<TunerInput, String> {
     let mut end = session.link.elapsed() + wait;
     while let Some(left) = remaining(session, end) {
@@ -1250,10 +1264,12 @@ fn tuner_input<L: Link>(
                 return Ok(TunerInput::Off);
             }
             if let Some(field) = field {
-                end = session.link.elapsed() + wait;
-                if let Event::Sysex(frame) = event {
-                    value = value.or_else(|| global_value(&frame, field.id()));
+                let now = session.link.elapsed();
+                end = now + wait;
+                if let Event::Sysex(frame) = &event {
+                    value = value.or_else(|| global_value(frame, field.id()));
                 }
+                observe(&event, now);
             }
         }
         if value.is_some() {
@@ -1941,11 +1957,70 @@ mod tests {
         let mut log = Quiet;
         let mut session = Session::new(&mut fake, &ReadsOnly { stored: false }, &mut log);
         let mut updates = Vec::new();
-        tuner_on_verified_session(&mut session, || false, |update| updates.push(update)).unwrap();
+        tuner_on_verified_session(
+            &mut session,
+            || false,
+            |update| updates.push(update),
+            |_| {},
+        )
+        .unwrap();
 
         assert_eq!(fake.elapsed(), Duration::from_millis(4));
         assert_eq!(fake.writes.first().unwrap(), &[0xb0, 69, 127]);
         assert!(matches!(updates.as_slice(), [ReadUpdate::TunerMode(false)]));
+        fake.assert_finished();
+    }
+
+    #[test]
+    fn verified_tuner_delivers_interleaved_channel_and_relay_notices_in_order() {
+        let mut fake = Fake::new(
+            Path::PodxtMidi,
+            vec![
+                (PodxtRequest::TunerMode(true), vec![]),
+                (
+                    PodxtRequest::QueryGlobal(Global::TunerNote),
+                    vec![
+                        vec![0xc0, 41],
+                        vec![0xf0, 0, 1, 0x0c, 3, WRAPPED_CONTROLLER, 0, 0x79, 127, 0xf7],
+                        global_reply(Global::TunerNote, 5),
+                    ],
+                ),
+                (
+                    PodxtRequest::QueryGlobal(Global::TunerDeviation),
+                    vec![global_reply(Global::TunerDeviation, 9), vec![0xb0, 69, 0]],
+                ),
+            ],
+        );
+        let mut log = Quiet;
+        let mut session = Session::new(&mut fake, &ReadsOnly { stored: false }, &mut log);
+        let mut updates = Vec::new();
+        let mut notices = Vec::new();
+        tuner_on_verified_session(
+            &mut session,
+            || false,
+            |update| updates.push(update),
+            |notice| notices.push(notice),
+        )
+        .unwrap();
+
+        assert_eq!(
+            notices,
+            [
+                FollowNotice::Channel(Location::new(BankKind::Tones, 41).unwrap()),
+                FollowNotice::WrappedController(0x79, 127),
+            ]
+        );
+        assert!(matches!(
+            updates.as_slice(),
+            [
+                ReadUpdate::Tuner(TunerReading {
+                    note: Some(5),
+                    deviation: Some(9),
+                    ..
+                }),
+                ReadUpdate::TunerMode(false),
+            ]
+        ));
         fake.assert_finished();
     }
 
