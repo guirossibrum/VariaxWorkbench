@@ -679,7 +679,7 @@ impl Workbench {
             if !consider {
                 continue;
             }
-            if entry.editor.busy() || entry.editor.blocking_prompt() {
+            if entry.editor.busy_for_close() || entry.editor.blocking_prompt() {
                 entry.editor.cancel_operation();
                 self.tabs.active = Some(entry.id);
                 self.cancel_close();
