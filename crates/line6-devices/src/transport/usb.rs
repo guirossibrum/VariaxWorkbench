@@ -259,16 +259,10 @@ impl<Rig> UsbInterfaceLink<Rig> {
     }
 
     fn prepare_checked(
-        mut self,
+        self,
         prepare: impl FnOnce(&mut Self) -> Result<(), String>,
     ) -> Result<Self, String> {
-        if let Err(error) = prepare(&mut self) {
-            return Err(match self.finish() {
-                Ok(()) => error,
-                Err(cleanup) => format!("{error} Cleanup: {cleanup}"),
-            });
-        }
-        Ok(self)
+        checked_prepare(self, prepare, Self::finish)
     }
 
     fn prepare(&mut self) -> Result<(), String> {
@@ -426,6 +420,20 @@ impl<Rig> UsbInterfaceLink<Rig> {
             Err(errors.join("; "))
         }
     }
+}
+
+fn checked_prepare<T>(
+    mut link: T,
+    prepare: impl FnOnce(&mut T) -> Result<(), String>,
+    finish: impl FnOnce(&mut T) -> Result<(), String>,
+) -> Result<T, String> {
+    if let Err(error) = prepare(&mut link) {
+        return Err(match finish(&mut link) {
+            Ok(()) => error,
+            Err(cleanup) => format!("{error} Cleanup: {cleanup}"),
+        });
+    }
+    Ok(link)
 }
 
 fn prepare_interface(
