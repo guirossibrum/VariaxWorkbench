@@ -105,6 +105,7 @@ src/families/podxt/editor/mod.rs PodxtEditor::pod_quit_dialog close_buttons*4
 src/families/podxt/editor/mod.rs PodxtEditor::pod_tone_close_dialog click_input
 src/families/podxt/editor/mod.rs PodxtEditor::pod_window clicked collapsing menu_button pod_button*5 pod_button_enabled*3 selectable_label
 src/families/podxt/editor/mod.rs PodxtEditor::show_new_documents button*2
+# Metadata changes use ApplyMetadata, redact text, and map to podxt edit --metadata.
 src/families/podxt/editor/parameter_panel.rs PodxtEditor::metadata_panel changed collapsing text_edit_multiline text_edit_singleline
 src/families/podxt/editor/patch_transfer.rs PodxtEditor::patch_transfer_prompt button changed click_input consume_key*2 text_edit_singleline
 src/families/podxt/editor/patch_transfer.rs PodxtEditor::patch_transfer_slots ComboBox::from_id_salt changed click_input selectable_value

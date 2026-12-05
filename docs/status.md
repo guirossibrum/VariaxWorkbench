@@ -295,3 +295,5 @@ fails if any page states a switch wrongly (#462).
 - The Variax-control release, which did not clear the EDIT page.
 - Gate-threshold display scaling, and Wah Position restore from a
   nonzero start.
+
+- PODxt tone metadata updates the working tone as valid text is entered. Offline headless coverage checks selection, focus, undo, invalid input and the dirty close prompt. [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316)

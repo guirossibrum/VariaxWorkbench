@@ -269,6 +269,7 @@ impl PodxtEditor {
                     original,
                 });
             }
+            let mut edits = Vec::new();
             let draft = self.parameter_panel.metadata.as_mut().unwrap();
             for key in PodMetadata::ALL {
                 ui.horizontal(|ui| {
@@ -280,39 +281,37 @@ impl PodxtEditor {
                             ui.text_edit_singleline(value)
                         };
                         if response.changed() {
-                            self.stage
-                                .text_draft_log
-                                .get_or_insert_with(|| diagnostics::operation(ui.ctx()));
+                            edits.push((key, value.clone()));
                         }
                     } else {
                         ui.small("Stored field unavailable");
                     }
                 });
             }
-            if let Some(log) = self
-                .pod_button_response(ui, "apply-metadata", "Apply metadata", true)
-                .podxt_command(PodxtAction::ApplyMetadata)
-            {
-                let draft = self
-                    .parameter_panel
-                    .metadata
-                    .take()
-                    .expect("visible metadata draft");
+            for (key, value) in edits {
+                let log = diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::ApplyMetadata)
+                    .with_input(diagnostics::PodxtCommandInput::Keyboard);
+                log.record(Disposition::Accepted);
                 let generation = self.pod_document_generation;
-                let outcome = self.table_edit(index, |tone| {
-                    for (key, value) in &draft.values {
-                        tone.set_metadata(*key, value)?;
-                    }
+                match self.table_edit(index, |tone| {
+                    tone.set_metadata(key, &value)?;
                     Ok(PodModelChange::default())
-                });
-                match outcome {
-                    Ok(()) if self.pod_document_generation == generation => {
-                        log.finish(Disposition::NoOp);
+                }) {
+                    Ok(()) => {
+                        if let Some(draft) = &mut self.parameter_panel.metadata {
+                            draft.original.insert(key, value);
+                        }
+                        log.finish(if self.pod_document_generation == generation {
+                            Disposition::NoOp
+                        } else {
+                            Disposition::Applied
+                        });
                     }
-                    Ok(()) => log.result(true),
                     Err(error) => {
                         log.result(false);
-                        self.parameter_panel.metadata = Some(draft);
+                        self.stage
+                            .text_draft_log
+                            .get_or_insert_with(|| diagnostics::operation(ui.ctx()));
                         self.pod_message = error.detail();
                     }
                 }
