@@ -271,6 +271,11 @@ impl Workbench {
         )
     }
 
+    #[cfg(all(test, feature = "usb"))]
+    pub(super) fn test_shell_shortcuts(&mut self, ctx: &egui::Context) {
+        self.shell_shortcuts(ctx);
+    }
+
     // Existing editor-lane tests still use their immediate fake dialogs.
     #[cfg(test)]
     pub(super) fn open_file_dialog(&mut self) {

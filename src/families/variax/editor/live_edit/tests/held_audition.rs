@@ -630,3 +630,201 @@ fn tone(editor: &mut VariaxEditor, new: f32) {
     );
     complete(editor);
 }
+
+#[test]
+fn ordinary_open_auditions_on_the_held_route_before_adoption() {
+    use crate::editor::{FakeDialogs, Workbench, tests::click_prompt};
+
+    let Some(runtime) =
+        isolated_runtime("ordinary_open_auditions_on_the_held_route_before_adoption")
+    else {
+        return;
+    };
+    if !matches!(
+        variax_workbench::math::PROFILE,
+        "pinned-glibc-corpus-v1" | "host-std-v1"
+    ) {
+        return;
+    }
+    let preferences = runtime.join("editor-preferences.txt");
+    let (ctx, mut app) = app();
+    let tab_id = app.test_editor_id::<VariaxEditor>();
+    let mut detection = verified_rig();
+    let tab = verified_tab_for(&mut detection);
+    let parent = &tab.device.key.attachment;
+    let companion = detection.variax_companion_for_test(parent);
+    let attachment = Attachment::verified(&tab).unwrap();
+    let bundle = BundleFile::new_default_bundle().unwrap();
+    let mut incoming = bundle.banks()[0].presets()[0].clone();
+    incoming.rename("First audition").unwrap();
+    let first = runtime.join("first.vwm");
+    std::fs::write(&first, incoming.as_bytes()).unwrap();
+    let second = runtime.join("second.vwm");
+    incoming.rename("Second audition").unwrap();
+    std::fs::write(&second, incoming.as_bytes()).unwrap();
+    let first_bytes = std::fs::read(&first).unwrap();
+    let second_bytes = std::fs::read(&second).unwrap();
+    let editor = app.variax_mut();
+    editor.observe_device(Some(&tab));
+    editor.follow.use_held_fixture(false);
+    editor.live_edit.device = Some(Arc::new(EditorDevice::new(Some(&preferences))));
+    editor
+        .adopt_startup_library(
+            bundle,
+            LibraryOrigin::AttachedDownload(
+                std::time::SystemTime::UNIX_EPOCH,
+                tab.device.key.clone(),
+            ),
+        )
+        .unwrap();
+    let prior = editor.document.as_ref().unwrap().selection();
+    let old = editor.document.as_ref().unwrap().as_bytes().to_vec();
+
+    let stop = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let worker = scope.spawn(|| {
+            let rig = DeviceLock::acquire().unwrap();
+            companion
+                .serve(parent, &rig, &|| stop.load(Ordering::Acquire))
+                .unwrap();
+        });
+        let finish = scopeguard(&stop, &companion);
+        let deadline = Instant::now() + WAIT;
+        while !companion.owns(parent) {
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+        app.variax_mut().advance_follow(&ctx);
+        while !app
+            .variax()
+            .follow
+            .held(&attachment)
+            .is_some_and(|held| held.ready())
+        {
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+        let open = |app: &mut Workbench, result| {
+            app.dialogs = Box::new(FakeDialogs {
+                open: [result].into(),
+                ..Default::default()
+            });
+            let modifiers = egui::Modifiers {
+                command: true,
+                ctrl: !ctx.os().is_mac(),
+                mac_cmd: ctx.os().is_mac(),
+                ..Default::default()
+            };
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1120., 760.),
+                    )),
+                    modifiers,
+                    events: vec![
+                        egui::Event::Key {
+                            key: egui::Key::O,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers,
+                        },
+                        egui::Event::Key {
+                            key: egui::Key::O,
+                            physical_key: None,
+                            pressed: false,
+                            repeat: false,
+                            modifiers,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ctx| app.test_shell_shortcuts(ctx),
+            );
+            app.poll_picker(&ctx);
+        };
+        let check_upload = |start, preset: &PresetFile| {
+            let mut assembler = Assembler::default();
+            let events: Vec<_> = companion.fixture_writes()[start..]
+                .iter()
+                .flat_map(|packet| assembler.feed(packet).unwrap())
+                .collect();
+            let [Event::Sysex(bytes)] = events.as_slice() else {
+                panic!(
+                    "expected one working-buffer message, got {} events",
+                    events.len()
+                );
+            };
+            assert_eq!(bytes[6], 0x43);
+            let rendering =
+                variax_workbench::variax_live_buffer::Rendering::load(&preferences).unwrap();
+            let expected =
+                variax_workbench::variax_live_buffer::render(preset, &rendering.models, false)
+                    .unwrap();
+            let (words, tail) = bytes[13..bytes.len() - 1].as_chunks::<6>();
+            assert!(tail.is_empty());
+            let packed: Vec<_> = words
+                .iter()
+                .flat_map(|word| {
+                    word.as_chunks::<2>()
+                        .0
+                        .iter()
+                        .rev()
+                        .map(|pair| pair[0] | pair[1] << 4)
+                })
+                .collect();
+            assert_eq!(packed, expected);
+        };
+        let start = companion.fixture_writes().len();
+        open(&mut app, None);
+        assert_eq!(companion.fixture_writes().len(), start);
+        open(&mut app, Some(first.clone()));
+        assert!(app.variax().live_edit.busy());
+        assert_eq!(app.variax().document.as_ref().unwrap().as_bytes(), old);
+        complete(app.variax_mut());
+        check_upload(start, EditorDocument::open(&first).unwrap().preset());
+        assert_eq!(app.test_editor_id::<VariaxEditor>(), tab_id);
+        assert_eq!(app.variax().document.as_ref().unwrap().source, first);
+        let parked = &app.variax().parked_library.as_ref().unwrap().document;
+        assert_eq!(parked.selection(), prior);
+        assert_eq!(parked.as_bytes(), old);
+
+        app.variax_mut()
+            .change(|preset| preset.rename("Retain this draft"));
+        let draft = app.variax().document.as_ref().unwrap().as_bytes().to_vec();
+        let start = companion.fixture_writes().len();
+        open(&mut app, Some(second.clone()));
+        click_prompt(&ctx, &mut app, "cancel");
+        complete(app.variax_mut());
+        check_upload(start, app.variax().document.as_ref().unwrap().preset());
+        assert_eq!(app.variax().document.as_ref().unwrap().as_bytes(), draft);
+        assert!(app.variax().document.as_ref().unwrap().can_undo());
+
+        let start = companion.fixture_writes().len();
+        open(&mut app, Some(second.clone()));
+        std::fs::write(&first, &second_bytes).unwrap();
+        click_prompt(&ctx, &mut app, "save");
+        click_prompt(&ctx, &mut app, "keep-name");
+        assert_eq!(companion.fixture_writes().len(), start);
+        assert_eq!(app.variax().document.as_ref().unwrap().as_bytes(), draft);
+        assert!(app.variax().dirty());
+        assert!(app.variax().error.is_some());
+        std::fs::write(&first, &first_bytes).unwrap();
+
+        // A missing local render reference fails the held audition before any
+        // upload and leaves the old document and its history selected.
+        std::fs::create_dir(runtime.join("variax-live-reference")).unwrap();
+        open(&mut app, Some(second.clone()));
+        click_prompt(&ctx, &mut app, "discard");
+        complete(app.variax_mut());
+        assert_eq!(companion.fixture_writes().len(), start);
+        assert_eq!(app.variax().document.as_ref().unwrap().as_bytes(), draft);
+        assert!(app.variax().document.as_ref().unwrap().can_undo());
+        assert_eq!(std::fs::read(first).unwrap(), first_bytes);
+        assert_eq!(std::fs::read(second).unwrap(), second_bytes);
+
+        drop(finish);
+        worker.join().unwrap();
+    });
+}

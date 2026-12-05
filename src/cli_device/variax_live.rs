@@ -11,6 +11,8 @@ const USAGE: &str = "variax live-edit ([--unit ID] --yes --confirm | --cancel)";
 const MANUAL_USAGE: &str = "variax send-edit-buffer ([--unit ID] --yes --confirm | --cancel)";
 const AUDITION_USAGE: &str =
     "variax library audition (BANK SLOT | --cancel) [--unit ID] --yes --confirm";
+const OPEN_AUDITION_USAGE: &str =
+    "variax open FILE [OPEN OPTIONS] --audition --yes --confirm [--unit ID]";
 const CONSENT: &str = "Live editing is declined by default. Supply --yes for device access and --confirm to send the selected draft to the working buffer.";
 
 #[derive(Default)]
@@ -24,6 +26,7 @@ pub(super) enum Mode {
     Automatic,
     Manual,
     Audition { restore: bool },
+    OpenAudition,
 }
 
 impl Mode {
@@ -31,7 +34,7 @@ impl Mode {
         match self {
             Self::Automatic => Command::LiveEditUpdate,
             Self::Manual => Command::SendEditBuffer,
-            Self::Audition { .. } => Command::AuditionLibraryModel,
+            Self::Audition { .. } | Self::OpenAudition => Command::AuditionLibraryModel,
         }
     }
 
@@ -39,7 +42,9 @@ impl Mode {
         match self {
             Self::Automatic => live_edit_admission().map_err(str::to_owned),
             Self::Manual if MANUAL_EDIT_BUFFER_SEND_LOCKED => Err(MANUAL_SEND_LOCK_REASON.into()),
-            Self::Audition { .. } => librarian_audition_admission().map_err(str::to_owned),
+            Self::Audition { .. } | Self::OpenAudition => {
+                librarian_audition_admission().map_err(str::to_owned)
+            }
             _ => Ok(()),
         }
     }
@@ -64,6 +69,7 @@ pub(super) fn request(options: &[String], mode: Mode) -> Result<Request<'_>, Str
         Mode::Automatic => USAGE,
         Mode::Manual => MANUAL_USAGE,
         Mode::Audition { .. } => AUDITION_USAGE,
+        Mode::OpenAudition => OPEN_AUDITION_USAGE,
     };
     let mut unit = None;
     let mut yes = false;
@@ -122,6 +128,22 @@ impl VariaxLiveEdit {
         self.run(document, options, operation, Mode::Manual)
     }
 
+    pub fn validate_open_audition(options: &[String]) -> Result<(), String> {
+        match request(options, Mode::OpenAudition)? {
+            Request::Send { .. } => Ok(()),
+            Request::Cancel => Err(OPEN_AUDITION_USAGE.into()),
+        }
+    }
+
+    pub fn audition_open(
+        &mut self,
+        document: &EditorDocument,
+        options: &[String],
+        operation: &Operation,
+    ) -> Result<String, String> {
+        self.run(document, options, operation, Mode::OpenAudition)
+    }
+
     pub fn audition(
         &mut self,
         document: &EditorDocument,
@@ -166,6 +188,7 @@ impl VariaxLiveEdit {
                     Mode::Automatic => "Variax live edit cancelled.\n",
                     Mode::Manual => "Variax Send Edit Buffer cancelled.\n",
                     Mode::Audition { .. } => "Variax librarian audition cancelled.\n",
+                    Mode::OpenAudition => "Variax Open audition cancelled.\n",
                 }
                 .into())
             }
