@@ -2997,3 +2997,116 @@ fn locker_setup_apply_is_available_and_logs_the_attempt() {
     );
     assert!(!rows.iter().any(|row| row["category"] == "transport"));
 }
+
+#[test]
+fn mixed_live_and_offline_quit_defers_discard_until_the_file_choice_succeeds() {
+    use crate::editor::{registry, tests::click_prompt};
+    use variax_workbench::document::EditorDocument;
+
+    let ctx = egui::Context::default();
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let (mut app, _) = current_fixture(&ctx);
+    let panel = &mut app.podxt_mut().live;
+    let channel = Location::tone_from_label("1A").unwrap();
+    let before = podxt::EditorBuffer {
+        channel,
+        tone: valid_dump("Pending PODxt"),
+        packs: Packs(4),
+    };
+    let mut edited = before.clone();
+    edited.tone.raw[39 + usize::from(Control::Drive.cc())] ^= 1;
+    let draft = podxt::TonePayload::from_dump(&edited.tone).unwrap();
+    let stored = panel.stored_tone(channel).unwrap().clone();
+    panel
+        .editor
+        .publish_test_edit(panel.device.as_ref().unwrap(), before, edited);
+    let requests = panel.device_requests;
+
+    app.new_tab(registry::LEGACY_STARTUP);
+    app.variax_mut().open_example();
+    app.variax_mut()
+        .change(|preset| preset.rename("Pending Variax"));
+    assert!(app.variax().dirty());
+    // The example bundle opens on Spank example in Custom 1, position 2.
+    let (bank, slot) = (0, 1);
+    let offline_changes = app.variax().pending_changes();
+    let folder = tempfile::tempdir().unwrap();
+    let occupied = folder.path().join("occupied.vwb");
+    let saved = folder.path().join("saved.vwb");
+    std::fs::write(&occupied, b"keep").unwrap();
+    app.dialogs = Box::new(FakeDialogs {
+        save: [Some(occupied.clone()), Some(saved.clone())].into(),
+        ..Default::default()
+    });
+    let audit = EditorLog::attach(&ctx, &mut app);
+    app.session_log_panel.use_log(audit.sink.clone());
+    let pending_position = format!("• Position {}-{}: Pending Variax", bank + 1, slot + 1);
+    let assert_drafts_preserved = |app: &Workbench| {
+        assert_eq!(app.podxt().live.channel_draft(channel), Some(&draft));
+        assert_eq!(app.variax().pending_changes(), offline_changes);
+    };
+    let defer_pod = |app: &mut Workbench| {
+        app.request_close(&ctx);
+        rendered(&ctx, app, &["• 1A Pending PODxt", &pending_position]);
+        click_text(&ctx, app, "Discard");
+        assert_drafts_preserved(app);
+    };
+
+    defer_pod(&mut app);
+    click_prompt(&ctx, &mut app, "save");
+    assert!(!app.permit_close && app.close_request.is_none());
+    assert_eq!(std::fs::read(&occupied).unwrap(), b"keep");
+    assert_drafts_preserved(&app);
+
+    defer_pod(&mut app);
+    click_prompt(&ctx, &mut app, "cancel");
+    assert!(!app.permit_close && app.close_request.is_none());
+    assert_drafts_preserved(&app);
+
+    defer_pod(&mut app);
+    click_prompt(&ctx, &mut app, "save");
+    assert!(app.permit_close);
+    assert!(app.podxt().pending_changes().is_empty());
+    assert!(app.podxt().live.channel_draft(channel).is_none());
+    assert_eq!(app.podxt().live.stored_tone(channel), Some(&stored));
+    assert!(!app.variax().dirty());
+    let reopened = EditorDocument::open(&saved).unwrap();
+    assert_eq!(
+        reopened.banks().unwrap()[bank].presets()[slot].name(),
+        "Pending Variax"
+    );
+    assert_eq!(std::fs::read(&occupied).unwrap(), b"keep");
+    assert_eq!(app.podxt().live.device_requests, requests);
+    drop(audit.guard);
+    let text = std::fs::read_to_string(audit.sink.status().path.unwrap()).unwrap();
+    assert!(!text.contains("Pending PODxt") && !text.contains("Pending Variax"));
+    let records: Vec<LogRow> = text
+        .lines()
+        .map(|row| serde_json::from_str(row).unwrap())
+        .collect();
+    let accepted_quits: Vec<_> = records
+        .iter()
+        .filter(|r| r["action"]["id"] == "quit" && r["disposition"] == "accepted")
+        .collect();
+    assert_eq!(accepted_quits.len(), 3);
+    for (quit, decisions) in accepted_quits.into_iter().zip([
+        [("save_close", "failed"), ("discard_close", "cancelled")],
+        [
+            ("cancel_close", "cancelled"),
+            ("discard_close", "cancelled"),
+        ],
+        [("save_close", "applied"), ("discard_close", "applied")],
+    ]) {
+        for (action, disposition) in decisions {
+            assert!(
+                records.iter().any(|r| {
+                    r["parent_operation"] == quit["operation"]
+                        && r["action"]["id"] == action
+                        && r["disposition"] == disposition
+                }),
+                "{action} {disposition}: {records:?}"
+            );
+        }
+    }
+    assert!(!records.iter().any(|r| r["category"] == "transport"));
+}
