@@ -7,7 +7,7 @@
 //! sent, the `03 50` receipt is awaited (7 s) and the slot is read back. A
 //! save is never repeated; a missing receipt follows the 2-minute procedure.
 
-use super::catalogue::{SaveNotice, StepId};
+use super::catalogue::{SaveEffect, SaveNotice, StepId};
 use super::diagnostics::{self, Choice, PodxtCheck, Prompt, Status};
 use super::differences::{self, Severity};
 use super::procedures::with_podxt_progress;
@@ -44,6 +44,7 @@ pub fn save_own_bytes(ctx: &mut Ctx<'_>) -> Result<(), String> {
     let entry_bytes = std::fs::read(dir.join(&entry)).map_err(|e| format!("{entry}: {e}"))?;
     let notice = SaveNotice {
         device: "PODxt Live",
+        effect: SaveEffect::OwnBytes,
         slot: format!("{} ({:?})", slot.slot_name(), prepared.original_name()),
         backup_step: StepId(2, 5),
         backup_file: format!(

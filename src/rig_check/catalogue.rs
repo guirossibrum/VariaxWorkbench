@@ -1,7 +1,8 @@
 //! The Rig Check step catalogue, mirrored in `docs/rig-check/catalogue.md`.
 //!
-//! A test checks that every step ID and the catalogue version below appear in
-//! that document. Change both together and bump the version.
+//! A test checks the documented IDs, dependencies, gates, and catalogue version.
+//! Change the code and document together. Bump the version when the run
+//! definition changes.
 
 use crate::hardware_gates::Gate;
 use std::fmt;
@@ -238,7 +239,7 @@ pub static STEPS: &[Step] = &[
         you_do: "Nothing. Takes about 4 minutes.", see: "The number of presets read out of 60 and whether the guitar returned to its starting preset.", hear: "The sound changes 60 times, then comes back.",
         evidence: "60 SHA-256 values, manifest, the starting preset, return check.", proof: "#236, variax-backup-test-card.md"),
     step!((3, 5), "Editor: Read unmodified from device", Device, [(3, 4), (2, 1)], [G5], Read,
-        does: "Tests the same read the Variax editor uses for Read unmodified from device and Sync revert. It selects one other stored preset, compares all 1,092 words with the backup from 3.4, then returns to your starting preset and verifies it.",
+        does: "Selects another stored preset and reads its full program for comparison with the 3.4 backup. It then returns to your starting preset and checks it. This diagnostic reads all 1,092 words. The editor reads two settings spans for Read unmodified and Sync revert.",
         you_do: "Nothing.", see: "Which preset was read, whether it matches the backup, and whether the guitar returned to its starting preset.", hear: "The sound changes for a few seconds and comes back.",
         evidence: "Program SHA-256, backup comparison, return check.", proof: "#238, variax-any-selection-test-card.md"),
     step!((3, 7), "Compatibility check for other firmware versions", Device, [(2, 1)], [G1, G2, G3], Read,
@@ -429,9 +430,16 @@ pub fn accepted_start_notice(notice: &str) -> Option<&'static str> {
         .find(|text| *text == notice)
 }
 
+#[derive(Clone, Copy)]
+pub enum SaveEffect {
+    OwnBytes,
+    TemporaryTrimThenRestore,
+}
+
 /// The second notice, before any save step.
 pub struct SaveNotice {
     pub device: &'static str,
+    pub effect: SaveEffect,
     pub slot: String,
     pub backup_step: StepId,
     pub backup_file: String,
@@ -441,10 +449,18 @@ pub struct SaveNotice {
 
 impl SaveNotice {
     pub fn text(&self) -> String {
+        let slot = &self.slot;
+        let effect = match self.effect {
+            SaveEffect::OwnBytes => format!(
+                "It writes slot {slot} with the bytes it already holds, so the sound should not change."
+            ),
+            SaveEffect::TemporaryTrimThenRestore => format!(
+                "It temporarily changes the saved output level in slot {slot} and checks the change. It then restores the original program from the backup and checks that the restore worked."
+            ),
+        };
         format!(
-            "This step saves to your {device}. It writes slot {slot} with the bytes it already holds, so the sound should not change. The backup taken in step {step} protects it: {file} (SHA-256 {sha}).\n\nIf the power fails or a cable is pulled during the save, that slot can stop working until it is saved again from the backup. Rig Check never repeats a save by itself. If the device does not confirm the save, keep everything powered and untouched for 2 minutes and follow the steps on screen.\n\nType {confirmation} to save, or choose Skip.",
+            "This step saves to your {device}. {effect} The backup taken in step {step} protects it: {file} (SHA-256 {sha}).\n\nIf the power fails or a cable is pulled during the save, that slot can stop working until it is saved again from the backup. Rig Check never repeats a save by itself. If the device does not confirm the save, keep everything powered and untouched for 2 minutes and follow the steps on screen.\n\nType {confirmation} to save, or choose Skip.",
             device = self.device,
-            slot = self.slot,
             step = self.backup_step,
             file = self.backup_file,
             sha = self.backup_sha256.chars().take(12).collect::<String>(),
@@ -456,7 +472,7 @@ impl SaveNotice {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
 
     const DOC: &str = include_str!("../../docs/rig-check/catalogue.md");
 
@@ -477,15 +493,47 @@ mod tests {
     }
 
     #[test]
-    fn the_document_lists_every_step_and_the_version() {
+    fn the_document_matches_the_step_table_and_version() {
         assert!(DOC.contains(&format!("Catalogue version: {CATALOGUE_VERSION}")));
-        for step in STEPS {
+        let (_, after_heading) = DOC.split_once("## Step list").unwrap();
+        let (section, _) = after_heading.split_once("**Run order.**").unwrap();
+        let mut rows = BTreeMap::new();
+        for line in section.lines().filter(|line| line.starts_with('|')).skip(2) {
+            let cells: Vec<_> = line.trim_matches('|').split('|').map(str::trim).collect();
+            let [id, _, needs, gates, _, proof] = cells.as_slice() else {
+                panic!("expected six columns in step row {line}");
+            };
+            assert!(!proof.is_empty(), "missing evidence for {id}");
             assert!(
-                DOC.contains(&format!("| {} | ", step.id)),
-                "{} missing from the step table",
-                step.id
+                rows.insert(*id, (*needs, *gates)).is_none(),
+                "duplicate row {id}"
             );
         }
+
+        for step in STEPS {
+            let id = step.id.to_string();
+            let (needs, gates) = rows
+                .remove(id.as_str())
+                .unwrap_or_else(|| panic!("{id} missing from the main step table"));
+            let expected_needs = step
+                .needs
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>();
+            let expected_needs = if expected_needs.is_empty() {
+                "–".to_string()
+            } else {
+                expected_needs.join(", ")
+            };
+            let expected_gates = if step.gates.is_empty() {
+                "–".to_string()
+            } else {
+                step.gate_labels()
+            };
+            assert_eq!(needs, expected_needs, "{id} dependencies");
+            assert_eq!(gates, expected_gates, "{id} gates");
+        }
+        assert!(rows.is_empty(), "unknown step IDs: {:?}", rows.keys());
     }
 
     #[test]
@@ -501,6 +549,7 @@ mod tests {
     fn save_notice_names_the_slot_and_backup() {
         let notice = SaveNotice {
             device: "Variax",
+            effect: SaveEffect::OwnBytes,
             slot: "Spank 1".into(),
             backup_step: StepId(3, 4),
             backup_file: "14-Spank-1.bin".into(),

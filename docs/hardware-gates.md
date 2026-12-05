@@ -1,6 +1,6 @@
 # Rig 1 hardware gates
 
-The G1–G8 gates describe operation boundaries for the PODxt Live and Variax
+The G1–G7 gates describe operation boundaries for the PODxt Live and Variax
 600. Each device path goes through its gate, and a gate closes again by
 setting its constant to `true`. Build configuration determines which
 paths are available.
@@ -155,16 +155,13 @@ or audio devices. Their tests use captured data and fake transports.
   [Variax](test-cards/reso5-store-test-card.md) and [PODxt Live](test-cards/podxt-store-test-card.md)
   test cards detail the procedure and evidence.
 
-### G8 — Firmware maintenance
+## Firmware research
 
-- **Operation:** Future device-specific firmware inspection, update, or
-  maintenance planning under [issue #30](https://github.com/guirossibrum/VariaxWorkbench/issues/30).
-  G8 is Phase 8 and outside the current phase.
-- **Application traffic:** Firmware installation and reset are outside the product scope.
-- **System changes:** Firmware installation would alter persistent device
-  software. This page authorizes no download, install, reset, or update.
-- **Prerequisites and tracking:** Device-specific validation and backup/recovery
-  work in issues #16, #17, #18, #22, and #30, for future research. No cross-family firmware compatibility is assumed.
+Firmware version comparison and separately approved read-only evidence can
+use the applicable discovery, identity and read gates. Firmware downloads,
+static extraction and offline analysis are described in [AGENTS.md](../AGENTS.md).
+Installation and reset are outside the product scope. Device-specific work is
+tracked in [#30](https://github.com/guirossibrum/VariaxWorkbench/issues/30).
 
 ## Verification limits
 

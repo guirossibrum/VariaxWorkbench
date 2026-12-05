@@ -2214,6 +2214,7 @@ pub fn mockup_states() -> Vec<(&'static str, Wizard)> {
     ];
     let notice = SaveNotice {
         device: "Variax",
+        effect: catalogue::SaveEffect::OwnBytes,
         slot: "Spank 1 (flash slot 14)".into(),
         backup_step: StepId(3, 4),
         backup_file: "variax-library/14-Spank-1.bin".into(),
