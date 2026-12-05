@@ -122,9 +122,9 @@ impl CommandError {
         self
     }
 
-    #[cfg(any(
-        test,
-        all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+    #[cfg(all(
+        feature = "usb",
+        any(test, target_os = "linux", target_os = "macos")
     ))]
     pub(crate) fn with_execution_failure(mut self, failure: ExecutionFailure) -> Self {
         self.execution_failure = failure;
