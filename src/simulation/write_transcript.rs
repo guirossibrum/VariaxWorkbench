@@ -171,6 +171,8 @@ fn application_session_flag_changes_before_the_trailing_read() {
     for (body, initial, enabled, outcome) in [
         (&[][..], true, true, Outcome::Waiting),
         (&[1][..], false, true, Outcome::Waiting),
+        (&[1, 0xff, 0xff][..], false, true, Outcome::Waiting),
+        (&[0, 0xff, 0xf7][..], true, false, Outcome::Complete(&[])),
         (&[0, 0xf7][..], true, false, Outcome::Complete(&[])),
         (&[1, 0xf7][..], false, true, Outcome::Complete(&[])),
         (&[2, 0][..], true, false, Outcome::Complete(&[])),

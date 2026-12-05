@@ -1,7 +1,10 @@
 //! Test-only projection of the 3.10 static receiver trace in
 //! docs/research/firmware-variax-dispatch.md. Inputs start at a known handler
-//! entry. Each observation describes only the supplied prefix. Re-entry,
-//! queue/transport timing and effects outside the working buffer are unknown.
+//! entry with bytes delivered to the handler. The session trailer is the
+//! exception: its suffix represents individual receive polls, including
+//! the empty-queue value. Observations describe only the supplied prefix.
+//! Re-entry, timing, async notifications and effects outside the working
+//! buffer are outside this projection.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Effect {
@@ -29,8 +32,9 @@ impl EditReceiver {
                     return Outcome::Waiting;
                 };
                 self.session_enabled = argument & 1 == 1;
-                // The trailing read is unconditional, with no EOX check.
-                if rest.is_empty() {
+                // Empty queue polls deliver no trailer. The first received
+                // byte completes the handler without an EOX check.
+                if rest.iter().all(|&poll| poll == 0xff) {
                     Outcome::Waiting
                 } else {
                     Outcome::Complete(&[])

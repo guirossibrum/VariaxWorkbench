@@ -41,6 +41,10 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
   identity, wrong-family refusal, failed read and checked release in fakes.
   [Scope and evidence](reference/preset-files.md#electric-variax-500700-prerequisites).
 
+- The [#25 application receiver](research/receiver-simulation.md#workbench-application-write-transcript-replay)
+  covers 17 synthetic session and edit-buffer cases and two existing terminal-run
+  and unknown-baseline tests. Physical behavior remains unverified by this model.
+
 Each of the eight selected [#33 offline suites](https://github.com/guirossibrum/VariaxWorkbench/issues/33#issuecomment-7424641842)
 met its own fivefold target.
 
@@ -53,7 +57,6 @@ met its own fivefold target.
 | [Checked Variax library transport](reference/variax-shared-procedures.md#offline-checked-library-sweep-33) | 17 → 160 |
 | [Injected recording streams](guides/recording.md#synthetic-stream-expansion-33) | 14 → 104 |
 | [In-memory Variax main-code receiver](research/receiver-simulation.md#main-code-receiver-fault-expansion-33) | 236 → 1,793 |
-| [Variax application receiver #25](research/receiver-simulation.md#workbench-application-write-transcript-replay) | 15 synthetic session and edit-buffer cases plus 2 existing terminal-run and unknown-baseline tests |
 | [Individual PODxt Live saved-tone CLI edits](reference/editor-file-transitions.md#saved-podxt-live-tone-edit-matrix-33) | 8 → 54 |
 
 [#6](https://github.com/guirossibrum/VariaxWorkbench/issues/6#issuecomment-7119393487)

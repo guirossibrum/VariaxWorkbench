@@ -113,14 +113,17 @@ and difference commands in those transcripts (360 session commands, 180 full
 uploads and 120 differences). The shared projection also runs against
 synthetic prefixes whose expected words, completion and ordered
 effects come from the [3.10 static trace](firmware-variax-dispatch.md).
-The fixtures enter at the relevant handler. `Waiting` means the input prefix
-ended while the handler still needed bytes. Subsequent traffic after a stopped
-prefix, processor effects outside the working buffer, and transport timing
-remain unknown.
+The fixtures enter at the handler with bytes delivered by the receive helper.
+The session trailer is modeled at the helper's poll input. An empty queue
+returns `0xFF`, and the flag is already updated while the helper waits for the
+first received byte. `Waiting` means the supplied prefix ended before the
+handler could proceed. The model excludes asynchronous notifications
+during polling. Subsequent traffic after a stopped prefix, effects outside the
+working buffer and transport timing remain unknown.
 
 | Opcode | Model assertions | Synthetic cases |
 | --- | --- | ---: |
-| `0x2A` session | The low bit updates the flag before the trailing read. The handler can wait with the new flag set, accepts any byte as the trailer and sends no immediate reply. | 5 |
+| `0x2A` session | The low bit updates the flag before the trailing read. Empty polls leave the handler waiting with the updated flag. The first delivered trailer byte completes the handler without an EOX check or a handler reply. | 7 |
 | `0x43` full buffer | Complete words change as they arrive. A bad checksum preserves the received words without reload or reply. A bad trailer emits `0x66`. A valid upload requests reload without a reply. | 5 |
 | `0x3B` difference | Count then start, zero-count continuation in the traced emulator, partial headers and words, and an early terminator treated as word data. At a run boundary the terminator produces `0x71` before reload intent. | 5 |
 
