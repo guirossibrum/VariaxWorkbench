@@ -101,33 +101,36 @@ opcode was added, and physical access remains disabled.
 ## Workbench application write transcript replay
 
 The [#175 differential harness](../reference/variax-write-transactions.md#offline-reproduction)
-replays its 180 original Workbench transcripts (60 each for edit, store and bank
-name). A test-only reader reassembles the original send fragments and routes
-session on/off (`0x2A`) through the existing virtual control model. The fixture
-starts identified because #175 starts with a known target. The replay checks
-the host wire shape and requires a complete `0x43` in the same transaction
-before `0x61`. A short full payload, wrong count, absent `F7` and store without
-a preceding full upload are rejected by the replay. These are host transaction
-checks. The firmware's handling of these failures is unknown.
+replays 180 intercepted Workbench reference transcripts (60 each for edit,
+store and bank name). The host replay reassembles the send fragments and
+checks the wire shape through virtual control. Its five rejection fixtures cover
+a short full payload, wrong count, missing terminator, a store without a full
+upload, and a store after session close. The separate firmware-updater receiver
+still reports `WrongStage` for all six application-write opcodes.
 
-The application-mode updater receiver reports `WrongStage` for all six write
-opcodes on every replay that contains them. The
-[3.10 dispatcher inventory](firmware-variax-dispatch.md) establishes entry
-points and traces `0x2A` and `0x3C`. The write handler semantics remain outside
-this model:
+The test-only **#25 application receiver** observes the session, full-buffer
+and difference commands in those transcripts (360 session commands, 180 full
+uploads and 120 differences). The shared projection also runs against
+synthetic prefixes whose expected words, completion and ordered
+effects come from the [3.10 static trace](firmware-variax-dispatch.md).
+The fixtures enter at the relevant handler. `Waiting` means the input prefix
+ended while the handler still needed bytes. Subsequent traffic after a stopped
+prefix, processor effects outside the working buffer, and transport timing
+remain unknown.
 
-| Opcode | Replay scope | Receiver gap |
-| --- | --- | --- |
-| `0x43` full buffer | Count 1,092, exact body length and nibble encoding | Edit-buffer application, checksum handling and partial-frame effects |
-| `0x3B` live difference | Nibble and word alignment | Run interpretation, including the original terminal order, and DSP application |
-| `0x4C` DSP control | Single on/off byte | DSP state and audio |
-| `0x61` store | One slot byte in 0–59 and prior full frame | Flash operations, `0x71` generation, interruption and recovery |
-| `0x6C` / `0x6D` bank name | 18-byte set and empty read body | Bank selection, name persistence and reply |
+| Opcode | Model assertions | Synthetic cases |
+| --- | --- | ---: |
+| `0x2A` session | The low bit updates the flag before the trailing read. The handler can wait with the new flag set, accepts any byte as the trailer and sends no immediate reply. | 5 |
+| `0x43` full buffer | Complete words change as they arrive. A bad checksum preserves the received words without reload or reply. A bad trailer emits `0x66`. A valid upload requests reload without a reply. | 5 |
+| `0x3B` difference | Count then start, zero-count continuation in the traced emulator, partial headers and words, and an early terminator treated as word data. At a run boundary the terminator produces `0x71` before reload intent. | 5 |
 
-The PODxt bridge messages, tone CC and bank-select Program Change remain
-outside receiver emulation. Timing and original chunk boundaries are verified
-by the existing #175 differential comparison. Store and bank-name replies in
-that comparison are synthetic.
+The existing device-crate tests retain the legacy terminal-run and
+unknown-baseline comparisons against the corrected host output. The reference
+harness separately checks original host timing and chunk boundaries. Store
+reply provenance, flash operations and interruption, DSP bypass, bank-name
+persistence, PODxt bridge behavior and physical recovery remain open. The
+model's reload effect is the observed control-flow intent, with audio and
+physical timing outside its scope.
 
 ## Validation scope
 
