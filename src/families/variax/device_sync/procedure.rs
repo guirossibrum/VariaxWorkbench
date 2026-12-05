@@ -270,21 +270,24 @@ fn sync_batch<L: Link>(
                     let model = if let Some(candidate) = stores.map(|images| &images[index]) {
                         let program = Program::new(target.model.name(), candidate)?;
                         notice(format!("Storing {label}…"));
-                        write::store_editor_patch(session, target.position, &program, || false)
-                            .map_err(|error| {
-                                report.store_unknown = !matches!(
-                                    error,
-                                    procedures::VerifiedStoreError::BeforeCommit(_)
-                                );
-                                if report.store_unknown {
-                                    format!(
-                                        "{label}: {error} {}",
-                                        procedures::spare_warning(target.position)
-                                    )
-                                } else {
-                                    format!("{label}: {error}")
-                                }
-                            })?;
+                        write::store_editor_patch_with_cancellable_ack(
+                            session,
+                            target.position,
+                            &program,
+                            &stopping,
+                        )
+                        .map_err(|error| {
+                            report.store_unknown =
+                                !matches!(error, procedures::VerifiedStoreError::BeforeCommit(_));
+                            if report.store_unknown {
+                                format!(
+                                    "{label}: {error} {}",
+                                    procedures::spare_warning(target.position)
+                                )
+                            } else {
+                                format!("{label}: {error}")
+                            }
+                        })?;
                         target.model.clone()
                     } else {
                         notice(format!("Reading saved {label}…"));

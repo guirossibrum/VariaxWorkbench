@@ -1030,10 +1030,15 @@ mod tests {
             Action::WriteSelected,
             Report {
                 store_unknown: true,
-                error: Some("No verified read-back".into()),
+                error: Some(
+                    "Cancelled while waiting for the Variax store reply. Slot state is unknown."
+                        .into(),
+                ),
                 ..Default::default()
             },
         );
+        assert!(editor.device_sync.stopped_after_store());
+        assert!(!editor.sync_ready(Action::WriteSelected));
         assert_eq!(editor.pending_changes().len(), 2);
 
         editor.finish_device_sync(
