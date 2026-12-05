@@ -509,12 +509,76 @@ pub(in crate::rig_check) fn mac_host_devices(
     lines
 }
 
+// Only infer absence from a recognizable English profiler tree. A partial or
+// localized device record must not be mistaken for an empty inventory.
+fn mac_usb_inventory_recognized(text: &str) -> bool {
+    let mut lines = text.lines().filter(|line| !line.trim().is_empty());
+    if lines.next().map(str::trim) != Some("USB:") {
+        return false;
+    }
+    let mut section_indent = None;
+    let mut bus_indent = None;
+    let mut bus_heading = false;
+    let mut bus_attribute = false;
+    let mut vendor = false;
+    let mut product = false;
+    let valid_section =
+        |section: Option<usize>, bus: bool, bus_attribute: bool, vendor: bool, product: bool| {
+            section.is_none()
+                || (vendor && product)
+                || (bus && bus_attribute && !vendor && !product)
+        };
+    for raw in lines {
+        let text = raw.trim();
+        let indent = raw.len() - raw.trim_start().len();
+        if text.ends_with(':') && !text.contains(": ") {
+            if indent == 0
+                || !valid_section(section_indent, bus_heading, bus_attribute, vendor, product)
+            {
+                return false;
+            }
+            let name = text.trim_end_matches(':');
+            // A bus is a top-level USB heading with a recognizable name and
+            // controller attribute; nested bus-named records are devices.
+            if bus_indent.is_none() {
+                bus_indent = Some(indent);
+            }
+            bus_heading =
+                Some(indent) == bus_indent && name.starts_with("USB ") && name.ends_with(" Bus");
+            section_indent = Some(indent);
+            bus_attribute = false;
+            vendor = false;
+            product = false;
+        } else if let Some((key, value)) = text.split_once(':') {
+            if section_indent.is_none_or(|parent| indent <= parent) || value.trim().is_empty() {
+                return false;
+            }
+            match key.trim() {
+                "Host Controller Driver" if bus_heading => bus_attribute = true,
+                "Vendor ID" if valid_profiler_usb_id(value) => vendor = true,
+                "Product ID" if valid_profiler_usb_id(value) => product = true,
+                "Vendor ID" | "Product ID" => return false,
+                _ => {}
+            }
+        } else {
+            return false;
+        }
+    }
+    valid_section(section_indent, bus_heading, bus_attribute, vendor, product)
+}
+
+fn valid_profiler_usb_id(value: &str) -> bool {
+    let id = value.split_whitespace().next().unwrap_or("");
+    id.strip_prefix("0x")
+        .is_some_and(|hex| hex.len() == 4 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
 /// The command-only macOS profile. USB-enabled Rig Check uses passive IOKit
 /// observations for the PODxt Live instead of parsing profiler output.
 pub fn mac_devices(commands: &dyn CommandRunner) -> Vec<Line> {
     let mut lines = mac_host_devices(commands, false);
     match commands.run("system_profiler", &["SPUSBDataType"]) {
-        Some(text) if !text.trim().is_empty() => {
+        Some(text) if mac_usb_inventory_recognized(&text) => {
             let devices = mac_line6_usb(&text);
             if devices.is_empty() {
                 lines.push(line("Line 6 USB device", "none detected"));
@@ -744,7 +808,7 @@ mod tests {
             ("sysctl -n machdep.cpu.brand_string".into(), "Apple M1\n".into()),
             (
                 "system_profiler SPUSBDataType".into(),
-                "USB:\n\n    USB 3.1 Bus:\n\n        PODxt Live:\n\n          Product ID: 0x4650\n          Vendor ID: 0x0e41  (Line 6)\n          Serial Number: ABC123456\n          Speed: Up to 12 Mb/s\n          Location ID: 0x01100000 / 2\n\n        Keyboard:\n\n          Product ID: 0x0250\n          Vendor ID: 0x05ac  (Apple Inc.)\n".into(),
+                "USB:\n\n    USB 3.1 Bus:\n          Host Controller Driver: AppleUSBXHCI\n\n        PODxt Live:\n\n          Product ID: 0x4650\n          Vendor ID: 0x0e41  (Line 6)\n          Serial Number: ABC123456\n          Speed: Up to 12 Mb/s\n          Location ID: 0x01100000 / 2\n\n        Keyboard:\n\n          Product ID: 0x0250\n          Vendor ID: 0x05ac  (Apple Inc.)\n".into(),
             ),
             ("kextstat -l".into(), "  101    0 0xffffff7f 0x1000 com.line6.driver.L6PODxtLive (1.0)\n".into()),
         ]));
@@ -837,6 +901,51 @@ mod tests {
         let offline = mac(&unavailable);
         assert_eq!(value(&offline, "macOS version"), [NOT_AVAILABLE]);
         assert_eq!(value(&offline, "Line 6 USB device"), [NOT_AVAILABLE]);
+    }
+
+    #[test]
+    fn mac_command_inventory_requires_recognizable_complete_records() {
+        let read = |output: Option<&str>| {
+            let mut map = BTreeMap::new();
+            if let Some(output) = output {
+                map.insert("system_profiler SPUSBDataType".into(), output.into());
+            }
+            value(&mac_devices(&Canned(map)), "Line 6 USB device")
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        for text in [
+            "USB:\n",
+            "USB:\n  USB Bus:\n    Host Controller Driver: AppleUSBXHCI\n",
+            "USB:\n  USB Bus:\n    Host Controller Driver: AppleUSBXHCI\n    Keyboard:\n      Product ID: 0x1234\n      Vendor ID: 0x05ac\n",
+        ] {
+            assert_eq!(read(Some(text)), ["none detected"]);
+        }
+        let device = "USB:\n  USB Bus:\n    Host Controller Driver: AppleUSBXHCI\n    PODxt Live:\n      Product ID: 0x4650\n      Vendor ID: 0x0e41 (Line 6)\n      Serial Number: SECRET123\n";
+        let found = read(Some(device));
+        assert!(found[0].contains("PODxt Live product 0x4650"));
+        assert!(!found[0].contains("SECRET123"));
+        for text in [
+            None,
+            Some(""),
+            Some("error: command failed"),
+            Some("USB-Geräte:\n"),
+            Some("USB:\n  Gerät:\n    Hersteller-ID: 0x0e41\n"),
+            Some("USB:\n  PODxt Live:\n    Vendor ID: 0x0e41\n"),
+            Some("USB:\n  PODxt Live:\n    Vendor ID: 0x0e41\n    Product ID: invalid\n"),
+            Some("USB:\n  PODxt Live:\n    Product ID:\n"),
+            Some("USB:\n  PODxt Live:\n"),
+            Some(
+                "USB:\n  USB Bus:\n    Host Controller Driver: AppleUSBXHCI\n    Line 6 Bus:\n      Hersteller-ID: 0x0e41\n",
+            ),
+            Some(
+                "USB:\n  Device:\n    Product ID: 0x4650\n    Vendor ID: 0x0e41\n  Broken Bus:\n    Error: unavailable\n",
+            ),
+            Some("USB:\n  USB Bus:\n    Error: unavailable\n"),
+        ] {
+            assert_eq!(read(text), [NOT_AVAILABLE]);
+        }
     }
 
     #[test]
