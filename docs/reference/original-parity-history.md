@@ -487,9 +487,10 @@ bridge/session. The sweep includes one PC and two `0x3C` requests for each of
 
 `L6VariaxPatchManager.PCFilterThread.DoPC` calls
 `L6Editor.OnMIDIPatchChange`, which enters `L6Editor.SetCurrentPatch` and
-`AskSave`. The remaining #463 work is the applicable Save/Discard/Cancel
-decision and held-session CLI replay of an unsynchronized slot. The Follow
-draft replay switch remains closed.
+`AskSave`. Shared desktop and held-session CLI draft replay is implemented,
+including the Save/Discard/Cancel decision. Implementation and pending native
+acceptance are tracked in [#469](https://github.com/guirossibrum/VariaxWorkbench/issues/469).
+Current availability is recorded in the [generated switch state](../switch-state.md).
 
 ### Approved deviation for exceptional Variax library exits
 
