@@ -142,6 +142,8 @@ pub(super) struct VariaxEditor {
     source_path: Option<PathBuf>,
     opening_file: bool,
     opened_candidate: Option<EditorDocument>,
+    #[cfg(feature = "usb")]
+    auditioned_open: Option<EditorDocument>,
     current_patch_buffers: CurrentPatchBuffers,
     save_name_prompt: Option<(bool, diagnostics::Operation)>,
     parked_library: Option<ParkedLibrary>,
@@ -264,6 +266,8 @@ impl VariaxEditor {
             source_path: None,
             opening_file: false,
             opened_candidate: None,
+            #[cfg(feature = "usb")]
+            auditioned_open: None,
             current_patch_buffers: CurrentPatchBuffers::default(),
             save_name_prompt: None,
             parked_library: None,
@@ -675,6 +679,11 @@ impl VariaxEditor {
         ctx: &egui::Context,
         services: &mut EditorServices<'_>,
     ) {
+        #[cfg(feature = "usb")]
+        if self.auditioned_open.is_some() {
+            diagnostics::command_result(Command::OpenFile, Disposition::Blocked);
+            return;
+        }
         if self.is_reading() || self.pending.is_some() {
             diagnostics::command_result(Command::OpenFile, Disposition::Blocked);
             return;
@@ -694,15 +703,24 @@ impl VariaxEditor {
                 self.pend(GuitarPending::Open(OpenDestination::File));
                 Disposition::Queued
             }
-            Ok(document) => {
-                self.open_candidate(document);
-                Disposition::Applied
-            }
+            Ok(document) => self.dispatch_open_candidate(document),
             Err(error) => {
                 self.error = Some(error);
                 Disposition::Failed
             }
         }
+    }
+
+    fn dispatch_open_candidate(&mut self, document: EditorDocument) -> Disposition {
+        #[cfg(feature = "usb")]
+        if let Some(disposition) = self.try_open_audition(&document, &diagnostics::begin()) {
+            if disposition == Disposition::Queued {
+                self.auditioned_open = Some(document);
+            }
+            return disposition;
+        }
+        self.open_candidate(document);
+        Disposition::Applied
     }
 
     fn open_candidate(&mut self, document: EditorDocument) {
@@ -2021,7 +2039,25 @@ impl VariaxEditor {
             .inner
         };
         match choice {
-            Some(Decision::Cancel) => self.cancel_pending(services),
+            Some(Decision::Cancel) => {
+                #[cfg(feature = "usb")]
+                let restore = matches!(
+                    self.pending,
+                    Some(GuitarPending::Open(OpenDestination::File))
+                ) && self.opened_candidate.as_ref().is_some_and(|document| {
+                    document.banks().is_none()
+                        && document
+                            .selected_preset()
+                            .is_some_and(PresetFile::is_legacy_electric)
+                });
+                #[cfg(feature = "usb")]
+                let trace = self.pending_trace.clone();
+                self.cancel_pending(services);
+                #[cfg(feature = "usb")]
+                if restore {
+                    self.restore_declined_open(&trace.unwrap_or_else(diagnostics::begin));
+                }
+            }
             Some(Decision::Save) => {
                 if save_open {
                     self.save_file(ctx, services, true);
@@ -2139,8 +2175,8 @@ impl VariaxEditor {
         match self.pending.take() {
             Some(GuitarPending::Open(OpenDestination::File)) => {
                 if let Some(document) = self.opened_candidate.take() {
-                    self.open_candidate(document);
-                    diagnostics::command_result(Command::OpenFile, Disposition::Applied);
+                    let disposition = self.dispatch_open_candidate(document);
+                    diagnostics::command_result(Command::OpenFile, disposition);
                 }
             }
             Some(GuitarPending::Open(OpenDestination::Library)) => self.return_to_library(),

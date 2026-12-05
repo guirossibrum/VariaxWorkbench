@@ -85,7 +85,7 @@ fn run<B: Backend>(
         _ => None,
     };
     let restore = audition == Some(true);
-    let prior = if audition.is_some() {
+    let prior = if audition.is_some() || matches!(mode, Mode::OpenAudition) {
         None
     } else {
         buffers.current.take()

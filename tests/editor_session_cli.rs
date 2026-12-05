@@ -195,6 +195,7 @@ fn session_help_and_inventory_cover_close_and_family_actions() {
         "variax paste BUFFER --confirm",
         "variax live-edit [--unit ID] --yes --confirm",
         "variax live-edit --cancel",
+        "variax open FILE [OPEN OPTIONS] --audition --yes --confirm [--unit ID]",
         "podxt swap-settings [--confirm]",
         "podxt locker-open INDEX",
         "podxt locker-preview-drop",

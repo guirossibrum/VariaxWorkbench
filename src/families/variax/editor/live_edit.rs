@@ -2,7 +2,9 @@
 use super::diagnostics::{
     self, Command, Decision, Dialog, Disposition, EditorAction, LiveStage, Operation, WidgetInput,
 };
-use super::{FamilyTab, PresetFile, TUNING, VariaxEditor, egui, live_attachment::Attachment};
+use super::{
+    EditorDocument, FamilyTab, PresetFile, TUNING, VariaxEditor, egui, live_attachment::Attachment,
+};
 use crate::editor::{
     detection::DeviceKey,
     tabs::{Connection as TabConnection, DeviceTab},
@@ -122,6 +124,7 @@ enum Action {
     Send,
     Get,
     GetPlayback,
+    OpenAudition,
     LibrarianAudition {
         restore: bool,
     },
@@ -139,7 +142,7 @@ impl Action {
             Self::Select | Self::FollowReplay => Command::LoadSlot,
             Self::Program(_) => Command::SelectDevicePreset,
             Self::Send => Command::SendEditBuffer,
-            Self::LibrarianAudition { .. } => Command::AuditionLibraryModel,
+            Self::OpenAudition | Self::LibrarianAudition { .. } => Command::AuditionLibraryModel,
             Self::Get | Self::GetPlayback => Command::GetEditBuffer,
         }
     }
@@ -281,6 +284,7 @@ impl LiveEdit {
                 Action::Send
                     | Action::Get
                     | Action::GetPlayback
+                    | Action::OpenAudition
                     | Action::LibrarianAudition { .. }
                     | Action::History { .. }
             )
@@ -290,7 +294,11 @@ impl LiveEdit {
     pub(super) fn selecting(&self) -> bool {
         !self.selections.is_empty()
             || self.worker.as_ref().is_some_and(|work| {
-                work.selection.is_some() || matches!(work.action, Action::LibrarianAudition { .. })
+                work.selection.is_some()
+                    || matches!(
+                        work.action,
+                        Action::OpenAudition | Action::LibrarianAudition { .. }
+                    )
             })
     }
 
@@ -372,7 +380,9 @@ impl LiveEdit {
             Action::FollowReplay => !FOLLOW_DRAFT_REPLAY_LOCKED,
             Action::Program(_) => !VARIAX_PRESET_SELECT_LOCKED,
             Action::Send => !MANUAL_EDIT_BUFFER_SEND_LOCKED,
-            Action::LibrarianAudition { .. } => librarian_audition_admission().is_ok(),
+            Action::OpenAudition | Action::LibrarianAudition { .. } => {
+                librarian_audition_admission().is_ok()
+            }
             Action::Get => true,
             Action::GetPlayback => {
                 !variax_workbench::variax_live_buffer::GET_EDIT_BUFFER_PLAYBACK_LOCKED
@@ -1107,8 +1117,38 @@ impl VariaxEditor {
         self.read_edit_buffer(diagnostics::begin());
     }
 
-    /// Returns true while an audition is in flight, or when an admitted send
-    /// failed to start. The browser selection is applied only after the reply.
+    pub(super) fn try_open_audition(
+        &mut self,
+        document: &EditorDocument,
+        trace: &Operation,
+    ) -> Option<Disposition> {
+        if document.banks().is_some()
+            || self.live_edit.attachment.is_none()
+            || !self.live_edit.permits(Action::OpenAudition)
+        {
+            return None;
+        }
+        let preset = document
+            .selected_preset()
+            .filter(|preset| preset.is_legacy_electric())?;
+        let preset = preset.clone();
+        Some(self.start_audition(Action::OpenAudition, preset, trace))
+    }
+
+    pub(super) fn restore_declined_open(&mut self, trace: &Operation) {
+        let preset = self
+            .document
+            .as_ref()
+            .and_then(EditorDocument::selected_preset);
+        let retained = variax_workbench::variax_live_buffer::librarian_restore_target(
+            variax_workbench::variax_live_buffer::LibrarianRestoreState::Pending,
+            preset,
+            |preset| preset.is_legacy_electric(),
+        );
+        self.try_librarian_audition(retained.cloned(), trace, true);
+    }
+
+    /// Admit a Librarian selection only after the optional working-buffer send.
     pub(super) fn try_librarian_audition(
         &mut self,
         preset: Option<PresetFile>,
@@ -1127,9 +1167,22 @@ impl VariaxEditor {
             }
             return None;
         }
+        Some(self.start_audition(action, preset, trace))
+    }
+
+    fn start_audition(
+        &mut self,
+        action: Action,
+        preset: PresetFile,
+        trace: &Operation,
+    ) -> Disposition {
         if !self.edit_buffer_available() || self.live_edit.busy() {
             record(trace, action, Disposition::Blocked);
-            return Some(Disposition::Blocked);
+            if matches!(action, Action::OpenAudition) {
+                self.error =
+                    Some("The Variax working buffer is busy. The file was not opened.".into());
+            }
+            return Disposition::Blocked;
         }
         let model = Model {
             generation: self.live_edit.generation,
@@ -1146,18 +1199,18 @@ impl VariaxEditor {
             &self.follow,
         ) {
             Ok(()) => {
-                self.status = if restore {
+                self.status = if matches!(action, Action::LibrarianAudition { restore: true }) {
                     "Restoring the retained guitar working buffer…"
                 } else {
                     "Loading model into the guitar working buffer…"
                 }
                 .into();
-                Some(Disposition::Queued)
+                Disposition::Queued
             }
             Err(error) => {
                 record(trace, action, Disposition::Failed);
                 self.error = Some(error);
-                Some(Disposition::Failed)
+                Disposition::Failed
             }
         }
     }
@@ -1371,6 +1424,15 @@ impl VariaxEditor {
             }
             .into();
             self.error = result.err();
+            if matches!(work.action, Action::OpenAudition) {
+                self.auditioned_open = None;
+                work.trace.variax_editor(
+                    EditorAction::CommandResult {
+                        command: Command::OpenFile,
+                    },
+                    Disposition::Cancelled,
+                );
+            }
             if matches!(work.action, Action::LibrarianAudition { restore: false }) {
                 self.cancel_browser_load();
             }
@@ -1413,6 +1475,36 @@ impl VariaxEditor {
             return;
         }
         match (work.action, result) {
+            (Action::OpenAudition, result) => {
+                let document = self.auditioned_open.take().expect("queued Open candidate");
+                let disposition = match result {
+                    Ok(Reply::Sent(image)) => {
+                        self.open_candidate(document);
+                        self.live_edit.sent = self.live_model().map(|model| (model, image));
+                        self.live_edit.seen = self.live_model();
+                        Disposition::Applied
+                    }
+                    result => {
+                        self.live_edit.sent = None;
+                        self.live_edit.recalled = None;
+                        self.status =
+                            "Working-buffer audition failed. The file was not opened.".into();
+                        self.error = Some(
+                            result
+                                .err()
+                                .unwrap_or_else(|| "Unexpected Variax audition reply.".into()),
+                        );
+                        Disposition::Failed
+                    }
+                };
+                record(&work.trace, work.action, disposition);
+                work.trace.variax_editor(
+                    EditorAction::CommandResult {
+                        command: Command::OpenFile,
+                    },
+                    disposition,
+                );
+            }
             (Action::LibrarianAudition { restore }, Ok(Reply::Sent(image))) => {
                 if restore {
                     self.status = "Restored the retained guitar working buffer.".into();

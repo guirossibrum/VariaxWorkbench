@@ -773,7 +773,7 @@ gui_inventory! {
         OpenPlacementChoices,
         OpenPickupPositionChoices,
       ];
-      workbench(W::Session) => [ReturnToLibrary,];
+      workbench(W::Session) => [OpenFile, ReturnToLibrary,];
       Coverage::Exempt {
         issue: 366,
         reason: "Desktop menu expansion. The CLI invokes the selected operation directly.",
@@ -783,7 +783,6 @@ gui_inventory! {
         OpenSlotMenu,
       ];
       workbench(W::VariaxInspect) => [
-        OpenFile,
         EditSlot,
         LoadSlot,
       ];

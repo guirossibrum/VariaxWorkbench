@@ -358,6 +358,15 @@ fn partial_upload_cancellation_ends_sysex_and_checks_release() {
 
 #[test]
 fn manual_send_uses_full_upload_even_with_a_same_selection_baseline() {
+    assert_full_upload_with_baseline(Mode::Manual);
+}
+
+#[test]
+fn open_audition_uses_one_full_upload_even_with_a_same_selection_baseline() {
+    assert_full_upload_with_baseline(Mode::OpenAudition);
+}
+
+fn assert_full_upload_with_baseline(mode: Mode) {
     let source = Rendering::load(std::path::Path::new("unused-preferences-path")).unwrap();
     let mut document = fixture();
     let before = render(document.preset(), &source.models, false).unwrap();
@@ -384,7 +393,7 @@ fn manual_send_uses_full_upload_even_with_a_same_selection_baseline() {
         ..Buffers::default()
     };
     run(
-        (None, Mode::Manual),
+        (None, mode),
         &document,
         &mut baseline,
         &Trace::begin(Endpoint::Variax),

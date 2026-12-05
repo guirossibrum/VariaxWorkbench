@@ -25,6 +25,8 @@ pub(super) const HELP: &str = "Variax commands for the active tab (BANK and SLOT
   variax inspect [--slot BANK SLOT]     Inspect the document or a model
   variax open FILE [--cancel | --discard --confirm | --save --confirm | --save-as FILE]
                                         Open in this tab, parking a library when opening a model
+  variax open FILE [OPEN OPTIONS] --audition --yes --confirm [--unit ID]
+                                        Play a compatible model on the guitar before opening it
   variax save-name --rename | --keep-name --confirm | --cancel
                                         Save after choosing how to handle a name mismatch
   variax copy-settings | copy-settings-to-swap
