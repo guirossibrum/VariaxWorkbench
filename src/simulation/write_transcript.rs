@@ -164,6 +164,7 @@ fn receiver() -> EditReceiver {
         words: [9; 1092],
         session_enabled: false,
         dsp_bypass: 0,
+        selected_bank_name: None,
     }
 }
 
@@ -321,6 +322,89 @@ fn application_difference_distinguishes_run_boundaries_from_partial_words() {
         assert_eq!(model.words, expected);
         assert!(model.session_enabled);
     }
+}
+
+const PRIOR_BANK_NAME: [u8; 18] = *b"Prior bank\0\0\0\0\0\0\0\0";
+const REQUESTED_BANK_NAME: [u8; 18] = *b"Updated bank\0\0\0\0\0\0";
+
+#[test]
+fn application_bank_write_intent_precedes_the_trailing_read() {
+    for (body, expected_ram, outcome) in [
+        (&[][..], Some(PRIOR_BANK_NAME), Outcome::Waiting),
+        (&REQUESTED_BANK_NAME[..17], None, Outcome::Waiting),
+        (
+            REQUESTED_BANK_NAME.as_slice(),
+            Some(REQUESTED_BANK_NAME),
+            Outcome::BankTableCommitIntent {
+                trailer_available: false,
+            },
+        ),
+        (
+            &[REQUESTED_BANK_NAME.as_slice(), &[0xff, 0xff]].concat(),
+            Some(REQUESTED_BANK_NAME),
+            Outcome::BankTableCommitIntent {
+                trailer_available: false,
+            },
+        ),
+        (
+            &[REQUESTED_BANK_NAME.as_slice(), &[0xff, 0xf7]].concat(),
+            Some(REQUESTED_BANK_NAME),
+            Outcome::BankTableCommitIntent {
+                trailer_available: true,
+            },
+        ),
+    ] {
+        let mut model = receiver();
+        model.selected_bank_name = Some(PRIOR_BANK_NAME);
+        assert_eq!(model.receive(0x6c, body), outcome);
+        assert_eq!(model.selected_bank_name, expected_ram);
+        assert_eq!(model.words, [9; 1092]);
+    }
+}
+
+#[test]
+fn application_bank_readback_observes_the_fixture_ram_entry() {
+    let mut model = receiver();
+    model.selected_bank_name = Some(PRIOR_BANK_NAME);
+    let request = guitar(0x6d, &[]);
+    let rename = guitar(0x6c, &REQUESTED_BANK_NAME);
+
+    // The host trace includes the rename request. In this fixture only the
+    // read reaches the model, so the observed RAM name differs from the request.
+    assert_eq!(
+        replay(
+            [
+                guitar(0x2a, &[1]),
+                rename.clone(),
+                request.clone(),
+                guitar(0x2a, &[0]),
+            ],
+            |frame| {
+                if frame[6] == 0x6d {
+                    let observed = model.receive(frame[6], &frame[7..]);
+                    assert_eq!(observed, Outcome::BankNameReplyFromRam(PRIOR_BANK_NAME));
+                    assert_ne!(observed, Outcome::BankNameReplyFromRam(REQUESTED_BANK_NAME));
+                }
+            },
+        ),
+        Ok(BTreeSet::from([0x6c, 0x6d]))
+    );
+    assert_eq!(model.selected_bank_name, Some(PRIOR_BANK_NAME));
+
+    assert_eq!(
+        model.receive(rename[6], &rename[7..]),
+        Outcome::BankTableCommitIntent {
+            trailer_available: true
+        }
+    );
+    assert_eq!(model.receive(0x6d, &[]), Outcome::Waiting);
+    assert_eq!(model.receive(0x6d, &[0]), Outcome::Unknown);
+    assert_eq!(
+        model.receive(request[6], &request[7..]),
+        Outcome::BankNameReplyFromRam(REQUESTED_BANK_NAME)
+    );
+    assert_eq!(model.selected_bank_name, Some(REQUESTED_BANK_NAME));
+    assert_eq!(model.words, [9; 1092]);
 }
 
 #[test]

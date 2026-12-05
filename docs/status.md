@@ -44,7 +44,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 - The [#25 application receiver](research/receiver-simulation.md#workbench-application-write-transcript-replay)
   covers 17 synthetic session and edit-buffer cases and two existing terminal-run
   and unknown-baseline tests. DSP bypass adds five prefix cases and one cleanup
-  sequence. Physical behavior remains unverified by this model.
+  sequence. Bank names add five write prefixes and a RAM readback sequence.
+  Physical behavior remains unverified by this model.
 
 Each of the eight selected [#33 offline suites](https://github.com/guirossibrum/VariaxWorkbench/issues/33#issuecomment-7424641842)
 met its own fivefold target.
