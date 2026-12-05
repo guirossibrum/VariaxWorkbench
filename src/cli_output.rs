@@ -67,6 +67,13 @@ pub enum ExecutionFailure {
     CleanupFailed,
 }
 
+/// This signal records a known unsafe resource, not proof that a route is verified.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ResourceState {
+    NoUncertaintyObserved,
+    RequiresVerification,
+}
+
 #[derive(Debug)]
 pub struct CommandError {
     pub status: Status,
@@ -74,6 +81,7 @@ pub struct CommandError {
     pub reported: bool,
     stdout_error: Option<io::ErrorKind>,
     pub(crate) execution_failure: ExecutionFailure,
+    resource_state: ResourceState,
 }
 
 impl CommandError {
@@ -88,6 +96,7 @@ impl CommandError {
             } else {
                 ExecutionFailure::Failed
             },
+            resource_state: ResourceState::NoUncertaintyObserved,
         }
     }
 
@@ -109,6 +118,10 @@ impl CommandError {
         self.execution_failure
     }
 
+    pub fn resource_state(&self) -> ResourceState {
+        self.resource_state
+    }
+
     /// A checked release failure remains reportable even if the output is gone.
     #[cfg(any(
         test,
@@ -119,12 +132,22 @@ impl CommandError {
         self.detail.push_str(detail);
         self.stdout_error = Some(io::ErrorKind::Other);
         self.execution_failure = ExecutionFailure::CleanupFailed;
+        self.resource_state = ResourceState::RequiresVerification;
         self
     }
 
     #[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
     pub(crate) fn with_execution_failure(mut self, failure: ExecutionFailure) -> Self {
         self.execution_failure = failure;
+        if failure == ExecutionFailure::CleanupFailed {
+            self.resource_state = ResourceState::RequiresVerification;
+        }
+        self
+    }
+
+    #[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
+    pub(crate) fn with_uncertain_resource(mut self) -> Self {
+        self.resource_state = ResourceState::RequiresVerification;
         self
     }
 
