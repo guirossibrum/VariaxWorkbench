@@ -222,8 +222,7 @@ fn write_selected_and_multi_slot_sync_only_wait_for_acks() {
     }
 }
 
-// Characterize the shared call boundary for #434. These are observations of
-// the current #463 caller, including where it defers Stop past the ACK wait.
+// Stop before ACK acceptance leaves the active slot unknown (#434).
 #[test]
 fn sync_stop_boundaries_classify_the_active_store_and_release_the_route() {
     use crate::variax_device_sync::{Batch, TaskPlayback, sync_with_playback};
@@ -246,22 +245,22 @@ fn sync_stop_boundaries_classify_the_active_store_and_release_the_route() {
     let bridges = fixture();
     let location = bridges[0].location.as_ref().unwrap();
 
-    for (case, stop_stage, stop_outcome, ack, expected_polls) in [
+    for (case, stop_stage, stop_outcome, ack, accepted) in [
         (
             "between patches",
             Stage::WaitForReply,
             Outcome::Reply,
             true,
-            1,
+            true,
         ),
-        ("pending ACK", Stage::Poll, Outcome::NoPacket, false, 150),
-        ("same-poll ACK", Stage::Poll, Outcome::Packet, true, 1),
+        ("pending ACK", Stage::Poll, Outcome::NoPacket, false, false),
+        ("same-poll ACK", Stage::Poll, Outcome::Packet, true, false),
     ] {
         let mut script = Vec::new();
         enter_block(&mut script);
         store_script(&mut script, first.position, &stores[0], ack);
         wrapped(&mut script, &[0x4c, 0]);
-        if ack {
+        if accepted {
             script.push((vec![0xc0, first.position.program_number()], None));
         }
         wrapped(&mut script, &[0x2a, 0]);
@@ -315,9 +314,9 @@ fn sync_stop_boundaries_classify_the_active_store_and_release_the_route() {
         .unwrap();
 
         assert_eq!(stopped_after_polls.get(), Some(1), "{case}");
-        assert_eq!(polls.get(), expected_polls, "{case}");
-        assert_eq!(report.store_unknown, !ack, "{case}");
-        if ack {
+        assert_eq!(polls.get(), 1, "{case}");
+        assert_eq!(report.store_unknown, !accepted, "{case}");
+        if accepted {
             let [(bank, slot, _)] = report.verified.as_slice() else {
                 panic!("{case}: expected only the acknowledged slot");
             };
@@ -331,7 +330,7 @@ fn sync_stop_boundaries_classify_the_active_store_and_release_the_route() {
             assert!(report.verified.is_empty(), "{case}");
             assert!(
                 report.error.unwrap().contains(
-                    "Timed out waiting for the Variax store reply. Slot state is unknown."
+                    "Cancelled while waiting for the Variax store reply. Slot state is unknown."
                 ),
                 "{case}"
             );
@@ -396,6 +395,90 @@ fn silent_store_keeps_pending_slots_and_warning_even_if_release_fails() {
             }
         );
         assert!(!fake.pauses.borrow().contains(&Duration::from_secs(120)));
+    }
+}
+
+#[test]
+fn cli_stopped_store_keeps_prior_slots_and_draft() {
+    use line6_devices::{
+        gate::Operation,
+        session::{Observation, Outcome, Stage, with_observer},
+    };
+    use std::rc::Rc;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let request = request(
+        W::DeviceVariaxSync,
+        tmp.path(),
+        &[
+            "--slot",
+            "2",
+            "0",
+            "--slot",
+            "2",
+            "1",
+            "--slot",
+            "2",
+            "2",
+            "--yes",
+            "--confirm",
+        ],
+    );
+    let draft = std::fs::read(&request.draft).unwrap();
+    for stop_before_commit in [true, false] {
+        let mut prepared = prepared_stores(&request);
+        prepared.stores.as_mut().unwrap()[1] = image(prepared.targets[1].model.name(), 3);
+        let script = operation_script(&prepared, &[true, !stop_before_commit]);
+        let candidate = &prepared.stores.as_ref().unwrap()[1];
+        let mut upload = vec![0x43, 4, 4, 4, 0, 0, 0];
+        upload.extend(encode(candidate));
+        let fake = Rc::new(Fake {
+            cancel_on: stop_before_commit.then(|| command(&upload)[..256].to_vec()),
+            guitar_script: RefCell::new(Some(script)),
+            ..Default::default()
+        });
+        let observer = {
+            let fake = Rc::clone(&fake);
+            let ack_packets = Cell::new(0);
+            Rc::new(move |event: Observation| {
+                if event.request == Some(Operation::VariaxStoreRestore)
+                    && event.stage == Stage::Poll
+                    && event.outcome == Outcome::Packet
+                {
+                    ack_packets.set(ack_packets.get() + 1);
+                    if !stop_before_commit && ack_packets.get() == 2 {
+                        fake.cancelled.set(true);
+                    }
+                }
+            })
+        };
+        let report = with_observer(observer, || {
+            run_prepared(
+                &request,
+                prepared,
+                &trace(),
+                || Ok(fixture()),
+                fake.as_ref(),
+            )
+        })
+        .unwrap();
+
+        let unit = &report.units[0];
+        let slots = unit.variax_sync.as_ref().unwrap();
+        assert_eq!(unit.state, State::SlotStateUnknown);
+        assert!(unit.detail.as_deref().unwrap().contains(
+            "Cancelled while waiting for the Variax store reply. Slot state is unknown."
+        ));
+        assert_eq!(slots.verified, [(2, 0)]);
+        assert_eq!(slots.pending, [(2, 1), (2, 2)]);
+        assert!(slots.store_unknown);
+        assert_eq!(std::fs::read(&request.draft).unwrap(), draft);
+        assert_eq!(*fake.store_delays.borrow(), [Duration::from_millis(100); 2]);
+        assert_eq!(
+            fake.closed.get(),
+            2,
+            "checked release of the bridge and guitar"
+        );
     }
 }
 

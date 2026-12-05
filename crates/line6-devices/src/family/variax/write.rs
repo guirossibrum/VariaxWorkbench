@@ -680,16 +680,42 @@ pub fn store_editor_patch<L: Link>(
     session: &mut Session<L>,
     preset: Preset,
     program: &Program<'_>,
+    stopping: impl FnMut() -> bool,
+) -> Result<(), super::procedures::VerifiedStoreError> {
+    store_editor_patch_impl(session, preset, program, true, stopping)
+}
+
+/// Finish the patch transfer and commit, then honor Stop during the ACK wait.
+pub fn store_editor_patch_with_cancellable_ack<L: Link>(
+    session: &mut Session<L>,
+    preset: Preset,
+    program: &Program<'_>,
+    stopping: impl FnMut() -> bool,
+) -> Result<(), super::procedures::VerifiedStoreError> {
+    store_editor_patch_impl(session, preset, program, false, stopping)
+}
+
+fn store_editor_patch_impl<L: Link>(
+    session: &mut Session<L>,
+    preset: Preset,
+    program: &Program<'_>,
+    cancel_before_commit: bool,
     mut stopping: impl FnMut() -> bool,
 ) -> Result<(), super::procedures::VerifiedStoreError> {
     use super::procedures::VerifiedStoreError;
     use crate::session::Wait;
 
     let mut committing = false;
-    let result = send_store(session, preset, program, &mut stopping, |_| {
-        committing = true;
-        Ok(())
-    });
+    let result = send_store(
+        session,
+        preset,
+        program,
+        || cancel_before_commit && stopping(),
+        |_| {
+            committing = true;
+            Ok(())
+        },
+    );
     result.map_err(|error| {
         if committing {
             VerifiedStoreError::Unknown(error.to_string())

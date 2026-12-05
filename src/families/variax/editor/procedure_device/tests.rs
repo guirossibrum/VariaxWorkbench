@@ -876,7 +876,11 @@ fn mac_held_library_writes_match_scoped_ack_only_bytes() {
 
 #[test]
 fn sync_write_reselects_after_stop_but_skips_post_task_playback() {
-    use std::cell::Cell;
+    use line6_devices::{
+        gate::Operation,
+        session::{Observation, Outcome, Stage, with_observer},
+    };
+    use std::{cell::Cell, rc::Rc};
     use variax_workbench::variax_device_sync::{Batch, TaskPlayback, sync_with_playback};
 
     for route in [
@@ -906,18 +910,32 @@ fn sync_write_reselects_after_stop_but_skips_post_task_playback() {
             wire.send(BRIDGE_OFF);
             let mut quiet = Quiet;
             let mut session = Session::new(&mut wire, &LibraryOnly, &mut quiet);
-            let stopped = Cell::new(false);
-            let report = sync_with_playback(
-                &mut session,
-                Batch {
-                    models: &targets,
-                    banks: &[],
-                    stores: Some(&images),
-                },
-                Some(&playback),
-                || stopped.get(),
-                |_| stopped.set(stop),
-            );
+            let stopped = Rc::new(Cell::new(false));
+            let observer = {
+                let stopped = Rc::clone(&stopped);
+                Rc::new(move |event: Observation| {
+                    if stop
+                        && event.request == Some(Operation::VariaxStoreRestore)
+                        && event.stage == Stage::WaitForReply
+                        && event.outcome == Outcome::Reply
+                    {
+                        stopped.set(true);
+                    }
+                })
+            };
+            let report = with_observer(observer, || {
+                sync_with_playback(
+                    &mut session,
+                    Batch {
+                        models: &targets,
+                        banks: &[],
+                        stores: Some(&images),
+                    },
+                    Some(&playback),
+                    || stopped.get(),
+                    |_| {},
+                )
+            });
             assert_eq!(
                 report.verified.len(),
                 if fail {
