@@ -728,6 +728,129 @@ mod stage_acceptance;
 pub(super) mod read_recovery;
 
 #[test]
+fn locker_rename_dialog_accepts_and_cancels_without_losing_staged_tones() {
+    use crate::editor::podxt_panel::locker::tests::HeadlessLocker;
+    use variax_workbench::session_log::{SessionLog, Severity};
+
+    let ctx = egui::Context::default();
+    let (mut app, _) = connected_fixture(&ctx);
+    let dir = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open_lossless_for_test(Some(dir.path().into()), Severity::Trace);
+    diagnostics::use_log(&ctx, log.clone());
+    let locker = HeadlessLocker::new(&ctx);
+    locker.set_height(640.0);
+    locker.click(&ctx, &mut app, false, "Tone Locker");
+    locker.click(&ctx, &mut app, true, "Tones · 1/128 loaded");
+    let row = locker
+        .labels()
+        .into_iter()
+        .find(|label| label.starts_with("5B · Saved 5B"))
+        .unwrap();
+    locker.click(&ctx, &mut app, true, &row);
+    locker.click(&ctx, &mut app, true, "Stage file editor tone → 5B");
+    let slot = Location::tone_from_label("5B").unwrap();
+    let before = app.podxt().live.locker.staged(slot).unwrap().clone();
+
+    let select_all = egui::Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    };
+    locker.click(&ctx, &mut app, true, "Rename");
+    assert!(
+        app.podxt().live.locker_rename_open(),
+        "rename dialog must open"
+    );
+    locker.child_input(
+        &ctx,
+        &mut app,
+        vec![
+            select_all.clone(),
+            egui::Event::Text("Private draft".into()),
+        ],
+    );
+    locker.click(&ctx, &mut app, true, "Cancel");
+    assert_eq!(
+        app.podxt().live.locker.staged(slot).unwrap().as_bytes(),
+        before.as_bytes()
+    );
+
+    locker.click(&ctx, &mut app, true, "Rename");
+    locker.child_input(
+        &ctx,
+        &mut app,
+        vec![
+            select_all.clone(),
+            egui::Event::Key {
+                key: egui::Key::Backspace,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    assert_eq!(app.podxt().live.locker.rename_text(), "");
+    locker.click(&ctx, &mut app, true, "OK");
+    assert!(
+        app.podxt().live.locker_rename_open(),
+        "blank name should leave the dialog open"
+    );
+    assert_eq!(
+        app.podxt().live.locker.staged(slot).unwrap().as_bytes(),
+        before.as_bytes()
+    );
+    locker.child_input(
+        &ctx,
+        &mut app,
+        vec![egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert_eq!(
+        app.podxt().live.locker.staged(slot).unwrap().as_bytes(),
+        before.as_bytes()
+    );
+
+    locker.click(&ctx, &mut app, true, "Rename");
+    locker.child_input(
+        &ctx,
+        &mut app,
+        vec![select_all, egui::Event::Text("Private accepted".into())],
+    );
+    locker.click(&ctx, &mut app, true, "OK");
+    assert_eq!(
+        app.podxt().live.locker.staged(slot).unwrap().name(),
+        "Private accepted"
+    );
+    assert_eq!(
+        app.podxt().live.snapshot.library[&slot.address()].name(),
+        "Saved 5B"
+    );
+    drop(guard);
+    let output = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    assert!(!output.contains("Private"));
+    let rows: Vec<serde_json::Value> = output
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    for disposition in ["applied", "failed", "cancelled"] {
+        assert!(rows.iter().any(|row| {
+            row["podxt_action"] == "stage_slot_rename" && row["disposition"] == disposition
+        }));
+    }
+    assert!(rows.iter().any(|row| {
+        row["podxt_action"] == "discard_text_draft" && row["disposition"] == "applied"
+    }));
+}
+
+#[test]
 fn tone_locker_keeps_staged_destination_without_device_requests() {
     use crate::editor::podxt_panel::locker::tests::HeadlessLocker;
 

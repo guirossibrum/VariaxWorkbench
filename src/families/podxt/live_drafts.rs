@@ -567,6 +567,9 @@ impl LockerDrafts {
         name: &str,
         library: &BTreeMap<u16, EditBuffer>,
     ) -> Result<(), String> {
+        if name.is_empty() {
+            return Err("Enter a name for the tone.".into());
+        }
         let mut tone = self.tone(slot, library)?;
         if tone.name() == name {
             return Ok(());

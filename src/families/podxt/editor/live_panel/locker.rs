@@ -44,6 +44,8 @@ pub(super) struct Locker {
     queued: Option<(Transaction, CommandLog)>,
     new_name: String,
     rename_draft: Option<TraceOperation>,
+    rename_slot: Option<Location>,
+    rename_log: Option<CommandLog>,
     status: String,
     switch_preview: Option<Location>,
 }
@@ -99,6 +101,15 @@ impl SessionCopies<Location> for SyncCopies<'_> {
 }
 
 impl Locker {
+    pub(super) fn rename_open(&self) -> bool {
+        self.rename_slot.is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn rename_text(&self) -> &str {
+        &self.new_name
+    }
+
     pub(super) fn dirty(&self) -> bool {
         self.modified_count() != 0
     }
@@ -785,6 +796,10 @@ impl Locker {
     }
 
     pub(super) fn record_rename_discard(&mut self, input: PodxtCommandInput) {
+        self.rename_slot = None;
+        if let Some(log) = self.rename_log.take() {
+            log.finish(Disposition::Cancelled);
+        }
         if let Some(operation) = self.rename_draft.take() {
             operation.podxt_command(PodxtAction::DiscardTextDraft, input, Disposition::Applied);
         }
@@ -823,6 +838,9 @@ impl Locker {
             return;
         };
         let Ok(payload) = self.payload(slot, snapshot) else {
+            return;
+        };
+        let Ok(tone) = self.tone(slot, snapshot) else {
             return;
         };
         ui.label(format!(
@@ -896,28 +914,65 @@ impl Locker {
                 self.switch_preview = Some(slot);
             }
         });
-        ui.add_enabled_ui(
-            !self.syncing() && slot.kind() != BankKind::AmpSetups,
-            |ui| {
-                ui.horizontal(|ui| {
-                    if ui.text_edit_singleline(&mut self.new_name).changed() {
-                        self.rename_draft = (self.new_name != payload.name())
+        let mut opened_rename = false;
+        if let Some(log) = ui
+            .add_enabled(
+                !self.syncing() && slot.kind() != BankKind::AmpSetups,
+                egui::Button::new("Rename"),
+            )
+            .podxt_command(PodxtAction::StageSlotRename)
+        {
+            self.new_name = tone.name().to_owned();
+            self.rename_slot = Some(slot);
+            self.rename_draft = None;
+            self.status.clear();
+            log.record(Disposition::Queued);
+            self.rename_log = Some(log);
+            opened_rename = true;
+        }
+        if self.rename_slot == Some(slot) {
+            let modal =
+                egui::Modal::new(egui::Id::new("podxt-locker-rename")).show(ui.ctx(), |ui| {
+                    ui.heading("Rename");
+                    ui.label("Enter a new name for the tone:");
+                    let response = ui.add(
+                        egui::TextEdit::singleline(&mut self.new_name)
+                            .id(egui::Id::new("podxt-locker-rename-input")),
+                    );
+                    if opened_rename {
+                        response.request_focus();
+                    }
+                    if response.changed() {
+                        self.rename_draft = (self.new_name != tone.name())
                             .then(|| diagnostics::operation(ui.ctx()));
                     }
-                    if let Some(log) = ui
-                        .button("Stage rename")
-                        .podxt_command(PodxtAction::StageSlotRename)
-                    {
-                        let result = self.staging.rename(slot, &self.new_name, &snapshot.library);
-                        if result.is_ok() {
-                            self.rename_draft = None;
-                        }
-                        log.result(result.is_ok());
-                        self.remember(result, "Rename staged for Sync.");
+                    if !self.status.is_empty() {
+                        ui.label(&self.status);
                     }
+                    ui.horizontal(|ui| {
+                        let cancel = ui.button("Cancel").clicked();
+                        let accept = ui.button("OK").podxt_command(PodxtAction::StageSlotRename);
+                        (cancel, accept)
+                    })
+                    .inner
                 });
-            },
-        );
+            let dismissed = modal.should_close();
+            let (cancel, accept) = modal.inner;
+            if let Some(log) = accept {
+                let result = self.staging.rename(slot, &self.new_name, &snapshot.library);
+                log.result(result.is_ok());
+                if result.is_ok() {
+                    self.rename_slot = None;
+                    self.rename_draft = None;
+                    if let Some(open_log) = self.rename_log.take() {
+                        open_log.finish(Disposition::Applied);
+                    }
+                }
+                self.remember(result, "Rename staged for Sync.");
+            } else if cancel || dismissed {
+                self.record_rename_discard(PodxtCommandInput::Other);
+            }
+        }
         if let Some(target) = self.switch_preview {
             egui::Window::new("Review PODxt channel change")
                 .collapsible(false)

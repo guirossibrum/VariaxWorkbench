@@ -46,6 +46,25 @@ fn queue(locker: &mut Locker, trace: &Trace, backup: &FilePath) {
 const COMMIT: [u8; 7] = [0xf0, 0, 1, 0x0c, 3, 0x72, 0xf7];
 const ACK: [u8; 7] = [0xf0, 0, 1, 0x0c, 3, 0x50, 0xf7];
 
+#[test]
+fn locker_rename_rejects_empty_submissions_without_changing_staged_edits() {
+    let root = tempfile::tempdir().unwrap();
+    let backup = store::backup(root.path());
+    let trace = Trace::begin(Endpoint::Podxt);
+    let mut locker = Locker::default();
+    cmd(
+        &mut locker,
+        &trace,
+        &["load-backup", backup.to_str().unwrap()],
+    );
+    cmd(&mut locker, &trace, &["rename", "1A", "First"]);
+    assert!(command(&mut locker, &trace, &["rename", "1A", ""]).is_err());
+    cmd(&mut locker, &trace, &["queue", "sync"]);
+    let prepared = cmd(&mut locker, &trace, &["prepare", "1A"]);
+    assert!(prepared.contains("First"));
+    assert!(cmd(&mut locker, &trace, &["cancel"]).contains("Staged edits retained"));
+}
+
 fn addressed_write(slot: Slot, name: &str) -> Vec<u8> {
     let mut write = vec![
         0xf0,
