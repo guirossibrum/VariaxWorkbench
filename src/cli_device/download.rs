@@ -360,6 +360,71 @@ impl Downloads {
         standalone: bool,
         terminal: DownloadTerminal<'_>,
     ) -> Result<DownloadOutcome, CommandError> {
+        self.execute_with(
+            args,
+            root,
+            output,
+            standalone,
+            (terminal, super::require_native_devices),
+            |downloads, request, trace, output, startup_choice, terminal| {
+                #[cfg(all(
+                    not(test),
+                    feature = "usb",
+                    any(target_os = "linux", target_os = "macos")
+                ))]
+                {
+                    let _cancellation =
+                        super::native::Cancellation::install().map_err(|error| error.detail)?;
+                    downloads.execute_approved(
+                        request,
+                        trace,
+                        output,
+                        startup_choice,
+                        terminal,
+                        (
+                            super::system_inventory,
+                            &super::native::Native,
+                            crate::session_log::default_data_root,
+                        ),
+                    )
+                }
+                #[cfg(not(all(
+                    not(test),
+                    feature = "usb",
+                    any(target_os = "linux", target_os = "macos")
+                )))]
+                {
+                    let _ = (downloads, startup_choice, terminal);
+                    let error = "Connected editor reads require a supported USB build.";
+                    Progress::new("unavailable", 0, 0, Some(error))
+                        .with_outcome(Status::Refused)
+                        .write(request.family, request.json, output)?;
+                    let _ = trace;
+                    Err(CommandError::refused(error).reported())
+                }
+            },
+        )
+    }
+
+    pub(super) fn execute_with<W: Write>(
+        &mut self,
+        args: &[OsString],
+        root: &Operation,
+        output: &mut W,
+        standalone: bool,
+        (terminal, available): (
+            DownloadTerminal<'_>,
+            impl FnOnce() -> Result<(), CommandError>,
+        ),
+        run: impl FnOnce(
+            &mut Self,
+            &Request,
+            &Operation,
+            &mut W,
+            Option<&super::startup_backup::Choice>,
+            DownloadTerminal<'_>,
+        ) -> Result<DownloadOutcome, CommandError>,
+    ) -> Result<DownloadOutcome, CommandError> {
         let (args, startup_choice) = super::startup_backup::extract_choice(args)?;
         let request = Request::parse(&args).map_err(CommandError::usage)?;
         let trace = root.child(match request.family {
@@ -370,22 +435,32 @@ impl Downloads {
             &request,
             &trace,
             output,
-            standalone,
-            startup_choice.as_ref(),
-            terminal,
+            (standalone, startup_choice.as_ref()),
+            (terminal, available),
+            run,
         );
         trace.finished(result.as_ref().is_ok_and(|outcome| outcome.startup.is_ok()));
         result
     }
 
-    fn execute_request(
+    fn execute_request<W: Write>(
         &mut self,
         request: &Request,
         trace: &Operation,
-        output: &mut impl Write,
-        standalone: bool,
-        startup_choice: Option<&super::startup_backup::Choice>,
-        terminal: DownloadTerminal<'_>,
+        output: &mut W,
+        (standalone, startup_choice): (bool, Option<&super::startup_backup::Choice>),
+        (terminal, available): (
+            DownloadTerminal<'_>,
+            impl FnOnce() -> Result<(), CommandError>,
+        ),
+        run: impl FnOnce(
+            &mut Self,
+            &Request,
+            &Operation,
+            &mut W,
+            Option<&super::startup_backup::Choice>,
+            DownloadTerminal<'_>,
+        ) -> Result<DownloadOutcome, CommandError>,
     ) -> Result<DownloadOutcome, CommandError> {
         let emit = |progress: Progress<'_>, output: &mut _| {
             progress.write(request.family, request.json, output)
@@ -435,7 +510,7 @@ impl Downloads {
                 "Use --output FILE to save the capture, or use device download within session.",
             ));
         }
-        super::require_native_devices()?;
+        available()?;
         for path in [&request.output, &request.edited_output]
             .into_iter()
             .flatten()
@@ -448,90 +523,87 @@ impl Downloads {
                 }
             }
         }
-        #[cfg(all(
-            not(test),
-            feature = "usb",
-            any(target_os = "linux", target_os = "macos")
-        ))]
+        run(self, request, trace, output, startup_choice, terminal)
+    }
+
+    #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+    pub(super) fn execute_approved<B: super::workflow::Backend>(
+        &mut self,
+        request: &Request,
+        trace: &Operation,
+        output: &mut impl Write,
+        startup_choice: Option<&super::startup_backup::Choice>,
+        terminal: DownloadTerminal<'_>,
+        (inventory, backend, root): (
+            impl FnOnce() -> Result<Vec<super::Bridge>, String>,
+            &B,
+            impl FnOnce() -> Option<PathBuf>,
+        ),
+    ) -> Result<DownloadOutcome, CommandError> {
+        let emit = |progress: Progress<'_>, output: &mut _| {
+            progress.write(request.family, request.json, output)
+        };
+        let result = super::workflow::downloads::run(
+            self,
+            request,
+            trace,
+            inventory,
+            backend,
+            |progress| emit(progress, output),
+        )?;
+        if request.kind != Kind::VariaxBackupBundle
+            && let Some(capture) = &result.download
         {
-            let _cancellation =
-                super::native::Cancellation::install().map_err(|error| error.detail)?;
-            let result = super::workflow::downloads::run(
-                self,
-                request,
-                trace,
-                super::system_inventory,
-                &super::native::Native,
-                |progress| emit(progress, output),
-            )?;
-            if request.kind != Kind::VariaxBackupBundle
-                && let Some(capture) = &result.download
-            {
-                let library = request
-                    .output
-                    .as_ref()
-                    .map(|path| (path, capture.bytes.as_slice()));
-                let edited = request
-                    .edited_output
-                    .as_ref()
-                    .zip(capture.edited_tone.as_deref());
-                for (path, bytes) in library.into_iter().chain(edited) {
-                    if let Err(error) = crate::document::save_new(path, bytes) {
-                        emit(
-                            Progress::new("save_failed", result.count, result.count, Some(&error))
-                                .with_outcome(Status::Failed),
-                            output,
-                        )?;
-                        return Err(CommandError::from(error).reported());
-                    }
+            let library = request
+                .output
+                .as_ref()
+                .map(|path| (path, capture.bytes.as_slice()));
+            let edited = request
+                .edited_output
+                .as_ref()
+                .zip(capture.edited_tone.as_deref());
+            for (path, bytes) in library.into_iter().chain(edited) {
+                if let Err(error) = crate::document::save_new(path, bytes) {
+                    emit(
+                        Progress::new("save_failed", result.count, result.count, Some(&error))
+                            .with_outcome(Status::Failed),
+                        output,
+                    )?;
+                    return Err(CommandError::from(error).reported());
                 }
             }
-            let detail = match &result.download {
-                Some(capture) if matches!(request.kind, Kind::PodxtRefresh { initial: true }) => {
-                    capture.selection.map(|(_, index)| {
-                        let channel = line6_devices::family::podxt::Location::new(
-                            line6_devices::family::podxt::BankKind::Tones,
-                            index.try_into().expect("PODxt channel index"),
-                        )
-                        .expect("valid PODxt channel");
-                        let state = if capture.edited_tone.is_some() {
-                            " · working-buffer copy imported"
-                        } else {
-                            ""
-                        };
-                        format!("Playing channel {}{state}", channel.label())
-                    })
-                }
-                _ => None,
-            };
-            emit(
-                Progress::new("complete", result.count, result.count, detail.as_deref()),
-                output,
-            )?;
-            Ok(finish_completed(
-                request,
-                result,
-                trace,
-                startup_choice,
-                crate::session_log::default_data_root().as_deref(),
-                &super::native::Native,
-                terminal,
-            ))
         }
-        #[cfg(not(all(
-            not(test),
-            feature = "usb",
-            any(target_os = "linux", target_os = "macos")
-        )))]
-        {
-            let _ = (startup_choice, terminal.input, terminal.errors);
-            let error = "Connected editor reads require a supported USB build.";
-            emit(
-                Progress::new("unavailable", 0, 0, Some(error)).with_outcome(Status::Refused),
-                output,
-            )?;
-            Err(CommandError::refused(error).reported())
-        }
+        let detail = match &result.download {
+            Some(capture) if matches!(request.kind, Kind::PodxtRefresh { initial: true }) => {
+                capture.selection.map(|(_, index)| {
+                    let channel = line6_devices::family::podxt::Location::new(
+                        line6_devices::family::podxt::BankKind::Tones,
+                        index.try_into().expect("PODxt channel index"),
+                    )
+                    .expect("valid PODxt channel");
+                    let state = if capture.edited_tone.is_some() {
+                        " · working-buffer copy imported"
+                    } else {
+                        ""
+                    };
+                    format!("Playing channel {}{state}", channel.label())
+                })
+            }
+            _ => None,
+        };
+        emit(
+            Progress::new("complete", result.count, result.count, detail.as_deref()),
+            output,
+        )?;
+        Ok(finish_completed(
+            request,
+            result,
+            trace,
+            startup_choice,
+            root().as_deref(),
+            backend,
+            terminal,
+        ))
     }
 }
 

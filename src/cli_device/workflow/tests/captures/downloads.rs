@@ -650,3 +650,171 @@ fn session_download_resolves_script_choices_without_consuming_input_or_losing_ca
         );
     }
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn injected_command_uses_real_consent_download_and_backup_orchestration() {
+    use crate::cli_device::download::DownloadTerminal;
+    use std::cell::Cell;
+
+    for choice in ["--skip", "--cancel"] {
+        let backend = CaptureBackend::default();
+        let discovered = Cell::new(0);
+        let mut errors = Vec::new();
+        let mut output = Vec::new();
+        let args = ["podxt", choice].map(OsString::from);
+        let result = Downloads::default()
+            .execute_with(
+                &args,
+                &Trace::begin(Endpoint::Workbench),
+                &mut output,
+                false,
+                (
+                    DownloadTerminal {
+                        input: None,
+                        errors: &mut errors,
+                    },
+                    || Ok(()),
+                ),
+                |downloads, request, trace, output, decision, terminal| {
+                    downloads.execute_approved(
+                        request,
+                        trace,
+                        output,
+                        decision,
+                        terminal,
+                        (
+                            || {
+                                discovered.set(discovered.get() + 1);
+                                Ok(fixture())
+                            },
+                            &backend,
+                            || None,
+                        ),
+                    )
+                },
+            )
+            .unwrap();
+        assert!(result.capture.is_none());
+        assert!(result.startup.is_ok());
+        assert_eq!(discovered.get(), 0);
+        assert!(backend.state.opened.borrow().is_empty());
+        assert!(
+            String::from_utf8(output)
+                .unwrap()
+                .contains(if choice == "--skip" {
+                    "skipped"
+                } else {
+                    "cancelled"
+                })
+        );
+    }
+
+    for (release_fails, backup_fails, backup_saved) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let blocked = root.path().join("not-a-directory");
+        std::fs::write(&blocked, b"keep").unwrap();
+        let mut args = ["podxt", "--tone-bank", "--yes", "--json"]
+            .map(OsString::from)
+            .to_vec();
+        let folder = root.path().join("backup");
+        if backup_fails || backup_saved {
+            args.push("--startup-backup".into());
+            args.push(
+                if backup_saved {
+                    folder.as_os_str()
+                } else {
+                    blocked.as_os_str()
+                }
+                .into(),
+            );
+        } else {
+            args.push("--skip-startup-backup".into());
+        }
+        let script = std::iter::once(pod_identity())
+            .chain(
+                podxt::Location::all(&BankKind::ALL[..1])
+                    .map(|slot| stored(slot, Some(tone_reply()))),
+            )
+            .collect();
+        let mut scripts = vec![pod(script)];
+        if backup_saved {
+            let mut backup = pod_start();
+            backup.extend(
+                podxt::Location::all(&BankKind::ALL).map(|slot| stored(slot, Some(tone_reply()))),
+            );
+            backup.push(tone());
+            scripts.push(pod(backup));
+        }
+        let mut backend = CaptureBackend::new(scripts);
+        backend.preferences = Some(root.path().join("editor-preferences.txt"));
+        if release_fails {
+            backend.state.release_fails = Some(ProductProfile::PodxtLive);
+        }
+        let discovered = Cell::new(0);
+        let mut errors = Vec::new();
+        let mut output = Vec::new();
+        let outcome = Downloads::default().execute_with(
+            &args,
+            &Trace::begin(Endpoint::Workbench),
+            &mut output,
+            false,
+            (
+                DownloadTerminal {
+                    input: None,
+                    errors: &mut errors,
+                },
+                || Ok(()),
+            ),
+            |downloads, request, trace, output, decision, terminal| {
+                downloads.execute_approved(
+                    request,
+                    trace,
+                    output,
+                    decision,
+                    terminal,
+                    (
+                        || {
+                            discovered.set(discovered.get() + 1);
+                            Ok(fixture())
+                        },
+                        &backend,
+                        || Some(root.path().to_path_buf()),
+                    ),
+                )
+            },
+        );
+        assert_eq!(discovered.get(), 1);
+        backend.assert_finished(if backup_saved { 2 } else { 1 });
+        let stdout = String::from_utf8(output).unwrap();
+        if release_fails {
+            assert!(outcome.is_err());
+            assert!(stdout.contains("cleanup_failed"));
+            assert!(!stdout.contains("\"state\":\"complete\""));
+        } else {
+            let result = outcome.unwrap();
+            assert!(result.capture.is_some());
+            assert_eq!(result.startup.is_err(), backup_fails);
+            assert!(stdout.contains("\"state\":\"complete\""));
+            if backup_fails {
+                assert!(!errors.is_empty());
+                assert_eq!(std::fs::read(&blocked).unwrap(), b"keep");
+            } else {
+                assert!(crate::startup_backup_decided(root.path(), "podxt"));
+                if backup_saved {
+                    let receipt = backend
+                        .backup_preferences()
+                        .unwrap()
+                        .latest_podxt_library()
+                        .unwrap();
+                    assert!(verified_manifest_entries(receipt.folder()).is_ok());
+                }
+            }
+        }
+    }
+}
