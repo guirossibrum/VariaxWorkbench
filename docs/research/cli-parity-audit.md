@@ -52,7 +52,8 @@ Exempt #366: `FrontPickup`, `CopyFollowError`, `OpenModelMenu`,
 `FlashFirmware`, `ResetDevice`, `InstallModule`, `TransformOfflineRecord`.
 Catalogue only: `ReadInstalledUsbComponent` (no separate USB component).
 
-PODxt pending: `DiscardTextDraft` (#316 offline session); offline-file
+PODxt metadata changes apply as typed and map to `podxt edit --metadata`.
+PODxt pending: `DiscardTextDraft` for remaining staged text (#316 offline session); offline-file
 `mod-p5` and `delay-p5` (#369); `StartAudioCapture`, `StopAudioCapture`,
 `OpenAudioStream` (#372). The matching staged-or-live rows are implemented
 as `device edit`. PODxt exempt #372: `OpenGuitarPreset`, `OpenGuitarBank`,

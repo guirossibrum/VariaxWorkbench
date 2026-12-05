@@ -273,7 +273,8 @@ responses, dials, drag and drop, shortcut and focus handlers, popup decisions
 and picker callbacks through their normal callers. The older compatibility
 widgets are reachable only in tests (`legacy_control_widgets`). Disabled
 controls and presentation-only expanders and pick lists are excluded. Text
-fields stage private names, metadata and consent phrases locally. The table
+fields stage private names, invalid metadata and consent phrases locally. Valid
+PODxt metadata changes update the working tone as typed. The table
 maps their submission and discard decisions. Selection records carry bounded
 old/new values. File and Locker file lists use zero-based local ordinals.
 Discarded text records contain the action and disposition without the draft,
@@ -288,7 +289,7 @@ route without asserting its JSON records.
 | Save copy from File actions or shell Save As, export file tone list, Revert / Confirm / Cancel, Undo / Redo from stage or shell keyboard | `save_copy`, `export_file_tone_list`, `revert_file_edits`, `confirm_file_revert`, `cancel_file_revert`, `undo_file_edit`, `redo_file_edit`. Picker and local save/export outcomes are correlated. Shell logs shortcut origin before dispatch. |
 | Open another PODxt document, Save copy and open, Discard and open, Cancel | `save_copy_and_open` logs its picker and local save, then applies the original pending document on that document operation. `discard_and_open` and `cancel_open` carry the pending open operation when supplied. |
 | Close decision tree for modified Locker, staged tone, retained drafts, dirty file or bank and outstanding AMP/EQ work | `keep_editing_on_close`, `discard_locker_changes_on_close`, `discard_staged_edits_on_close`, `discard_drafts_on_close`, `save_tone_and_close`, `discard_tone_on_close`, `save_bank_and_close`, `discard_bank_on_close`, `apply_pending_amp_on_close`, `discard_pending_amp_on_close`, `apply_pending_eq_reset_on_close`, `discard_pending_eq_reset_on_close`. Save routes retain file results. |
-| Tone name Apply or Enter on focused field, metadata Apply | `apply_name`, `apply_metadata` with accepted and typed result. Draft text is excluded. |
+| Tone name Apply or Enter on focused field, metadata text changes | `apply_name`, `apply_metadata` with accepted and typed result. Draft text is excluded. |
 | File bank and tone rows, Manage entry, Duplicate, Remove, Move up and Move down | `select_file_bank`, `select_file_tone`, `manage_entry`, `duplicate_entry`, `remove_entry`, `move_entry_up`, `move_entry_down`, with list-local old/new ordinals for selections and typed outcomes for Duplicate, Remove and Move. |
 | Channel sidebar in Live, Edit/historical/backup row activation, context menu Open as file copy, Edit a file copy | Live uses `podxt_channel` and typed channel evidence. File paths use `view_channel_copy`, `open_channel_copy`, `edit_playing_copy` with accepted or blocked, then decode or pending document outcome. Opening the context menu itself is presentation only. |
 | Signal-chain block selection, bypass/toggle, pre/post drag or accessible placement, EQ reset | `select_stage_block`, `reset_eq` with result. Enable and route changes use typed switch and choice values. Block selection records old/new block IDs. |

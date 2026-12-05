@@ -1479,7 +1479,7 @@ impl PodxtEditor {
                     log.finish(self.apply_pod_name());
                 }
                 ui.vertical(|ui| {
-                    ui.push_id((self.pod_document_generation, index), |ui| {
+                    ui.push_id(("metadata", index), |ui| {
                         let spacing = ui.spacing_mut();
                         spacing.interact_size.y = 24.0;
                         spacing.item_spacing.y = 4.0;

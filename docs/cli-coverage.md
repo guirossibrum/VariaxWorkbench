@@ -538,7 +538,9 @@ quit
 
 `podxt inspect` lists bank or collection entries. `podxt inspect selected`
 shows the selected entry. `podxt block BLOCK` narrows `podxt controls` to a
-control group. Use one edit option per line. Undo and redo work on the
+control group. PODxt metadata edits apply to the desktop working tone as text changes. The
+session command `podxt edit --metadata FIELD VALUE` applies the submitted
+value to the same working tone. Use one edit option per line. Undo and redo work on the
 selected tone. Entry membership or order changes clear tone histories,
 as in the desktop editor. The first `podxt swap-settings` captures model
 settings. Later exchanges require `--confirm` and preserve tone names and
