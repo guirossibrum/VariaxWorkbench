@@ -32,14 +32,15 @@ transaction ends with checked transport release.
 Both shipped Windows and macOS layouts have six sliders, Cancel and OK.
 `L6VariaxStringVolumeDialog.OnAction` contains a Piezo branch that calls
 `L6VariaxDevice.SetDSPEnabled`, but the constructor leaves that checkbox
-outside the layout. The Rust Piezo path is closed and has no GUI or CLI
-control for 1.0. Its cleanup restores DSP before bridge release after a
-bypass attempt, corresponding to `L6VariaxDevice.OnClose`.
+outside the layout. Rust exposes no GUI or CLI Piezo control for 1.0.
+Its cleanup restores DSP before bridge release after a bypass attempt,
+corresponding to `L6VariaxDevice.OnClose`.
 
 The GUI and ordinary CLI use `with_editor_dialog`. It verifies identity
 and holds one rig lease through session and relay release. It retains the
-starting levels in memory. File backups and additional RAM reads are part
-of the test command below.
+starting fractions in memory for Cancel. The dedicated
+`device string-volume test` route saves and verifies the six starting RAM
+words before editing and checks RAM after preview and restoration.
 
 ## Test API contract
 
@@ -72,8 +73,8 @@ worker closes the dialog's edit session. It must never retry the request or
 automatically restore RAM in that session. The crate attempts session and
 relay cleanup after a transport error. Report any error and keep the backup.
 
-Read and RAM edit are enabled. Store and Piezo remain disabled. Piezo
-listening belongs to a separate procedure.
+See the [generated switch state](../switch-state.md) for current String
+Volume availability. Piezo listening belongs to a separate procedure.
 
 ## Hardware verification procedure
 
@@ -85,7 +86,14 @@ listening belongs to a separate procedure.
    its RAM read-back. Cancel and verify all six original words. A failed
    set triggers an attempt to restore. Stop further edits and keep the
    backup and transcript if either verification fails.
-3. The store path needs separate approval. A matched `0x57` read-back is
-   RAM evidence. Establish flash persistence in a separately reviewed owner
-   verification that reloads the levels from flash and compares all six
-   words. Stop after an uncertain send and keep the evidence.
+3. The store path needs separate approval and an agreed recovery procedure.
+   A successful store send establishes delivery only. A matched `0x57`
+   read-back in the same session establishes RAM state only. Establish flash
+   persistence in a separately reviewed owner verification that reloads the
+   levels from flash and compares all six words. Stop after an uncertain
+   send and keep the evidence.
+
+Use the existing [owner test card](../test-cards/string-volume-test-card.md).
+Native dialog evidence remains open in
+[#206](https://github.com/guirossibrum/VariaxWorkbench/issues/206), with
+persistence tracked in [#461](https://github.com/guirossibrum/VariaxWorkbench/issues/461).
