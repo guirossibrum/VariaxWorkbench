@@ -436,6 +436,7 @@ pub enum PodxtFileControl {
     FxLoopEnable,
     VolumePedalLevel,
     DelayCrossover,
+    DelayHeads,
     DiToModel,
     DiDelay,
     VariaxFamily,

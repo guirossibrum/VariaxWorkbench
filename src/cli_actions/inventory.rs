@@ -561,6 +561,7 @@ gui_inventory! {
         FxLoopEnable,
         VolumePedalLevel,
         DelayCrossover,
+        DelayHeads,
         DiToModel,
         DiDelay,
         VariaxFamily,

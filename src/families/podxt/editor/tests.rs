@@ -6642,10 +6642,16 @@ fn whammy_bundle_gui_routes_typed_knob_edit_through_collection_save() {
 fn delay_association_combos_keep_unknown_values_until_explicit_choice_and_save_reopen() {
     for model_id in [0x0202_0005, 0x0202_000d] {
         let (context, mut app) = app();
+        let log_capture = capture_close_log(&context);
         let directory = tempfile::tempdir().unwrap();
         let source = directory.path().join("association-source.l6t");
         let saved = directory.path().join("association-copy.l6t");
-        std::fs::write(&source, sample_delay_association_pod_tone(model_id)).unwrap();
+        let source_bytes = if model_id == 0x0202_0005 {
+            include_bytes!("../../../../tests/fixtures/podxt-delay-heads-synthetic.l6t").to_vec()
+        } else {
+            sample_delay_association_pod_tone(model_id)
+        };
+        std::fs::write(&source, source_bytes).unwrap();
         app.dialogs = Box::new(FakeDialogs {
             pod_open: [Some(source)].into(),
             pod_save: [Some(saved.clone())].into(),
@@ -6708,6 +6714,33 @@ fn delay_association_combos_keep_unknown_values_until_explicit_choice_and_save_r
                 pod_preset::DelayAssociationValue::Known(pod_preset::DelayBitsSelection::Four)
             );
         }
+        if model_id == 0x0202_0005 {
+            select_delay_heads_choice(
+                &context,
+                &mut app,
+                pod_preset::DelayHeadsSelection::OneTwoThreeFour,
+            );
+            let (_dir, log, guard) = log_capture;
+            drop(guard);
+            let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+            let rows: Vec<serde_json::Value> = text
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            assert!(
+                rows.iter()
+                    .any(|row| row["podxt_file_control"] == "delay_heads"
+                        && row["disposition"] == "applied"),
+                "{text}"
+            );
+            assert_eq!(
+                rows.iter()
+                    .filter(|row| row["podxt_file_control"] == "delay_heads")
+                    .count(),
+                1
+            );
+            assert!(!text.contains("association-source"));
+        }
         assert!(app.podxt().pod_library.is_dirty(0));
         app.request_close(&context);
         assert!(matches!(app.test_pending(), Some(Pending::QuitPod)));
@@ -6716,6 +6749,15 @@ fn delay_association_combos_keep_unknown_values_until_explicit_choice_and_save_r
         assert!(app.test_pending().is_none());
         let reopened = pod_preset::PodTone::parse(std::fs::read(saved).unwrap()).unwrap();
         if model_id == 0x0202_0005 {
+            let mut expected = pod_preset::PodTone::parse(
+                include_bytes!("../../../../tests/fixtures/podxt-delay-heads-synthetic.l6t")
+                    .to_vec(),
+            )
+            .unwrap();
+            expected
+                .set_delay_heads_selection(pod_preset::DelayHeadsSelection::OneTwoThreeFour)
+                .unwrap();
+            assert_eq!(reopened.as_bytes(), expected.as_bytes());
             assert_eq!(
                 reopened.delay_heads_selection().unwrap(),
                 pod_preset::DelayAssociationValue::Known(
@@ -6745,6 +6787,7 @@ fn delay_association_gui_refuses_nonfinite_values_without_dirtying_the_library()
         (0x0202_000d, 0xff80_0000),
     ] {
         let (context, mut app) = app();
+        let log_capture = capture_close_log(&context);
         let directory = tempfile::tempdir().unwrap();
         let source = directory.path().join("nonfinite-association.l6t");
         let original = sample_delay_association_pod_tone_with_bits(model_id, raw_bits);
@@ -6779,6 +6822,21 @@ fn delay_association_gui_refuses_nonfinite_values_without_dirtying_the_library()
             select_delay_bits_choice(&context, &mut app, pod_preset::DelayBitsSelection::Four);
         }
 
+        if model_id == 0x0202_0005 {
+            let (_dir, log, guard) = log_capture;
+            drop(guard);
+            let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+            let rows: Vec<serde_json::Value> = text
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            assert!(
+                rows.iter()
+                    .any(|row| row["podxt_file_control"] == "delay_heads"
+                        && row["disposition"] == "failed"),
+                "{text}"
+            );
+        }
         assert!(
             app.podxt().pod_message.contains("non-finite"),
             "{}",
