@@ -123,6 +123,7 @@ struct RetainedWire<'a> {
     acknowledge: Option<HeldSend>,
     mac_interrupt_ingress: bool,
     draft_frames: VecDeque<Vec<u8>>,
+    fail_library_write: bool,
 }
 
 impl Link for RetainedWire<'_> {
@@ -140,6 +141,9 @@ impl Link for RetainedWire<'_> {
     }
 
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+        if self.fail_library_write {
+            return Err("private scripted library failure".into());
+        }
         // Hold the first Program Change before it is sent.
         let outcome = if bytes.first() == Some(&0xc0)
             && let Some((reached, resume)) = self.acknowledge.take()
@@ -246,6 +250,17 @@ impl RetainedReceiver {
         fixture: ReceiverFixture,
         draft_frames: VecDeque<Vec<u8>>,
     ) -> Self {
+        Self::start_worker_with_cleanup(panel, script, acknowledge, fixture, draft_frames, None)
+    }
+
+    fn start_worker_with_cleanup(
+        panel: &LivePanel,
+        script: Requests,
+        acknowledge: Option<HeldSend>,
+        fixture: ReceiverFixture,
+        draft_frames: VecDeque<Vec<u8>>,
+        cleanup: Option<(mpsc::Sender<()>, mpsc::Receiver<()>, bool)>,
+    ) -> Self {
         let endpoint = panel.device.clone().unwrap();
         let mac_interrupt_ingress = endpoint.attachment.usb_registry_id().is_some();
         let ingress = Arc::clone(&panel.save_ingress);
@@ -264,6 +279,7 @@ impl RetainedReceiver {
             let time = Cell::new(Duration::ZERO);
             let writes = Cell::new(0);
             let expected = script.len();
+            let fail_library_write = cleanup.is_some();
             let link = RetainedWire {
                 link: FakeLink {
                     held: &held,
@@ -279,12 +295,21 @@ impl RetainedReceiver {
                 acknowledge,
                 mac_interrupt_ingress,
                 draft_frames,
+                fail_library_write,
             };
             let finish = |wire: RetainedWire<'_>| {
                 assert_eq!(writes.get(), expected);
                 assert!(wire.draft_frames.is_empty());
                 drop(wire);
                 held.set(false);
+                if let Some((started, resume, fail)) = cleanup {
+                    started.send(()).unwrap();
+                    resume.recv_timeout(WAIT).unwrap();
+                    if fail {
+                        did_close.send(()).unwrap();
+                        return Err("private scripted cleanup failure".into());
+                    }
+                }
                 did_close.send(()).unwrap();
                 Ok(())
             };
@@ -834,50 +859,152 @@ fn linux_sidebar_sends_one_program_without_readback_or_a_reply() {
 
 #[test]
 fn linux_sidebar_leaves_the_playing_tone_visible_on_a_send_failure() {
-    let ctx = egui::Context::default();
-    let (a, b) = recall_pair();
-    let saved_a = valid_dump("Saved 2A");
-    let saved_b = valid_dump("Saved 2B");
-    let (mut app, _, steps) = recall_startup(&ctx, &saved_a);
-    let log = EditorLog::attach(&ctx, &mut app);
-    let mut script = startup_library(&saved_a, &saved_b);
-    script.extend(cached_recall::fast_requests(b));
-    let (reached, wait) = mpsc::channel();
-    let (send_result, acknowledge) = mpsc::channel();
-    let receiver = RetainedReceiver::start(&app.podxt().live, script, Some((reached, acknowledge)));
-    download_startup_bank(&ctx, &mut app, &steps);
-    click_text(&ctx, &mut app, "2B  Saved 2B");
-    wait.recv_timeout(WAIT).unwrap();
-    send_result
-        .send(Err("Scripted MIDI send failure.".into()))
-        .unwrap();
-    finish_action(&ctx, &mut app, &steps);
-    receiver.finish();
+    use variax_workbench::session_log::Severity;
+    for level in [Severity::Trace, Severity::Error] {
+        let ctx = egui::Context::default();
+        let (a, b) = recall_pair();
+        let saved_a = valid_dump("Saved 2A");
+        let saved_b = valid_dump("Saved 2B");
+        let (mut app, _, steps) = recall_startup(&ctx, &saved_a);
+        let log = EditorLog::attach_with_level(&ctx, &mut app, level);
+        let mut script = startup_library(&saved_a, &saved_b);
+        script.extend(cached_recall::fast_requests(b));
+        let (reached, wait) = mpsc::channel();
+        let (send_result, acknowledge) = mpsc::channel();
+        let receiver =
+            RetainedReceiver::start(&app.podxt().live, script, Some((reached, acknowledge)));
+        download_startup_bank(&ctx, &mut app, &steps);
+        click_text(&ctx, &mut app, "2B  Saved 2B");
+        wait.recv_timeout(WAIT).unwrap();
+        send_result
+            .send(Err("Scripted MIDI send failure.".into()))
+            .unwrap();
+        finish_action(&ctx, &mut app, &steps);
+        receiver.finish();
 
-    rendered(
-        &ctx,
-        &mut app,
-        &["Playing · 2A", "Could not send the channel switch."],
-    );
-    assert_eq!(app.podxt().live.playing_channel(), Some(a));
-    assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&saved_a));
-    let rows = operation_for(
-        &log.read(&["Saved 2A", "Saved 2B", "Scripted MIDI send failure"]),
-        b,
-    );
-    assert_eq!(
-        rows.iter()
-            .filter(|row| row["observation"]["stage"] == "Send"
-                && row["observation"]["outcome"] != "Started")
-            .count(),
-        1
-    );
-    assert!(
-        rows.iter()
-            .any(|row| row["observation"]["podxt"]["phase"] == "send"
-                && row["observation"]["outcome"] == "Failed")
-    );
-    assert!(!rows.iter().any(|row| row["disposition"] == "applied"));
+        rendered(
+            &ctx,
+            &mut app,
+            &["Playing · 2A", "Could not send the channel switch."],
+        );
+        assert_eq!(app.podxt().live.playing_channel(), Some(a));
+        assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&saved_a));
+        let records = log.read(&["Saved 2A", "Saved 2B", "Scripted MIDI send failure"]);
+        if level == Severity::Error {
+            assert!(!records.is_empty());
+            assert!(records.iter().all(|row| row["severity"] == "ERROR"));
+            assert!(records.iter().any(|row| row["reason"] == "failed"));
+            continue;
+        }
+        let rows = operation_for(&records, b);
+        assert!(
+            rows.iter()
+                .any(|row| row["severity"] == "WARN" && row["observation"]["outcome"] == "Failed")
+        );
+        assert!(
+            rows.iter()
+                .any(|row| row["severity"] == "ERROR" && row["reason"] == "failed")
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row["observation"]["stage"] == "Send"
+                    && row["observation"]["outcome"] != "Started")
+                .count(),
+            1
+        );
+        assert!(
+            rows.iter()
+                .any(|row| row["observation"]["podxt"]["phase"] == "send"
+                    && row["observation"]["outcome"] == "Failed")
+        );
+        assert!(!rows.iter().any(|row| row["disposition"] == "applied"));
+    }
+}
+
+#[test]
+fn startup_library_failure_waits_for_checked_cleanup_before_painting() {
+    use variax_workbench::session_log::{SessionLog, Severity};
+
+    for cleanup_fails in [false, true] {
+        let ctx = egui::Context::default();
+        let root = tempfile::tempdir().unwrap();
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(root.path().join("log")), Severity::Trace);
+        let mut app = startup_app(&ctx, None);
+        app.session_log_panel.use_log(log.clone());
+        app.startup_connection = true;
+        let presence = Presence::default();
+        presence.attached.set(true);
+        app.detection = Some(DetectionService::new(Box::new(presence.clone())));
+        render_stage(&ctx, &mut app, vec![]);
+        app.podxt_mut().live.test_ordered_bank = true;
+        presence.identified.set(true);
+        app.next_detection = Instant::now();
+        let deadline = Instant::now() + WAIT;
+        while app.podxt().live.device.is_none() {
+            assert!(Instant::now() < deadline);
+            render_stage(&ctx, &mut app, vec![]);
+        }
+        let (started, waiting) = mpsc::channel();
+        let (resume, allowed) = mpsc::channel();
+        let mut receiver = RetainedReceiver::start_worker_with_cleanup(
+            &app.podxt().live,
+            vec![],
+            None,
+            ReceiverFixture::Idle(Box::new(|| Ok(false))),
+            VecDeque::new(),
+            Some((started, allowed, cleanup_fails)),
+        );
+        waiting.recv_timeout(WAIT).unwrap();
+        let pending = stage_frame(&ctx, &mut app);
+        assert!(!pending.contains("Sync failed"), "{pending}");
+        assert!(
+            !pending.contains("private scripted library failure"),
+            "{pending}"
+        );
+        resume.send(()).unwrap();
+        receiver.closed.recv_timeout(WAIT).unwrap();
+        receiver.thread.take().unwrap().join().unwrap();
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let screen = stage_frame(&ctx, &mut app);
+            if screen.contains("Sync failed") {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{screen}");
+            std::thread::yield_now();
+        }
+        drop(guard);
+        let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let rows: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let release = position(&rows, |row| row["category"] == "checked_release");
+        let failed = position(&rows, |row| {
+            row["stage"] == "sweep"
+                && matches!(row["outcome"].as_str(), Some("failed" | "cleanup_failed"))
+        });
+        let card = position(&rows, |row| {
+            row["category"] == "connection_card" && row["status"] == "sync_failed"
+        });
+        assert!(release < failed && failed < card);
+        assert_eq!(rows[release]["success"], !cleanup_fails);
+        assert_eq!(
+            rows[failed]["outcome"],
+            if cleanup_fails {
+                "cleanup_failed"
+            } else {
+                "failed"
+            }
+        );
+        assert_eq!(rows[release]["operation"], rows[failed]["operation"]);
+        assert_eq!(rows[failed]["operation"], rows[card]["operation"]);
+        assert_eq!(rows[failed]["severity"], "ERROR");
+        assert!(rows[release]["unix_ms"].as_u64() <= rows[failed]["unix_ms"].as_u64());
+        assert!(rows[failed]["unix_ms"].as_u64() <= rows[card]["unix_ms"].as_u64());
+        assert!(!text.contains("private scripted"));
+    }
 }
 
 #[test]
@@ -1272,6 +1399,10 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
         assert_eq!(app.podxt().live.save_ingress.revision(), baseline);
         assert!(!app.podxt().live.library_needs_verification());
 
+        if let Some((log, _)) = &trace {
+            app.podxt_mut().live.editor.use_session_log(log.clone());
+            crate::editor::podxt_panel::diagnostics::use_log(&ctx, log.clone());
+        }
         click_text(&ctx, &mut app, "2B  Saved 2B");
         finish_action(&ctx, &mut app, &steps);
         assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&saved_b));
@@ -1503,6 +1634,74 @@ fn check_build_591_trace(text: &str) {
             );
         }
     }
+    let waiting = position(&records, |row| {
+        row["endpoint"] == "podxt"
+            && row["category"] == "connection_card"
+            && row["status"] == "waiting"
+    });
+    let progress = position(&records, |row| {
+        row["endpoint"] == "podxt"
+            && row["category"] == "connection_card"
+            && row["status"] == "sync_progress"
+    });
+    let complete = position(&records, |row| {
+        row["endpoint"] == "podxt"
+            && row["category"] == "connection_card"
+            && row["status"] == "sync_complete"
+    });
+    assert!(waiting < progress && progress < complete);
+    assert_eq!(
+        records[waiting]["operation"],
+        records[progress]["operation"]
+    );
+    assert_eq!(
+        records[progress]["operation"],
+        records[complete]["operation"]
+    );
+    assert_eq!(records[progress]["total"], 299);
+    assert_eq!(records[waiting]["severity"], "INFO");
+    assert_eq!(records[progress]["severity"], "DEBUG");
+    assert_eq!(records[complete]["severity"], "INFO");
+    let interrupted = position(&records, |row| {
+        row["outcome"] == "interrupted" && row["reason"] == "superseded_by_verification"
+    });
+    let holder = &records[interrupted]["operation"];
+    let requester = &records[interrupted]["caused_by"];
+    let waiting_for_holder = position(&records, |row| {
+        row["category"] == "route_use"
+            && row["state"] == "waiting"
+            && row["holder_operation"] == *holder
+            && row["operation"] == *requester
+    });
+    let recovered = position(&records, |row| {
+        row["outcome"] == "recovered" && row["caused_by"] == *holder
+    });
+    assert!(waiting_for_holder < interrupted && interrupted < recovered);
+    assert_eq!(records[interrupted]["severity"], "WARN");
+    assert_eq!(records[recovered]["severity"], "INFO");
+    let (a, b) = recall_pair();
+    for target in [a, b] {
+        let operation = operation_for(&records, target);
+        let send = position(&operation, program_sent);
+        let cached = position(&operation, |row| {
+            row["reason"] == "sent" && row["evidence"] == "cached_slot"
+        });
+        let applied = position(&operation, |row| {
+            row["control"] == "podxt_channel" && row["disposition"] == "applied"
+        });
+        assert_eq!(operation.iter().filter(|row| program_sent(row)).count(), 1);
+        assert!(send < cached && cached < applied);
+        assert_eq!(
+            operation[send]["observation"]["route"],
+            "linux_podxt_raw_midi"
+        );
+        assert!(operation[send]["observation"]["duration_ms"].is_number());
+        assert!(
+            operation
+                .iter()
+                .all(|row| row["session_id"] == records[waiting]["session_id"])
+        );
+    }
     let events: Vec<_> = records
         .into_iter()
         .filter(|record| record["endpoint"] == "variax")
@@ -1521,6 +1720,8 @@ fn check_build_591_trace(text: &str) {
     assert_eq!(retries.len(), 2);
     for (offset, &(retry_index, retry)) in retries.iter().enumerate() {
         assert_eq!(retry["reason"], "identity_incomplete_second_reply");
+        assert_eq!(retry["severity"], "INFO");
+        assert!(retry["retry"]["delay_ms"].as_u64().is_some_and(|ms| ms > 0));
         assert_eq!(retry["route"], "linux_variax_via_podxt_usb");
         assert_eq!(retry["retry"]["attempt"], offset + 2);
         let sends: Vec<_> = events
@@ -1545,6 +1746,12 @@ fn check_build_591_trace(text: &str) {
             .collect::<Vec<_>>();
         assert!(observations.iter().any(|event| {
             event["variax"]["operation"] == "Preflight" && event["outcome"] == "Incomplete"
+        }));
+        assert!(events[..retry_index].iter().any(|event| {
+            event["operation"] == retry["operation"]
+                && event["observation"]["variax"]["operation"] == "Preflight"
+                && event["observation"]["outcome"] == "Incomplete"
+                && event["severity"] == "WARN"
         }));
         assert!(
             observations
