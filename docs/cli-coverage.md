@@ -423,7 +423,7 @@ Use `--block BLOCK` to inspect one group.
 `edit` applies its requested changes in order and writes one copy after all
 edits validate. Model pack eligibility uses the explicit `--packs` mask.
 `move` reorders entries within a bank or folder and `extract` saves one entry.
-The librarian `library move` command uses the same checked same-bank reorder.
+The librarian `library move` command uses the same checked same-bank reorder. `library delete` refuses a locked-only selection before saving.
 `files` lists Tone Locker filename candidates. `backup-list` and
 `backup-extract` validate a complete saved PODxt library before listing slots
 or producing a tone or setup copy. All indices are one-based.

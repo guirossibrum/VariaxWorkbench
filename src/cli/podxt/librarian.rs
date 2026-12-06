@@ -142,7 +142,18 @@ fn apply(bundle: &mut PodBundleLibrary, action: &str, args: &[&str]) -> Result<(
                     }
                 })
                 .collect::<Result<Vec<_>, ToneError>>()?;
-            bundle.delete_library_items(targets).map(|_| ())
+            let unique = targets
+                .iter()
+                .copied()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len();
+            let locked = bundle.delete_library_items(targets)?;
+            if locked == unique {
+                return Err(ToneError::format(
+                    "All selected library items are locked; unlock the bundle before deleting.",
+                ));
+            }
+            Ok(())
         }
         ("unlock", ["--confirm"]) => bundle.unlock(),
         ("insert", [target, file]) => {
