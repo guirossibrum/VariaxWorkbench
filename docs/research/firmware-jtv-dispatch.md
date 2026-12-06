@@ -627,12 +627,12 @@ positions 6 through 0. It pads the final group if needed. Each
 `SysExCallback` (`0x100013676`) unpacks from frame offset 26
 and appends each recovered byte low nibble first to the `0x1998`
 program buffer. Opcode `0x21` is a stored-slot flash read. The host
-chooses the inclusive range. The four 819-byte windows are Workbench
-HD's workflow default. A shorter range is a candidate only where a
-measured guitar-to-host cap is below 963 bytes. An unknown limit
-stays unknown: the legacy 32-word `0x3C` default and this HD default
-are requests the editors already make, and neither one fills that
-limit in. The per-host table is in
+query is the 21-byte message above. It names an 819-byte payload.
+The framed guitar-to-host reply for that payload is 936 packed bytes
+plus 27 frame bytes, 963 bytes in all. Those 963 bytes are the reply,
+not the query. HD's workflow default is four such queries. A shorter
+payload is a candidate only where a measured framed-reply cap is below
+963 bytes. An unknown limit stays unknown. The per-host table is in
 [the reply-route note](variax-reply-route.md)
 ([#540](https://github.com/guirossibrum/VariaxWorkbench/issues/540)).
 
@@ -670,7 +670,7 @@ the recognized `7F` paths. A bare `66` and the second byte of a
 | Host path | Matching 2.23 path |
 | --- | --- |
 | H08. Send edit buffer | Queues the full `43` as transfer kind 0. There is no store in that builder. |
-| H09. Request edit buffer | Version split `44 7F` or four `21` windows with selector `7F`. The host labels selector `7F` as the edit buffer. On 2.23, opcode `21` is a stored-slot flash read, and that selector does not demonstrate a working-buffer read. See Q5. |
+| H09. Request edit buffer | Version split `44 7F`, or four 21-byte `21` queries with selector `7F`. Each query names an 819-byte payload. The framed reply is 963 bytes, guitar to host. The host labels selector `7F` as the edit buffer. On 2.23 that selector is a stored-slot flash read and does not demonstrate a working-buffer read. See Q5. |
 | H10–H11. Download selected or all | `SyncPresets` (`0x10000D1DC`) calls the version-selected `RequestPreset` per requested bank/slot. Its second flag supplies a local `SYST` checksum, if readable. For transfer kind 2 with a nonzero checksum, the host can skip downloading a matching program after the three-byte `21` read. |
 | H12–H13. Upload selected or all | Upload transfer kind 1 sends full `43`, then at completed progress sends `61` and reads the checksum as above. The upload-all backup is a separate host operation. |
 | H14. Progress and errors | The host reports its own events and fourccs. Actual transfer replies and waits are listed above. Cancel calls `AbortTransfers` (`0x100012E70`), sets a host abort flag and waits up to 10 seconds. The transfer loop checks that flag as it drains entries. There is no Cancel opcode and no firmware rollback evidence. |
