@@ -5932,6 +5932,84 @@ fn delay_association_choices_encode_exact_float32_controller_keys() {
 }
 
 #[test]
+fn delay_heads_display_uses_fuzzy_low_without_changing_exact_choices() {
+    let choices = DelayHeadsSelection::ALL;
+    for (index, choice) in choices.into_iter().enumerate() {
+        let key = f32::from_bits(choice.float_bits());
+        assert_eq!(
+            DelayHeadsSelection::display_for_bits(key.to_bits()),
+            DelayHeadsDisplay::Unique(choice)
+        );
+        let below = key.next_down();
+        assert_eq!(
+            DelayHeadsSelection::display_for_bits(below.to_bits()),
+            index
+                .checked_sub(1)
+                .map(|i| DelayHeadsDisplay::Unique(choices[i]))
+                .unwrap_or(DelayHeadsDisplay::NoMatch)
+        );
+        assert_eq!(
+            DelayHeadsSelection::display_for_bits(key.next_up().to_bits()),
+            DelayHeadsDisplay::Unique(choice)
+        );
+    }
+    assert_eq!(
+        DelayHeadsSelection::display_for_bits(2.0f32.to_bits()),
+        DelayHeadsDisplay::Unique(*choices.last().unwrap())
+    );
+    for value in [f32::NAN, f32::NEG_INFINITY] {
+        assert_eq!(
+            DelayHeadsSelection::display_for_bits(value.to_bits()),
+            DelayHeadsDisplay::NoMatch
+        );
+    }
+    for value in [f32::INFINITY, f32::MAX] {
+        assert_eq!(
+            DelayHeadsSelection::display_for_bits(value.to_bits()),
+            DelayHeadsDisplay::Ambiguous
+        );
+    }
+    // Independent source-key oracle: compare the literal original float words
+    // and count equal minimum nonnegative float32 differences.
+    let source_words = [
+        0xbb81_0204,
+        0x3df9_f3e8,
+        0x3e7d_fbf8,
+        0x3ebf_7efe,
+        0x3f00_0000,
+        0x3f20_4081,
+        0x3f40_8102,
+        0x3f60_c183,
+        0x3f7e_fdfc,
+    ];
+    for value in [
+        f32::INFINITY,
+        f32::MAX,
+        0.6,
+        -1.0,
+        f32::NEG_INFINITY,
+        f32::NAN,
+    ] {
+        let mut distances: Vec<_> = source_words
+            .into_iter()
+            .map(|bits| value - f32::from_bits(bits))
+            .filter(|distance| *distance >= 0.0)
+            .collect();
+        distances.sort_by(f32::total_cmp);
+        let count = distances.first().map_or(0, |first| {
+            distances
+                .iter()
+                .filter(|distance| *distance == first)
+                .count()
+        });
+        let result = DelayHeadsSelection::display_for_bits(value.to_bits());
+        assert_eq!(matches!(result, DelayHeadsDisplay::NoMatch), count == 0);
+        assert_eq!(matches!(result, DelayHeadsDisplay::Ambiguous), count > 1);
+        assert_eq!(matches!(result, DelayHeadsDisplay::Unique(_)), count == 1);
+    }
+}
+
+#[test]
 fn delay_association_edits_are_typed_exact_last_match_value_word_patches() {
     let families = [
         (0x0202_0005, 0x0010_0002, 0x0005_0004),

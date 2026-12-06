@@ -631,6 +631,94 @@ fn explicit_live_conversion_logs_redacted_file_action_and_outcome() {
 }
 
 #[test]
+fn delay_heads_cli_inspection_shows_fuzzy_choice_without_writing() {
+    use variax_workbench::pod_preset::DelayHeadsSelection;
+    let dir = tempfile::tempdir().unwrap();
+    for model in [0x0202_0005u32, 0x0202_000c] {
+        let mut bytes = include_bytes!("fixtures/podxt-delay-heads-synthetic.l6t").to_vec();
+        let model_pos = bytes
+            .windows(4)
+            .position(|w| w == 0x0202_0005u32.to_be_bytes())
+            .unwrap();
+        bytes[model_pos..model_pos + 4].copy_from_slice(&model.to_be_bytes());
+        let record = [0x3f, 0x10, 0, 2, 0, 0, 0, 1];
+        let offset = bytes
+            .windows(record.len())
+            .rposition(|w| w == record)
+            .unwrap();
+        bytes[offset + 8..offset + 12].copy_from_slice(&0.6f32.to_bits().to_be_bytes());
+        let source = dir.path().join(format!("{model:x}.l6t"));
+        let output = dir.path().join(format!("{model:x}-out.l6t"));
+        fs::write(&source, &bytes).unwrap();
+        let variax_workbench::pod_preset::DelayHeadsDisplay::Unique(display) =
+            DelayHeadsSelection::display_for_bits(0.6f32.to_bits())
+        else {
+            panic!("expected unique selection")
+        };
+        let listing = success(cli([
+            "controls",
+            source.to_str().unwrap(),
+            "--block",
+            "delay",
+        ]));
+        assert!(
+            listing
+                .lines()
+                .any(|line| line.starts_with("DELAY_PARAM3\t")
+                    && line.contains(&format!("0x3f19999a ({})", display.label()))),
+            "{listing}"
+        );
+        assert_eq!(fs::read(&source).unwrap(), bytes);
+        refusal(
+            cli([
+                "edit",
+                source.to_str().unwrap(),
+                "--cancel",
+                "--choice",
+                "DELAY_PARAM3",
+                &format!("0x{:x}", display.float_bits()),
+            ]),
+            "Cancelled",
+        );
+        assert_eq!(fs::read(&source).unwrap(), bytes);
+        success(cli([
+            "edit",
+            source.to_str().unwrap(),
+            output.to_str().unwrap(),
+            "--choice",
+            "DELAY_PARAM3",
+            &format!("0x{:x}", display.float_bits()),
+        ]));
+        let edited = PodTone::parse(fs::read(output).unwrap()).unwrap();
+        assert_eq!(
+            edited.delay_heads_selection().unwrap(),
+            variax_workbench::pod_preset::DelayAssociationValue::Known(display)
+        );
+        assert_eq!(fs::read(source).unwrap(), bytes);
+        for raw in [f32::INFINITY.to_bits(), f32::MAX.to_bits()] {
+            let mut tied = bytes.clone();
+            tied[offset + 8..offset + 12].copy_from_slice(&raw.to_be_bytes());
+            let path = dir.path().join(format!("{model:x}-{raw:x}.l6t"));
+            fs::write(&path, &tied).unwrap();
+            let listing = success(cli([
+                "controls",
+                path.to_str().unwrap(),
+                "--block",
+                "delay",
+            ]));
+            assert!(
+                listing
+                    .lines()
+                    .any(|line| line.starts_with("DELAY_PARAM3\t")
+                        && line.contains(&format!("{raw:#x} (ambiguous HEADS)"))),
+                "{listing}"
+            );
+            assert_eq!(fs::read(path).unwrap(), tied);
+        }
+    }
+}
+
+#[test]
 fn delay_heads_cli_matches_editor_setter_and_preserves_files() {
     use variax_workbench::pod_preset::DelayHeadsSelection;
     let original = include_bytes!("fixtures/podxt-delay-heads-synthetic.l6t");

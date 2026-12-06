@@ -782,7 +782,7 @@ fn sample_delay_association_pod_tone_with_bits(model_id: u32, value_bits: u32) -
     let old = pod_preset::DELAY_CONTROL_MODEL_IDS[0].to_be_bytes();
     let offset = bytes.windows(4).position(|word| word == old).unwrap();
     bytes[offset..offset + 4].copy_from_slice(&model_id.to_be_bytes());
-    let parameter_id = if model_id == 0x0202_0005 {
+    let parameter_id = if matches!(model_id, 0x0202_0005 | 0x0202_000c) {
         0x0010_0002
     } else {
         0x0010_0003
@@ -6653,6 +6653,46 @@ fn whammy_bundle_gui_routes_typed_knob_edit_through_collection_save() {
 }
 
 #[test]
+fn delay_heads_gui_displays_fuzzy_choice_without_writing_until_clicked() {
+    for model_id in [0x0202_0005, 0x0202_000c] {
+        let (context, mut app) = app();
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("heads.l6t");
+        let bits = 0.6f32.to_bits();
+        let original = sample_delay_association_pod_tone_with_bits(model_id, bits);
+        std::fs::write(&source, &original).unwrap();
+        app.dialogs = Box::new(FakeDialogs {
+            pod_open: [Some(source)].into(),
+            ..Default::default()
+        });
+        click_pod(&context, &mut app, "open-pod");
+        click_pod(&context, &mut app, "load-pod");
+        recording_frame_tall(&context, &mut app, vec![]);
+        assert_eq!(
+            app.podxt().pod_library.tone(0).unwrap().as_bytes(),
+            original
+        );
+        assert!(!app.podxt().pod_library.is_dirty(0));
+        let pod_preset::DelayHeadsDisplay::Unique(displayed) =
+            pod_preset::DelayHeadsSelection::display_for_bits(bits)
+        else {
+            panic!("expected unique selection")
+        };
+        select_delay_heads_choice(&context, &mut app, displayed);
+        assert_eq!(
+            app.podxt()
+                .pod_library
+                .tone(0)
+                .unwrap()
+                .delay_heads_selection()
+                .unwrap(),
+            pod_preset::DelayAssociationValue::Known(displayed)
+        );
+        assert!(app.podxt().pod_library.is_dirty(0));
+    }
+}
+
+#[test]
 fn delay_association_combos_keep_unknown_values_until_explicit_choice_and_save_reopen() {
     for model_id in [0x0202_0005, 0x0202_000d] {
         let (context, mut app) = app();
@@ -6819,6 +6859,23 @@ fn delay_association_gui_refuses_nonfinite_values_without_dirtying_the_library()
         assert!(!app.podxt().pod_library.is_dirty(0));
 
         if model_id == 0x0202_0005 {
+            if raw_bits == f32::INFINITY.to_bits() {
+                let frame = context.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1200.0, 8000.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| app.render(ctx),
+                );
+                locker::tests::label_position(&frame, "Ambiguous HEADS 0x7f800000");
+                assert_eq!(
+                    app.podxt().pod_library.tone(0).unwrap().as_bytes(),
+                    original
+                );
+            }
             assert!(matches!(
                 app.podxt().pod_library.tone(0).unwrap().delay_heads_selection(),
                 Ok(pod_preset::DelayAssociationValue::Unknown { raw_bits: found }) if found == raw_bits

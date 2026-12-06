@@ -133,8 +133,7 @@ lookup.
   `0x00100003`, where Line 6 Edit uses Wave. Rust already implements the
   separate Harmony 1457 choice at the former address. The Wave control is
   absent from the Rust percent API. Delay Heads applies to both
-  `0x02020005` and `0x0202000c` in Line 6 Edit. Rust admits only
-  `0x02020005`. The other discrete layouts covered by Rust use the same
+  `0x02020005` and `0x0202000c` in Line 6 Edit and Rust. The other discrete layouts covered by Rust use the same
   selector/PARM locations.
 - **File admission and changes.** The file editor accepts only 43 of 107 Amp,
   25 of 47 Cab, 14 of 31 Stomp, 11 of 24 Mod, and 9 of 14 Delay model IDs as
