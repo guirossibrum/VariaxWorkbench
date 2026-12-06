@@ -563,6 +563,7 @@ gui_inventory! {
         DelayCrossover,
         DelayHeads,
         DelayBits,
+        StompWave,
         DiToModel,
         DiDelay,
         VariaxFamily,
