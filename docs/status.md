@@ -51,6 +51,9 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
   stored-slot persistence remain unverified. Its pinned Live archive is
   identified by SHA-256 `b884ec51b17adb9fa9eaa17cf54dc586daff788f7a8a6ecfa171607e0f12a2d4`;
   the display version 2.01 is inferred from its recorded version fields.
+  A [static Pro reset trace](research/firmware-x3-dispatch.md#pro-reset-and-ram-initialization)
+  identifies its RAM copy and branch; Thumb entry decoding and Pro receiver
+  behavior remain unresolved.
 
 - The [#25 application receiver](research/receiver-simulation.md#workbench-application-write-transcript-replay)
   covers 17 synthetic session and edit-buffer cases and two existing terminal-run
