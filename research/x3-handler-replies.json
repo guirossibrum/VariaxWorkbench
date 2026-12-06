@@ -4,6 +4,43 @@
   "unicorn": "2.1.4",
   "claim": "emulated in Unicorn with substituted SRAM bodies, a forced gate word, and a zero page; queued reply bytes are emulation output; request layouts follow the GearBox catalog; r1 as a dword count is inferred",
   "coverage": "emulated",
+  "synthetic_host_model": {
+    "equal_zero": [
+      "select-slot",
+      "send-tone-0",
+      "wait-tone-0",
+      "send-tone-1",
+      "wait-tone-1"
+    ],
+    "equal_nonzero": [
+      "select-slot",
+      "send-tone-0",
+      "wait-tone-0",
+      "send-tone-1",
+      "wait-tone-1"
+    ],
+    "forward": [
+      "select-slot",
+      "send-tone-0",
+      "wait-tone-0",
+      "send-tone-1",
+      "wait-tone-1",
+      "command-3-value-1"
+    ],
+    "reversed": [
+      "select-slot",
+      "send-tone-0",
+      "wait-tone-0",
+      "send-tone-1",
+      "wait-tone-1",
+      "command-3-value-0"
+    ],
+    "first_failure": [
+      "select-slot",
+      "send-tone-0",
+      "wait-tone-0"
+    ]
+  },
   "memory": {
     "flash": "big-endian file words reversed into little-endian memory at 0x80040000",
     "sram": "zeroed 0x40000000-0x40100000",
@@ -2608,6 +2645,31 @@
             "fault": null
           }
         ]
+      },
+      "tone_isolation": {
+        "first_tone_written": true,
+        "second_tone_preserved_at_halfway": true,
+        "first_tone_preserved_after_second": true,
+        "second_tone_written": true,
+        "replacement_first_written": true,
+        "second_tone_preserved_after_replacement": true,
+        "all_returned": true
+      },
+      "comparison_receiver_probes": {
+        "equal": {
+          "initial_query_value": 1,
+          "host_command_sent": false,
+          "command_value": null,
+          "query_value": 1,
+          "query_value_sha256": "67abdd721024f0ff4e0b3f4c2fc13bc5bad42d0b7851d456d88d203d15aaa450"
+        },
+        "reversed": {
+          "initial_query_value": 1,
+          "host_command_sent": true,
+          "command_value": 0,
+          "query_value": 0,
+          "query_value_sha256": "df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119"
+        }
       }
     },
     "live_2_00": {
@@ -5198,6 +5260,31 @@
             "fault": null
           }
         ]
+      },
+      "tone_isolation": {
+        "first_tone_written": true,
+        "second_tone_preserved_at_halfway": true,
+        "first_tone_preserved_after_second": true,
+        "second_tone_written": true,
+        "replacement_first_written": true,
+        "second_tone_preserved_after_replacement": true,
+        "all_returned": true
+      },
+      "comparison_receiver_probes": {
+        "equal": {
+          "initial_query_value": 1,
+          "host_command_sent": false,
+          "command_value": null,
+          "query_value": 1,
+          "query_value_sha256": "67abdd721024f0ff4e0b3f4c2fc13bc5bad42d0b7851d456d88d203d15aaa450"
+        },
+        "reversed": {
+          "initial_query_value": 1,
+          "host_command_sent": true,
+          "command_value": 0,
+          "query_value": 0,
+          "query_value_sha256": "df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119"
+        }
       }
     }
   },

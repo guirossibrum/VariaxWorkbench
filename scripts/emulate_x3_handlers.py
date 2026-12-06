@@ -420,6 +420,104 @@ def store_tones(tone0, tone1):
     return bytes(first), bytes(second)
 
 
+def host_store_model(first_status, first_byte, second_byte):
+    """Model only the catalogued flag-clear host branch, not receiver replies."""
+    events = ["select-slot", "send-tone-0", "wait-tone-0"]
+    if first_status & 0x80000000:
+        return events
+    events.extend(["send-tone-1", "wait-tone-1"])
+    if first_byte != second_byte:
+        events.append(f"command-3-value-{int(first_byte == 0)}")
+    return events
+
+
+def host_model_checks():
+    prefix = ["select-slot", "send-tone-0", "wait-tone-0"]
+    success = prefix + ["send-tone-1", "wait-tone-1"]
+    cases = {
+        "equal_zero": host_store_model(0, 0, 0),
+        "equal_nonzero": host_store_model(0, 1, 1),
+        "forward": host_store_model(0, 0, 1),
+        "reversed": host_store_model(0, 1, 0),
+        "first_failure": host_store_model(0x80000001, 0, 1),
+    }
+    expected = {
+        "equal_zero": success, "equal_nonzero": success,
+        "forward": success + ["command-3-value-1"],
+        "reversed": success + ["command-3-value-0"],
+        "first_failure": prefix,
+    }
+    if cases != expected:
+        raise ValueError("synthetic host store model moved")
+    return cases
+
+
+def comparison_receiver_probes(machine):
+    """Observe query state after synthetic host decisions, with stubbed SRAM."""
+    query = host_message(0x21, [3])["firmware"]
+    command = lambda value: host_message(0x20, [0, 3, value])["firmware"]
+    cases = {}
+    # Prime to 1 so a missing command in the equal case is distinguishable
+    # from an explicit command 0. Reset between the two cases.
+    for name, first, second in (("equal", 0, 0), ("reversed", 1, 0)):
+        prime = machine.run(command(1), reset_device=True)
+        initial = machine.run(query)
+        if initial["stop"] != "returned" or initial["sends"][-1].get("sha256") != STORED_FLAG_DWORD_SHA256:
+            raise ValueError(f"{machine.label} {name} initial query mismatch")
+        for index, byte in enumerate((first, second)):
+            tone = bytearray(ramp(index * 0x80, 0x800))
+            tone[0x55] = byte
+            tone_run = machine.run(host_message(0x04, [index], bytes(tone))["firmware"])
+            if tone_run["stop"] != "returned":
+                raise ValueError(f"{machine.label} {name} tone {index} did not return")
+        events = host_store_model(0, first, second)
+        command_events = [event for event in events if event.startswith("command-3-")]
+        applied = None
+        if command_events:
+            applied = machine.run(command(0))
+        observed = machine.run(query)
+        expected = STORED_FLAG_DWORD_SHA256 if name == "equal" else ZERO_DWORD_SHA256
+        digest = observed["sends"][-1].get("sha256")
+        if prime["stop"] != "returned" or observed["stop"] != "returned" or digest != expected:
+            raise ValueError(f"{machine.label} {name} command query mismatch")
+        if applied is not None and applied["stop"] != "returned":
+            raise ValueError(f"{machine.label} reversed command did not return")
+        cases[name] = {
+            "initial_query_value": 1,
+            "host_command_sent": bool(command_events),
+            "command_value": 0 if command_events else None,
+            "query_value": 1 if name == "equal" else 0,
+            "query_value_sha256": digest,
+        }
+    return cases
+
+
+def tone_isolation(machine, tone0, tone1):
+    """Run receiver dispatcher on synthetic bytes; preserve RAM between calls."""
+    base = BASE_PTR[machine.label]
+    old0, old1 = bytes([0xa5]) * 0x800, bytes([0x5a]) * 0x800
+    machine.uc.mem_write(base, old0 + old1)
+    run0 = machine.run(host_message(0x04, [0], tone0)["firmware"])
+    half = bytes(machine.uc.mem_read(base, 0x1000))
+    run1 = machine.run(host_message(0x04, [1], tone1)["firmware"])
+    final = bytes(machine.uc.mem_read(base, 0x1000))
+    second0 = bytes([0xc3]) * 0x800
+    run2 = machine.run(host_message(0x04, [0], second0)["firmware"])
+    replacement = bytes(machine.uc.mem_read(base, 0x1000))
+    checks = {
+        "first_tone_written": half[:0x800] == tone0,
+        "second_tone_preserved_at_halfway": half[0x800:] == old1,
+        "first_tone_preserved_after_second": final[:0x800] == tone0,
+        "second_tone_written": final[0x800:] == tone1,
+        "replacement_first_written": replacement[:0x800] == second0,
+        "second_tone_preserved_after_replacement": replacement[0x800:] == tone1,
+        "all_returned": all(r["stop"] == "returned" for r in (run0, run1, run2)),
+    }
+    if not all(checks.values()):
+        raise ValueError(f"{machine.label} synthetic tone isolation failed: {checks}")
+    return checks
+
+
 def run_store(machine, tone0, tone1):
     tone0, tone1 = store_tones(tone0, tone1)
     both_differ = tone0[0x55] != tone1[0x55]
@@ -508,6 +606,8 @@ def catalog(bean_blob, live_blob):
             "tone_base": word_hex(BASE_PTR[label]),
             "runs": run_rows(machine, rows),
             "editor_store": run_store(Machine(image, label), tone0, tone1),
+            "tone_isolation": tone_isolation(Machine(image, label), tone0, tone1),
+            "comparison_receiver_probes": comparison_receiver_probes(Machine(image, label)),
         }
     return {
         "audit": "POD X3 opcode dispatcher replies under Unicorn",
@@ -515,6 +615,7 @@ def catalog(bean_blob, live_blob):
         "unicorn": "2.1.4",
         "claim": "emulated in Unicorn with substituted SRAM bodies, a forced gate word, and a zero page; queued reply bytes are emulation output; request layouts follow the GearBox catalog; r1 as a dword count is inferred",
         "coverage": "emulated",
+        "synthetic_host_model": host_model_checks(),
         "memory": {
             "flash": "big-endian file words reversed into little-endian memory at 0x80040000",
             "sram": "zeroed 0x40000000-0x40100000",

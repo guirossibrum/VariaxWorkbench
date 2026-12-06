@@ -45,6 +45,11 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
   identity, wrong-family refusal, failed read and checked release in fakes.
   [Scope and evidence](reference/preset-files.md#electric-variax-500700-prerequisites).
 
+- The [#509 X3 dispatcher fixture](research/firmware-x3-dispatch.md#synthetic-tone-isolation-and-host-control-flow)
+  checks synthetic tone isolation on bean and Live emulations and models host
+  comparison and first-failure branches. Endpoint binding, actual replies and
+  stored-slot persistence remain unverified.
+
 - The [#25 application receiver](research/receiver-simulation.md#workbench-application-write-transcript-replay)
   covers 17 synthetic session and edit-buffer cases and two existing terminal-run
   and unknown-baseline tests. DSP bypass adds five prefix cases and one cleanup

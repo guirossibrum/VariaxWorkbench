@@ -1597,6 +1597,29 @@ The query after command 3 ends in the other 4-byte digest pinned by the
 checker. **Emulated.** Initial SRAM is zeros, so a zero value is the
 zeroed image. Query ids above 8 and command ids 1 and 2 were not run.
 
+### Synthetic tone isolation and host control flow
+
+The bean and Live 2.00 dispatcher harness starts each tone half with a
+distinct synthetic sentinel. It sends index 0, checks that index 1 remains
+unchanged, sends index 1, checks index 0 remains unchanged, then replaces
+index 0 and checks index 1 again. Both images pass. **Emulated:** forced
+gate, stubbed SRAM helpers, synthetic inputs and retained emulated RAM;
+this does not establish hardware behavior or stored-slot persistence.
+
+A separate **synthetic host model**, based on the static flag-clear store
+order in the [host catalog](../reference/x3-wire-transactions.md#store),
+checks equal bytes (no command 3), first byte zero versus second one
+(command value 1), reversed bytes (value 0), and negative first-send
+status (no second send or command). The model checks that interpretation;
+it does not execute GearBox or establish actual reply and timing behavior.
+The command's meaning remains unverified. In separate **emulated** bean
+and Live runs, the fixture primes command 3 to 1 and confirms it with a
+query, writes two synthetic tones, and then applies the host model's
+comparison decision. Equal bytes send no command and the query stays 1;
+reversed bytes send command 3 value 0 and the query returns 0. These query
+operations are direct fixture probes, not GearBox store messages. The earlier
+read and query after editor store are also fixture probes.
+
 ### Fixture for the Rust X3 encoder
 
 `research/x3-handler-replies.json` key `encoder_fixture` is the list a
