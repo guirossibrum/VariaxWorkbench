@@ -92,6 +92,7 @@ src/families/podxt/editor/locker.rs release_payload dnd_release_payload
 src/families/podxt/editor/locker/browser.rs Browser::actions button*10 changed text_edit_singleline
 src/families/podxt/editor/locker/browser.rs Browser::confirmation button*3 click_input*3 should_close
 src/families/podxt/editor/locker/browser.rs Browser::history_actions Button::new
+src/families/podxt/editor/locker/browser.rs Browser::new_folder_dialog TextEdit::singleline button*2 click_input*2 key_pressed should_close
 src/families/podxt/editor/locker/browser.rs Browser::show button*2 click_input open(&mut)
 src/families/podxt/editor/locker/browser.rs Browser::tree Button::selectable Sense::click_and_drag consume_key*2 dnd_set_drag_payload drag_started
 src/families/podxt/editor/locker/selected_export.rs FileBrowser::show_selected_export Button::new button*4 click_input*5 should_close*2

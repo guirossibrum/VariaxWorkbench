@@ -415,6 +415,90 @@ fn pointer_events(pos: egui::Pos2, pressed: bool) -> Vec<egui::Event> {
 }
 
 #[test]
+fn new_folder_dialog_uses_its_own_name_and_requires_confirmation() {
+    let ctx = egui::Context::default();
+    let mut app = Workbench::new(
+        &ctx,
+        EditorDefaults {
+            artwork: PathBuf::new(),
+            preferences: None,
+            startup_panel: None,
+        },
+    );
+    app.theme_polled = Instant::now();
+    #[cfg(feature = "usb")]
+    {
+        app.detection = None;
+    }
+    app.new_tab(&super::super::FAMILY);
+    let editor = app.podxt_mut();
+    editor.table_view_in_test = true;
+    editor.locker.set_visible(true);
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("test.l6c");
+    let mut library = pod_preset::new_empty_podxt_collection().unwrap();
+    library.rename_folder(0, "Existing").unwrap();
+    library.save_copy(&path).unwrap();
+    editor.locker.files.open_library(
+        Some(path),
+        diagnostics::CommandLog::begin(&ctx, PodxtAction::OpenLibraryBrowser),
+    );
+    let headless = HeadlessLocker::new(&ctx);
+    for _ in 0..3 {
+        headless.render(&ctx, &mut app, vec![]);
+    }
+    headless.click(&ctx, &mut app, true, "Existing");
+    headless.click(&ctx, &mut app, true, "New folder");
+    assert!(headless.labels().contains(&"New Folder".into()));
+    headless.click(&ctx, &mut app, true, "Cancel");
+    assert_eq!(
+        app.podxt()
+            .locker
+            .files
+            .browser
+            .as_ref()
+            .unwrap()
+            .library
+            .bank_count(),
+        1
+    );
+    headless.click(&ctx, &mut app, true, "New folder");
+    headless.child.borrow_mut().events =
+        vec![egui::Event::Text("".into()), key(egui::Key::Backspace)];
+    headless.render(&ctx, &mut app, vec![]);
+    headless.click(&ctx, &mut app, true, "OK");
+    assert!(headless.labels().contains(&"You must enter a name!".into()));
+    assert_eq!(
+        app.podxt()
+            .locker
+            .files
+            .browser
+            .as_ref()
+            .unwrap()
+            .library
+            .bank_count(),
+        1
+    );
+    headless.click(&ctx, &mut app, true, "Cancel");
+    headless.click(&ctx, &mut app, true, "New folder");
+    headless.child.borrow_mut().events = vec![egui::Event::Text("Fresh".into())];
+    headless.render(&ctx, &mut app, vec![]);
+    headless.click(&ctx, &mut app, true, "OK");
+    let library = &app.podxt().locker.files.browser.as_ref().unwrap().library;
+    assert_eq!(library.bank_count(), 2);
+    assert_eq!(library.bank_name(1), Some("Fresh"));
+    headless.click(&ctx, &mut app, true, "New folder");
+    headless.child.borrow_mut().events = vec![egui::Event::Text("a".repeat(40))];
+    headless.render(&ctx, &mut app, vec![]);
+    headless.click(&ctx, &mut app, true, "OK");
+    let library = &app.podxt().locker.files.browser.as_ref().unwrap().library;
+    assert_eq!(
+        library.bank_name(2),
+        Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    );
+}
+
+#[test]
 fn library_browsers_open_independently_and_detach_from_the_locker() {
     let folder = tempfile::tempdir().unwrap();
     let make_file = |name: &str| {
