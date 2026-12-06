@@ -311,7 +311,42 @@ fn in_flight_with_registry(
 
 #[cfg(feature = "usb")]
 #[test]
-fn mac_companion_polls_keep_retry_and_disconnected_status_steady_until_a_reply() {
+fn mac_intermediate_readiness_rejects_stale_and_cancelled_observations() {
+    use super::identity::StartupReport;
+    for revoked in [false, true] {
+        let (mut service, _, job, now) = in_flight(JobKind::Initial);
+        let (sent, observed) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let trace = service.trace_identity(&job);
+        service.worker = Some(
+            Worker::start_traced(job.clone(), trace, move |_, _, _, _, publish| {
+                publish.send(StartupReport::MacPodReady("3.01")).unwrap();
+                sent.send(()).unwrap();
+                wait.recv().unwrap();
+                Outcome::Finished {
+                    pod_firmware: Some("3.01"),
+                    guitar: Guitar::Silent,
+                }
+            })
+            .unwrap(),
+        );
+        observed.recv_timeout(Duration::from_secs(5)).unwrap();
+        if revoked {
+            service.worker.as_mut().unwrap().revoke_observation();
+        } else {
+            service.attachments.get_mut("1-1").unwrap().open_candidate = false;
+        }
+        assert!(!service.publish_startup_report(now));
+        assert!(service.bridge_mut(&job.attachment).unwrap().pod.is_none());
+        release.send(()).unwrap();
+        await_worker(&service);
+        service.finish_worker(now);
+    }
+}
+
+#[cfg(feature = "usb")]
+#[test]
+fn mac_companion_silent_polls_keep_verified_identity_unverified_until_recovery() {
     let (mut service, _, job, now) = in_flight(JobKind::PollLinuxGuitar);
     let profiles = super::super::registry::DEVICE_PROFILES;
     let complete = |service: &mut DetectionService, guitar| {
@@ -350,9 +385,12 @@ fn mac_companion_polls_keep_retry_and_disconnected_status_steady_until_a_reply()
     assert!(!relay(&service).1);
 
     complete(&mut service, Guitar::Silent);
-    assert!(!service.known.contains_key(&old_key));
+    assert_eq!(
+        service.known[&old_key].support,
+        DeviceSupport::PresenceUncertain
+    );
     let disconnected = (
-        Some("Guitar disconnected · last verified Variax 600 3.10".into()),
+        Some("Guitar identity reply missing or incomplete; checking again. · last verified Variax 600 3.10".into()),
         true,
     );
     assert_eq!(relay(&service), disconnected);
@@ -377,7 +415,7 @@ fn mac_companion_polls_keep_retry_and_disconnected_status_steady_until_a_reply()
 
     complete(&mut service, Guitar::Verified("3.10"));
     assert!(!relay(&service).1);
-    assert!(!service.known.contains_key(&old_key));
+    assert!(service.known.contains_key(&old_key));
     assert!(service.known.values().any(|device| {
         device.key.linked_generation.is_some() && device.support == DeviceSupport::Verified("3.10")
     }));

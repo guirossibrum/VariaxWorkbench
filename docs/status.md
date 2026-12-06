@@ -228,6 +228,9 @@ Editors and CLI:
 
 Connections and startup:
 
+- macOS startup publishes PODxt readiness after checked interface release while
+  guitar discovery continues; transient guitar framing loss retains the editor
+  as unverified in offline fixtures. Native acceptance remains open (#310).
 - [#538](https://github.com/guirossibrum/VariaxWorkbench/issues/538) puts user output under `Documents/Rig Check/`.
   New backups, logs and reports use `backup/`, `log/` and `report/`.
   The startup offer repeats when no verified library backup remains,

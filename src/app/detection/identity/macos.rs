@@ -27,7 +27,7 @@ pub(super) fn identify(
     cancel: &AtomicBool,
     guitar: Option<&super::TraceOperation>,
     _trace: &TraceOperation,
-    _publish: &mpsc::Sender<Outcome>,
+    publish: &mpsc::Sender<StartupReport>,
 ) -> Outcome {
     use line6_devices::{
         device_lock::{DeviceLock, LockError},
@@ -75,6 +75,9 @@ pub(super) fn identify(
                     job.kind,
                     cancel,
                     guitar,
+                    |firmware| {
+                        let _ = publish.send(StartupReport::MacPodReady(firmware));
+                    },
                     |side| {
                         let spec = match side {
                             Interface::Podxt => macos::PODXT_MIDI,
@@ -102,6 +105,7 @@ pub(in crate::editor) fn simulate_podxt_startup<L: Link>(cancel: &AtomicBool, li
         JobKind::Initial,
         cancel,
         None,
+        |_| {},
         |side| {
             assert_eq!(side, Interface::Podxt);
             Ok(pod.take().expect("one PODxt open"))
@@ -114,6 +118,7 @@ fn identify_on<L: Link>(
     kind: JobKind,
     cancel: &AtomicBool,
     guitar: Option<&super::TraceOperation>,
+    publish_pod: impl FnOnce(&'static str),
     mut open: impl FnMut(Interface) -> Result<L, String>,
     finish: impl Fn(&mut L) -> Result<(), String>,
 ) -> Outcome {
@@ -137,11 +142,16 @@ fn identify_on<L: Link>(
                 eprintln!("PODxt Live interface 0 cleanup: {error}");
                 return Outcome::PodIdentityReleaseFailed;
             }
+            drop(link);
             match pod {
                 Ok(Some(identity)) => {
                     if let Some(notice) = FirmwareNotice::podxt(&identity) {
                         return Outcome::UnverifiedPod(notice);
                     }
+                    if stopping() {
+                        return Outcome::MacCancelled { pod_firmware: None };
+                    }
+                    publish_pod(BRIDGE_VERSION);
                     Some(BRIDGE_VERSION)
                 }
                 Ok(None) => return Outcome::MacPodSilent,
@@ -221,7 +231,8 @@ fn identify_guitar<L: Link>(
             Ok(None) => Ok(Guitar::Silent),
             Err(
                 IdentityExchangeError::IncompleteReply
-                | IdentityExchangeError::IncompleteSecondReply,
+                | IdentityExchangeError::IncompleteSecondReply
+                | IdentityExchangeError::UnexpectedReply(_),
             ) => Ok(Guitar::Incomplete),
             Err(IdentityExchangeError::Other(error)) => Err(at_stage(
                 "Variax identity exchange on PODxt Live interface 1 failed after checked USB release",

@@ -243,6 +243,7 @@ pub fn identify_if_present_cancellable_classified<L: Link>(
 pub enum IdentityExchangeError {
     IncompleteReply,
     IncompleteSecondReply,
+    UnexpectedReply(String),
     Other(String),
 }
 
@@ -261,7 +262,9 @@ impl From<IdentityExchangeError> for String {
             IdentityExchangeError::IncompleteSecondReply => {
                 "No complete identity reply after the second request.".into()
             }
-            IdentityExchangeError::Other(error) => error,
+            IdentityExchangeError::UnexpectedReply(error) | IdentityExchangeError::Other(error) => {
+                error
+            }
         }
     }
 }
@@ -336,7 +339,7 @@ fn identify_exchange<L: Link>(
                 if has_partial_identity_reply(session) {
                     return Err(IdentityExchangeError::IncompleteReply);
                 }
-                return Err(IdentityExchangeError::Other(
+                return Err(IdentityExchangeError::UnexpectedReply(
                     "The guitar sent data without a valid Variax identity reply.".into(),
                 ));
             } else {
@@ -371,7 +374,7 @@ fn identity_attempt<L: Link>(
     stop_on_orphan_quiet: bool,
     check: impl Fn() -> Result<(), String>,
     cancelled: &std::cell::Cell<bool>,
-) -> Result<Wait, String> {
+) -> Result<Wait, IdentityExchangeError> {
     let event = Trace::Identity
         .event()
         .reply(Reply::Identity)
@@ -379,6 +382,7 @@ fn identity_attempt<L: Link>(
     let packets = session.packets_in;
     let orphans = session.assembler.orphans;
     event.send(session, VariaxRequest::Identity, Reason::SendFailed)?;
+    let rejections = session.reply_rejections;
     let result = session.wait_for_checked(WINDOW, is_identity_reply, stop_on_orphan_quiet, check);
     let (outcome, reason) = match &result {
         Ok(Wait::Found(_)) => (Outcome::Reply, None),
@@ -400,7 +404,13 @@ fn identity_attempt<L: Link>(
         Some(reason) => event.reason(reason).record(session, outcome),
         None => event.record(session, outcome),
     }
-    result
+    result.map_err(|error| {
+        if session.reply_rejections > rejections {
+            IdentityExchangeError::UnexpectedReply(error)
+        } else {
+            IdentityExchangeError::Other(error)
+        }
+    })
 }
 
 fn identify_variax<L: Link>(session: &mut Session<L>) -> Result<Identified, String> {

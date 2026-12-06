@@ -49,6 +49,8 @@ use variax_workbench::session_log::{
     ConnectionOutcome, ConnectionReason, ConnectionStage, Endpoint, Operation as TraceOperation,
 };
 
+#[cfg(all(test, feature = "usb"))]
+pub(super) use identity::StartupReport as SimulatedStartupReport;
 #[cfg(test)]
 pub(super) use identity::{
     Guitar as SimulatedGuitar, Job as SimulatedJob, JobKind as SimulatedJobKind,
@@ -711,11 +713,7 @@ impl Bridge {
                                 "Guitar identity reply incomplete; checking again.".into();
                         }
                     }
-                    Guitar::Silent
-                        if mac
-                            && (kind == JobKind::PollLinuxGuitar
-                                || self.last_notice == Some(Notice::Disconnected)) =>
-                    {
+                    Guitar::Silent if mac && self.last_notice == Some(Notice::Disconnected) => {
                         self.guitar = None;
                         self.guitar_verification_uncertain = false;
                         self.last_notice = Some(Notice::Disconnected);
@@ -728,7 +726,7 @@ impl Bridge {
                             self.guitar_verification_uncertain = false;
                             self.status = "no guitar answered".into();
                         }
-                        if mac {
+                        if mac && self.guitar.is_none() {
                             let attempt = if kind == JobKind::RefreshGuitar {
                                 "One Variax identity request went unanswered"
                             } else {
@@ -1807,6 +1805,37 @@ impl DetectionService {
     }
 
     #[cfg(all(test, feature = "usb"))]
+    pub fn simulate_mac_timed_result(
+        &mut self,
+        key: &AttachmentKey,
+        guitar: Guitar,
+        profiles: &[DiscoveryProfile],
+    ) -> Vec<DetectedDevice> {
+        assert!(key.registry_id.is_some());
+        let bridge = self.bridge_mut(key).unwrap();
+        bridge.running = Some(JobKind::PollLinuxGuitar);
+        let job = Job {
+            attachment: key.clone(),
+            kind: JobKind::PollLinuxGuitar,
+        };
+        self.apply_outcome(
+            job,
+            Outcome::Finished {
+                pod_firmware: None,
+                guitar,
+            },
+            Instant::now(),
+        );
+        self.rebuild_devices(Scan::Automatic, profiles);
+        self.known.values().cloned().collect()
+    }
+
+    #[cfg(all(test, feature = "usb"))]
+    pub fn make_mac_identity_due(&mut self) {
+        self.next_mac_identity = None;
+    }
+
+    #[cfg(all(test, feature = "usb"))]
     pub fn make_linux_guitar_poll_due(&mut self, key: &AttachmentKey) {
         self.linux_guitar_watch_for_test(key)
             .schedule(Some(Instant::now()));
@@ -1953,9 +1982,9 @@ impl DetectionService {
     }
 
     pub(super) fn waiting_for_startup_report(&self) -> bool {
-        self.worker.as_ref().is_some_and(|worker| {
-            worker.job.kind == JobKind::Initial && worker.job.attachment.registry_id.is_none()
-        })
+        self.worker
+            .as_ref()
+            .is_some_and(|worker| worker.job.kind == JobKind::Initial)
     }
 
     pub(super) fn poll_startup_report(
@@ -1970,6 +1999,9 @@ impl DetectionService {
     }
 
     fn publish_startup_report(&mut self, now: Instant) -> bool {
+        if !self.inventory_current {
+            return false;
+        }
         let Some(worker) = &mut self.worker else {
             return false;
         };
@@ -1982,9 +2014,38 @@ impl DetectionService {
         let job = worker.job.clone();
         let trace = worker.trace.clone();
         let guitar = worker.guitar_trace.clone();
-        worker.early_published = true;
-        self.apply_outcome_traced(job, outcome, now, &trace, guitar.as_ref());
-        true
+        match outcome {
+            identity::StartupReport::Terminal(outcome) => {
+                worker.early_published = true;
+                self.apply_outcome_traced(job, outcome, now, &trace, guitar.as_ref());
+                true
+            }
+            identity::StartupReport::MacPodReady(firmware) => {
+                let Some(attachment) =
+                    self.attachments
+                        .get_mut(&job.attachment.path)
+                        .filter(|attachment| {
+                            attachment.key == job.attachment && attachment.open_candidate
+                        })
+                else {
+                    return false;
+                };
+                let Some(bridge) = attachment.bridge.as_mut() else {
+                    return false;
+                };
+                if job.kind != JobKind::Initial
+                    || job.attachment.registry_id.is_none()
+                    || bridge.running != Some(JobKind::Initial)
+                    || bridge.running_guitar_invalidated
+                    || bridge.suspended
+                {
+                    return false;
+                }
+                bridge.pod = Some(firmware);
+                bridge.pod_warning = None;
+                true
+            }
+        }
     }
 
     pub(super) fn queue_podxt_identity_retry(
@@ -2534,12 +2595,6 @@ impl DetectionService {
                     && let Outcome::Finished { guitar, .. } = &outcome
                 {
                     match guitar {
-                        Guitar::Silent
-                            if trace_job.attachment.registry_id.is_some()
-                                && kind == JobKind::PollLinuxGuitar =>
-                        {
-                            companion.retire_guitar_after_identity();
-                        }
                         Guitar::Silent | Guitar::Incomplete => {
                             companion.withhold_guitar_verification();
                         }

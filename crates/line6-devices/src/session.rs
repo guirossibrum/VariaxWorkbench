@@ -222,6 +222,7 @@ pub struct Session<'a, L: Link> {
     pub log_packets: bool,
     pub packets_in: usize,
     require_expected_sysex: bool,
+    pub(crate) reply_rejections: usize,
     last_request: Option<Exchange>,
     monitor_input: bool,
 }
@@ -248,6 +249,7 @@ impl<'a, L: Link> Session<'a, L> {
             log_packets: true,
             packets_in: 0,
             require_expected_sysex: false,
+            reply_rejections: 0,
             last_request: None,
             monitor_input: false,
         }
@@ -802,6 +804,7 @@ impl<'a, L: Link> Session<'a, L> {
                 && !stop_on_orphan_quiet
                 && self.assembler.orphans > orphans_before
             {
+                self.reply_rejections += 1;
                 return Err("Unexpected orphan MIDI bytes while waiting for a reply.".into());
             }
 
@@ -829,6 +832,7 @@ impl<'a, L: Link> Session<'a, L> {
                             );
                         }
                         self.observe_reply_class(Outcome::Rejected, kind);
+                        self.reply_rejections += 1;
                         return Err(format!("Unexpected SysEx reply: {}", hex(&message)));
                     }
                     Event::Sysex(message) => {
@@ -841,6 +845,7 @@ impl<'a, L: Link> Session<'a, L> {
                         if self.require_expected_sysex && message[0] & 0xf0 == 0xc0 =>
                     {
                         self.observe_reply_class(Outcome::Rejected, ReplyKind::ProgramChange);
+                        self.reply_rejections += 1;
                         return Err(format!("Unexpected program change: {}", hex(&message)));
                     }
                     Event::Short(_) => {}

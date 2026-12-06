@@ -50,6 +50,7 @@ impl Rig {
             kind,
             &self.cancel,
             guitar,
+            |_| {},
             |side| self.open(side),
             |link| self.finish(link),
         )
@@ -178,6 +179,44 @@ impl Drop for FakeLink<'_> {
 
 fn split_reply(reply: Vec<u8>) -> Vec<Vec<u8>> {
     reply.chunks(16).map(<[u8]>::to_vec).collect()
+}
+
+#[test]
+fn checked_pod_readiness_is_published_before_optional_guitar_open() {
+    for fail in [false, true] {
+        let rig = Rig {
+            fail_finish: fail.then_some(Interface::Podxt),
+            ..Default::default()
+        };
+        let published = RefCell::new(Vec::new());
+        let result = identify_on(
+            JobKind::Initial,
+            &rig.cancel,
+            None,
+            |firmware| {
+                assert_eq!(
+                    rig.events.borrow().last(),
+                    Some(&Event::Drop(Interface::Podxt))
+                );
+                published.borrow_mut().push(firmware);
+            },
+            |side| rig.open(side),
+            |link| rig.finish(link),
+        );
+        if fail {
+            assert!(published.borrow().is_empty());
+            assert!(matches!(result, Outcome::PodIdentityReleaseFailed));
+        } else {
+            assert_eq!(*published.borrow(), ["3.01"]);
+            assert!(matches!(
+                result,
+                Outcome::Finished {
+                    pod_firmware: Some("3.01"),
+                    guitar: Guitar::Silent
+                }
+            ));
+        }
+    }
 }
 
 #[test]
@@ -505,12 +544,8 @@ fn malformed_or_incomplete_reply_does_not_trigger_a_silence_resend() {
         let Outcome::Finished { guitar, .. } = rig.run(JobKind::Initial) else {
             panic!("expected checked identification result");
         };
-        if incomplete {
-            assert!(matches!(guitar, Guitar::Incomplete));
-        } else {
-            assert!(matches!(guitar, Guitar::Unavailable(reason)
-                if reason.starts_with("Variax identity exchange on PODxt Live interface 1 failed after checked USB release:")));
-        }
+        let _ = incomplete;
+        assert!(matches!(guitar, Guitar::Incomplete));
         assert_eq!(rig.guitar_requests(), [Duration::ZERO]);
         assert!(rig.events.borrow().ends_with(&[
             Event::Finish(Interface::Variax),

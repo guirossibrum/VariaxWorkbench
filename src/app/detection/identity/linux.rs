@@ -27,7 +27,7 @@ pub(super) fn identify(
     cancel: &AtomicBool,
     guitar: Option<&TraceOperation>,
     trace: &TraceOperation,
-    publish: &mpsc::Sender<Outcome>,
+    publish: &mpsc::Sender<StartupReport>,
     launch_recovery: Option<&AtomicBool>,
 ) -> Outcome {
     if is_locked(Gate::OsDiscovery) {
@@ -282,7 +282,7 @@ fn identify_startup(
     cancel: &AtomicBool,
     guitar: Option<&TraceOperation>,
     trace: &TraceOperation,
-    publish: &mpsc::Sender<Outcome>,
+    publish: &mpsc::Sender<StartupReport>,
     launch_recovery: Option<&AtomicBool>,
 ) -> Outcome {
     if cancel.load(Ordering::Relaxed) {
