@@ -99,7 +99,7 @@ command_specs! { WorkbenchCommand {
     PodxtNewTone => ["podxt", "new-tone"], "OUTPUT [NAME]", "Create the editor's initial tone in a new file", Podxt;
     PodxtNewBank => ["podxt", "new-bank"], "OUTPUT", "Create an editor starter bank in a new file", Podxt;
     PodxtNewCollection => ["podxt", "new-collection"], "OUTPUT", "Create an editor starter collection in a new file", Podxt;
-    PodxtEdit => ["podxt", "edit"], "INPUT OUTPUT [--entry BANK:TONE] [--packs MASK] [--load-amp-defaults|--keep-amp-settings] [--name NAME | --metadata FIELD TEXT | --set KEY VALUE | --choice KEY ID | --reset-eq --confirm]...", "Apply edits and save a new document. Pro FX Loop uses --choice FXLOOP_ENABLE 0|1", Podxt;
+    PodxtEdit => ["podxt", "edit"], "INPUT OUTPUT [--entry BANK:TONE] [--packs MASK] [--load-amp-defaults|--keep-amp-settings] [--name NAME | --metadata FIELD TEXT | --set KEY VALUE | --choice KEY ID | --whammy-heel POSITION | --whammy-toe POSITION | --reset-eq --confirm]...", "Apply edits and save a new document. Pro FX Loop uses --choice FXLOOP_ENABLE 0|1", Podxt;
     PodxtConvertToLive => ["podxt", "convert-to-live"], "INPUT (OUTPUT | --cancel)", "Save an individual Guitar XT tone with the PODxt Live target", Podxt;
     PodxtCopy => ["podxt", "copy"], "INPUT OUTPUT", "Save an exact copy of a tone, bank or collection", Podxt;
     PodxtExtract => ["podxt", "extract"], "INPUT OUTPUT BANK:TONE", "Save one entry from a bank or collection as a tone file", Podxt;

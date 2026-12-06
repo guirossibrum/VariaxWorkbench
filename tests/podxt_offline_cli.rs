@@ -1070,3 +1070,171 @@ fn stomp_harmony_cli_rejects_nonfinite_duplicate_and_invalid_admission() {
         }
     }
 }
+
+#[test]
+fn whammy_normalized_cli_uses_checked_knob_setter() {
+    use variax_workbench::pod_preset::StompWhammyKnob;
+    let original = include_bytes!("fixtures/podxt-whammy-synthetic.l6t");
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.l6t");
+    fs::write(&source, original).unwrap();
+    for (knob, flag) in [
+        (StompWhammyKnob::Heel, "--whammy-heel"),
+        (StompWhammyKnob::Toe, "--whammy-toe"),
+    ] {
+        for (i, position) in [
+            0.0f32,
+            0.25,
+            0.5,
+            0.75,
+            1.0,
+            f32::from_bits(0x3c80_8080),
+            f32::from_bits(0x3c80_8081),
+            f32::from_bits(0x3c80_8082),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let output = dir.path().join(format!("{flag}-{i}.l6t"));
+            let position = position.to_string();
+            let mut expected = PodTone::parse(original.to_vec()).unwrap();
+            expected
+                .set_stomp_whammy_knob_position(knob, position.parse().unwrap())
+                .unwrap();
+            let args = [
+                "edit",
+                source.to_str().unwrap(),
+                output.to_str().unwrap(),
+                flag,
+                &position,
+            ];
+            success(cli(args));
+            assert_eq!(fs::read(&output).unwrap(), expected.as_bytes());
+            let noop = dir.path().join(format!("{flag}-{i}-noop.l6t"));
+            success(cli([
+                "edit",
+                output.to_str().unwrap(),
+                noop.to_str().unwrap(),
+                flag,
+                &position,
+            ]));
+            assert_eq!(fs::read(noop).unwrap(), expected.as_bytes());
+            refusal(cli(args), "exists");
+            assert_eq!(fs::read(&output).unwrap(), expected.as_bytes());
+            assert_eq!(fs::read(&source).unwrap(), original);
+        }
+        for invalid in ["NaN", "inf", "-0.01", "1.01"] {
+            let output = dir.path().join("invalid.l6t");
+            let result = cli([
+                "edit",
+                source.to_str().unwrap(),
+                output.to_str().unwrap(),
+                flag,
+                invalid,
+            ]);
+            assert!(!result.status.success(), "{flag} {invalid}: {result:?}");
+            assert!(!output.exists());
+        }
+    }
+}
+
+#[test]
+fn whammy_normalized_cli_rejects_invalid_existing_and_admission() {
+    let original = include_bytes!("fixtures/podxt-whammy-synthetic.l6t");
+    let dir = tempfile::tempdir().unwrap();
+    for (parm, flag) in [(2u32, "--whammy-heel"), (3u32, "--whammy-toe")] {
+        for case in [
+            "nan",
+            "infinity",
+            "out-of-range",
+            "model",
+            "target",
+            "version",
+        ] {
+            let mut bytes = original.to_vec();
+            let pinf = bytes.windows(4).position(|part| part == b"PINF").unwrap();
+            let model = bytes
+                .windows(8)
+                .position(|part| part == [2, 10, 0, 14, 0, 2, 0, 3])
+                .unwrap();
+            let marker = (0x3f10_0000 | parm).to_be_bytes();
+            let value = model
+                + bytes[model..]
+                    .windows(4)
+                    .position(|part| part == marker)
+                    .unwrap()
+                + 8;
+            match case {
+                "nan" => bytes[value..value + 4].copy_from_slice(&f32::NAN.to_bits().to_be_bytes()),
+                "infinity" => {
+                    bytes[value..value + 4].copy_from_slice(&f32::INFINITY.to_bits().to_be_bytes())
+                }
+                "out-of-range" => {
+                    bytes[value..value + 4].copy_from_slice(&1.5f32.to_bits().to_be_bytes())
+                }
+                "model" => bytes[model..model + 4].copy_from_slice(&0x020a_0009u32.to_be_bytes()),
+                "target" => {
+                    bytes[pinf + 12..pinf + 16].copy_from_slice(&0x0003_0005u32.to_be_bytes())
+                }
+                "version" => bytes[pinf + 80..pinf + 84].copy_from_slice(&0u32.to_be_bytes()),
+                _ => unreachable!(),
+            }
+            let source = dir.path().join(format!("{parm}-{case}.l6t"));
+            let output = dir.path().join(format!("{parm}-{case}-out.l6t"));
+            fs::write(&source, &bytes).unwrap();
+            let result = cli([
+                "edit",
+                source.to_str().unwrap(),
+                output.to_str().unwrap(),
+                flag,
+                "0.5",
+            ]);
+            assert!(!result.status.success(), "{flag} {case}: {result:?}");
+            assert!(!output.exists());
+            assert_eq!(fs::read(source).unwrap(), bytes);
+        }
+    }
+}
+
+#[test]
+fn whammy_formatted_cli_remains_distinct_from_normalized_position() {
+    let original = include_bytes!("fixtures/podxt-whammy-synthetic.l6t");
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.l6t");
+    let formatted = dir.path().join("formatted.l6t");
+    let normalized = dir.path().join("normalized.l6t");
+    fs::write(&source, original).unwrap();
+    success(cli([
+        "edit",
+        source.to_str().unwrap(),
+        formatted.to_str().unwrap(),
+        "--set",
+        "STOMP_PARAM3",
+        "0.5",
+    ]));
+    success(cli([
+        "edit",
+        source.to_str().unwrap(),
+        normalized.to_str().unwrap(),
+        "--whammy-heel",
+        "0.5",
+    ]));
+    let formatted = PodTone::parse(fs::read(formatted).unwrap()).unwrap();
+    let normalized = PodTone::parse(fs::read(normalized).unwrap()).unwrap();
+    use variax_workbench::pod_preset::StompWhammyKnob;
+    assert_eq!(
+        formatted
+            .stomp_whammy_knob_position(StompWhammyKnob::Heel)
+            .unwrap()
+            .to_bits(),
+        0x3f00_8081
+    );
+    assert_eq!(
+        normalized
+            .stomp_whammy_knob_position(StompWhammyKnob::Heel)
+            .unwrap()
+            .to_bits(),
+        0x3ef8_f8fa
+    );
+    assert_eq!(fs::read(source).unwrap(), original);
+}
