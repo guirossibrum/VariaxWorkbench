@@ -1221,7 +1221,8 @@ r6 is `0x40006AC4` in both bean images and `0x40006C0C` in live.
 **Static.**
 
 On a little-endian ARM, byte offset 3 is bits 24–31. The #509 command
-word is `(opcode << 24) | 0x301`, so the opcode occupies that byte.
+word has the opcode in that byte; the synthetic fixture uses `0x301`
+as its explicit channel/counter input, not a universal librarian value.
 **Inferred** that the table index is the host opcode. The buffer
 pointer comes from SRAM, so the USB byte order was not observed in
 flash.
@@ -1608,9 +1609,11 @@ this does not establish hardware behavior or stored-slot persistence.
 
 A separate **synthetic host model**, based on the static flag-clear store
 order in the [host catalog](../reference/x3-wire-transactions.md#store),
-checks equal bytes (no command 3), first byte zero versus second one
-(command value 1), reversed bytes (value 0), and negative first-send
-status (no second send or command). The model checks that interpretation;
+checks equal and unequal bytes on success and on negative first- or
+second-tone results. **Static, Windows PE:** a negative first result skips
+the second send, but the comparison still runs; differing bytes send
+command 3 even after either failure. This continuation is not independently
+verified for macOS. The synthetic model treats statuses as call results;
 it does not execute GearBox or establish actual reply and timing behavior.
 The command's meaning remains unverified. In separate **emulated** bean
 and Live runs, the fixture primes command 3 to 1 and confirms it with a
