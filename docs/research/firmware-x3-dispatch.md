@@ -939,8 +939,10 @@ offset `0x14` is left 0 when the direction byte at the caller's
 object (`movl 0x8(%edx), %edx` at `0x79399`). It is not an endpoint
 constant. **Static.**
 
-The 64-bit driver `L6PODX3LV64.sys` was not followed from its
-`0x90000` compare to this descriptor. **Unverified** for that binary.
+The later [x64 host trace](../reference/x3-wire-transactions.md#64-bit-windows)
+follows `L6PODX3LV64.sys` from the `0x90000` dispatch through framing,
+chunking and the bulk transfer descriptor. Endpoint selection and MTF
+header-byte semantics remain **unverified**.
 
 ## `*.x3m` tone files
 
@@ -1777,7 +1779,8 @@ host message. No extra opcode was recovered.
   found. Both drivers select a pipe and store its handle. Neither driver
   puts the endpoint number in an immediate. Bytes 1 and 3 of an MTF
   record have no store in the builders.
-- The 64-bit Windows driver, from its `0x90000` compare down to the URB.
+- The Windows x64 descriptor-to-pipe binding and endpoint address; see
+  the [host trace](../reference/x3-wire-transactions.md#endpoint).
 - Folder names for bank ids `0x03`–`0x0b`. The pair counts match the
   Advanced Guide. The names are not linked.
 - Header words at `+0x08`, `+0x18`, and `+0x1c`.
