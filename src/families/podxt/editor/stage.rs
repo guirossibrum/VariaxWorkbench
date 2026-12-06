@@ -374,6 +374,10 @@ impl PodxtEditor {
         path: PathBuf,
         bytes: Vec<u8>,
     ) -> Result<(), String> {
+        if let Ok(view) = pod_preset::MixedPodCollection::parse(&bytes) {
+            self.locker.files.show_mixed(view);
+            return Ok(());
+        }
         let document = StageDocument::parse(bytes, StageSource::File, Some(path))
             .map_err(|error| error.detail())?;
         self.adopt_stage_document(document);
@@ -514,6 +518,19 @@ impl PodxtEditor {
         if path.is_some() && path == self.stage.path {
             if let Some(log) = log {
                 log.finish(Disposition::NoOp);
+            }
+            return;
+        }
+        if log.as_ref().is_some_and(|entry| {
+            matches!(
+                entry.action,
+                PodxtAction::OpenToneFile | PodxtAction::OpenLockerFile
+            )
+        }) && let Ok(view) = pod_preset::MixedPodCollection::parse(&bytes)
+        {
+            self.locker.files.show_mixed(view);
+            if let Some(log) = log {
+                log.result(true);
             }
             return;
         }

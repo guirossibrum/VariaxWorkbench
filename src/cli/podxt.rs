@@ -165,7 +165,22 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
                 .first()
                 .map(|arg| Entry::parse(utf8(arg)?))
                 .transpose()?;
-            inspect(&Document::read(input)?, entry)
+            match Document::read(input) {
+                Ok(document) => inspect(&document, entry),
+                Err(original_error) => {
+                    let mixed = read_podxt_file(Path::new(input))
+                        .ok()
+                        .and_then(|bytes| {
+                            variax_workbench::pod_preset::MixedPodCollection::parse(&bytes).ok()
+                        })
+                        .ok_or(original_error)?;
+                    output!(
+                        "{}",
+                        describe_mixed_collection(&mixed, entry).map_err(|error| error.detail())?
+                    )?;
+                    Ok(())
+                }
+            }
         }
         (W::PodxtControls, [input, options @ ..]) => {
             let (entry, options) = match options {
@@ -431,6 +446,48 @@ fn inspect(document: &Document, entry: Option<Entry>) -> Result<(), CommandError
         )?;
     }
     Ok(())
+}
+
+pub(super) fn describe_mixed_collection(
+    collection: &variax_workbench::pod_preset::MixedPodCollection,
+    entry: Option<Entry>,
+) -> Result<String, ToneError> {
+    let mut output = String::from("family\tMixed PODxt (read-only)\nformat\tFORM/L6CO\n");
+    if let Some(entry) = entry {
+        let tone = collection
+            .banks()
+            .get(entry.bank)
+            .and_then(|bank| bank.entries.get(entry.tone))
+            .ok_or_else(|| ToneError::format("bank or tone is outside the collection"))?;
+        writeln!(
+            output,
+            "{}:{}\t{:?}\t{}\t{:08x}\tFORM/{}",
+            entry.bank + 1,
+            entry.tone + 1,
+            tone.name,
+            tone.target_name,
+            tone.target,
+            tone.form
+        )
+        .unwrap();
+    } else {
+        for (bank, group) in collection.banks().iter().enumerate() {
+            for (slot, tone) in group.entries.iter().enumerate() {
+                writeln!(
+                    output,
+                    "{}:{}\t{:?}\t{}\t{:08x}\tFORM/{}",
+                    bank + 1,
+                    slot + 1,
+                    tone.name,
+                    tone.target_name,
+                    tone.target,
+                    tone.form
+                )
+                .unwrap();
+            }
+        }
+    }
+    Ok(output)
 }
 
 pub(super) fn describe_bundle(bundle: &PodBundleLibrary) -> Result<String, ToneError> {

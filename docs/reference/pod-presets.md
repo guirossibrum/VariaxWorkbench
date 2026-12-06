@@ -77,7 +77,7 @@ embedded tones with `PodTone` rather than routing them through the stricter
 guitar `PresetFile` semantic parser; duplicate records and unrelated short
 opaque PARM children therefore remain inspectable and preservable under the
 POD contract. Ambiguous targeted controls still reject. It rejects empty and
-mixed-target bundles. The GUI now lists bank/preset locations, supports selection
+mixed-target bundles for editing. A separate metadata-only view browses collections mixing PODxt Live and PODxt/PODxt Pro without enabling edits or device operations. The GUI now lists bank/preset locations, supports selection
 across banks, and saves or discards edits for the collection as a whole. It can
 duplicate, remove, and reorder existing tone entries only inside an existing
 `FLDR` in an `L6CO` collection. Each operation splices complete existing tone

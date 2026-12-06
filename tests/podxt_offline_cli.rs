@@ -1599,3 +1599,112 @@ fn librarian_delete_preserves_mixed_unlocked_and_replacement_behavior() {
         unlocked_bundle.entry_count()
     );
 }
+
+#[test]
+fn mixed_podxt_collection_is_browsable_but_cannot_be_mutated() {
+    let original = include_bytes!("fixtures/podxt-mixed-readonly-synthetic.l6c");
+    assert!(PodBundleLibrary::parse(original.to_vec()).is_err());
+    assert!(PodTone::parse(original.to_vec()).is_err());
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("mixed.l6c");
+    let output = dir.path().join("out.l6c");
+    fs::write(&source, original).unwrap();
+    for args in [
+        vec!["inspect", source.to_str().unwrap()],
+        vec!["library", "browse", source.to_str().unwrap()],
+    ] {
+        let text = success(cli(args));
+        for token in [
+            "read-only",
+            "PODxt Live",
+            "PODxt Pro",
+            "PODxt",
+            "FORM/L6PA",
+            "FORM/L6FS",
+            "FORM/L6AS",
+            "0003000a",
+            "00030005",
+            "00030002",
+        ] {
+            assert!(text.contains(token), "missing {token}: {text}");
+        }
+    }
+    let input = source.to_str().unwrap();
+    let out = output.to_str().unwrap();
+    for args in [
+        vec!["copy", input, out],
+        vec!["edit", input, out, "--name", "x"],
+        vec!["duplicate", input, out, "1:1"],
+        vec!["remove", input, out, "1:1", "--confirm"],
+        vec!["move", input, out, "1:1", "2"],
+        vec!["convert-to-live", input, out],
+        vec!["library", "delete", input, out, "1:1", "--confirm"],
+        vec!["library", "unlock", input, out, "--confirm"],
+        vec!["library", "move", input, out, "1:1", "1:2"],
+        vec!["library", "export", input, out],
+        vec!["library", "add-folder", input, out, "new"],
+        vec!["library", "insert", input, out, "1:1", input],
+        vec!["library", "paste", input, out, "1:1", input, "--confirm"],
+        vec!["library", "swap", input, out, "1:1", "1:2"],
+        vec!["extract", input, out, "1:1"],
+        vec!["controls", input, "1:1"],
+        vec!["library", "preview", input, "1:1"],
+    ] {
+        let result = cli(args);
+        assert!(!result.status.success(), "{result:?}");
+        assert!(!output.exists());
+        assert_eq!(fs::read(&source).unwrap(), original);
+    }
+    for target in [0x0008_0001u32, 0x0007_0001, 0x1234_5678] {
+        let mut invalid = original.to_vec();
+        let marker = 0x0003_0005u32.to_be_bytes();
+        let offset = invalid.windows(4).position(|part| part == marker).unwrap();
+        invalid[offset..offset + 4].copy_from_slice(&target.to_be_bytes());
+        fs::write(&source, &invalid).unwrap();
+        assert!(!cli(["inspect", input]).status.success());
+        assert!(!cli(["library", "browse", input]).status.success());
+        assert_eq!(fs::read(&source).unwrap(), invalid);
+    }
+    let mut invalid = original.to_vec();
+    invalid[4..8].copy_from_slice(&u32::MAX.to_be_bytes());
+    fs::write(&source, &invalid).unwrap();
+    assert!(!cli(["inspect", input]).status.success());
+    assert!(!cli(["library", "browse", input]).status.success());
+    let mut malformed = original.to_vec();
+    let form = malformed
+        .windows(4)
+        .position(|part| part == b"L6FS")
+        .unwrap();
+    malformed[form - 8..form - 4].copy_from_slice(b"LIST");
+    fs::write(&source, &malformed).unwrap();
+    assert!(!cli(["inspect", input]).status.success());
+    let oversized = vec![0; 16_777_217];
+    fs::write(&source, oversized).unwrap();
+    assert!(!cli(["inspect", input]).status.success());
+    assert!(!output.exists());
+}
+
+#[test]
+fn mixed_podxt_view_keeps_existing_homogeneous_admission() {
+    let original = include_bytes!("fixtures/podxt-mixed-readonly-synthetic.l6c");
+    let mut homogeneous = original.to_vec();
+    let targets: Vec<_> = homogeneous
+        .windows(4)
+        .enumerate()
+        .filter_map(|(i, part)| (part == b"PINF").then_some(i + 12))
+        .collect();
+    assert_eq!(targets.len(), 3);
+    for offset in targets {
+        homogeneous[offset..offset + 4].copy_from_slice(&0x0003_000au32.to_be_bytes());
+    }
+    let editable = PodBundleLibrary::parse(homogeneous.clone()).unwrap();
+    assert_eq!(editable.entry_count(), 3);
+    assert!(variax_workbench::pod_preset::MixedPodCollection::parse(&homogeneous).is_err());
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("homogeneous.l6c");
+    fs::write(&source, &homogeneous).unwrap();
+    let text = success(cli(["inspect", source.to_str().unwrap()]));
+    assert!(text.contains("PODxt Live"));
+    assert!(!text.contains("read-only"));
+    assert_eq!(fs::read(source).unwrap(), homogeneous);
+}

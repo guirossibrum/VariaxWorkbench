@@ -474,3 +474,97 @@ fn library_browsers_open_independently_and_detach_from_the_locker() {
     assert!(labels.iter().any(|(label, _)| label == "First.l6c"));
     assert!(labels.iter().any(|(label, _)| label == "Second.l6c"));
 }
+
+#[test]
+fn mixed_podxt_collection_opens_as_isolated_read_only_view() {
+    let original =
+        include_bytes!("../../../../../tests/fixtures/podxt-mixed-readonly-synthetic.l6c");
+    let folder = tempfile::tempdir().unwrap();
+    let source = folder.path().join("mixed.l6c");
+    std::fs::write(&source, original).unwrap();
+    let ctx = egui::Context::default();
+    let mut app = Workbench::new(
+        &ctx,
+        EditorDefaults {
+            artwork: PathBuf::new(),
+            preferences: None,
+            startup_panel: None,
+        },
+    );
+    app.theme_polled = Instant::now();
+    #[cfg(feature = "usb")]
+    {
+        app.detection = None;
+    }
+    app.new_tab(&super::super::FAMILY);
+    let editor = app.podxt_mut();
+    editor.table_view_in_test = true;
+    editor.locker.set_visible(true);
+    editor.locker.files.file = Some(source.clone());
+    let headless = HeadlessLocker::new(&ctx);
+    for _ in 0..3 {
+        headless.render(&ctx, &mut app, vec![]);
+    }
+    headless.click(&ctx, &mut app, true, "Browse library");
+    assert!(app.podxt().locker.files.mixed_view.is_some());
+    assert!(app.podxt().locker.files.browser.is_none());
+    assert!(app.podxt().locker.files.detached.is_empty());
+    for _ in 0..3 {
+        headless.render(&ctx, &mut app, vec![]);
+    }
+    let labels = headless.labels();
+    assert!(
+        labels
+            .iter()
+            .any(|label| label.contains("Read-only collection")),
+        "{labels:?}"
+    );
+    for token in [
+        "PODxt Live",
+        "PODxt Pro",
+        "FORM/L6PA",
+        "FORM/L6FS",
+        "FORM/L6AS",
+    ] {
+        assert!(
+            labels.iter().any(|label| label.contains(token)),
+            "{token}: {labels:?}"
+        );
+    }
+    assert!(!labels.iter().any(|label| matches!(
+        label.as_str(),
+        "Save" | "Save As" | "Edit" | "Preview" | "Delete selected…"
+    )));
+    assert_eq!(std::fs::read(source).unwrap(), original);
+}
+
+#[test]
+fn mixed_podxt_startup_open_keeps_editable_state_isolated() {
+    let original =
+        include_bytes!("../../../../../tests/fixtures/podxt-mixed-readonly-synthetic.l6c");
+    let ctx = egui::Context::default();
+    let mut app = Workbench::new(
+        &ctx,
+        EditorDefaults {
+            artwork: PathBuf::new(),
+            preferences: None,
+            startup_panel: None,
+        },
+    );
+    #[cfg(feature = "usb")]
+    {
+        app.detection = None;
+    }
+    app.new_tab(&super::super::FAMILY);
+    let editor = app.podxt_mut();
+    let previous_count = editor.pod_library.len();
+    let previous_selection = editor.pod_selected;
+    assert!(pod_preset::PodBundleLibrary::parse(original.to_vec()).is_err());
+    editor
+        .open_stage_startup_file(PathBuf::from("mixed.l6c"), original.to_vec())
+        .unwrap();
+    assert!(editor.locker.files.mixed_view.is_some());
+    assert!(editor.pod_bundle.is_none());
+    assert_eq!(editor.pod_library.len(), previous_count);
+    assert_eq!(editor.pod_selected, previous_selection);
+}

@@ -14,6 +14,7 @@ mod history;
 mod iff_edit;
 mod library;
 mod metadata;
+mod mixed_view;
 mod parameters;
 mod startup;
 #[cfg(test)]
@@ -26,6 +27,7 @@ pub use draft::*;
 pub use history::*;
 pub use library::*;
 pub use metadata::*;
+pub use mixed_view::*;
 pub use parameters::*;
 pub use startup::*;
 pub use tone::*;

@@ -66,7 +66,7 @@ Earlier captures from floating windows using test presets with device discovery 
   Use `variax-workbench variax --help` to edit tuning and pickups, manage tuning
   presets, convert verified backups, and export HTML model lists.
   Use `variax-workbench podxt --help` to edit and copy PODxt Live tones,
-  manage banks and collections, browse verified backups, and export tone lists.
+  manage banks and collections, browse verified backups, and export tone lists. Mixed PODxt/PODxt Pro and PODxt Live collections can be browsed read-only.
   Run `variax-workbench session` to edit Variax and PODxt Live files across
   tabs with undo, redo, Variax clipboard, PODxt settings swaps and explicit
   close decisions. Inspect verified captures and preview Tone Locker transfers
