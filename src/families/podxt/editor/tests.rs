@@ -7258,3 +7258,132 @@ fn stomp_harmony_gui_logs_noop_and_failed_apply() {
         }
     }
 }
+
+#[test]
+fn whammy_gui_shared_fixture_logs_checked_knob_outcomes() {
+    let original = include_bytes!("../../../../tests/fixtures/podxt-whammy-synthetic.l6t");
+    for (knob, control_name) in [
+        (pod_preset::StompWhammyKnob::Heel, "stomp_whammy_heel"),
+        (pod_preset::StompWhammyKnob::Toe, "stomp_whammy_toe"),
+    ] {
+        let (context, mut app) = app();
+        context.style_mut(|style| {
+            style.animation_time = 0.0;
+            style.spacing.slider_width = 220.0;
+        });
+        let (dir, log, guard) = capture_close_log(&context);
+        let source = dir.path().join("private-source.l6t");
+        let saved = dir.path().join("copy.l6t");
+        std::fs::write(&source, original).unwrap();
+        app.dialogs = Box::new(FakeDialogs {
+            pod_open: [Some(source.clone())].into(),
+            pod_save: [Some(saved.clone())].into(),
+            ..Default::default()
+        });
+        click_pod(&context, &mut app, "open-pod");
+        click_pod(&context, &mut app, "load-pod");
+        drag_pod_whammy_slider(&context, &mut app, knob);
+        let tone = app.podxt().pod_library.tone(0).unwrap();
+        let stored = tone.stomp_whammy_knob_position(knob).unwrap();
+        let mut expected = pod_preset::PodTone::parse(original.to_vec()).unwrap();
+        expected
+            .set_stomp_whammy_knob_position(knob, stored)
+            .unwrap();
+        assert_eq!(tone.as_bytes(), expected.as_bytes());
+        drop(guard);
+        let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let rows: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert!(
+            rows.iter()
+                .any(|row| row["podxt_file_control"] == control_name
+                    && row["disposition"] == "applied"),
+            "{text}"
+        );
+        assert!(!text.contains("private-source"));
+        click_pod(&context, &mut app, "save-pod");
+        assert_eq!(std::fs::read(&source).unwrap(), original);
+        assert_eq!(std::fs::read(saved).unwrap(), expected.as_bytes());
+    }
+}
+
+#[test]
+fn whammy_gui_numeric_entry_matches_transition_boundaries() {
+    fn numeric_point(shape: &egui::epaint::Shape, area: Rect, expected: f32) -> Option<Pos2> {
+        match shape {
+            egui::epaint::Shape::Text(text)
+                if text.galley.job.text.parse::<f32>().ok() == Some(expected)
+                    && area.contains(shape.visual_bounding_rect().center()) =>
+            {
+                Some(shape.visual_bounding_rect().center())
+            }
+            egui::epaint::Shape::Vec(shapes) => shapes
+                .iter()
+                .find_map(|shape| numeric_point(shape, area, expected)),
+            _ => None,
+        }
+    }
+    let original = include_bytes!("../../../../tests/fixtures/podxt-whammy-synthetic.l6t");
+    for knob in pod_preset::StompWhammyKnob::ALL {
+        for position in [
+            0.0f32,
+            1.0,
+            f32::from_bits(0x3c80_8080),
+            f32::from_bits(0x3c80_8081),
+            f32::from_bits(0x3c80_8082),
+        ] {
+            let (context, mut app) = app();
+            context.style_mut(|style| {
+                style.animation_time = 0.0;
+                style.spacing.slider_width = 220.0;
+            });
+            let dir = tempfile::tempdir().unwrap();
+            let source = dir.path().join("source.l6t");
+            std::fs::write(&source, original).unwrap();
+            app.dialogs = Box::new(FakeDialogs {
+                pod_open: [Some(source)].into(),
+                ..Default::default()
+            });
+            click_pod(&context, &mut app, "open-pod");
+            click_pod(&context, &mut app, "load-pod");
+            recording_frame_tall(&context, &mut app, vec![]);
+            let area = app.podxt().pod_whammy_knob_sliders[&knob];
+            let before = app
+                .podxt()
+                .pod_library
+                .tone(0)
+                .unwrap()
+                .stomp_whammy_knob_position(knob)
+                .unwrap();
+            let output = context.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1200.0, 8000.0))),
+                    ..Default::default()
+                },
+                |ctx| app.render(ctx),
+            );
+            let point = output
+                .shapes
+                .iter()
+                .find_map(|shape| numeric_point(&shape.shape, area, before))
+                .expect("numeric slider value");
+            click_pod_at_tall(&context, &mut app, point);
+            recording_frame_tall(
+                &context,
+                &mut app,
+                vec![egui::Event::Text(position.to_string())],
+            );
+            let mut expected = pod_preset::PodTone::parse(original.to_vec()).unwrap();
+            expected
+                .set_stomp_whammy_knob_position(knob, position)
+                .unwrap();
+            assert_eq!(
+                app.podxt().pod_library.tone(0).unwrap().as_bytes(),
+                expected.as_bytes(),
+                "{knob:?} {position:?}"
+            );
+        }
+    }
+}

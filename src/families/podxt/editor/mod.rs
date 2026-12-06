@@ -1548,20 +1548,19 @@ impl PodxtEditor {
                 for (index, control, mut position) in whammy_knob_positions {
                     ui.horizontal(|ui| {
                         ui.label(format!("Stomp Whammy {} knob position", control.label()));
-                        let response = ui
-                            .add(
-                                egui::Slider::new(&mut position, 0.0..=1.0).show_value(true),
-                            )
-                            .on_hover_text(
-                                "Normalized Line6Edit knob position; source quantization is applied. No physical units or device acceptance are claimed.",
-                            );
+                        let output = variax_workbench::ui::interaction::configured_slider(ui, &mut position, 0.0..=1.0, |slider| slider.show_value(true));
+                        let response = output.response.on_hover_text("Normalized Line6Edit knob position; source quantization is applied. No physical units or device acceptance are claimed.");
                         #[cfg(test)]
-                        self.pod_whammy_knob_sliders
-                            .insert(control, response.rect);
-                        if response.changed() {
-                            match self.edit_pod_tone(index, |tone| {
-                                tone.set_stomp_whammy_knob_position(control, position)
-                            }) {
+                        self.pod_whammy_knob_sliders.insert(control, response.rect);
+                        if let Some(change) = output.change {
+                            let result = self.edit_pod_tone(index, |tone| tone.set_stomp_whammy_knob_position(control, position));
+                            use variax_workbench::session_log::{Disposition, PodxtEditValue, WidgetInput};
+                            let input = match change.input { WidgetInput::Pointer => diagnostics::PodxtInput::Pointer, WidgetInput::Keyboard => diagnostics::PodxtInput::Keyboard, WidgetInput::Other => diagnostics::PodxtInput::Other };
+                            let id = match control { pod_preset::StompWhammyKnob::Heel => diagnostics::PodxtFileControl::StompWhammyHeel, pod_preset::StompWhammyKnob::Toe => diagnostics::PodxtFileControl::StompWhammyToe };
+                            let stored = self.pod_library.tone(index).and_then(|tone| tone.stomp_whammy_knob_position(control).ok());
+                            let disposition = if result.is_err() { Disposition::Failed } else if stored == Some(change.old) { Disposition::NoOp } else { Disposition::Applied };
+                            diagnostics::operation(ui.ctx()).podxt_file_control(id, diagnostics::PodxtGesture::Dial(input), Some(PodxtEditValue::Float32(change.old)), PodxtEditValue::Float32(if result.is_err() { change.new } else { stored.unwrap_or(change.new) }), disposition);
+                            match result {
                                 Ok(()) => {
                                     self.pod_message = format!(
                                         "Applied Stomp Whammy {} knob position. Source quantization applied. Nothing was sent.",

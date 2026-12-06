@@ -10,8 +10,9 @@ use variax_workbench::{
     pod_preset::{
         DelayBitsSelection, DelayHeadsSelection, PodBundleLibrary, PodMetadata, PodModelChange,
         PodTone, STOMP_SYNTH_WAVE_MODEL_IDS, StompHarmony1M335Selection, StompHarmony1457Selection,
-        StompWaveSelection, ToneError, list_podxt_files, load_complete_podxt_backup,
-        new_podxt_bundle_with_author, podxt_tone_from_dump, read_podxt_file,
+        StompWaveSelection, StompWhammyKnob, ToneError, list_podxt_files,
+        load_complete_podxt_backup, new_podxt_bundle_with_author, podxt_tone_from_dump,
+        read_podxt_file,
     },
     session_log::{
         Disposition, Operation, PodxtEditValue, PodxtFileControl, PodxtGesture, PodxtInput,
@@ -136,6 +137,7 @@ pub(super) fn print_help() -> Result<(), CommandError> {
          For writes, use --cancel in place of OUTPUT to cancel before reading any files.\n\
          Edit options may be repeated and run in order. --set accepts the displayed numeric value.\n\
          --choice accepts a choice ID from controls (decimal or 0x hexadecimal).\n\
+         --whammy-heel and --whammy-toe accept normalized positions from 0 to 1.\n\
          Amp model changes use the editor's defaults policy. --keep-amp-settings disables it.\n\
          --packs is a bit mask: 1 Metal Shop, 2 Collector Classics, 4 FX Junkie, 8 Bass Expansion.\n\
          Metadata fields: song, guitarist, band, author, pickup-type, pickup-position, style, notes.\n\
@@ -558,6 +560,7 @@ pub(super) enum Edit<'a> {
     Metadata(PodMetadata, &'a str),
     Set(&'a str, f64),
     Choice(&'a str, u32),
+    Whammy(StompWhammyKnob, f32),
     ResetEq,
 }
 
@@ -641,6 +644,18 @@ impl<'a> EditOptions<'a> {
                 "--name" => {
                     let (values, rest) = take(1)?;
                     options.edits.push(Edit::Name(utf8(&values[0])?));
+                    rest
+                }
+                "--whammy-heel" | "--whammy-toe" => {
+                    let (values, rest) = take(1)?;
+                    let knob = if utf8(flag)? == "--whammy-heel" {
+                        StompWhammyKnob::Heel
+                    } else {
+                        StompWhammyKnob::Toe
+                    };
+                    options
+                        .edits
+                        .push(Edit::Whammy(knob, parse_number(utf8(&values[0])?)?));
                     rest
                 }
                 "--metadata" | "--set" | "--choice" => {
@@ -786,6 +801,7 @@ impl<'a> EditOptions<'a> {
                     tone.set_table_parameter(key, id)?;
                 }
             }
+            Edit::Whammy(knob, position) => tone.set_stomp_whammy_knob_position(knob, position)?,
             Edit::ResetEq => tone.reset_podxt_eq()?,
         }
         Ok(PodModelChange::default())
