@@ -81,6 +81,13 @@ enum Confirm {
     Close,
 }
 
+struct NewFolder {
+    name: String,
+    focus: bool,
+    error: String,
+    log: CommandLog,
+}
+
 pub(in super::super) struct Browser {
     pub(in super::super) id: usize,
     pub(super) detached: bool,
@@ -92,6 +99,7 @@ pub(in super::super) struct Browser {
     anchor: Option<Item>,
     name: String,
     confirm: Option<(Confirm, CommandLog)>,
+    new_folder: Option<NewFolder>,
     saved_and_closed: bool,
     status: String,
 }
@@ -109,6 +117,7 @@ impl Browser {
             anchor: None,
             name: String::new(),
             confirm: None,
+            new_folder: None,
             saved_and_closed: false,
             status: String::new(),
         }
@@ -510,6 +519,9 @@ impl Browser {
         if let Some((confirm, log)) = self.confirm.take() {
             close |= self.confirmation(ui.ctx(), services, confirm, log);
         }
+        if let Some(folder) = self.new_folder.take() {
+            self.new_folder_dialog(ui.ctx(), services, folder);
+        }
         (close, document)
     }
 
@@ -659,13 +671,12 @@ impl Browser {
                     .button("New folder")
                     .podxt_command(PodxtAction::AddLibraryFolder)
             {
-                let name = if self.name.is_empty() {
-                    "New Folder".into()
-                } else {
-                    self.name.clone()
-                };
-                let result = self.with_library_edit(|browser| browser.library.add_folder(&name));
-                self.report(result, log);
+                self.new_folder = Some(NewFolder {
+                    name: "New Folder".into(),
+                    focus: true,
+                    error: String::new(),
+                    log,
+                });
             }
             if let Some((bank, slot)) = single
                 && slot.map_or(self.library.membership_editable(bank), |_| {
@@ -704,6 +715,69 @@ impl Browser {
                 self.confirm = Some((Confirm::Unlock, log));
             }
         });
+    }
+
+    fn new_folder_dialog(
+        &mut self,
+        ctx: &egui::Context,
+        services: &EditorServices<'_>,
+        mut folder: NewFolder,
+    ) {
+        let modal = egui::Modal::new(egui::Id::new(("podxt-new-folder", services.tab, self.id)))
+            .show(ctx, |ui| {
+                ui.heading("New Folder");
+                ui.label("Enter a name for the new folder:");
+                let mut edit = egui::TextEdit::singleline(&mut folder.name).show(ui);
+                if folder.focus {
+                    edit.response.request_focus();
+                    let end = egui::text::CCursor::new(folder.name.chars().count());
+                    edit.state
+                        .cursor
+                        .set_char_range(Some(egui::text::CCursorRange::two(
+                            egui::text::CCursor::new(0),
+                            end,
+                        )));
+                    edit.state.store(ui.ctx(), edit.response.id);
+                    folder.focus = false;
+                }
+                if folder.name.encode_utf16().count() > 32 {
+                    let mut units = 0;
+                    folder.name = folder
+                        .name
+                        .chars()
+                        .take_while(|c| {
+                            units += c.len_utf16();
+                            units <= 32
+                        })
+                        .collect();
+                }
+                if !folder.error.is_empty() {
+                    ui.label(&folder.error);
+                }
+                ui.horizontal(|ui| {
+                    let cancel = diagnostics::click_input(&ui.button("Cancel")).is_some();
+                    let ok = diagnostics::click_input(&ui.button("OK")).is_some()
+                        || (edit.response.lost_focus()
+                            && ui.input(|input| input.key_pressed(egui::Key::Enter)));
+                    (cancel, ok)
+                })
+                .inner
+            });
+        let (cancel, ok) = modal.inner;
+        if cancel || modal.should_close() {
+            folder.log.record(Disposition::Cancelled);
+        } else if ok {
+            if folder.name.trim().is_empty() {
+                folder.error = "You must enter a name!".into();
+                self.new_folder = Some(folder);
+            } else {
+                let result =
+                    self.with_library_edit(|browser| browser.library.add_folder(&folder.name));
+                self.report(result, folder.log);
+            }
+        } else {
+            self.new_folder = Some(folder);
+        }
     }
 
     fn confirmation(
