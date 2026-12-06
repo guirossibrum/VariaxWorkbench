@@ -942,3 +942,131 @@ fn stomp_wave_accepts_eight_models_and_preserves_percent_and_harmony_dispatch() 
     assert_ne!(fs::read(&edited).unwrap(), harmony);
     assert_ne!(fs::read(&percent).unwrap(), harmony);
 }
+
+#[test]
+fn stomp_harmony_all_cli_choices_match_gui_setters() {
+    use variax_workbench::pod_preset::{StompHarmony1M335Selection, StompHarmony1457Selection};
+    let original = include_bytes!("fixtures/podxt-stomp-harmony-synthetic.l6t");
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.l6t");
+    fs::write(&source, original).unwrap();
+    for control in 0..2 {
+        for position in 0..9 {
+            let mut expected = PodTone::parse(original.to_vec()).unwrap();
+            let (key, bits) = if control == 0 {
+                let choice = StompHarmony1M335Selection::ALL[position];
+                expected.set_stomp_harmony_1m335_selection(choice).unwrap();
+                ("STOMP_PARAM2", choice.float_bits())
+            } else {
+                let choice = StompHarmony1457Selection::ALL[position];
+                expected.set_stomp_harmony_1457_selection(choice).unwrap();
+                ("STOMP_PARAM3", choice.float_bits())
+            };
+            let value = format!("0x{bits:x}");
+            let output = dir.path().join(format!("{control}-{position}.l6t"));
+            let noop = dir.path().join(format!("{control}-{position}-noop.l6t"));
+            let args = |input: &Path, target: &Path| {
+                [
+                    "edit".to_owned(),
+                    input.display().to_string(),
+                    target.display().to_string(),
+                    "--choice".to_owned(),
+                    key.to_owned(),
+                    value.clone(),
+                ]
+            };
+            success(cli(args(&source, &output)));
+            assert_eq!(fs::read(&output).unwrap(), expected.as_bytes());
+            success(cli(args(&output, &noop)));
+            assert_eq!(fs::read(&noop).unwrap(), expected.as_bytes());
+            refusal(cli(args(&source, &output)), "exists");
+            assert_eq!(fs::read(&source).unwrap(), original);
+            assert_eq!(fs::read(&output).unwrap(), expected.as_bytes());
+        }
+    }
+}
+
+#[test]
+fn stomp_harmony_cli_rejects_nonfinite_duplicate_and_invalid_admission() {
+    fn chunk(tag: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut out = tag.to_vec();
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        out.extend_from_slice(data);
+        if !data.len().is_multiple_of(2) {
+            out.push(0xa5);
+        }
+        out
+    }
+    fn parm(id: u32, bits: u32) -> Vec<u8> {
+        let mut data = (0x3f10_0000 | id).to_be_bytes().to_vec();
+        data.extend_from_slice(&1u32.to_be_bytes());
+        data.extend_from_slice(&bits.to_be_bytes());
+        chunk(b"PARM", &data)
+    }
+    let original = include_bytes!("fixtures/podxt-stomp-harmony-synthetic.l6t");
+    let pinf = original
+        .windows(4)
+        .position(|part| part == b"PINF")
+        .unwrap();
+    let info = &original[pinf + 8..pinf + 88];
+    let dir = tempfile::tempdir().unwrap();
+    for target in 1u32..=2 {
+        for case in ["nan", "infinity", "duplicate", "model", "target", "version"] {
+            let mut info = info.to_vec();
+            if case == "target" {
+                info[4..8].copy_from_slice(&0x0003_0005u32.to_be_bytes());
+            }
+            if case == "version" {
+                info[72..76].copy_from_slice(&0u32.to_be_bytes());
+            }
+            let model_id = if case == "model" {
+                0x020a_0000u32
+            } else {
+                0x020a_0009u32
+            };
+            let mut minf = model_id.to_be_bytes().to_vec();
+            minf.extend_from_slice(&0x0002_0003u32.to_be_bytes());
+            minf.extend_from_slice(&[1, 2, 3, 4]);
+            let mut model = b"MODL".to_vec();
+            model.extend(chunk(b"MINF", &minf));
+            for id in 1..=2 {
+                let bits = if id == target && case == "nan" {
+                    f32::NAN.to_bits()
+                } else if id == target && case == "infinity" {
+                    f32::INFINITY.to_bits()
+                } else {
+                    0x3f00_0000
+                };
+                model.extend(parm(id, bits));
+            }
+            if case == "duplicate" {
+                model.extend(parm(target, 0x3f00_0000));
+            }
+            let mut patch = b"PATC".to_vec();
+            patch.extend(chunk(b"LIST", &model));
+            let mut form = b"L6AS".to_vec();
+            form.extend(chunk(b"PINF", &info));
+            form.extend(chunk(b"LIST", &patch));
+            let bytes = chunk(b"FORM", &form);
+            let source = dir.path().join(format!("{target}-{case}.l6t"));
+            let output = dir.path().join(format!("{target}-{case}-out.l6t"));
+            fs::write(&source, &bytes).unwrap();
+            let key = if target == 1 {
+                "STOMP_PARAM2"
+            } else {
+                "STOMP_PARAM3"
+            };
+            let result = cli([
+                "edit",
+                source.to_str().unwrap(),
+                output.to_str().unwrap(),
+                "--choice",
+                key,
+                "0x3f60c183",
+            ]);
+            assert!(!result.status.success(), "{target} {case}: {result:?}");
+            assert!(!output.exists());
+            assert_eq!(fs::read(source).unwrap(), bytes);
+        }
+    }
+}

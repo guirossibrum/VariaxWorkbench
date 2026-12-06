@@ -7116,3 +7116,145 @@ fn stomp_wave_gui_hides_choice_for_wrong_model_target_or_version() {
         assert!(!app.podxt().pod_library.is_dirty(0));
     }
 }
+
+#[test]
+fn stomp_harmony_all_gui_choices_match_shared_fixture() {
+    let original = include_bytes!("../../../../tests/fixtures/podxt-stomp-harmony-synthetic.l6t");
+    for control in 0..2 {
+        for position in 0..9 {
+            let (context, mut app) = app();
+            let (dir, log, guard) = capture_close_log(&context);
+            let source = dir.path().join("private-source.l6t");
+            let saved = dir.path().join("copy.l6t");
+            std::fs::write(&source, original).unwrap();
+            app.dialogs = Box::new(FakeDialogs {
+                pod_open: [Some(source.clone())].into(),
+                pod_save: [Some(saved.clone())].into(),
+                ..Default::default()
+            });
+            click_pod(&context, &mut app, "open-pod");
+            click_pod(&context, &mut app, "load-pod");
+            let mut expected = pod_preset::PodTone::parse(original.to_vec()).unwrap();
+            let (id, control_name) = if control == 0 {
+                let choice = pod_preset::StompHarmony1M335Selection::ALL[position];
+                stage_stomp_harmony1_choice(&context, &mut app, choice);
+                expected.set_stomp_harmony_1m335_selection(choice).unwrap();
+                ("pod-harmony1-apply", "stomp_harmony1_m335")
+            } else {
+                let choice = pod_preset::StompHarmony1457Selection::ALL[position];
+                stage_stomp_harmony2_choice(&context, &mut app, choice);
+                expected.set_stomp_harmony_1457_selection(choice).unwrap();
+                ("pod-harmony2-apply", "stomp_harmony1457")
+            };
+            assert_eq!(
+                app.podxt().pod_library.tone(0).unwrap().as_bytes(),
+                original
+            );
+            click_pod(&context, &mut app, id);
+            assert_eq!(
+                app.podxt().pod_library.tone(0).unwrap().as_bytes(),
+                expected.as_bytes()
+            );
+            drop(guard);
+            let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+            let rows: Vec<serde_json::Value> = text
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            for disposition in ["accepted", "applied"] {
+                assert!(
+                    rows.iter()
+                        .any(|row| row["podxt_file_control"] == control_name
+                            && row["disposition"] == disposition),
+                    "{control_name}: {text}"
+                );
+            }
+            assert!(!text.contains("private-source"));
+            app.request_close(&context);
+            click_prompt(&context, &mut app, "save");
+            assert_eq!(std::fs::read(&source).unwrap(), original);
+            assert_eq!(std::fs::read(&saved).unwrap(), expected.as_bytes());
+        }
+    }
+}
+
+#[test]
+fn stomp_harmony_gui_logs_noop_and_failed_apply() {
+    let original = include_bytes!("../../../../tests/fixtures/podxt-stomp-harmony-synthetic.l6t");
+    for control in 0..2 {
+        for failed in [false, true] {
+            let mut bytes = original.to_vec();
+            let marker = if control == 0 {
+                [0x3f, 0x10, 0, 1, 0, 0, 0, 1, 0x3e, 0xcc, 0xcc, 0xcd]
+            } else {
+                [0x3f, 0x10, 0, 2, 0, 0, 0, 1, 0x3f, 0x19, 0x99, 0x9a]
+            };
+            let offset = bytes
+                .windows(marker.len())
+                .position(|part| part == marker)
+                .unwrap()
+                + 8;
+            let bits = if failed {
+                f32::NAN.to_bits()
+            } else {
+                0x3f00_0000
+            };
+            bytes[offset..offset + 4].copy_from_slice(&bits.to_be_bytes());
+            let (context, mut app) = app();
+            let (dir, log, guard) = capture_close_log(&context);
+            let source = dir.path().join("source.l6t");
+            std::fs::write(&source, &bytes).unwrap();
+            app.dialogs = Box::new(FakeDialogs {
+                pod_open: [Some(source)].into(),
+                ..Default::default()
+            });
+            click_pod(&context, &mut app, "open-pod");
+            click_pod(&context, &mut app, "load-pod");
+            let (id, control_name) = if control == 0 {
+                stage_stomp_harmony1_choice(
+                    &context,
+                    &mut app,
+                    pod_preset::StompHarmony1M335Selection::MinusOctave,
+                );
+                if !failed {
+                    stage_stomp_harmony1_choice(
+                        &context,
+                        &mut app,
+                        pod_preset::StompHarmony1M335Selection::Unison,
+                    );
+                }
+                ("pod-harmony1-apply", "stomp_harmony1_m335")
+            } else {
+                stage_stomp_harmony2_choice(
+                    &context,
+                    &mut app,
+                    pod_preset::StompHarmony1457Selection::MinusOctave,
+                );
+                if !failed {
+                    stage_stomp_harmony2_choice(
+                        &context,
+                        &mut app,
+                        pod_preset::StompHarmony1457Selection::Unison,
+                    );
+                }
+                ("pod-harmony2-apply", "stomp_harmony1457")
+            };
+            click_pod(&context, &mut app, id);
+            assert_eq!(app.podxt().pod_library.tone(0).unwrap().as_bytes(), bytes);
+            assert!(!app.podxt().pod_library.is_dirty(0));
+            drop(guard);
+            let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+            let rows: Vec<serde_json::Value> = text
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            let disposition = if failed { "failed" } else { "no_op" };
+            assert!(
+                rows.iter()
+                    .any(|row| row["podxt_file_control"] == control_name
+                        && row["disposition"] == disposition),
+                "{text}"
+            );
+        }
+    }
+}
