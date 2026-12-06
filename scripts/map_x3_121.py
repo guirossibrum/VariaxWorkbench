@@ -1,7 +1,7 @@
 """Pin the POD X3 bean 1.21 archive and its opcode table.
 
-The 2.00 checks stay in their own JSON files. This script reads 1.21 plus
-the two 2.00 archives, and checks research/x3-121.json. It does not write
+The bean 2.00 and Live 2.01 checks have separate JSON files. This script
+reads those archives plus bean 1.21 and checks research/x3-121.json. It does not write
 image bytes and it does not execute firmware.
 """
 
@@ -26,8 +26,8 @@ TABLE_OFFSETS = (
     0x0282, 0x0282, 0x0282, 0x0282, 0x0282, 0x0282, 0x0282, 0x0282,
     0x025E, 0x0266, 0x0282, 0x0282, 0x0282, 0x0282, 0x0282, 0x0270,
 )
-ADD_PC = {"bean_2_00": 0x80048C8A, "live_2_00": 0x80048F02, "bean_1_21": 0x800487AA}
-SLOT_PTR = {"bean_2_00": 0x400077D9, "live_2_00": 0x40007999, "bean_1_21": 0x400077D9}
+ADD_PC = {"bean_2_00": 0x80048C8A, "live_2_01": 0x80048F02, "bean_1_21": 0x800487AA}
+SLOT_PTR = {"bean_2_00": 0x400077D9, "live_2_01": 0x40007999, "bean_1_21": 0x400077D9}
 EXIT_OFFSET = 0x0282
 ACTIVE = {
     0x00: "stored or current read",
@@ -97,33 +97,33 @@ REPLY03 = (
     0xF7FF, 0xFFEE, 0x2101, 0x4668,
 )
 REPLY03_NEXT = (0x2101, 0xA801)
-REPLY03_AT = {"bean_2_00": 0x8004833C, "live_2_00": 0x800485B4, "bean_1_21": 0x80047E5C}
+REPLY03_AT = {"bean_2_00": 0x8004833C, "live_2_01": 0x800485B4, "bean_1_21": 0x80047E5C}
 SLOT_FN = (
     0xB570, 0xB082, 0x0004, 0x0015, 0x2600, 0xA801, 0xF000, 0xF842,
     0x2800, 0xD015, 0x4668, 0x7901, 0xF000, 0xF830, 0x2800, 0xD00F,
     0x9800, 0x6880, 0x2800, 0xD00B, 0x042A, 0x0C12, 0x0021, 0x9800,
 )
-SLOT_FN_AT = {"bean_2_00": 0x8004A4C0, "live_2_00": 0x8004A728, "bean_1_21": 0x80049FE0}
+SLOT_FN_AT = {"bean_2_00": 0x8004A4C0, "live_2_01": 0x8004A728, "bean_1_21": 0x80049FE0}
 # movs r1, #0x80; lsls r1, r1, #24; cmp r0, r1; blo.
 RANGE_CMP = (0x2180, 0x0609, 0x4288, 0xD31E)
-RANGE_AT = {"bean_2_00": 0x8004A20E, "live_2_00": 0x8004A476, "bean_1_21": 0x80049D2E}
-SETUP_AT = {"bean_2_00": 0x8004FF48, "live_2_00": 0x800526A0, "bean_1_21": 0x8004F9F4}
-SETUP_POOL = {"bean_2_00": 0x4000A0BD, "live_2_00": 0x4000A339, "bean_1_21": 0x4000A0C1}
+RANGE_AT = {"bean_2_00": 0x8004A20E, "live_2_01": 0x8004A476, "bean_1_21": 0x80049D2E}
+SETUP_AT = {"bean_2_00": 0x8004FF48, "live_2_01": 0x800526A0, "bean_1_21": 0x8004F9F4}
+SETUP_POOL = {"bean_2_00": 0x4000A0BD, "live_2_01": 0x4000A339, "bean_1_21": 0x4000A0C1}
 # mov r1, sp; three byte stores; movs r0, #0x11; strb [r1, #3]; movs r1, #4.
 UNNAMED_11 = (0x4669, 0x7008, 0x2240, 0x704A, 0x7088, 0x2011, 0x70C8, 0x2104)
 UNNAMED_11_DELTA = 0x47C
 FLAG_STORE = (0x3623, 0x2001, 0x7030)
 BX_POOL = (0x4B00, 0x4718)
 GATE_HEAD = (0x4801, 0x6800, 0x4770, 0x46C0)
-BASE_PTR = {"bean_2_00": 0x400010C8, "live_2_00": 0x400011A0, "bean_1_21": 0x400010C8}
-R6_PTR = {"bean_2_00": 0x40006AC4, "live_2_00": 0x40006C0C, "bean_1_21": 0x40006AC4}
+BASE_PTR = {"bean_2_00": 0x400010C8, "live_2_01": 0x400011A0, "bean_1_21": 0x400010C8}
+R6_PTR = {"bean_2_00": 0x40006AC4, "live_2_01": 0x40006C0C, "bean_1_21": 0x40006AC4}
 TRAMPOLINES = {
     "bean_2_00": {
         "message": 0x8004F580, "message_sram": 0x40008B35,
         "gate": 0x8004F658, "gate_sram": 0x40007544,
         "send": 0x8004FF40, "send_sram": 0x4000A181,
     },
-    "live_2_00": {
+    "live_2_01": {
         "message": 0x80051CD8, "message_sram": 0x40008D35,
         "gate": 0x80051DB0, "gate_sram": 0x40007700,
         "send": 0x80052698, "send_sram": 0x4000A3FD,
@@ -296,7 +296,7 @@ def catalog(blob121, archive121, bean_blob, live_blob):
     if len(new_models) != 206 or old_models - new_set != set(ADDED_IN_200) or new_set - old_models:
         raise ValueError("1.21 model-name difference moved")
 
-    images = {"bean_2_00": bean, "live_2_00": live, "bean_1_21": image}
+    images = {"bean_2_00": bean, "live_2_01": live, "bean_1_21": image}
     for label, add_pc in ADD_PC.items():
         if table_offsets(images[label], add_pc) != TABLE_OFFSETS:
             raise ValueError(f"{label} opcode-table offsets moved")
@@ -478,7 +478,7 @@ def catalog(blob121, archive121, bean_blob, live_blob):
         },
         "compared_archives": {
             "bean_2_00_sha256": bean_meta["archive_sha256"],
-            "live_2_00_sha256": live_meta["archive_sha256"],
+            "live_2_01_sha256": live_meta["archive_sha256"],
         },
     }
 

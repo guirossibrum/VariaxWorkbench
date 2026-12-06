@@ -46,7 +46,7 @@ container. The 8051 image is not in these archives or those driver files.
 The SRAM handler bodies are not the destination of the copies whose
 arguments resolve. Identity, edit-buffer read and send, store, and Dual
 Tone still have no ARM address. No 8051 code was executed. Iteration 6
-indexes the owner-staged bean 1.21 archive beside the two 2.00 images.
+indexes the owner-staged bean 1.21 archive beside bean 2.00 and Live 2.01.
 Preset-bank payloads match bean 2.00. Bean 2.00 adds 12 model names.
 The three images share one 40-entry opcode table. The read, both-tone,
 one-tone, and slot arms are in flash. The receive pointer and the send
@@ -56,11 +56,11 @@ Iteration 7 follows each named arm through the send trampoline. Reply
 opcodes `0x01`, `0x03`, and `0x22` are stored in flash before that
 trampoline. The trampoline body is still SRAM. Unicorn was not run.
 Layer 4 of #509 runs those named arms in Unicorn 2.1.4 on bean 2.00
-and live 2.00. The SRAM bodies stay stubs, the gate word is forced,
+and live 2.01. The SRAM bodies stay stubs, the gate word is forced,
 and address 0 is a zero page, so those 17 rows are emulated. The
 queued replies are in the section below. That run does not include
 the word-sum. The POD X3 Pro 2.10 archive is a static index in the
-later section. Its model-name set matches bean 2.00 and live 2.00.
+later section. Its model-name set matches bean 2.00 and live 2.01.
 The shared 40-entry table is absent from that image, so the fixture
 was not started on it.
 
@@ -98,7 +98,7 @@ It prints the reply JSON with no `--check`. It does not write image bytes.
 `--pro` counts the bean dispatcher signatures in the Pro image using the
 ignored matcher file `analysis/x3-509/pro-matchers.json`. Those counts
 are zero, so the command prints a skip line and does not start Unicorn
-on that image. The reply JSON stays the bean 2.00 and live 2.00 fixture.
+on that image. The reply JSON stays the bean 2.00 and live 2.01 fixture.
 `map_x3_pro.py` is the separate Pro pin. It reads the same ignored
 matcher file and does not change `research/x3-121.json` or
 `research/x3-handler-replies.json`.
@@ -1128,8 +1128,8 @@ operations stay in the iteration 3 table and in the #509 catalog.
 
 The owner staged `vendor/installers/tngbean_1.21.x3f`.
 `scripts/map_x3_121.py` checks that archive together with the bean 2.00
-and live 2.00 archives, and compares the result with
-`research/x3-121.json`. The 2.00 JSON files are separate pins.
+and live 2.01 archives, and compares the result with
+`research/x3-121.json`. The bean 2.00 and Live 2.01 JSON files are separate pins.
 
 ### Container, blocks, and models
 
@@ -1198,7 +1198,7 @@ through `0x27`. The offsets are the same bytes. **Static.**
 | Image | `add pc` | `push` |
 | --- | --- | --- |
 | bean 2.00 | `0x80048C8A` | `0x80048C50` |
-| live 2.00 | `0x80048F02` | `0x80048EC8` |
+| live 2.01 | `0x80048F02` | `0x80048EC8` |
 | bean 1.21 | `0x800487AA` | `0x80048770` |
 
 The prologue halfwords match. **Static.** `push {r4-r7, lr}` and
@@ -1367,7 +1367,7 @@ Unicorn was not run.
 
 ## Request, handler, and reply
 
-Bean addresses. The same halfwords are in live 2.00 and bean 1.21 at
+Bean addresses. The same halfwords are in live 2.01 and bean 1.21 at
 the addresses `scripts/map_x3_121.py` pins. The #509 request layouts
 are the host catalog in
 [x3-wire-transactions.md](../reference/x3-wire-transactions.md). The
@@ -1599,7 +1599,7 @@ zeroed image. Query ids above 8 and command ids 1 and 2 were not run.
 
 ### Synthetic tone isolation and host control flow
 
-The bean and Live 2.00 dispatcher harness starts each tone half with a
+The bean and Live 2.01 dispatcher harness starts each tone half with a
 distinct synthetic sentinel. It sends index 0, checks that index 1 remains
 unchanged, sends index 1, checks index 0 remains unchanged, then replaces
 index 0 and checks index 1 again. Both images pass. **Emulated:** forced
@@ -1685,11 +1685,11 @@ published structural checks, and carries that pinned checksum. The
 payload SHA-256 matches. This pass did not walk a Pro header chain
 and did not recompute that stored word. **Static.**
 
-Model-name records: 218. The set matches bean 2.00 and live 2.00.
+Model-name records: 218. The set matches bean 2.00 and live 2.01.
 `names_only_in_pro` is empty. No extra model-record name.
 
 Preset payloads whose SHA-256 matches the same bean 2.00 bank and the
-same live 2.00 bank:
+same live 2.01 bank:
 
 | Bean ids | Pro file offsets | Tones | Payload SHA-256 |
 | --- | --- | --- | --- |

@@ -243,7 +243,7 @@
   "opcode_table": {
     "add_pc": {
       "bean_2_00": "0x80048c8a",
-      "live_2_00": "0x80048f02",
+      "live_2_01": "0x80048f02",
       "bean_1_21": "0x800487aa"
     },
     "index": "byte 3 of the first word loaded from the pointer returned by the message trampoline",
@@ -324,27 +324,27 @@
     "slot_byte_value": 2,
     "dispatcher_push": {
       "bean_2_00": "0x80048c50",
-      "live_2_00": "0x80048ec8",
+      "live_2_01": "0x80048ec8",
       "bean_1_21": "0x80048770"
     },
     "tone_sram_base": {
       "bean_2_00": "0x400010c8",
-      "live_2_00": "0x400011a0",
+      "live_2_01": "0x400011a0",
       "bean_1_21": "0x400010c8"
     },
     "r6_literal": {
       "bean_2_00": "0x40006ac4",
-      "live_2_00": "0x40006c0c",
+      "live_2_01": "0x40006c0c",
       "bean_1_21": "0x40006ac4"
     },
     "flag_byte": {
       "bean_2_00": "0x40006ae7",
-      "live_2_00": "0x40006c2f",
+      "live_2_01": "0x40006c2f",
       "bean_1_21": "0x40006ae7"
     },
     "slot_word_address": {
       "bean_2_00": "0x40006af4",
-      "live_2_00": "0x40006c3c",
+      "live_2_01": "0x40006c3c",
       "bean_1_21": "0x40006af4"
     },
     "trampolines": {
@@ -356,7 +356,7 @@
         "send": "0x8004ff40",
         "send_sram": "0x4000a181"
       },
-      "live_2_00": {
+      "live_2_01": {
         "message": "0x80051cd8",
         "message_sram": "0x40008d35",
         "gate": "0x80051db0",
@@ -380,7 +380,7 @@
       "byte_3": "0x03",
       "entry": {
         "bean_2_00": "0x8004833c",
-        "live_2_00": "0x800485b4",
+        "live_2_01": "0x800485b4",
         "bean_1_21": "0x80047e5c"
       }
     },
@@ -388,7 +388,7 @@
     "command_3_byte_address": "0x40000043",
     "slot_function": {
       "bean_2_00": "0x8004a4c0",
-      "live_2_00": "0x8004a728",
+      "live_2_01": "0x8004a728",
       "bean_1_21": "0x80049fe0"
     },
     "range_compare_immediate": "0x80000000",
@@ -397,7 +397,7 @@
         "flash": "0x8004ff48",
         "sram": "0x4000a0bd"
       },
-      "live_2_00": {
+      "live_2_01": {
         "flash": "0x800526a0",
         "sram": "0x4000a339"
       },
@@ -423,6 +423,6 @@
   },
   "compared_archives": {
     "bean_2_00_sha256": "9b7dcb2c2561a36125a226d5c934ccbfe49c746dd982e0f38cc677427ac1d6c6",
-    "live_2_00_sha256": "b884ec51b17adb9fa9eaa17cf54dc586daff788f7a8a6ecfa171607e0f12a2d4"
+    "live_2_01_sha256": "b884ec51b17adb9fa9eaa17cf54dc586daff788f7a8a6ecfa171607e0f12a2d4"
   }
 }
