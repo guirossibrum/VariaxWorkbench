@@ -5458,6 +5458,157 @@ fn startup_backup_selects_one_family_shows_progress_and_result_and_offers_a_late
 
 #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
 #[test]
+fn combined_startup_backup_keeps_partial_failure_and_continues_to_other_family() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("Documents/Rig Check/backup");
+    let partial = root.join("variax-INCOMPLETE");
+    let complete = root.join("podxt-library");
+    fs::create_dir_all(&partial).unwrap();
+    let (ctx, mut app, source) = fixture();
+    source.usb(true, false);
+    tick(&ctx, &mut app);
+    let parent = entries(&app)[0].2.device.key.attachment.clone();
+    source.guitar(parent);
+    tick(&ctx, &mut app);
+    app.defaults.preferences = Some(folder.path().join("editor-preferences.txt"));
+    app.backup_root = Some(root.clone());
+    app.startup_backup_enabled = true;
+    startup_backup_frame(&ctx, &mut app, vec![]);
+    let offered = startup_backup_frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&offered.shapes, "Variax"));
+    assert!(has_label(&offered.shapes, "PODxt Live"));
+
+    let (first_release, first_wait) = std::sync::mpsc::channel();
+    let first_path = partial.clone();
+    app.device_check_backup_fixture = Some(Box::new(move |choice, _, tx| {
+        assert_eq!(choice, BackupChoice::Variax);
+        tx.send(DeviceOperationEvent::Progress(
+            "Variax 48 of 60. Reso 3.".into(),
+        ))
+        .unwrap();
+        first_wait.recv().unwrap();
+        tx.send(DeviceOperationEvent::Saved(first_path)).unwrap();
+        Err("Presets read: 48 of 60. The guitar stopped replying.".into())
+    }));
+    click_startup_backup(&ctx, &mut app, "startup-backup-yes");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let frame = startup_backup_frame(&ctx, &mut app, vec![]);
+        if has_label(&frame.shapes, "Variax 48 of 60. Reso 3.") {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    let receipt = serde_json::from_value(serde_json::json!({
+        "folder": complete.as_os_str(), "completed_at": std::time::UNIX_EPOCH,
+        "firmware": "3.01", "product_id": 0, "midi_device": std::ffi::OsStr::new("fixture"),
+        "manifest_verified_files": 299
+    }))
+    .unwrap();
+    let (second_release, second_wait) = std::sync::mpsc::channel();
+    app.device_check_backup_fixture = Some(Box::new(move |choice, _, tx| {
+        assert_eq!(choice, BackupChoice::Podxt);
+        tx.send(DeviceOperationEvent::Progress(
+            "PODxt Live 285 of 299. FX setup 50.".into(),
+        ))
+        .unwrap();
+        second_wait.recv().unwrap();
+        Ok(BackupResult::Podxt {
+            backup: receipt,
+            notice: "Stored entries read: 299 of 299.".into(),
+        })
+    }));
+    first_release.send(()).unwrap();
+    loop {
+        let frame = startup_backup_frame(&ctx, &mut app, vec![]);
+        if has_label(&frame.shapes, "PODxt Live 285 of 299. FX setup 50.") {
+            assert!(has_label(&frame.shapes, "Variax backup failed."));
+            assert_eq!(
+                app.backup_results[0].detail,
+                "Presets read: 48 of 60. The guitar stopped replying."
+            );
+            assert_eq!(app.backup_results[0].folder.as_ref(), Some(&partial));
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    second_release.send(()).unwrap();
+    while app.backup_rx.is_some() {
+        assert!(Instant::now() < deadline);
+        startup_backup_frame(&ctx, &mut app, vec![]);
+        std::thread::yield_now();
+    }
+    for _ in 0..4 {
+        startup_backup_frame(&ctx, &mut app, vec![]);
+    }
+    let result = startup_backup_frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&result.shapes, "Variax backup failed."));
+    assert!(has_label(
+        &result.shapes,
+        "Presets read: 48 of 60. The guitar stopped replying."
+    ));
+    assert!(has_label(&result.shapes, &partial.display().to_string()));
+    assert!(!has_label(&result.shapes, "Variax backup succeeded."));
+    assert!(has_label(&result.shapes, "PODxt Live backup succeeded."));
+    assert!(has_label(
+        &result.shapes,
+        "Stored entries read: 299 of 299."
+    ));
+    assert!(has_label(&result.shapes, &complete.display().to_string()));
+    assert!(has_label(&result.shapes, "Reveal folder"));
+    assert!(!app.picker.is_open());
+
+    // A fresh launch rechecks actual backups: the partial and synthetic
+    // receipt are not verified manifests.
+    let (next_ctx, mut next, next_source) = fixture();
+    next_source.usb(true, false);
+    tick(&next_ctx, &mut next);
+    let parent = entries(&next)[0].2.device.key.attachment.clone();
+    next_source.guitar(parent);
+    tick(&next_ctx, &mut next);
+    next.defaults.preferences = Some(folder.path().join("editor-preferences.txt"));
+    next.backup_root = Some(root.clone());
+    next.startup_backup_enabled = true;
+    startup_backup_frame(&next_ctx, &mut next, vec![]);
+    let reopened = startup_backup_frame(&next_ctx, &mut next, vec![]);
+    assert!(has_label(&reopened.shapes, "Variax"));
+    assert!(has_label(&reopened.shapes, "PODxt Live"));
+    click_startup_backup(&next_ctx, &mut next, "podxt");
+    next.device_check_backup_fixture = Some(Box::new(|choice, _, _| {
+        assert_eq!(choice, BackupChoice::Variax);
+        Err("Still incomplete.".into())
+    }));
+    click_startup_backup(&next_ctx, &mut next, "startup-backup-yes");
+    while next.backup_rx.is_some()
+        || next
+            .startup_backup_run
+            .as_ref()
+            .is_some_and(|run| !run.remaining.is_empty())
+    {
+        assert!(Instant::now() < deadline);
+        startup_backup_frame(&next_ctx, &mut next, vec![]);
+        std::thread::yield_now();
+    }
+    let (last_ctx, mut last, last_source) = fixture();
+    last_source.usb(true, false);
+    tick(&last_ctx, &mut last);
+    let parent = entries(&last)[0].2.device.key.attachment.clone();
+    last_source.guitar(parent);
+    tick(&last_ctx, &mut last);
+    last.defaults.preferences = Some(folder.path().join("editor-preferences.txt"));
+    last.backup_root = Some(root);
+    last.startup_backup_enabled = true;
+    startup_backup_frame(&last_ctx, &mut last, vec![]);
+    let reopened = startup_backup_frame(&last_ctx, &mut last, vec![]);
+    assert!(has_label(&reopened.shapes, "Variax"));
+    assert!(!has_label(&reopened.shapes, "PODxt Live"));
+    assert_eq!(last.startup_backup.len(), 1);
+}
+
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+#[test]
 fn device_check_shows_backup_progress_and_failure_with_the_partial_folder() {
     let folder = tempfile::tempdir().unwrap();
     let (ctx, mut app, _) = fixture();
