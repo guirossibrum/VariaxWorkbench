@@ -296,18 +296,28 @@ below `0x80` and the slot is occupied:
 2. Opcode `0x27` with the slot. No wait.
 3. Pad both names, as above.
 4. Opcode `0x04`, index 0, first tone. A nonnegative immediate send is
-   followed by a wait of up to 500 ms. On a negative result the Windows
-   branch skips index 1 and continues at the comparison in step 6.
+   followed by a wait of up to 500 ms. A negative result skips index 1
+   and continues at the comparison in step 6.
 5. Otherwise opcode `0x04`, index 1, second tone. A nonnegative immediate
-   send is followed by a wait of up to 500 ms. The Windows path continues
-   at step 6 even if this result is negative.
+   send is followed by a wait of up to 500 ms. The path continues at
+   step 6 even if this result is negative.
 6. If record byte `0x59` differs from record byte `0x859`, session
    command `3` with value 1 when byte `0x59` is 0, else 0. Those record
    bytes are tone offset `0x55` in each half. **Static** comparison.
    **Unverified** name. It is a candidate for the Dual Tone lock only
    because the two tones are compared. Do not treat it as CC 67.
-7. Strip the padded spaces. The detailed negative-result continuation above
-   is **static, Windows PE**, not yet independently checked on macOS.
+7. Strip the padded spaces.
+
+**Static, Windows PE and macOS i386 Mach-O.** Windows tests the first
+result at `0x51c169`–`0x51c175` and, on failure, jumps to the comparison
+at `0x51c18f`; the second call at `0x51c17c` also reaches that comparison.
+macOS tests the first result at `0x1891ff`–`0x189208`, conditionally calls
+index 1 at `0x18928d`, and reaches the comparison at `0x18920a` after
+either result. The unequal-byte branch calls command 3 at `0x51c1a6` or
+`0x18922d`. The one-tone builders return on a negative immediate send;
+otherwise the wait limit is 500 ms (Windows `0x4aa79d`–`0x4aa7aa`, macOS
+`0x1911da`–`0x1911f3`). These are pinned instruction paths, not observed
+device traffic or verified reply timing.
 
 The store uses the librarian property object. Its channel and counter byte
 are object inputs; the first editor-session `0x301` inference above is not

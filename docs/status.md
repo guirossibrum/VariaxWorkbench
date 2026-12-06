@@ -47,7 +47,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 - The [#509 X3 dispatcher fixture](research/firmware-x3-dispatch.md#synthetic-tone-isolation-and-host-control-flow)
   checks synthetic tone isolation on bean and Live emulations and models host
-  comparison and Windows first- and second-failure branches. Endpoint binding, actual replies and
+  comparison and first- and second-failure branches corroborated statically
+  in both Windows and macOS GearBox. Endpoint binding, actual replies and
   stored-slot persistence remain unverified. Its pinned Live archive is
   identified by SHA-256 `b884ec51b17adb9fa9eaa17cf54dc586daff788f7a8a6ecfa171607e0f12a2d4`;
   the display version 2.01 is inferred from its recorded version fields.
