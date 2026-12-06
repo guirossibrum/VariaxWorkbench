@@ -41,7 +41,12 @@ The 13-model coverage note is
 ([#481](https://github.com/guirossibrum/VariaxWorkbench/issues/481)).
 Packet detail for #482–#501 is
 [research/line6-edit-models.json](../research/line6-edit-models.json).
-[Test cards](test-cards/) are procedures.
+Spider V Remote 2.01 wire timing is
+[spider-v-wire-transactions.md](reference/spider-v-wire-transactions.md)
+([#542](https://github.com/guirossibrum/VariaxWorkbench/issues/542)).
+[Test cards](test-cards/) are procedures. The Spider V30 identity
+draft is pending and is not an owner run:
+[spider-v30-identity-test-card.md](test-cards/spider-v30-identity-test-card.md).
 [Rig Check](rig-check/) contains the catalogue and [wizard design](rig-check/design.md).
 [Archive](archive/) contains finished notes, including the
 [retired coordinator roles](archive/roles/).
