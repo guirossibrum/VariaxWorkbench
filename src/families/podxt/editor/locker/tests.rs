@@ -474,3 +474,190 @@ fn library_browsers_open_independently_and_detach_from_the_locker() {
     assert!(labels.iter().any(|(label, _)| label == "First.l6c"));
     assert!(labels.iter().any(|(label, _)| label == "Second.l6c"));
 }
+
+#[test]
+fn mixed_podxt_collection_opens_as_isolated_read_only_view() {
+    let original =
+        include_bytes!("../../../../../tests/fixtures/podxt-mixed-readonly-synthetic.l6c");
+    let folder = tempfile::tempdir().unwrap();
+    let source = folder.path().join("mixed.l6c");
+    std::fs::write(&source, original).unwrap();
+    let ctx = egui::Context::default();
+    let mut app = Workbench::new(
+        &ctx,
+        EditorDefaults {
+            artwork: PathBuf::new(),
+            preferences: None,
+            startup_panel: None,
+        },
+    );
+    app.theme_polled = Instant::now();
+    #[cfg(feature = "usb")]
+    {
+        app.detection = None;
+    }
+    app.new_tab(&super::super::FAMILY);
+    let editor = app.podxt_mut();
+    editor.table_view_in_test = true;
+    editor.locker.set_visible(true);
+    editor.locker.files.file = Some(source.clone());
+    let headless = HeadlessLocker::new(&ctx);
+    for _ in 0..3 {
+        headless.render(&ctx, &mut app, vec![]);
+    }
+    headless.click(&ctx, &mut app, true, "Browse library");
+    assert!(app.podxt().locker.files.mixed_view.is_some());
+    assert!(app.podxt().locker.files.browser.is_none());
+    assert!(app.podxt().locker.files.detached.is_empty());
+    for _ in 0..3 {
+        headless.render(&ctx, &mut app, vec![]);
+    }
+    let labels = headless.labels();
+    assert!(
+        labels
+            .iter()
+            .any(|label| label.contains("Read-only collection")),
+        "{labels:?}"
+    );
+    for token in [
+        "PODxt Live",
+        "PODxt Pro",
+        "FORM/L6PA",
+        "FORM/L6FS",
+        "FORM/L6AS",
+    ] {
+        assert!(
+            labels.iter().any(|label| label.contains(token)),
+            "{token}: {labels:?}"
+        );
+    }
+    assert!(!labels.iter().any(|label| matches!(
+        label.as_str(),
+        "Save" | "Save As" | "Edit" | "Preview" | "Delete selected…"
+    )));
+    assert_eq!(std::fs::read(source).unwrap(), original);
+}
+
+#[test]
+fn mixed_podxt_startup_open_keeps_editable_state_isolated() {
+    let original =
+        include_bytes!("../../../../../tests/fixtures/podxt-mixed-readonly-synthetic.l6c");
+    let ctx = egui::Context::default();
+    let mut app = Workbench::new(
+        &ctx,
+        EditorDefaults {
+            artwork: PathBuf::new(),
+            preferences: None,
+            startup_panel: None,
+        },
+    );
+    #[cfg(feature = "usb")]
+    {
+        app.detection = None;
+    }
+    app.new_tab(&super::super::FAMILY);
+    let editor = app.podxt_mut();
+    let previous_count = editor.pod_library.len();
+    let previous_selection = editor.pod_selected;
+    assert!(pod_preset::PodBundleLibrary::parse(original.to_vec()).is_err());
+    editor
+        .open_stage_startup_file(PathBuf::from("mixed.l6c"), original.to_vec())
+        .unwrap();
+    assert!(editor.locker.files.mixed_view.is_some());
+    assert!(editor.pod_bundle.is_none());
+    assert_eq!(editor.pod_library.len(), previous_count);
+    assert_eq!(editor.pod_selected, previous_selection);
+}
+
+#[test]
+fn mixed_podxt_large_collection_scrolls_to_last_entry() {
+    fn chunk(tag: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut out = tag.to_vec();
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        out.extend_from_slice(data);
+        if !data.len().is_multiple_of(2) {
+            out.push(0xa5);
+        }
+        out
+    }
+    let fixture =
+        include_bytes!("../../../../../tests/fixtures/podxt-mixed-readonly-synthetic.l6c");
+    let extract = |kind: &[u8; 4]| {
+        let offset = fixture.windows(4).position(|word| word == kind).unwrap() - 8;
+        let size = u32::from_be_bytes(fixture[offset + 4..offset + 8].try_into().unwrap()) as usize;
+        fixture[offset..offset + 8 + size + (size & 1)].to_vec()
+    };
+    let live = extract(b"L6PA");
+    let pro = extract(b"L6FS");
+    let mut folder_data = b"FLDR".to_vec();
+    folder_data.extend(chunk(b"BINF", &[0; 68]));
+    for index in 0..150 {
+        folder_data.extend_from_slice(if index % 2 == 0 { &live } else { &pro });
+    }
+    let mut root = b"L6CO".to_vec();
+    root.extend(chunk(b"LIST", &folder_data));
+    let bytes = chunk(b"FORM", &root);
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("long.l6c");
+    std::fs::write(&source, &bytes).unwrap();
+    let ctx = egui::Context::default();
+    let mut app = Workbench::new(
+        &ctx,
+        EditorDefaults {
+            artwork: PathBuf::new(),
+            preferences: None,
+            startup_panel: None,
+        },
+    );
+    app.theme_polled = Instant::now();
+    #[cfg(feature = "usb")]
+    {
+        app.detection = None;
+    }
+    app.new_tab(&super::super::FAMILY);
+    let editor = app.podxt_mut();
+    editor.table_view_in_test = true;
+    editor.locker.set_visible(true);
+    editor.locker.files.file = Some(source.clone());
+    let headless = HeadlessLocker::new(&ctx);
+    for _ in 0..3 {
+        headless.render(&ctx, &mut app, vec![]);
+    }
+    headless.click(&ctx, &mut app, true, "Browse library");
+    for _ in 0..3 {
+        headless.render(&ctx, &mut app, vec![]);
+    }
+    let (first, last_visible) = {
+        let child = headless.child.borrow();
+        let (_, _, frame) = child.frame.as_ref().unwrap();
+        let labels = visible_text(frame);
+        let first = labels
+            .iter()
+            .find(|(text, _)| text.starts_with("1:1 ·"))
+            .expect("first entry visible")
+            .1;
+        let last = labels.iter().any(|(text, _)| text.starts_with("1:150 ·"));
+        (first, last)
+    };
+    assert!(!last_visible, "fixture must exceed viewport");
+    for _ in 0..30 {
+        headless.child.borrow_mut().events = vec![
+            egui::Event::PointerMoved(first),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -500.0),
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        headless.render(&ctx, &mut app, vec![]);
+    }
+    let labels = headless.labels();
+    assert!(
+        labels.iter().any(|text| text.starts_with("1:150 ·")
+            && text.contains("PODxt Pro")
+            && text.contains("FORM/L6FS")),
+        "{labels:?}"
+    );
+    assert!(app.podxt().locker.files.browser.is_none());
+    assert_eq!(std::fs::read(source).unwrap(), bytes);
+}

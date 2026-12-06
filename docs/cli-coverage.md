@@ -417,6 +417,7 @@ variax-workbench podxt remove Set-two.l6c Set-final.l6c 1:2 --confirm
 variax-workbench podxt export Set-final.l6c Set-list.html
 ```
 
+`inspect` and `library browse` also show mixed PODxt Live and PODxt/PODxt Pro collection entries read-only, with each target and form.
 `inspect` identifies the file by content and lists bank entries. `controls`
 lists the selected tone's available edit keys, displayed units, and choice IDs.
 Use `--block BLOCK` to inspect one group.

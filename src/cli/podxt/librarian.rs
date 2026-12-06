@@ -35,7 +35,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), CommandError> {
         [action, input, entries @ ..]
             if (action == "browse" || action == "preview") && entries.len() <= 1 =>
         {
-            let document = Document::read(input)?;
+            let document = Document::read(input);
             let entry = entries
                 .first()
                 .map(|entry| Entry::parse(utf8(entry)?))
@@ -43,7 +43,23 @@ pub(super) fn run(args: &[OsString]) -> Result<(), CommandError> {
             if action == "preview" && entry.is_none() {
                 return Err(CommandError::usage(HELP));
             }
-            let bundle = document.bundle()?;
+            let bundle = match document {
+                Ok(document) => document.bundle()?,
+                Err(original_error) if action == "browse" => {
+                    let mixed = read_podxt_file(Path::new(input))
+                        .ok()
+                        .and_then(|bytes| {
+                            variax_workbench::pod_preset::MixedPodCollection::parse(&bytes).ok()
+                        })
+                        .ok_or(original_error)?;
+                    output!(
+                        "{}",
+                        describe_mixed_collection(&mixed, entry).map_err(|error| error.detail())?
+                    )?;
+                    return Ok(());
+                }
+                Err(error) => return Err(error.into()),
+            };
             if let Some(entry) = entry {
                 output!(
                     "{}",

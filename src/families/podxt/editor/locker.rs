@@ -428,6 +428,7 @@ pub(super) struct FileBrowser {
     detached: std::collections::BTreeMap<usize, browser::Browser>,
     next_browser: usize,
     selected_export: Option<selected_export::SelectedExport>,
+    mixed_view: Option<pod_preset::MixedPodCollection>,
     files: Vec<PathBuf>,
     folders: Vec<PathBuf>,
     pub(super) file: Option<PathBuf>,
@@ -473,6 +474,10 @@ pub(super) fn read_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
 }
 
 impl FileBrowser {
+    pub(super) fn show_mixed(&mut self, view: pod_preset::MixedPodCollection) {
+        self.mixed_view = Some(view);
+    }
+
     pub(super) fn browsers(&self) -> impl Iterator<Item = &browser::Browser> {
         self.browser.iter().chain(self.detached.values())
     }
@@ -512,6 +517,15 @@ impl FileBrowser {
                 return;
             }
         }
+        if let Some(view) = source
+            .as_ref()
+            .and_then(|path| read_file(path).ok())
+            .and_then(|bytes| pod_preset::MixedPodCollection::parse(&bytes).ok())
+        {
+            self.mixed_view = Some(view);
+            log.result(true);
+            return;
+        }
         let result = match &source {
             Some(path) => read_file(path).and_then(|bytes| {
                 pod_preset::PodBundleLibrary::parse(bytes).map_err(|error| error.detail())
@@ -542,6 +556,26 @@ impl FileBrowser {
         services: &mut EditorServices<'_>,
     ) -> Option<Document> {
         let mut document = None;
+        if let Some(view) = &self.mixed_view {
+            let mut open = true;
+            egui::Window::new("Mixed PODxt collection · read only").id(egui::Id::new(("mixed-podxt-collection", services.tab))).vscroll(true).open(&mut open).show(ui.ctx(), |ui| {
+                ui.label("Read-only collection. Editing, saving, preview and device operations are unavailable.");
+                for (bank, group) in view.banks().iter().enumerate() {
+                    ui.strong(format!("{} · {}", bank + 1, group.name));
+                    for (slot, tone) in group.entries.iter().enumerate() {
+                        ui.label(format!("{}:{} · {} · {} · FORM/{}", bank + 1, slot + 1, tone.name, tone.target_name, tone.form));
+                    }
+                }
+            });
+            if !open {
+                diagnostics::record(
+                    ui.ctx(),
+                    PodxtAction::CloseLibraryBrowser,
+                    Disposition::Applied,
+                );
+                self.mixed_view = None;
+            }
+        }
         self.detached.retain(|_, browser| {
             let (closed, selected) =
                 browser.show(ui, services, &mut self.clipboard, &mut self.selected_export);
