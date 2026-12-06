@@ -626,16 +626,22 @@ positions 6 through 0. It pads the final group if needed. Each
 819-byte response has 936 data bytes and 27 framing/metadata bytes.
 `SysExCallback` (`0x100013676`) unpacks from frame offset 26
 and appends each recovered byte low nibble first to the `0x1998`
-program buffer. A route whose ceiling is below 963 bytes can request a
-shorter range of the same opcode. The per-host table is in
+program buffer. Opcode `0x21` is a stored-slot flash read. The host
+chooses the inclusive range. The four 819-byte windows are Workbench
+HD's workflow default. A shorter range is a candidate only where a
+measured guitar-to-host cap is below 963 bytes. An unknown limit
+stays unknown: the legacy 32-word `0x3C` default and this HD default
+are requests the editors already make, and neither one fills that
+limit in. The per-host table is in
 [the reply-route note](variax-reply-route.md)
 ([#540](https://github.com/guirossibrum/VariaxWorkbench/issues/540)).
 
-For the edit-buffer request the host hardcodes program `0x7F`.
-`P:0x399D` uses the same flash helper `P:0x2914` for this selector,
-forming `0x040000 + (0x7F << 12) = 0x0BF000`. There is no observed
-RAM branch. The firmware explicitly reads working RAM through `3C`,
-which the examined HD read builders do not use. The
+Workbench HD hardcodes program `0x7F` for the request it labels as the
+edit buffer. `P:0x399D` uses the same flash helper `P:0x2914` for this
+selector, forming `0x040000 + (0x7F << 12) = 0x0BF000`. Selector
+`0x7F` does not demonstrate a working-buffer read. There is no observed
+RAM branch. The firmware reads working RAM through `3C`, which the
+examined HD read builders do not use. The
 [handler run](jtv-handler-emulation.md) reads flash at `0x0BF000` for
 selector `0x7F` and returns the planted bytes. A physical read of that
 selector is still an owner check.
@@ -664,7 +670,7 @@ the recognized `7F` paths. A bare `66` and the second byte of a
 | Host path | Matching 2.23 path |
 | --- | --- |
 | H08. Send edit buffer | Queues the full `43` as transfer kind 0. There is no store in that builder. |
-| H09. Request edit buffer | Version split `44 7F` or four `21` windows with selector `7F`. See Q3–Q5 for the missing old handler and the unresolved newer read. |
+| H09. Request edit buffer | Version split `44 7F` or four `21` windows with selector `7F`. The host labels selector `7F` as the edit buffer. On 2.23, opcode `21` is a stored-slot flash read, and that selector does not demonstrate a working-buffer read. See Q5. |
 | H10–H11. Download selected or all | `SyncPresets` (`0x10000D1DC`) calls the version-selected `RequestPreset` per requested bank/slot. Its second flag supplies a local `SYST` checksum, if readable. For transfer kind 2 with a nonzero checksum, the host can skip downloading a matching program after the three-byte `21` read. |
 | H12–H13. Upload selected or all | Upload transfer kind 1 sends full `43`, then at completed progress sends `61` and reads the checksum as above. The upload-all backup is a separate host operation. |
 | H14. Progress and errors | The host reports its own events and fourccs. Actual transfer replies and waits are listed above. Cancel calls `AbortTransfers` (`0x100012E70`), sets a host abort flag and waits up to 10 seconds. The transfer loop checks that flag as it drains entries. There is no Cancel opcode and no firmware rollback evidence. |
