@@ -1612,8 +1612,13 @@ checks equal bytes (no command 3), first byte zero versus second one
 (command value 1), reversed bytes (value 0), and negative first-send
 status (no second send or command). The model checks that interpretation;
 it does not execute GearBox or establish actual reply and timing behavior.
-The command's meaning remains unverified. The earlier read and query after
-editor store are fixture probes, not extra GearBox store operations.
+The command's meaning remains unverified. In separate **emulated** bean
+and Live runs, the fixture primes command 3 to 1 and confirms it with a
+query, writes two synthetic tones, and then applies the host model's
+comparison decision. Equal bytes send no command and the query stays 1;
+reversed bytes send command 3 value 0 and the query returns 0. These query
+operations are direct fixture probes, not GearBox store messages. The earlier
+read and query after editor store are also fixture probes.
 
 ### Fixture for the Rust X3 encoder
 

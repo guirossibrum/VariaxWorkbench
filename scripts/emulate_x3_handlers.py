@@ -452,6 +452,46 @@ def host_model_checks():
     return cases
 
 
+def comparison_receiver_probes(machine):
+    """Observe query state after synthetic host decisions, with stubbed SRAM."""
+    query = host_message(0x21, [3])["firmware"]
+    command = lambda value: host_message(0x20, [0, 3, value])["firmware"]
+    cases = {}
+    # Prime to 1 so a missing command in the equal case is distinguishable
+    # from an explicit command 0. Reset between the two cases.
+    for name, first, second in (("equal", 0, 0), ("reversed", 1, 0)):
+        prime = machine.run(command(1), reset_device=True)
+        initial = machine.run(query)
+        if initial["stop"] != "returned" or initial["sends"][-1].get("sha256") != STORED_FLAG_DWORD_SHA256:
+            raise ValueError(f"{machine.label} {name} initial query mismatch")
+        for index, byte in enumerate((first, second)):
+            tone = bytearray(ramp(index * 0x80, 0x800))
+            tone[0x55] = byte
+            tone_run = machine.run(host_message(0x04, [index], bytes(tone))["firmware"])
+            if tone_run["stop"] != "returned":
+                raise ValueError(f"{machine.label} {name} tone {index} did not return")
+        events = host_store_model(0, first, second)
+        command_events = [event for event in events if event.startswith("command-3-")]
+        applied = None
+        if command_events:
+            applied = machine.run(command(0))
+        observed = machine.run(query)
+        expected = STORED_FLAG_DWORD_SHA256 if name == "equal" else ZERO_DWORD_SHA256
+        digest = observed["sends"][-1].get("sha256")
+        if prime["stop"] != "returned" or observed["stop"] != "returned" or digest != expected:
+            raise ValueError(f"{machine.label} {name} command query mismatch")
+        if applied is not None and applied["stop"] != "returned":
+            raise ValueError(f"{machine.label} reversed command did not return")
+        cases[name] = {
+            "initial_query_value": 1,
+            "host_command_sent": bool(command_events),
+            "command_value": 0 if command_events else None,
+            "query_value": 1 if name == "equal" else 0,
+            "query_value_sha256": digest,
+        }
+    return cases
+
+
 def tone_isolation(machine, tone0, tone1):
     """Run receiver dispatcher on synthetic bytes; preserve RAM between calls."""
     base = BASE_PTR[machine.label]
@@ -567,6 +607,7 @@ def catalog(bean_blob, live_blob):
             "runs": run_rows(machine, rows),
             "editor_store": run_store(Machine(image, label), tone0, tone1),
             "tone_isolation": tone_isolation(Machine(image, label), tone0, tone1),
+            "comparison_receiver_probes": comparison_receiver_probes(Machine(image, label)),
         }
     return {
         "audit": "POD X3 opcode dispatcher replies under Unicorn",
