@@ -666,3 +666,120 @@ fn delay_heads_cli_matches_editor_setter_and_preserves_files() {
     assert!(!output.exists());
     assert_eq!(fs::read(&source).unwrap(), invalid);
 }
+
+#[test]
+fn delay_bits_all_cli_choices_match_gui_setter_and_preserve_files() {
+    use variax_workbench::pod_preset::DelayBitsSelection;
+    let original = include_bytes!("fixtures/podxt-delay-bits-synthetic.l6t");
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.l6t");
+    fs::write(&source, original).unwrap();
+    for choice in DelayBitsSelection::ALL {
+        let output = dir.path().join(format!("{}.l6t", choice.label()));
+        let noop = dir.path().join(format!("noop-{}.l6t", choice.label()));
+        let bits = format!("0x{:x}", choice.float_bits());
+        let args = |input: &Path, target: &Path| {
+            [
+                "edit".to_owned(),
+                input.display().to_string(),
+                target.display().to_string(),
+                "--choice".to_owned(),
+                "DELAY_PARAM4".to_owned(),
+                bits.clone(),
+            ]
+        };
+        let mut expected = PodTone::parse(original.to_vec()).unwrap();
+        expected.set_delay_bits_selection(choice).unwrap();
+        success(cli(args(&source, &output)));
+        assert_eq!(fs::read(&output).unwrap(), expected.as_bytes());
+        success(cli(args(&output, &noop)));
+        assert_eq!(fs::read(&noop).unwrap(), expected.as_bytes());
+        refusal(cli(args(&source, &output)), "exists");
+        assert_eq!(fs::read(&output).unwrap(), expected.as_bytes());
+        assert_eq!(fs::read(&source).unwrap(), original);
+    }
+    let mut invalid = original.to_vec();
+    let marker = [0x3f, 0x10, 0, 3, 0, 0, 0, 1];
+    let offset = invalid
+        .windows(marker.len())
+        .rposition(|part| part == marker)
+        .unwrap()
+        + marker.len();
+    for bits in [
+        f32::NAN.to_bits(),
+        f32::INFINITY.to_bits(),
+        f32::NEG_INFINITY.to_bits(),
+    ] {
+        invalid[offset..offset + 4].copy_from_slice(&bits.to_be_bytes());
+        fs::write(&source, &invalid).unwrap();
+        let output = dir.path().join("rejected.l6t");
+        refusal(
+            cli([
+                "edit",
+                source.to_str().unwrap(),
+                output.to_str().unwrap(),
+                "--choice",
+                "DELAY_PARAM4",
+                "0x3f7efdfc",
+            ]),
+            "non-finite",
+        );
+        assert!(!output.exists());
+        assert_eq!(fs::read(&source).unwrap(), invalid);
+    }
+}
+
+#[test]
+fn delay_bits_cli_rejects_wrong_model_target_and_version() {
+    let original = include_bytes!("fixtures/podxt-delay-bits-synthetic.l6t");
+    let dir = tempfile::tempdir().unwrap();
+    for case in ["model", "target", "version"] {
+        let mut bytes = original.to_vec();
+        let pinf = bytes.windows(4).position(|part| part == b"PINF").unwrap();
+        match case {
+            "model" => {
+                let offset = bytes
+                    .windows(4)
+                    .position(|part| part == 0x0202_000du32.to_be_bytes())
+                    .unwrap();
+                bytes[offset..offset + 4].copy_from_slice(&0x0202_0005u32.to_be_bytes());
+            }
+            "target" => bytes[pinf + 12..pinf + 16].copy_from_slice(&0x0003_0005u32.to_be_bytes()),
+            "version" => bytes[pinf + 80..pinf + 84].copy_from_slice(&0u32.to_be_bytes()),
+            _ => unreachable!(),
+        }
+        let source = dir.path().join(format!("{case}.l6t"));
+        let target = dir.path().join(format!("{case}-output.l6t"));
+        fs::write(&source, &bytes).unwrap();
+        let result = cli([
+            "edit",
+            source.to_str().unwrap(),
+            target.to_str().unwrap(),
+            "--choice",
+            "DELAY_PARAM4",
+            "0x3f7efdfc",
+        ]);
+        assert!(!result.status.success(), "{case}: {result:?}");
+        assert!(!target.exists(), "{case}");
+        assert_eq!(fs::read(source).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn delay_bits_dispatch_keeps_other_models_numeric_control() {
+    let original = include_bytes!("fixtures/podxt-delay-heads-synthetic.l6t");
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("other-model.l6t");
+    let output = dir.path().join("edited.l6t");
+    fs::write(&source, original).unwrap();
+    success(cli([
+        "edit",
+        source.to_str().unwrap(),
+        output.to_str().unwrap(),
+        "--set",
+        "DELAY_PARAM4",
+        "42",
+    ]));
+    assert_eq!(fs::read(&source).unwrap(), original);
+    assert!(output.exists());
+}

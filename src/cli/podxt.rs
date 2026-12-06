@@ -8,9 +8,9 @@ use variax_workbench::cli_output::CommandError;
 use variax_workbench::{
     cli_actions::WorkbenchCommand,
     pod_preset::{
-        DelayHeadsSelection, PodBundleLibrary, PodMetadata, PodModelChange, PodTone, ToneError,
-        list_podxt_files, load_complete_podxt_backup, new_podxt_bundle_with_author,
-        podxt_tone_from_dump, read_podxt_file,
+        DelayBitsSelection, DelayHeadsSelection, PodBundleLibrary, PodMetadata, PodModelChange,
+        PodTone, ToneError, list_podxt_files, load_complete_podxt_backup,
+        new_podxt_bundle_with_author, podxt_tone_from_dump, read_podxt_file,
     },
     session_log::{
         Disposition, Operation, PodxtEditValue, PodxtFileControl, PodxtGesture, PodxtInput,
@@ -731,6 +731,16 @@ impl<'a> EditOptions<'a> {
                         ToneError::format("Delay Heads choice is outside the editor domain")
                     })?;
                     tone.set_delay_heads_selection(choice)?;
+                } else if key == "DELAY_PARAM4"
+                    && tone
+                        .models()
+                        .iter()
+                        .any(|model| model.slot == 0x0002_0005 && model.model_id == 0x0202_000d)
+                {
+                    let choice = DelayBitsSelection::from_float_bits(id).ok_or_else(|| {
+                        ToneError::format("Delay Bits choice is outside the editor domain")
+                    })?;
+                    tone.set_delay_bits_selection(choice)?;
                 } else {
                     tone.set_table_parameter(key, id)?;
                 }

@@ -6822,7 +6822,12 @@ fn delay_association_gui_refuses_nonfinite_values_without_dirtying_the_library()
             select_delay_bits_choice(&context, &mut app, pod_preset::DelayBitsSelection::Four);
         }
 
-        if model_id == 0x0202_0005 {
+        {
+            let expected_control = if model_id == 0x0202_0005 {
+                "delay_heads"
+            } else {
+                "delay_bits"
+            };
             let (_dir, log, guard) = log_capture;
             drop(guard);
             let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
@@ -6832,7 +6837,7 @@ fn delay_association_gui_refuses_nonfinite_values_without_dirtying_the_library()
                 .collect();
             assert!(
                 rows.iter()
-                    .any(|row| row["podxt_file_control"] == "delay_heads"
+                    .any(|row| row["podxt_file_control"] == expected_control
                         && row["disposition"] == "failed"),
                 "{text}"
             );
@@ -6938,4 +6943,83 @@ fn table_panel_shows_named_models_and_undoes_model_and_metadata_edits_in_a_bank(
     click_pod(&context, &mut app, "pod-redo");
     assert_eq!(app.podxt().pod_bundle.as_ref().unwrap().as_bytes(), changed);
     assert!(app.podxt().pod_dirty());
+}
+
+#[test]
+fn delay_bits_all_gui_choices_match_shared_fixture_and_log_once() {
+    use pod_preset::DelayBitsSelection;
+    let original = include_bytes!("../../../../tests/fixtures/podxt-delay-bits-synthetic.l6t");
+    for choice in DelayBitsSelection::ALL {
+        let (context, mut app) = app();
+        let (dir, log, guard) = capture_close_log(&context);
+        let source = dir.path().join("private-source.l6t");
+        let saved = dir.path().join("copy.l6t");
+        std::fs::write(&source, original).unwrap();
+        app.dialogs = Box::new(FakeDialogs {
+            pod_open: [Some(source.clone())].into(),
+            pod_save: [Some(saved.clone())].into(),
+            ..Default::default()
+        });
+        click_pod(&context, &mut app, "open-pod");
+        click_pod(&context, &mut app, "load-pod");
+        recording_frame(&context, &mut app, vec![]);
+        select_delay_bits_choice(&context, &mut app, choice);
+        select_delay_bits_choice(&context, &mut app, choice);
+        let mut expected = pod_preset::PodTone::parse(original.to_vec()).unwrap();
+        expected.set_delay_bits_selection(choice).unwrap();
+        assert_eq!(
+            app.podxt().pod_library.tone(0).unwrap().as_bytes(),
+            expected.as_bytes()
+        );
+        drop(guard);
+        let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let rows: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let records: Vec<_> = rows
+            .iter()
+            .filter(|row| row["podxt_file_control"] == "delay_bits")
+            .collect();
+        assert_eq!(records.len(), 1, "{text}");
+        assert_eq!(records[0]["disposition"], "applied");
+        assert!(!text.contains("private-source"));
+        app.request_close(&context);
+        click_prompt(&context, &mut app, "save");
+        assert_eq!(std::fs::read(&source).unwrap(), original);
+        assert_eq!(std::fs::read(&saved).unwrap(), expected.as_bytes());
+    }
+}
+
+#[test]
+fn delay_bits_gui_hides_choice_for_wrong_model_target_or_version() {
+    let original = include_bytes!("../../../../tests/fixtures/podxt-delay-bits-synthetic.l6t");
+    for case in ["model", "target", "version"] {
+        let mut bytes = original.to_vec();
+        let pinf = bytes.windows(4).position(|part| part == b"PINF").unwrap();
+        match case {
+            "model" => {
+                let offset = bytes
+                    .windows(4)
+                    .position(|part| part == 0x0202_000du32.to_be_bytes())
+                    .unwrap();
+                bytes[offset..offset + 4].copy_from_slice(&0x0202_0005u32.to_be_bytes());
+            }
+            "target" => bytes[pinf + 12..pinf + 16].copy_from_slice(&0x0003_0005u32.to_be_bytes()),
+            "version" => bytes[pinf + 80..pinf + 84]
+                .copy_from_slice(&(pod_preset::PODXT_LIVE_HOST_MIN_VERSION - 1).to_be_bytes()),
+            _ => unreachable!(),
+        }
+        let (context, mut app) = app();
+        app.podxt_mut()
+            .pod_library
+            .import_bytes(bytes.clone())
+            .unwrap();
+        app.podxt_mut().pod_selected = Some(0);
+        app.select_test_editor::<PodxtEditor>();
+        recording_frame_tall(&context, &mut app, vec![]);
+        assert!(app.podxt().pod_delay_bits_choices.is_empty(), "{case}");
+        assert_eq!(app.podxt().pod_library.tone(0).unwrap().as_bytes(), bytes);
+        assert!(!app.podxt().pod_library.is_dirty(0));
+    }
 }

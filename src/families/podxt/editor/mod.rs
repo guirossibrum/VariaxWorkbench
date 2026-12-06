@@ -2330,6 +2330,7 @@ impl PodxtEditor {
                         pod_preset::DelayAssociationValue::Unknown { .. } => None,
                     };
                     let mut selected = previous;
+                    let mut selected_input = None;
                     let selected_text = match current {
                         pod_preset::DelayAssociationValue::Known(choice) => {
                             choice.label().to_owned()
@@ -2346,6 +2347,9 @@ impl PodxtEditor {
                         for choice in pod_preset::DelayBitsSelection::ALL {
                             let _choice_response =
                                 ui.selectable_value(&mut selected, Some(choice), choice.label());
+                            if _choice_response.changed() {
+                                selected_input = Some(diagnostics::click_input(&_choice_response).unwrap_or(diagnostics::PodxtInput::Other));
+                            }
                             #[cfg(test)]
                             self.pod_delay_bits_choices.insert(choice, _choice_response.rect);
                         }
@@ -2353,9 +2357,18 @@ impl PodxtEditor {
                     if selected != previous
                         && let (Some(index), Some(choice)) = (self.pod_selected, selected)
                     {
-                        match self.edit_pod_tone(index, |tone| {
+                        let result = self.edit_pod_tone(index, |tone| {
                             tone.set_delay_bits_selection(choice)
-                        }) {
+                        });
+                        use variax_workbench::session_log::{Disposition, PodxtEditValue};
+                        diagnostics::operation(ui.ctx()).podxt_file_control(
+                            diagnostics::PodxtFileControl::DelayBits,
+                            diagnostics::PodxtGesture::Choice(selected_input.unwrap_or(diagnostics::PodxtInput::Other)),
+                            previous.map(|value| PodxtEditValue::Float32(f32::from_bits(value.float_bits()))),
+                            PodxtEditValue::Float32(f32::from_bits(choice.float_bits())),
+                            if result.is_ok() { Disposition::Applied } else { Disposition::Failed },
+                        );
+                        match result {
                             Ok(()) => {
                                 self.pod_message = format!(
                                     "Applied Delay Bits {} selection. Nothing was sent.",

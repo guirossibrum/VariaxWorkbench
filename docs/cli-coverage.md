@@ -109,6 +109,7 @@ the existing logging rules.
 | Variax editor | Follow error popup | The Variax command helper records `Command::OpenFollowError`. Copy uses the existing `CopyFollowError` action. |
 | PODxt file editor | Tones, A.I.R. settings, More tone settings and Tone metadata | The header responses use `PodxtAction::ToggleFileTones`, `ToggleAirSettings`, `ToggleMoreToneSettings` or `ToggleToneMetadata`. |
 | PODxt file editor | Delay Heads | `PodxtFileControl::DelayHeads` maps to `podxt edit --choice DELAY_PARAM3 VALUE`; `podxt controls` lists the source choice values. The CLI and dedicated GUI use the same checked setter. |
+| PODxt file editor | Delay Bits | `PodxtFileControl::DelayBits` maps to `podxt edit --choice DELAY_PARAM4 VALUE`; `podxt controls` lists the source choice values. The CLI and dedicated GUI use the same checked setter for the applicable model. |
 | PODxt channel sidebar | Secondary-click channel actions menu | Records `PodxtAction::OpenChannelMenu` for the pointer activation. Opening a file copy retains its own action. |
 | PODxt live panels and Locker | PODxt Live diagnostics, Global settings, Show control values, Playing tone comparison, store confirmation headers and Locker bank headers | Records `PodxtAction::ToggleLiveDiagnostics`, `ToggleGlobalSettings`, `ToggleToneControlValues`, `ToggleRecallComparison`, `ToggleStoreConfirmation` and `ToggleLockerBank`. |
 | Rig Check | Show or Hide technical details in result and summary views | Records `RigCheckControl::TechnicalDetails` with the resulting visibility. |
