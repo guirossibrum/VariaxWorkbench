@@ -5932,6 +5932,34 @@ fn delay_association_choices_encode_exact_float32_controller_keys() {
 }
 
 #[test]
+fn delay_heads_display_uses_fuzzy_low_without_changing_exact_choices() {
+    let choices = DelayHeadsSelection::ALL;
+    for (index, choice) in choices.into_iter().enumerate() {
+        let key = f32::from_bits(choice.float_bits());
+        assert_eq!(
+            DelayHeadsSelection::display_for_bits(key.to_bits()),
+            Some(choice)
+        );
+        let below = key.next_down();
+        assert_eq!(
+            DelayHeadsSelection::display_for_bits(below.to_bits()),
+            index.checked_sub(1).map(|i| choices[i])
+        );
+        assert_eq!(
+            DelayHeadsSelection::display_for_bits(key.next_up().to_bits()),
+            Some(choice)
+        );
+    }
+    assert_eq!(
+        DelayHeadsSelection::display_for_bits(2.0f32.to_bits()),
+        choices.last().copied()
+    );
+    for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert_eq!(DelayHeadsSelection::display_for_bits(value.to_bits()), None);
+    }
+}
+
+#[test]
 fn delay_association_edits_are_typed_exact_last_match_value_word_patches() {
     let families = [
         (0x0202_0005, 0x0010_0002, 0x0005_0004),

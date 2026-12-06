@@ -108,7 +108,7 @@ the existing logging rules.
 | Workbench shell | USB details, both the attached-device and passive-device rows | The shared shell renderer records `ShellAction::ToggleUsbDetails` on header activation. |
 | Variax editor | Follow error popup | The Variax command helper records `Command::OpenFollowError`. Copy uses the existing `CopyFollowError` action. |
 | PODxt file editor | Tones, A.I.R. settings, More tone settings and Tone metadata | The header responses use `PodxtAction::ToggleFileTones`, `ToggleAirSettings`, `ToggleMoreToneSettings` or `ToggleToneMetadata`. |
-| PODxt file editor | Delay Heads | `PodxtFileControl::DelayHeads` maps to `podxt edit --choice DELAY_PARAM3 VALUE`; `podxt controls` lists the source choice values. The CLI and dedicated GUI use the same checked setter. |
+| PODxt file editor | Delay Heads | `PodxtFileControl::DelayHeads` maps to `podxt edit --choice DELAY_PARAM3 VALUE`; `podxt controls` shows the raw word, its fuzzy-low display association and the source choice values. The CLI and dedicated GUI use the same checked setter. |
 | PODxt file editor | Delay Bits | `PodxtFileControl::DelayBits` maps to `podxt edit --choice DELAY_PARAM4 VALUE`; `podxt controls` lists the source choice values. The CLI and dedicated GUI use the same checked setter for the applicable model. |
 | PODxt file editor | Stomp Wave (SYNWAVE) | `PodxtFileControl::StompWave` maps to `podxt edit --choice STOMP_PARAM2 VALUE` for the source-listed SYNWAVE models; `podxt controls` lists the choices. The GUI and CLI share the checked setter. |
 | PODxt file editor | Stomp Harmony | Typed `StompHarmony1M335` and `StompHarmony1457` stage/apply outcomes map to `podxt edit --choice STOMP_PARAM2 VALUE` and `--choice STOMP_PARAM3 VALUE` for the matching model. |

@@ -571,6 +571,12 @@ pub(super) fn describe_controls(
         let value = control
             .bits
             .map(|bits| {
+                if control.parameter.key == "DELAY_PARAM3"
+                    && tone.delay_heads_selection().is_ok()
+                    && let Some(choice) = DelayHeadsSelection::display_for_bits(bits)
+                {
+                    return format!("{bits:#x} ({})", choice.label());
+                }
                 if control.choices.is_empty()
                     && let Some(number) = control.displayed(bits)
                 {

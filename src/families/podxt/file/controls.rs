@@ -2045,6 +2045,22 @@ impl DelayHeadsSelection {
         association_float_bits(self.controller_value())
     }
 
+    /// Original fuzzy-low display lookup; never changes the stored value.
+    pub fn display_for_bits(bits: u32) -> Option<Self> {
+        let value = f32::from_bits(bits);
+        if !value.is_finite() {
+            return None;
+        }
+        let mut best: Option<(f32, Self)> = None;
+        for choice in Self::ALL {
+            let difference = value - f32::from_bits(choice.float_bits());
+            if difference >= 0.0 && best.is_none_or(|(distance, _)| difference <= distance) {
+                best = Some((difference, choice));
+            }
+        }
+        best.map(|(_, choice)| choice)
+    }
+
     pub fn from_float_bits(bits: u32) -> Option<Self> {
         Self::ALL
             .into_iter()

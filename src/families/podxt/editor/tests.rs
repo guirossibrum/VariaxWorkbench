@@ -782,7 +782,7 @@ fn sample_delay_association_pod_tone_with_bits(model_id: u32, value_bits: u32) -
     let old = pod_preset::DELAY_CONTROL_MODEL_IDS[0].to_be_bytes();
     let offset = bytes.windows(4).position(|word| word == old).unwrap();
     bytes[offset..offset + 4].copy_from_slice(&model_id.to_be_bytes());
-    let parameter_id = if model_id == 0x0202_0005 {
+    let parameter_id = if matches!(model_id, 0x0202_0005 | 0x0202_000c) {
         0x0010_0002
     } else {
         0x0010_0003
@@ -6649,6 +6649,42 @@ fn whammy_bundle_gui_routes_typed_knob_edit_through_collection_save() {
     );
     const {
         assert!(!hardware_gates::is_locked(Gate::CurrentSettingsRead));
+    }
+}
+
+#[test]
+fn delay_heads_gui_displays_fuzzy_choice_without_writing_until_clicked() {
+    for model_id in [0x0202_0005, 0x0202_000c] {
+        let (context, mut app) = app();
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("heads.l6t");
+        let bits = 0.6f32.to_bits();
+        let original = sample_delay_association_pod_tone_with_bits(model_id, bits);
+        std::fs::write(&source, &original).unwrap();
+        app.dialogs = Box::new(FakeDialogs {
+            pod_open: [Some(source)].into(),
+            ..Default::default()
+        });
+        click_pod(&context, &mut app, "open-pod");
+        click_pod(&context, &mut app, "load-pod");
+        recording_frame_tall(&context, &mut app, vec![]);
+        assert_eq!(
+            app.podxt().pod_library.tone(0).unwrap().as_bytes(),
+            original
+        );
+        assert!(!app.podxt().pod_library.is_dirty(0));
+        let displayed = pod_preset::DelayHeadsSelection::display_for_bits(bits).unwrap();
+        select_delay_heads_choice(&context, &mut app, displayed);
+        assert_eq!(
+            app.podxt()
+                .pod_library
+                .tone(0)
+                .unwrap()
+                .delay_heads_selection()
+                .unwrap(),
+            pod_preset::DelayAssociationValue::Known(displayed)
+        );
+        assert!(app.podxt().pod_library.is_dirty(0));
     }
 }
 

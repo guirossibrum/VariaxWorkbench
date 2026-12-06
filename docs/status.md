@@ -174,6 +174,7 @@ Editors and CLI:
 - PODxt library delete refuses locked-only selections before publishing; mixed and unlocked folder deletions retain their prior behavior ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
 - PODxt fixed-bank same-bank single-tone librarian moves share the checked file-editor reorder, with synthetic byte-preservation and rejection coverage ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
 - Offline PODxt Delay Heads, Bits, Stomp SYNWAVE both Stomp Harmony controls and Whammy Heel/Toe emit typed outcomes and share checked edits with the CLI; synthetic tests cover byte preservation and non-finite refusal ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
+- Delay Heads on both admitted models uses the source fuzzy-low choice for GUI and CLI display while preserving the raw word until an explicit edit; offline tests cover boundaries and byte preservation ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
 - PODxt, PODxt Pro and PODxt Live individual IFF files retain their target,
   version and opaque bytes through offline saves. Five synthetic offline
   tests cover tone and setup round trips, GuitarPort compatibility, invalid
