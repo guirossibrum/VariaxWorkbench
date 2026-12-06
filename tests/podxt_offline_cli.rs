@@ -138,6 +138,21 @@ fn create_edit_copy_and_report_a_tone_through_the_shared_editor() {
 }
 
 #[test]
+fn empty_and_starter_collection_commands_remain_distinct() {
+    let dir = tempfile::tempdir().unwrap();
+    let empty = dir.path().join("empty.l6c");
+    let starter = dir.path().join("starter.l6c");
+    success(cli(["library", "new", empty.to_str().unwrap()]));
+    success(cli(["new-collection", starter.to_str().unwrap()]));
+    let empty = PodBundleLibrary::parse(fs::read(empty).unwrap()).unwrap();
+    let starter = PodBundleLibrary::parse(fs::read(starter).unwrap()).unwrap();
+    assert_eq!(empty.bank_name(0), Some("New Folder"));
+    assert_eq!(empty.preset_count(0), Some(0));
+    assert_eq!(starter.bank_name(0), Some("Tones"));
+    assert_eq!(starter.preset_count(0), Some(1));
+}
+
+#[test]
 fn collection_and_bank_commands_edit_and_manage_exact_copies() {
     let temp = tempfile::tempdir().unwrap();
     let path = |name: &str| {

@@ -502,7 +502,7 @@ impl FileBrowser {
         }
     }
 
-    fn open_library(&mut self, source: Option<PathBuf>, log: diagnostics::CommandLog) {
+    pub(super) fn open_library(&mut self, source: Option<PathBuf>, log: diagnostics::CommandLog) {
         let source = source.map(|path| path.canonicalize().unwrap_or(path));
         if let Some(path) = &source {
             let existing = self

@@ -499,6 +499,112 @@ fn new_folder_dialog_uses_its_own_name_and_requires_confirmation() {
 }
 
 #[test]
+fn editor_new_collection_opens_empty_locker_and_saves_after_cancel() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("new.l6c");
+    let existing = dir.path().join("existing.l6c");
+    fs::write(&existing, b"keep").unwrap();
+    let ctx = egui::Context::default();
+    let mut app = Workbench::new(
+        &ctx,
+        EditorDefaults {
+            artwork: PathBuf::new(),
+            preferences: None,
+            startup_panel: None,
+        },
+    );
+    app.theme_polled = Instant::now();
+    #[cfg(feature = "usb")]
+    {
+        app.detection = None;
+    }
+    app.dialogs = Box::new(FakeDialogs {
+        save: [None, Some(existing.clone()), Some(output.clone())].into(),
+        ..Default::default()
+    });
+    app.new_tab(&super::super::FAMILY);
+    app.podxt_mut().table_view_in_test = true;
+    let headless = HeadlessLocker::new(&ctx);
+    for _ in 0..3 {
+        headless.render(&ctx, &mut app, vec![]);
+    }
+    headless.click(&ctx, &mut app, false, "File actions");
+    headless.click(&ctx, &mut app, false, "New collection");
+    let browser = app.podxt().locker.files.browser.as_ref().unwrap();
+    assert!(app.podxt().locker.open);
+    assert_eq!(browser.library.bank_count(), 1);
+    assert_eq!(browser.library.bank_name(0), Some("New Folder"));
+    assert_eq!(browser.library.preset_count(0), Some(0));
+    assert!(browser.source.is_none());
+    headless.click(&ctx, &mut app, true, "Save copy…");
+    for _ in 0..3 {
+        headless.render(&ctx, &mut app, vec![]);
+    }
+    assert!(!output.exists());
+    assert!(
+        app.podxt()
+            .locker
+            .files
+            .browser
+            .as_ref()
+            .unwrap()
+            .source
+            .is_none()
+    );
+    headless.click(&ctx, &mut app, true, "Save copy…");
+    for _ in 0..3 {
+        headless.render(&ctx, &mut app, vec![]);
+    }
+    assert_eq!(fs::read(existing).unwrap(), b"keep");
+    assert!(
+        app.podxt()
+            .locker
+            .files
+            .browser
+            .as_ref()
+            .unwrap()
+            .source
+            .is_none()
+    );
+    headless.click(&ctx, &mut app, true, "Save copy…");
+    for _ in 0..3 {
+        headless.render(&ctx, &mut app, vec![]);
+    }
+    let saved = pod_preset::PodBundleLibrary::parse(fs::read(output).unwrap()).unwrap();
+    assert_eq!(saved.bank_name(0), Some("New Folder"));
+    assert_eq!(saved.preset_count(0), Some(0));
+}
+
+#[test]
+fn editor_starter_collection_remains_a_separate_populated_action() {
+    let ctx = egui::Context::default();
+    let mut app = Workbench::new(
+        &ctx,
+        EditorDefaults {
+            artwork: PathBuf::new(),
+            preferences: None,
+            startup_panel: None,
+        },
+    );
+    app.theme_polled = Instant::now();
+    #[cfg(feature = "usb")]
+    {
+        app.detection = None;
+    }
+    app.new_tab(&super::super::FAMILY);
+    app.podxt_mut().table_view_in_test = true;
+    let headless = HeadlessLocker::new(&ctx);
+    for _ in 0..3 {
+        headless.render(&ctx, &mut app, vec![]);
+    }
+    headless.click(&ctx, &mut app, false, "File actions");
+    headless.click(&ctx, &mut app, false, "New starter collection");
+    let bundle = app.podxt().pod_bundle.as_ref().unwrap();
+    assert_eq!(bundle.bank_name(0), Some("Tones"));
+    assert_eq!(bundle.preset_count(0), Some(1));
+}
+
+#[test]
 fn collection_folder_spaces_survive_gui_save_and_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source.l6c");
