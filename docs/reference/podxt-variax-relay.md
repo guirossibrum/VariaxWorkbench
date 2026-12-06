@@ -430,7 +430,10 @@ comment is the handoff. It does not add a separate measurement.
 
 The merged slot-read code stays available for a possible direct Variax USB
 interface, Workbench mode 0. This note adds no retry of `0x44` over the
-PODxt and no new `03 23` value. The large-buffer frames are the `03 23`
+PODxt and no new `03 23` value. The #540 route-capability findings and the
+owner recommendation are in
+[Variax reply size and stored-slot reads](../research/variax-reply-route.md).
+The large-buffer frames are the `03 23`
 pair already recorded here. Nothing in this note is sent to the rig. A
 bounded owner check for #221 and #222 still needs its own approval.
 Keep-current, F-, U-, and Custom stay distinct, as #218 recorded. The two
