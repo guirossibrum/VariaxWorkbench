@@ -4,12 +4,12 @@
 //! peripheral behaviour those handlers poke. Claims that depend on the
 //! flash byte-lane choice are marked in the JSON.
 
-use std::collections::HashSet;
 use std::env;
-use std::fs;
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The emulator writes these buffers through the raw pointers in the memory
 /// map. A normal load in this function is not allowed to see that write:
@@ -26,6 +26,7 @@ use dsp56300_emu::core::{
     DspState, MS_BIT, MemoryMap, MemoryRegion, PowerState, RegionKind, SEN_BIT, XYS_BIT, interrupt,
     reg,
 };
+use dsp56300_emu::dma::{DmaRegs, service as dma_service};
 use dsp56300_emu::jit::JitEngine;
 
 const P_WORDS: usize = 0x8000;
@@ -89,10 +90,6 @@ fn main() {
         if (*addr as usize) < Y_WORDS {
             yram[*addr as usize] = *word;
         }
-    }
-    let mut image_words = HashSet::new();
-    for (_, word) in p_image.iter().chain(x_image.iter()).chain(y_image.iter()) {
-        image_words.insert(*word & 0x00FF_FFFF);
     }
     // jsr ENTRY; jmp self. The self-branch is the halt once the handler returns.
     pram[STUB as usize] = 0x0B_F080;
@@ -371,6 +368,21 @@ fn main() {
         }
     }
 
+    let selected = plan
+        .iter()
+        .any(|step| only.is_empty() || step.id.contains(&only));
+    if !selected {
+        eprintln!("no runs");
+        return;
+    }
+    let output = PathBuf::from(&out);
+    if let Err(error) = refuse_existing_output(&output) {
+        eprintln!("jtv-handler-emu: {error}");
+        std::process::exit(1);
+    }
+    let run_dir = fresh_run_dir(&main_checkout().join("analysis/jtv-506/runs"));
+    eprintln!("effects {}", run_dir.display());
+
     let mut results: Vec<String> = Vec::new();
     let mut carry = false;
     for step in &plan {
@@ -388,16 +400,23 @@ fn main() {
         }
         eprint!("run {} ({} bytes) ... ", step.id, step.bytes.len());
         let _ = io::stderr().flush();
-        let result = execute(&mut pram, &mut xram, &mut yram, &map, &mut jit, peri, step);
+        let result = execute(
+            &mut pram, &mut xram, &mut yram, &map, &mut jit, peri, step, &run_dir,
+        );
         eprintln!(
             "{} pc={} cycles={}",
             result.stop, result.stop_pc, result.cycles
         );
-        results.push(result.json(step, &image_words));
+        results.push(result.json(step));
         carry = result.stop == "returned";
-        write_json(Path::new(&out), &results);
+    }
+    let body = json_document(&results);
+    if let Err(error) = publish_new(&output, body.as_bytes()) {
+        eprintln!("jtv-handler-emu: {error}");
+        std::process::exit(1);
     }
     eprintln!("wrote {} ({} runs)", out, results.len());
+    eprintln!("effects {}", run_dir.display());
 }
 
 struct Step {
@@ -443,33 +462,35 @@ fn frame_words(words: &[u32]) -> Vec<u8> {
     out
 }
 
+struct StopStack {
+    sp: u32,
+    sc: u32,
+    lc: u32,
+    la: u32,
+    ssh: u32,
+    /// On-chip SSH column, top slot first. SSL is not recorded.
+    returns: [u32; 16],
+}
+
 struct Outcome {
     stop: &'static str,
     stop_pc: String,
     cycles: u64,
     reply: Vec<u8>,
     rx_left: usize,
-    rx_pending: Vec<u8>,
-    y0757: u32,
-    y155a: u32,
-    y123a: u32,
+    rx_pending: usize,
     program_sha: String,
     flash_sha: Vec<(u32, String)>,
-    spi_raw: Vec<u32>,
-    spi_wire: Vec<u8>,
     spi_count: u64,
-    read_addrs: Vec<u32>,
     read_count: u64,
-    read_last: u32,
     prog_count: u64,
-    prog_head: Vec<(u32, u8)>,
-    erase_addrs: Vec<u32>,
     hot_x: Vec<(u32, u32, u32)>,
     hot_y: Vec<(u32, u32, u32)>,
     power: String,
     notes: Vec<String>,
     effects: Vec<String>,
     effects_sha: String,
+    stack: StopStack,
 }
 
 fn execute(
@@ -480,6 +501,7 @@ fn execute(
     jit: &mut JitEngine,
     peri: &mut Periph,
     step: &Step,
+    effects_dir: &Path,
 ) -> Outcome {
     let mut cursor = 0usize;
     rx_fill(xram, &step.bytes, &mut cursor);
@@ -497,6 +519,12 @@ fn execute(
     dsp.registers[reg::OMR] |= MS_BIT | SEN_BIT | XYS_BIT;
     dsp.registers[reg::EP] = 0x0E24;
     dsp.registers[reg::SZ] = 0x010D;
+    // The stub does not execute boot. P:0x17E9 calls the DMA setup,
+    // P:0x189D writes DCR5 $4C5AC0, and P:0x1803 then sets DE.
+    // P:0x1893, P:0x1887, and P:0x187A write DCO5, DDR5, and DSR5.
+    // P:0x17F8–17F9 leave IPRC DMA5 at IPL 0. Static boot immediates.
+    seed_post_boot_dma(&mut peri.dma);
+    dma_service(&mut dsp, &mut peri.dma);
     let trace_from = env::var("JTV_TRACE_FROM")
         .ok()
         .and_then(|text| text.parse::<u64>().ok())
@@ -542,6 +570,7 @@ fn execute(
                 0 | 2 | 0x5A | 0x6A | 0x6F | 0x15B8 | 0x15C0 | 0x4A3D
             ) || (uf_now && !prev_uf);
             dsp.execute_one(jit);
+            dma_service(&mut dsp, &mut peri.dma);
             let sen_now = dsp.registers[reg::OMR] & (1 << 20) != 0;
             if watch || (sen_now && !sen_before) {
                 eprintln!(
@@ -566,6 +595,7 @@ fn execute(
             }
         } else {
             dsp.run(jit, SLICE);
+            dma_service(&mut dsp, &mut peri.dma);
         }
         if trace_until > 0 && (dsp.cycle_count as u64) >= trace_until {
             stop = "trace";
@@ -670,56 +700,61 @@ fn execute(
             step.bytes.len()
         ));
     }
-    if load_word(yram, 0x1117) == 0x00A500 {
+    if !step.redact && load_word(yram, 0x1117) == 0x00A500 {
         notes.push("Y:1117 still holds the synthetic seed word 00A500".into());
     }
-    if !step.redact {
-        notes.push(format!(
-            "watch x14ca={:06X} y113b={:06X} x150b={:06X} y0699={:06X},{:06X},{:06X},{:06X},{:06X},{:06X} y153a={:06X} y1101={:06X} {}",
-            load_word(xram, 0x14CA),
-            load_word(yram, 0x113B),
-            load_word(xram, 0x150B),
-            load_word(yram, 0x0699),
-            load_word(yram, 0x069A),
-            load_word(yram, 0x069B),
-            load_word(yram, 0x069C),
-            load_word(yram, 0x069D),
-            load_word(yram, 0x069E),
-            load_word(yram, 0x153A),
-            load_word(yram, 0x1101),
-            program_diffs(yram)
-        ));
-    }
     let effects = memory_effects(&p_before, pram, &x_before, xram, &y_before, yram);
-    let effects_sha = write_effects(step.id, &effects);
+    let effects_sha = write_effects(effects_dir, step.id, &effects);
     Outcome {
         stop,
         stop_pc: format!("0x{:04X}", dsp.pc),
         cycles: dsp.cycle_count as u64,
         reply,
         rx_left: step.bytes.len() - cursor,
-        rx_pending: rx_pending(xram),
-        y0757: load_word(yram, 0x0757),
-        y155a: load_word(yram, 0x155A),
-        y123a: load_word(yram, 0x123A),
+        rx_pending: rx_pending_len(xram),
         program_sha: sha256(&words_bytes(yram, 0x1117, 0x444)),
         flash_sha: flash_hashes(peri),
-        spi_raw: volatile_vec(&peri.spi_raw),
-        spi_wire: volatile_bytes(&peri.spi_wire),
         spi_count: volatile_u64(&peri.spi_count),
-        read_addrs: volatile_vec(&peri.read_addrs),
         read_count: volatile_u64(&peri.read_count),
-        read_last: volatile_u32(&peri.read_last),
         prog_count: volatile_u64(&peri.prog_count),
-        prog_head: volatile_pairs(&peri.prog_head),
-        erase_addrs: volatile_vec(&peri.erase_addrs),
         hot_x: hot(&peri.x_reads, &peri.x_writes),
         hot_y: hot(&peri.y_reads, &peri.y_writes),
         power: format!("{:?}", dsp.power_state),
         notes,
         effects,
         effects_sha,
+        stack: stop_stack(&dsp),
     }
+}
+
+/// SSH column only. `stack[1]` is SSL and is not copied.
+fn stop_stack(dsp: &DspState) -> StopStack {
+    let sp = dsp.registers[reg::SP];
+    let top = (sp & 0xF) as usize;
+    let mut returns = [0u32; 16];
+    for depth in 0..16 {
+        let idx = top.wrapping_sub(depth) & 0xF;
+        returns[depth] = dsp.stack[0][idx] & 0x00FF_FFFF;
+    }
+    StopStack {
+        sp: sp & 0x00FF_FFFF,
+        sc: dsp.registers[reg::SC],
+        lc: dsp.registers[reg::LC],
+        la: dsp.registers[reg::LA] & 0x00FF_FFFF,
+        ssh: dsp.registers[reg::SSH] & 0x00FF_FFFF,
+        returns,
+    }
+}
+
+fn seed_post_boot_dma(dma: &mut DmaRegs) {
+    // Same writes boot makes, in order, so the DE rising edge clears
+    // DTD5. The handler stub starts at P:0x30D0 and does not run them.
+    dma.write(0x00FF_FFDB, 0x00FF_FFAB);
+    dma.write(0x00FF_FFDA, 0x001E60);
+    dma.write(0x00FF_FFD9, 0x0000_001F);
+    dma.write(0x00FF_FFD8, 0x004C_5AC0);
+    dma.write(0x00FF_FFD8, 0x00CC_5AC0);
+    dma.write(0x00FF_FFFF, 1 << 22);
 }
 
 fn progress_mark(
@@ -780,62 +815,22 @@ fn tx_drain(xram: &mut [u32], reply: &mut Vec<u8>) -> usize {
     n
 }
 
-fn rx_pending(xram: &[u32]) -> Vec<u8> {
+fn rx_pending_len(xram: &[u32]) -> usize {
     let mut index = load_word(xram, 0x14CB) & 0x3FF;
     let prod = load_word(xram, 0x14CE) & 0x3FF;
-    let mut out = Vec::new();
-    while index != prod && out.len() < 32 {
-        out.push((load_word(xram, RX_BASE + index as usize) & 0xFF) as u8);
+    let mut count = 0usize;
+    while index != prod {
+        count += 1;
         index = (index + 1) & 0x3FF;
+        if count > 0x400 {
+            break;
+        }
     }
-    out
+    count
 }
 
 fn volatile_u64(value: &u64) -> u64 {
     unsafe { std::ptr::read_volatile(value) }
-}
-
-fn volatile_u32(value: &u32) -> u32 {
-    unsafe { std::ptr::read_volatile(value) }
-}
-
-fn volatile_vec(value: &Vec<u32>) -> Vec<u32> {
-    // Copy the header, clone the buffer, and forget the copy. Dropping the
-    // copy would free the buffer the live Vec still owns.
-    let copied = unsafe { std::ptr::read_volatile(value) };
-    let cloned = copied.clone();
-    std::mem::forget(copied);
-    cloned
-}
-
-fn volatile_bytes(value: &Vec<u8>) -> Vec<u8> {
-    let copied = unsafe { std::ptr::read_volatile(value) };
-    let cloned = copied.clone();
-    std::mem::forget(copied);
-    cloned
-}
-
-fn volatile_pairs(value: &Vec<(u32, u8)>) -> Vec<(u32, u8)> {
-    let copied = unsafe { std::ptr::read_volatile(value) };
-    let cloned = copied.clone();
-    std::mem::forget(copied);
-    cloned
-}
-
-fn program_diffs(yram: &[u32]) -> String {
-    let mut sum = 0u32;
-    let mut diffs = Vec::new();
-    for index in 0..0x444 {
-        let word = load_word(yram, 0x1117 + index);
-        if index < 0x443 {
-            sum = sum.wrapping_add(word) & 0x00FF_FFFF;
-        }
-        let seed = 0x00A500 | ((index as u32) & 0xFF);
-        if word != seed && diffs.len() < 6 {
-            diffs.push(format!("{index:03X}:{word:06X}"));
-        }
-    }
-    format!("sum443={sum:06X} diffs={}", diffs.join(" "))
 }
 
 fn seed_program(yram: &mut [u32]) {
@@ -954,16 +949,6 @@ fn hex_bytes(text: &str) -> Vec<u8> {
         .collect()
 }
 
-fn to_hex(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        out.push(HEX[(byte >> 4) as usize] as char);
-        out.push(HEX[(byte & 0xF) as usize] as char);
-    }
-    out
-}
-
 fn nibble_word(word: u32) -> [u8; 6] {
     let mut out = [0u8; 6];
     for i in 0..6 {
@@ -1046,16 +1031,137 @@ fn push_effects(lines: &mut Vec<String>, tag: char, before: &[u32], after: &[u32
     }
 }
 
-fn write_effects(id: &str, lines: &[String]) -> String {
+fn write_effects(dir: &Path, id: &str, lines: &[String]) -> String {
     let mut body = String::new();
     for line in lines {
         body.push_str(line);
         body.push('\n');
     }
-    let dir = main_checkout().join("analysis/jtv-506/iter2/ms-effects");
-    fs::create_dir_all(&dir).expect("effects dir");
-    fs::write(dir.join(format!("{id}.txt")), &body).expect("effects");
+    let path = dir.join(effect_name(id));
+    publish_new(&path, body.as_bytes()).unwrap_or_else(|error| panic!("effects: {error}"));
     sha256(body.as_bytes())
+}
+
+fn effect_name(id: &str) -> String {
+    assert!(
+        !id.is_empty()
+            && id
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+    );
+    format!("{id}.txt")
+}
+
+/// A new directory under `analysis/jtv-506/runs/`. `create_dir` fails if the
+/// name is already there, so a later run cannot reuse this one.
+fn fresh_run_dir(root: &Path) -> PathBuf {
+    fs::create_dir_all(root).expect("run root");
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    for extra in 0..1000 {
+        let name = if extra == 0 {
+            format!("{nanos}-{}", std::process::id())
+        } else {
+            format!("{nanos}-{}-{extra}", std::process::id())
+        };
+        let dir = root.join(name);
+        match fs::create_dir(&dir) {
+            Ok(()) => return dir,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => panic!("create {}: {error}", dir.display()),
+        }
+    }
+    panic!("could not create a new run directory");
+}
+
+fn refuse_existing_output(path: &Path) -> Result<(), String> {
+    if path.as_os_str().is_empty() {
+        return Err("output path is empty".into());
+    }
+    if fs::symlink_metadata(path).is_ok() {
+        return Err(format!("{} already exists", path.display()));
+    }
+    if under_recorded_evidence(path) {
+        return Err(format!("{} is inside recorded evidence", path.display()));
+    }
+    Ok(())
+}
+
+fn under_recorded_evidence(path: &Path) -> bool {
+    let main = main_checkout();
+    let roots = [
+        main.join("analysis/jtv-506/iter2"),
+        main.join("analysis/jtv-506/iter4"),
+    ];
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        env::current_dir().expect("cwd").join(path)
+    };
+    let candidate = match absolute.parent() {
+        Some(parent) if parent.exists() => parent
+            .canonicalize()
+            .unwrap_or_else(|_| parent.to_path_buf())
+            .join(absolute.file_name().unwrap_or_default()),
+        _ => absolute,
+    };
+    roots.iter().any(|root| {
+        let root = root.canonicalize().unwrap_or_else(|_| root.clone());
+        candidate.starts_with(&root)
+    })
+}
+
+/// Write `bytes` to a new file. An existing path, including a symlink, is
+/// left unchanged. The temporary file is in the destination directory, synced,
+/// then hard-linked into place so a crash cannot publish a partial file.
+fn publish_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if path.as_os_str().is_empty() {
+        return Err("output path is empty".into());
+    }
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| format!("{} is not a file path", path.display()))?;
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_nanos();
+    let mut temp_name = file_name.to_os_string();
+    temp_name.push(format!(".{}.{nanos}.tmp", std::process::id()));
+    let temp = parent.join(temp_name);
+    let mut file = match OpenOptions::new().write(true).create_new(true).open(&temp) {
+        Ok(file) => file,
+        Err(error) => return Err(format!("{}: {error}", temp.display())),
+    };
+    if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(&temp);
+        return Err(format!("{}: {error}", temp.display()));
+    }
+    drop(file);
+    match fs::hard_link(&temp, path) {
+        Ok(()) => {
+            let _ = fs::remove_file(&temp);
+            if let Ok(dir) = File::open(parent) {
+                let _ = dir.sync_all();
+            }
+            Ok(())
+        }
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            let _ = fs::remove_file(&temp);
+            Err(format!("{} already exists", path.display()))
+        }
+        Err(error) => {
+            let _ = fs::remove_file(&temp);
+            Err(format!("{}: {error}", path.display()))
+        }
+    }
 }
 
 fn changed_count(lines: &[String], tag: char) -> u64 {
@@ -1130,9 +1236,9 @@ fn load_byte(bytes: &[u8], index: usize) -> u8 {
     unsafe { std::ptr::read_volatile(bytes.as_ptr().add(index)) }
 }
 
-fn write_json(path: &Path, results: &[String]) {
+fn json_document(results: &[String]) -> String {
     let mut body = String::from(
-        "{\n  \"label\": \"emulated on a local copy of dsp56300-emu aab3649 with DSP56364 SC=0 memory switch and stack extension; post-boot MS, SEN, XYS, EP $0E24, SZ $010D; three-instruction switch delay and stack-extension delay cycles not modeled\",\n  \"archive_sha256\": \"2fef487fa9e16ff0db123d8c7a53ffc8bfdcdf0cf7e100d20f91f305f10f01cf\",\n  \"image\": \"synthetic flash and program seed, not factory presets\",\n  \"effects_policy\": \"runs that would publish more than 8 loaded-image words omit the effects array; other runs omit those words and replace a non-seed old image word with image; effects_sha256 is the full private diff\",\n  \"runs\": [\n",
+        "{\n  \"label\": \"emulated on a local copy of dsp56300-emu aab3649 with DSP56364 SC=0 memory switch, stack extension, and DMA channel 5 done; post-boot MS, SEN, XYS, EP $0E24, SZ $010D, DCR5 $CC5AC0, IPRC DMA5 IPL 0; unidentified DRS period and X:$FFFF84 step $10000 per read are inferences; three-instruction switch delay and stack-extension delay cycles not modeled; DMA completion is the whole block at the service point; word timing, address generation, and bus contention are not modeled\",\n  \"archive_sha256\": \"2fef487fa9e16ff0db123d8c7a53ffc8bfdcdf0cf7e100d20f91f305f10f01cf\",\n  \"image\": \"synthetic flash and program seed, not factory presets\",\n  \"effects_policy\": \"public rows keep lengths, counts, hashes, reply class, peripheral address counts, and the on-chip SSH stop stack; reply, SPI, flash, and memory bytes stay in the private effects file; effects_sha256 is that file\",\n  \"stack_record\": \"on-chip SSH column only; SSL and the extension are omitted; SC can differ from the occupied depth by one\",\n  \"runs\": [\n",
     );
     for (index, result) in results.iter().enumerate() {
         body.push_str(result);
@@ -1142,17 +1248,19 @@ fn write_json(path: &Path, results: &[String]) {
         body.push('\n');
     }
     body.push_str("  ]\n}\n");
-    fs::write(path, body).expect("write json");
+    body
 }
 
 impl Outcome {
-    fn json(&self, step: &Step, image_words: &HashSet<u32>) -> String {
+    fn json(&self, step: &Step) -> String {
         let mut notes = self.notes.clone();
         let request_sha = sha256(&step.bytes);
         let reply_sha = sha256(&self.reply);
         let (frame, payload_note) = describe_reply(&step.bytes, &self.reply);
-        if let Some(note) = payload_note {
-            notes.push(note);
+        if !step.redact {
+            if let Some(note) = payload_note {
+                notes.push(note);
+            }
         }
         let mut text = String::new();
         text.push_str("    {\n");
@@ -1166,60 +1274,14 @@ impl Outcome {
         num(&mut text, "reply_bytes", self.reply.len() as u64);
         field(&mut text, "reply_sha256", &reply_sha, true);
         field(&mut text, "reply_class", reply_class(&self.reply), true);
-        if step.redact {
-            field(&mut text, "reply_hex", "", true);
-            field(&mut text, "rx_pending_hex", "", true);
-        } else {
-            field(&mut text, "reply_hex", &to_hex(&self.reply), true);
-            field(&mut text, "rx_pending_hex", &to_hex(&self.rx_pending), true);
-        }
         num(&mut text, "rx_unconsumed", self.rx_left as u64);
-        if !step.redact {
-            field(&mut text, "y0757", &format!("{:06X}", self.y0757), true);
-            field(&mut text, "y155a", &format!("{:06X}", self.y155a), true);
-            field(&mut text, "y123a", &format!("{:06X}", self.y123a), true);
-        }
+        num(&mut text, "rx_pending_bytes", self.rx_pending as u64);
         field(&mut text, "program_buffer_sha256", &self.program_sha, true);
         num(&mut text, "p_changed", changed_count(&self.effects, 'P'));
         num(&mut text, "x_changed", changed_count(&self.effects, 'X'));
         num(&mut text, "y_changed", changed_count(&self.effects, 'Y'));
         field(&mut text, "effects_sha256", &self.effects_sha, true);
         num(&mut text, "spi_transfers", self.spi_count);
-        if step.redact {
-            field(&mut text, "spi_raw_head", "", true);
-            field(&mut text, "spi_wire_head", "", true);
-            field(&mut text, "spi_read_addrs", "", true);
-            field(&mut text, "spi_read_last", "", true);
-            field(&mut text, "flash_program_head", "", true);
-            field(&mut text, "flash_erase_addrs", "", true);
-        } else {
-            field(&mut text, "spi_raw_head", &hex_words(&self.spi_raw), true);
-            field(&mut text, "spi_wire_head", &to_hex(&self.spi_wire), true);
-            field(
-                &mut text,
-                "spi_read_addrs",
-                &hex_words(&self.read_addrs),
-                true,
-            );
-            field(
-                &mut text,
-                "spi_read_last",
-                &format!("{:06X}", self.read_last),
-                true,
-            );
-            field(
-                &mut text,
-                "flash_program_head",
-                &prog_hex(&self.prog_head),
-                true,
-            );
-            field(
-                &mut text,
-                "flash_erase_addrs",
-                &hex_words(&self.erase_addrs),
-                true,
-            );
-        }
         num(&mut text, "spi_read_count", self.read_count);
         num(&mut text, "flash_program_bytes", self.prog_count);
         text.push_str("      \"flash_slot_sha256\": {");
@@ -1249,23 +1311,8 @@ impl Outcome {
             ));
         }
         text.push_str("],\n");
-        if !step.redact {
-            let (effects, hidden) = publish_effects(&self.effects, image_words);
-            // A handful of copied image words can be dropped. A run that
-            // copies a table publishes counts and the private-diff hash.
-            if hidden <= 8 {
-                text.push_str("      \"effects\": [");
-                for (index, line) in effects.iter().enumerate() {
-                    if index != 0 {
-                        text.push_str(", ");
-                    }
-                    text.push('"');
-                    text.push_str(line);
-                    text.push('"');
-                }
-                text.push_str("],\n");
-            }
-        }
+        push_stop_stack(&mut text, &self.stack);
+        text.push_str(&format!("      \"redacted\": {},\n", step.redact));
         if let Some(frame) = frame {
             if !step.redact {
                 text.push_str(&frame);
@@ -1285,44 +1332,19 @@ impl Outcome {
     }
 }
 
-/// Public effect lines. Words that already occur in the load image stay
-/// out of the fixture. The synthetic program seed and the ring indexes
-/// stay, and so does a one-bit flag. A non-seed old image word that is
-/// cleared becomes the token `image`.
-fn publish_effects(lines: &[String], image_words: &HashSet<u32>) -> (Vec<String>, usize) {
-    let mut out = Vec::new();
-    let mut hidden = 0usize;
-    for line in lines {
-        let mut parts = line.split_whitespace();
-        let (Some(space), Some(addr_s), Some(old_s), Some(new_s)) =
-            (parts.next(), parts.next(), parts.next(), parts.next())
-        else {
-            continue;
-        };
-        let addr = u32::from_str_radix(addr_s, 16).unwrap_or(0);
-        let old = u32::from_str_radix(old_s, 16).unwrap_or(0);
-        let new = u32::from_str_radix(new_s, 16).unwrap_or(0);
-        let seed = space == "Y"
-            && (0x1117..=0x155A).contains(&addr)
-            && old == (0x00A500 | ((addr - 0x1117) & 0xFF));
-        let ring = space == "X"
-            && matches!(
-                addr,
-                0x14C3 | 0x14C5 | 0x14C9 | 0x14CA | 0x14CB | 0x14CD | 0x14CE
-            );
-        let copied =
-            new >= 0x100 && image_words.contains(&new) && !seed && !ring && !new.is_power_of_two();
-        if copied {
-            hidden += 1;
-            continue;
+fn push_stop_stack(text: &mut String, stack: &StopStack) {
+    text.push_str("      \"stop_stack\": {");
+    text.push_str(&format!(
+        "\"sp\": \"{:06X}\", \"sc\": {}, \"lc\": {}, \"la\": \"{:06X}\", \"ssh\": \"{:06X}\", \"p_returns\": [",
+        stack.sp, stack.sc, stack.lc, stack.la, stack.ssh
+    ));
+    for (index, addr) in stack.returns.iter().enumerate() {
+        if index != 0 {
+            text.push_str(", ");
         }
-        if old != 0 && !seed && !ring {
-            out.push(format!("{space} {addr_s} image {new_s}"));
-        } else {
-            out.push(line.clone());
-        }
+        text.push_str(&format!("\"{addr:06X}\""));
     }
-    (out, hidden)
+    text.push_str("]},\n");
 }
 
 fn field(text: &mut String, key: &str, value: &str, comma: bool) {
@@ -1335,22 +1357,6 @@ fn field(text: &mut String, key: &str, value: &str, comma: bool) {
 
 fn num(text: &mut String, key: &str, value: u64) {
     text.push_str(&format!("      \"{key}\": {value},\n"));
-}
-
-fn hex_words(words: &[u32]) -> String {
-    words
-        .iter()
-        .map(|word| format!("{word:06X}"))
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn prog_hex(pairs: &[(u32, u8)]) -> String {
-    pairs
-        .iter()
-        .map(|(addr, byte)| format!("{addr:06X}:{byte:02X}"))
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 fn describe_reply(request: &[u8], reply: &[u8]) -> (Option<String>, Option<String>) {
@@ -1385,9 +1391,9 @@ fn describe_reply(request: &[u8], reply: &[u8]) -> (Option<String>, Option<Strin
         }
     }
     text.push_str(&format!(
-        "      \"read_frame\": {{\"request_slot\": \"{slot:02X}\", \"echoed_slot\": \"{echoed_slot:02X}\", \"request_start\": \"{start:06X}\", \"request_end\": \"{end:06X}\", \"reply_start\": \"{reply_start:06X}\", \"reply_end\": \"{reply_end:06X}\", \"extent\": \"{extent:06X}\", \"packed_bytes\": {}, \"unpacked_prefix\": \"{}\", \"payload_matches_slot_pattern\": {}}},\n",
+        "      \"read_frame\": {{\"request_slot\": \"{slot:02X}\", \"echoed_slot\": \"{echoed_slot:02X}\", \"request_start\": \"{start:06X}\", \"request_end\": \"{end:06X}\", \"reply_start\": \"{reply_start:06X}\", \"reply_end\": \"{reply_end:06X}\", \"extent\": \"{extent:06X}\", \"packed_bytes\": {}, \"unpacked_bytes\": {}, \"payload_matches_slot_pattern\": {}}},\n",
         packed.len(),
-        to_hex(got),
+        got.len(),
         if matches { "true" } else { "false" }
     ));
     let note = if matches {
@@ -1471,6 +1477,11 @@ struct Periph {
     x_writes: [u32; 128],
     y_reads: [u32; 128],
     y_writes: [u32; 128],
+    dma: DmaRegs,
+    /// Inferred sample counter at X:$FFFF84. The family manual reserves
+    /// $FFFF80–$FFFFD7 and does not name this address. Each read advances
+    /// by $10000 so the DMA5 compare (delta >= $BF7E) can pass.
+    sample_counter: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -1515,6 +1526,8 @@ impl Periph {
             x_writes: [0; 128],
             y_reads: [0; 128],
             y_writes: [0; 128],
+            dma: DmaRegs::reset(),
+            sample_counter: 0,
         };
         paint_flash(&mut peri.flash);
         peri
@@ -1553,6 +1566,8 @@ impl Periph {
         self.x_writes = [0; 128];
         self.y_reads = [0; 128];
         self.y_writes = [0; 128];
+        self.dma = DmaRegs::reset();
+        self.sample_counter = 0;
     }
 
     fn index(addr: u32) -> Option<usize> {
@@ -1565,7 +1580,11 @@ impl Periph {
             return 0;
         };
         self.x_reads[index] = self.x_reads[index].saturating_add(1);
-        match addr & 0xFF_FFFF {
+        let addr = addr & 0xFF_FFFF;
+        if let Some(value) = self.dma.read(addr) {
+            return value;
+        }
+        match addr {
             0xFF_FF91 => self.hcsr_value(),
             0xFF_FF90 => self.hckr,
             0xFF_FF94 => {
@@ -1575,6 +1594,13 @@ impl Periph {
             }
             0xFF_FF98 => self.gpio98,
             0xFF_FFBD => self.bd,
+            // Inference. Not named by DSP56300FM Table 11-3. The DMA5
+            // ISR samples this twice and divides the delta by $182.
+            0xFF_FF84 => {
+                let value = self.sample_counter;
+                self.sample_counter = self.sample_counter.wrapping_add(0x1_0000) & 0x00FF_FFFF;
+                value
+            }
             _ => 0,
         }
     }
@@ -1585,6 +1611,9 @@ impl Periph {
         };
         self.x_writes[index] = self.x_writes[index].saturating_add(1);
         let value = value & 0xFF_FFFF;
+        if self.dma.write(addr, value) {
+            return;
+        }
         match addr & 0xFF_FFFF {
             0xFF_FF91 => self.hcsr = value,
             0xFF_FF90 => self.hckr = value,
@@ -1802,4 +1831,72 @@ unsafe extern "C" fn read_y(opaque: *mut std::ffi::c_void, addr: u32) -> u32 {
 }
 unsafe extern "C" fn write_y(opaque: *mut std::ffi::c_void, addr: u32, value: u32) {
     unsafe { &mut *(opaque as *mut Periph) }.write_y(addr, value);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{fresh_run_dir, publish_new};
+    use std::fs;
+
+    fn scratch() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "jtv-506-publish-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).expect("scratch");
+        dir
+    }
+
+    #[test]
+    fn second_publish_leaves_the_first_bytes() {
+        let dir = scratch();
+        let path = dir.join("out.json");
+        publish_new(&path, b"original").expect("first");
+        let error = publish_new(&path, b"replacement").expect_err("second");
+        assert!(error.contains("already exists"), "{error}");
+        assert_eq!(fs::read(&path).expect("read"), b"original");
+        let names: Vec<_> = fs::read_dir(&dir)
+            .expect("list")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("out.json")]);
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn publish_refuses_a_file_that_was_already_there() {
+        let dir = scratch();
+        let path = dir.join("kept.json");
+        fs::write(&path, b"kept").expect("seed");
+        let error = publish_new(&path, b"new").expect_err("refuse");
+        assert!(error.contains("already exists"), "{error}");
+        assert_eq!(fs::read(&path).expect("read"), b"kept");
+        let names: Vec<_> = fs::read_dir(&dir)
+            .expect("list")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("kept.json")]);
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn back_to_back_run_directories_do_not_replace_effects() {
+        let root = scratch();
+        let first = fresh_run_dir(&root);
+        let second = fresh_run_dir(&root);
+        assert_ne!(first, second);
+        let effect = first.join("identity-2a.txt");
+        publish_new(&effect, b"effect-v1\n").expect("effect");
+        publish_new(&second.join("identity-2a.txt"), b"effect-v2\n").expect("other");
+        assert_eq!(fs::read(&effect).expect("read"), b"effect-v1\n");
+        assert_eq!(
+            fs::read(second.join("identity-2a.txt")).expect("read"),
+            b"effect-v2\n"
+        );
+        fs::remove_dir_all(&root).expect("cleanup");
+    }
 }

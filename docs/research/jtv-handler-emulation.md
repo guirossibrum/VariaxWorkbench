@@ -3,16 +3,23 @@
 This is layer 4 of [#506](https://github.com/guirossibrum/VariaxWorkbench/issues/506).
 The DSP56300 emulator executed the firmware 2.23 handlers on the
 [#505](https://github.com/guirossibrum/VariaxWorkbench/issues/505)
-transcripts. The replies and memory effects are in
+transcripts. The first recording is
 [research/jtv-223-handler-replies.json](../../research/jtv-223-handler-replies.json).
-The memory-switch rerun is
+That file is the historical pre-summary record. This publisher does not
+regenerate it.
+
+The memory-switch catalog is
 [research/jtv-223-handler-replies-ms.json](../../research/jtv-223-handler-replies-ms.json).
-The bytes there are synthetic. They are not factory presets and they are
-not a dump of the firmware image. A run that would publish more than eight
-loaded-image words omits its effects list. Other runs drop those words and
-replace a non-seed old image word with the token `image`. `effects_sha256`
-is the full private diff, which stays in the main checkout's ignored
-`analysis/jtv-506/iter2/ms-effects/` and is not committed.
+Each public row keeps the stop, lengths, counts, hashes, reply class,
+peripheral address counts, and the on-chip SSH column (`stop_stack`).
+Reply bytes, SPI words, flash bytes, and memory words stay in the private
+effects file. `effects_sha256` names that file. The private effects use
+the synthetic flash and program seed. They are not factory presets and
+they are not committed. The iteration-4 diffs are in the main checkout's
+ignored `analysis/jtv-506/iter4/effects/`. The earlier SEN rerun's diffs
+remain in `analysis/jtv-506/iter2/ms-effects/`. The harness does not write
+those directories. Each later run creates a new ignored directory under
+`analysis/jtv-506/runs/`.
 
 The CPU is the local `dsp56300-emu` library that was present beside
 workbench commit `4e86e4b9` (`research/181-variax-read-dispatch`). That
@@ -48,8 +55,8 @@ Nothing in the public tree names a machine path.
 
 The first fixture matches that unmodified tree. The second fixture needs
 [research/jtv-56364-ms.patch](../../research/jtv-56364-ms.patch) applied to
-that same emulator commit. The patch is the DSP56364 SC=0 memory switch
-and stack extension. Upstream is <https://github.com/xemu-project/dsp56300>
+that same emulator commit. The patch is the DSP56364 SC=0 memory switch,
+stack extension, and the DMA channel-done model below. Upstream is <https://github.com/xemu-project/dsp56300>
 at `aab3649fc452daf03da8b5e36fdc0c308d874101`. Those files are MIT-licensed,
 Copyright (c) 2026 Matt Borgerson. The patch header repeats that
 copyright and the MIT permission notice from the upstream `LICENSE`.
@@ -102,6 +109,21 @@ host-render step. Leave it unset to skip that step. `JTV_TRACE_COARSE`,
 fixture was recorded with all three unset. The harness is a research tool.
 It is not a product command and it is not in the CLI registry. The stall
 mark includes LC and LA, so a delay loop is not treated as a stall.
+
+Each run creates `analysis/jtv-506/runs/<nanoseconds>-<pid>/` on the main
+checkout and writes one `{id}.txt` there. The directory create and each
+effect file are exclusive, so a second run gets a new directory and leaves
+the first files byte for byte. The JSON argument must be a path that does
+not exist yet, and it must not sit inside `analysis/jtv-506/iter2/` or
+`analysis/jtv-506/iter4/`. The harness writes that file once, after the
+runs finish, by syncing a temporary file in the same directory and
+hard-linking it into place. If the path already exists, including as a
+symlink, the process stops before the first handler and leaves those bytes
+unchanged. Pass a new JSON path to rerun. Do not pass
+`research/jtv-223-handler-replies-ms.json`. The tracked file is the
+summary catalog. Copy a validated new file over it only when replacing
+that recording. A fresh run does not reproduce the historical first
+fixture.
 
 The load puts P, X and Y at the loader addresses and plants
 `jsr 0x30D0` at `P:0x7F00`, then a self-branch. Each message starts at
@@ -236,20 +258,20 @@ not a description of a longer message.
 
 | Opcode | Stop | Transmit | Notes |
 | --- | --- | --- | --- |
-| `0x14` | budget at `P:0x3161` | none | Still waiting for a payload byte. Unverified. |
-| `0x19` | budget at `P:0x4AD5` | none | Inside the idle routine. Unverified. |
+| `0x14` | budget at `P:0x3112` | none | Still waiting for a payload byte. Unverified. |
+| `0x19` | budget at `P:0x3112` | 136 bytes, class `other` | Still a budget stop. Seventeen replies. Not a completed handler. Unverified. |
 | `0x1A` | returned | `F0 00 01 0C 07 05 00 F7` | Request `F7` still in the receive ring. Emulated for this frame. |
-| `0x1F` | returned | `F0 00 01 0C 07 05 1F 30 32 32 33 00 00 00 00 F7` | Four image version bytes, then four zero bytes. Emulated. |
+| `0x1F` | returned | 16 bytes, class `other` | The payload is the image version. The fixture keeps the length and hash. Emulated. |
 | `0x2D` alone | returned | none | The only following byte is `F7`, and it is consumed. |
 | `0x2D 00` | returned | `F0 00 01 0C 07 05 2D 66 F7` | Probe, not a `#505` transcript. The saved seed word `0x00A543` differs from the sum `0xC135A3`, so the compare replies `0x66`. Request `F7` stays unread. Emulated. |
 | `0x32` | returned | none | Request `F7` stays unread. Emulated direct return. |
-| `0x3D` | budget at `P:0x3112` | none | Waiting for a further byte. Unverified. |
+| `0x3D` | budget at `P:0x311F` | none | Waiting for a further byte. Unverified. |
 | `0x48` | returned | `F0 00 01 0C 07 05 48 00 F7` | The selector byte is 0. Emulated. |
 | `0x50` | returned | none | Request `F7` stays unread. Emulated direct return. |
 | `0x52` | returned | none | The short frame is consumed. No transmit. Emulated for this frame. |
-| `0x55` | budget at `P:0x4ACF` | none | Idle. Unverified. |
-| `0x5D` | budget at `P:0x3112` | none | Program word 1 became `0x100000` before the stop. That partial edit is not a completed handler. Unverified. |
-| `0x7B` | budget at `P:0x3112` | none | Waiting for a further byte. Unverified. |
+| `0x55` | budget at `P:0x4AD5` | 136 bytes, class `other` | Still a budget stop. Seventeen replies. Not a completed handler. Unverified. |
+| `0x5D` | budget at `P:0x311F` | none | Empty ring on the second nibble of the first six-nibble read. Program word 1 is already `0x100000`. Not a completed handler. Unverified. |
+| `0x7B` | budget at `P:0x311F` | none | Waiting for a further byte. Unverified. |
 
 ## Memory switch
 
@@ -266,52 +288,116 @@ Y `$300`–`$5FF` on the Y buffer. MS=0 hides that P window and aliases it
 onto Y `$300`–`$5FF`. X is not switched. The flag defaults off, so the
 emulator's own suite keeps the flat map. The harness turns it on.
 
-Forty-six of the original fifty runs still match the first fixture on
-stop, PC, cycles, reply, program-buffer hash, SPI count, flash program
-bytes, and `Y:0x155A`. With stack extension enabled, fifty-three of the
-fifty-seven rows in the second fixture are unchanged from the SEN-clear
-rerun, including those forty-six and the host-rendered program.
-
-The other four are the partial `0x43` transcripts. With SEN clear they
-left the real `DO` delay at `P:0x2F85`, overflowed the 16-deep hardware
-stack inside `DO #$18` at `P:0x56FF`, and entered boot. That SEN-clear
-trace is unchanged: at cycle 14,869 the interrupted PC is `P:0x5701`
+With SEN clear, the four partial `0x43` transcripts left the real `DO`
+delay at `P:0x2F85`, overflowed the 16-deep hardware stack inside
+`DO #$18` at `P:0x56FF`, and entered boot. That SEN-clear trace is
+unchanged: at cycle 14,869 the interrupted PC is `P:0x5701`
 (`div x1,a`), SP is `0x10`, and OMR is `0x0380`. The later `rts` at
 `P:0x1DC5` pops a zero return address and boot spends the rest of the
 200,000,000-cycle budget. Emulated. Not a completed apply.
 
-With SEN, XYS, EP, and SZ set before the stub, those four do not enter
-boot and do not touch SPI. Each consumes its request and then stalls,
-empty reply, P changed 0, X changed 493:
+## DMA channel 5
 
-| Run | Cycles | Y changed | `Y:0x155A` | Program-buffer SHA-256 |
+The apply wait is `P:0x548E`, `jclr #20,r1,$5487`. `P:0x548D` loads `r1`
+from `Y:1`. In `P:0000`–`P:5800` the only `bset #20,y:$0001` is
+`P:0x199B`, inside the DMA channel 5 interrupt. `P:0x0022` is
+`jsr $18ba`. DSP56300FM Rev. 5 Table 2-2 puts DMA channel 5 at
+`VBA:$22`, interrupt index 17.
+
+The handler stub does not boot, so it never executes the setup. The
+harness seeds the post-boot registers, as it already seeds OMR, EP, and
+SZ. Static immediates:
+
+| Write | Address | Value |
+| --- | --- | --- |
+| `P:0x187A` | `X:$FFFFDB` DSR5 | `$FFFFAB` |
+| `P:0x1887` | `X:$FFFFDA` DDR5 | `$001E60` |
+| `P:0x1893` | `X:$FFFFD9` DCO5 | `$00001F` |
+| `P:0x189D` | `X:$FFFFD8` DCR5 | `$4C5AC0` |
+| `P:0x1803`, after that call returns | DCR5 bit 23 | DE set, so DCR5 is `$CC5AC0` |
+| `P:0x17F8`–`P:0x17F9` | `X:$FFFFFF` IPRC bits 23:22 | `01`, DMA5 at IPL 0 |
+
+Table 11-3 names those addresses. Figure 10-5 and Table 10-5 decode
+`$4C5AC0` as DIE set, DE clear, DTM `001` (request-triggered word
+transfer, DE cleared when the block ends), and DRS `01011`. The
+`bset` at `P:0x1803` is the rising DE. Figure 2-2 and Table 2-4 map
+IPRC `01` to IPL 0. Table 10-10 and section 10.5.3.7: DTD is set when
+the block ends and cleared when software sets DE. Reset leaves every
+DTD bit set.
+
+The default DRS list names encodings `00000` through `01010` and says
+the rest belong to the device manual. DRS `01011` is not named here.
+The model does not invent IRQA–IRQD, a transfer-done source, or MDRQ0.
+An encoding past that list is treated as a request every 50,000
+emulator cycles. That period is an inference. DMA address generation,
+the copied words, and the three-cycle DTD-clear delay are not modeled.
+The service point sets DTD5, clears DE, and posts interrupt 17 when
+DIE is set and IPRC enables the channel. The real ISR at `P:0x18BA`
+then runs.
+
+`X:$FFFF84` is inside the reserved on-chip window `$FFFF80`–`$FFFFD7`
+(section 11.1.2). The family manual does not name it. The ISR samples
+it twice and divides the delta by `$182` at `P:0x00AC`. That routine is
+an integer quotient: delta `$BF7E` yields `$7F`, and `P:0x1998`
+compares the quotient with `$7F`. Each read of `X:$FFFF84` adds
+`$10000` in this model, so the quotient is `$A9` and the firmware's own
+`bset` runs. The step is an inference, not a measured timer rate. The
+harness does not write `Y:1` bit 20 itself.
+
+On `one-word-43` the run reads `X:$FFFF84` 722 times and `X:$FFFFF4`
+722 times, and reads and writes `X:$FFFFD8` 1,083 times. Emulated.
+
+With that source, the four partial `0x43` transcripts and the
+host-rendered program return reply class `ack-71` (8 bytes, SHA-256
+`e0f4ccad280478ee76f3058cf16d2836c6e5706aef6fb1a78cf3bc761a7f45f7`).
+None of them issues SPI or programs flash. P changed is 0. The public
+rows do not list memory words. The private diff is the byte-for-byte
+record.
+
+| Run | Cycles | X | Y | Program-buffer SHA-256 |
 | --- | --- | --- | --- | --- |
-| `pitch-fx-43-six-zero` | 20,103,186 | 208 | `98B1CD` | `b7bfdf9344ca4f067def1b5ba1a745a3838e6a97d7e3e2925c474a12142ff9ed` |
-| `alt-tuning-43-six-zero` | 20,103,186 | 208 | `98B515` | `c8576ded64591c130e472363a4c7d9650067ac18c59108fdd3852b835821e7c7` |
-| `pitch-fx-mix-43-twelve-zero` | 20,106,312 | 214 | `94CC4A` | `e6842e8c45a2038ebf831ea82c61d96197fa401de7fb54ebb40abacd9fb9790b` |
-| `one-word-43` | 20,100,581 | 203 | `AE22FF` | `51398b0c272823319bd6a2fa085801b7f148d9bcc9a8645e80b47fa0181e16d8` |
+| `pitch-fx-43-six-zero` | 20,294,299 | 630 | 263 | `53c79c2bfb6df96c0b92c9d1261f3b13d3a33bc880e8fa7cab6342cc311461a7` |
+| `alt-tuning-43-six-zero` | 20,294,299 | 630 | 263 | `5ecba7b83d442e50d7c13182ec5ac6156db848b94ae8971c30ce0bec155b8ef7` |
+| `pitch-fx-mix-43-twelve-zero` | 20,293,421 | 643 | 281 | `1dc9957f6da1d8b79382f498a1262b3f82b787c9d24dcfcb528c9a1a3fca20da` |
+| `one-word-43` | 20,295,698 | 630 | 260 | `7efec41eaadeca375c85b48f76c6a96af3056735576c69ea8d3c4353441d7f38` |
 
-The recorded PC is `P:0x548D`. That is inside the same wait as the
-host-rendered program. `jclr #20,r1` targets `P:0x5487`, and a 4,000-cycle
-slice ends on whichever instruction of that wait it lands on. `Y:0x0757`
-is 0. There is no `0x71` reply. Emulated. Not a completed apply.
+Private-diff SHA-256, in that order:
+`6d2dead3011f0408cf1377c238318d1ea9c2f6e68581b2a7e46c2d11c19608dd`,
+`d7e853029fc99d9752c72d5747b7772a11897affa8df643173f375ed9c4e4104`,
+`f45b8177f2ccaaee0e8cbb5e21251c20656a74ecfd8b72bbe0847c387588632a`,
+`b18cb5e3145dfb685b351e1ad8deb01310b338d04239bf9b0bce96fc5f231942`.
 
-The all-zero 6,572-byte `0x43` still returns `F0 00 01 0C 07 05 71 F7`,
-stores checksum 0, and issues no SPI. It never sets the underflow bit.
+The all-zero 6,572-byte `0x43` still returns the same `ack-71` reply,
+stores checksum 0, and issues no SPI. Cycles are 594,937. It never sets
+the underflow bit.
 
 One host-rendered factory program was applied from a private 1,092-word
-file. The step is `host-render-43-program0`. It still stalls at `P:0x5487`
-after 814,679 cycles. That address is the target of `jclr #20,r1` in the
-same wait. There is no reply and
-no SPI. The public row stores the request hash
+file. The step is `host-render-43-program0`. It returns the same
+`ack-71` reply after 735,326 cycles and issues no SPI. The public row stores the
+request hash
 `a122c426569eb6b8af6106f374ae6f8c8569c7448440caf87a866d0c6507222f`, the
 program-buffer hash
-`24dab299b0e23e4cc43ceaf2b006f55aac8cfded1e4bec7e4bdfe38228674d66`, the
+`885cbfdfd83b83c0dd3a7abad15a22783bdf4fd8f334c26882c83e3ba2139152`, the
 private-diff hash
-`dfad6ee9e85ee1b4ac2a668b5742e97181a7d4c1b7c11c7aa07de5dd9be8d666`, and
-the changed-address counts P 0, X 1,120, Y 1,796. The word values are
-not in the fixture. The stall is emulated and unverified as a finished
-apply.
+`f24bc52e9c0aba0936070c565130ac81c868301d755c372a4edb668a6702da89`, and
+the changed-address counts P 0, X 1,445, Y 1,875. The word values are
+not in the fixture. Emulated. Not a guitar read-back.
+
+This catalog's stop, PC, cycle count, hashes, and counts match the
+preserved full-catalog recording. A run of one id by itself can differ
+in cycle count, because the interrupt is taken at JIT block boundaries
+and the cache is warm only after the earlier steps. The fixture is the
+full catalog in order.
+
+Twenty-eight other rows match the previous SEN fixture on stop, PC,
+cycles, reply, program-buffer hash, SPI, and flash. The read-21
+windows, `global-string-write-56`, the `0x61` stores, `catalog-3d-twelve-zero`,
+and `catalog-55-zero` keep the same reply, program hash, and flash
+counts; their cycle counts rise by the interrupt cost. The one-byte
+probes that already stopped on the budget still do. `catalog-probe-19`
+and `catalog-probe-55` now send 136 bytes, class `other`, reply
+SHA-256 `4365b017b30cba19a73ab51903133dd4940638c87cf702f85dbdf2954befd62e`,
+before that stop. That is not a completed handler.
 
 ## Longer catalog frames
 
@@ -323,42 +409,81 @@ ring fill, so a later refill is an X change too.
 | --- | --- | --- | --- |
 | `catalog-14-words` | words 0 and 1, then `F7` | returned, 4,003 | none |
 | `catalog-19-selector0` | `00 00 F7` | returned, 4,001 | 21-byte `0x6E` frame below |
-| `catalog-3d-twelve-zero` | selector 0, twelve zero words, `F7` | returned, 64,039 | `F7 F0 00 01 0C 07 05 3D F7` |
-| `catalog-55-zero` | `00 F7` | returned, 1,402,074 | the same 21-byte `0x6E` frame |
-| `catalog-5d-minimum` | two zero words, then `00 00 F7` | budget at `P:0x3161`, 20,000,335 | none |
+| `catalog-3d-twelve-zero` | selector 0, twelve zero words, `F7` | returned, 68,040 | 9 bytes, class `other` |
+| `catalog-55-zero` | `00 F7` | returned, 1,425,370 | the same 21-byte `0x6E` frame |
+| `catalog-5d-minimum` | two zero words, then `00 00 F7` | budget at `P:0x3164`, 20,002,351 | none |
 | `catalog-7b-thirty-zero` | thirty zero words, then `F7` | returned, 20,013 | none |
 
-`0x19` and `0x55` both send
-`F0 00 01 0C 07 05 6E 06 02 00 01 0C 07 00 05 00 30 32 32 33 F7`.
-The last four data bytes are the ASCII version `0223`, the same bytes
-`0x1F` returns. `0x19` leaves the request `F7` in the receive ring.
-`0x55` consumes its `F7`. `Y:0x0860`, `Y:0x0DA9`, `Y:0x0DAA`, and
-`Y:0x0DAC` become 1 on `0x55`. Emulated.
+`0x19` and `0x55` both send 21 bytes, class `other`, reply SHA-256
+`de90a42250b67af8a457498f6cb1fe78690edd7afeb99aaf46d30641d99c4c4d`.
+The public row does not copy that payload. `0x19` leaves one byte
+pending in the receive ring. `0x55` leaves none. The effects hash
+records the `0x55` stores. Emulated.
 
 `0x14` returns with an empty transmit ring. Program word `0x42A`
 (`Y:0x1541`) becomes 0 and word `0x42B` becomes 1. Emulated.
 
 `0x3D` erases `0x004000` and programs 456 bytes of `0x00` there, which is
-the same flash shape as opcode `0x56`, and transmits the nine-byte reply
-above. One request `F7` stays in the receive ring. Emulated for this zero
-payload.
+the same flash shape as opcode `0x56`, and transmits the 9-byte reply
+above (class `other`, SHA-256
+`5e1d8dfdb051db9297285b5981b19a7e3415d43c3fa132f079fbc7e765a905a8`).
+One request byte remains pending in the receive ring. Emulated for this zero payload.
 
-`0x5D` never gets a non-`FF` byte to the flag read at `P:0x3A9A`, so it
-waits at `P:0x3161`. `Y:1` and program word 1 become `0x100000`.
-`Y:0x020A` becomes `0x00A565`. No `0x71` or `0x73` is sent. Unverified as
-a completed handler.
+`catalog-5d-minimum` ends at `P:0x3164` with an empty reply, no SPI, and
+no flash program. `rx_unconsumed` is 0, so the 22-byte request was
+consumed. `P:0x3164` is the compare in `P:0x3160`. That read calls
+`P:0x3112` and repeats while the ring is empty. `P:0x311F` returns
+`0xFF` when `X:$14CB` equals `X:$14CE`. The fixture field `stop_stack`
+is the on-chip SSH column at the stop. It does not include SSL or the
+extension, and SC can differ from the occupied depth by one. For this
+row the recorded returns include `P:0x31A4` and `P:0x3DE3`: the
+six-nibble read at `P:0x319C`, called by `jsr $319C` at `P:0x3DE1`.
+`LA` is `P:0x31AF` and `LC` is 4, so two of the six nibbles had finished.
+`P:0x3A75` is still on that column, so the parser called at `P:0x3A74`
+had not returned and `P:0x3A9A` had not run. Emulated. Regenerating the
+catalog reproduces this column.
+
+`P:0x359E` matches opcode `0x5D` and `P:0x35A1` calls `P:0x3A61`.
+`P:0x3B0D` writes the immediate `0x100000` to `Y:$1118` and calls
+`P:0x55F4`, which copies that word to `Y:1` and copies `Y:$137C` to
+`Y:$020A`. The private effects hash
+`93671148ddb0b80345b5697e17da454b52a770b613a6cf5d879a87208e311750`
+records that store. The two `jsr $319C` calls consume the two zero
+words, and `P:0x3A69` consumes the next `00`. Both counts are zero,
+so the parser skips the packed stream and reaches the checksum read at
+`P:0x3DE1`. The remaining `00` and `F7` are the first two nibbles of that
+read. Static, and `stop_stack` matches that call chain. No `0x71` or
+`0x73` is sent.
+
+After the parser returns, `P:0x3A9A` is another `jsr $3160`. `P:0x3A9C`
+discards that byte and `P:0x3A9E` compares the parser return with 1.
+Return 1 selects `jsr $28B5` and immediate `0x71`. Any other return
+selects immediate `0x73`. Static. No pinned 2.23 host transcript contains
+an `0x5D` payload, so the packed stream and checksum word are absent from
+the local evidence. The image writer and both reply bytes stay
+unexecuted. Unverified as a completed handler.
+
+The one-byte probe stops at `P:0x311F` in the same empty-ring read.
+`stop_stack` records the return `P:0x3A65`, the first `jsr $319C`, with
+`LC` at 5. The frame's terminator had been consumed. The same `Y:1` and
+program-word write had already happened. Unverified as a completed handler.
 
 `0x7B` returns through the matched-terminator path. `X:0x16FF` through
-`X:0x171C` become 0. Those old words are loaded-image words, so the
-fixture shows the token `image` instead. Emulated.
+`X:0x171C` change. Those stores stay in the private effects file. The
+public row keeps the changed-address counts and the effects hash. Emulated.
 
 ## What this does not settle
 
 The owner has not read these replies on a guitar. Instant flash status,
 the held `X:0xFFFFBD` bit, and the chip-select polarity are inferred.
 Stack extension is implemented from DSP56300FM Rev. 5, with the two
-inferences named above. The partial `0x43` apply is still unverified:
-with SEN set, those four stall in the bit-20 wait instead of finishing,
-and the host-rendered program still stalls there. Neither sends `0x71`.
-Opcode `0x5D` still needs the flag byte its second read waits for.
-Physical page-wrap, flash faults, and real time are outside this model.
+inferences named above. The DMA done event uses the manual sections
+named above. The unidentified DRS period and the `X:$FFFF84` step are
+inferences. The partial `0x43` apply and the host-rendered program now
+return `0x71` in the emulator and do not program flash. That result
+does not establish a physical apply, DMA transfer or address behavior,
+timing, or route acceptance. The model completes a whole block at the
+service point. Word timing, address generation, and bus contention stay
+unmodeled. Opcode `0x5D` stops on the empty receive ring above
+and does not reach `P:0x28B5`. Physical page-wrap, flash faults, and
+real time are outside this model.

@@ -28,9 +28,10 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+diff --git a/crates/emu/src/bin/emu.rs b/crates/emu/src/bin/emu.rs
 --- a/crates/emu/src/bin/emu.rs
 +++ b/crates/emu/src/bin/emu.rs
-@@ -208,6 +208,7 @@
+@@ -208,6 +208,7 @@ fn main() {
                  offset: 0,
              },
          }],
@@ -38,13 +39,13 @@
      };
  
      let mut dsp = DspState::new(map);
+diff --git a/crates/emu/src/core.rs b/crates/emu/src/core.rs
 --- a/crates/emu/src/core.rs
 +++ b/crates/emu/src/core.rs
-@@ -57,7 +57,39 @@
+@@ -57,8 +57,40 @@ pub struct MemoryMap {
      pub x_regions: Vec<MemoryRegion>,
      pub y_regions: Vec<MemoryRegion>,
      pub p_regions: Vec<MemoryRegion>,
--}
 +    /// DSP56364 memory switch (OMR bit 7, SC = 0). Flat test maps leave
 +    /// this clear. When set, the 768-word bank stored at P `$200`–`$4FF`
 +    /// (the MS=1 image) is visible as Y `$300`–`$5FF` while MS is clear,
@@ -52,8 +53,8 @@
 +    /// the image layout. X is not switched. The manual's three-instruction
 +    /// switch delay is not modeled.
 +    pub memory_switch: bool,
-+}
-+
+ }
+ 
 +/// DSP56364 SC=0 switch, from the family manual tables 3-2 and 3-3.
 +pub const MS_BIT: u32 = 1 << 7;
 +pub const P_SWITCH_LO: u32 = 0x200;
@@ -78,10 +79,11 @@
 +/// A.2.5: SC == 2 means the hardware stack is empty for extension. The
 +/// next pop fills when a spilled entry exists.
 +const STACK_EMPTY: u32 = 2;
- 
++
  impl MemoryMap {
      /// Return the region list for a given space.
-@@ -128,6 +160,7 @@
+     pub fn regions(&self, space: MemSpace) -> &[MemoryRegion] {
+@@ -128,6 +160,7 @@ impl MemoryMap {
                      offset: 0,
                  },
              }],
@@ -89,7 +91,7 @@
          }
      }
  }
-@@ -562,6 +595,10 @@
+@@ -562,6 +595,10 @@ impl DspState {
  
      /// Push SSH and SSL to the hardware stack.
      pub fn stack_push(&mut self, ssh_val: u32, ssl_val: u32) {
@@ -100,7 +102,7 @@
          let stack_error = self.registers[reg::SP] & (1 << 4); // SE bit
          let underflow = self.registers[reg::SP] & (1 << 5); // UF bit
          let stack = (self.registers[reg::SP] & 0xF) + 1;
-@@ -589,6 +626,9 @@
+@@ -589,6 +626,9 @@ impl DspState {
  
      /// Pop SSH and SSL from the hardware stack.
      pub fn stack_pop(&mut self) -> (u32, u32) {
@@ -110,7 +112,7 @@
          let stack_error = self.registers[reg::SP] & (1 << 4);
          let underflow = self.registers[reg::SP] & (1 << 5);
          let stack = (self.registers[reg::SP] & 0xF).wrapping_sub(1);
-@@ -611,15 +651,131 @@
+@@ -611,15 +651,131 @@ impl DspState {
          (ssh, ssl)
      }
  
@@ -244,7 +246,7 @@
          if bits == 0 || bits == self.unimpl_reported {
              // Nothing set, or exactly the combination already warned about.
              // A program that sets one of these bits permanently would
-@@ -640,7 +796,6 @@
+@@ -640,7 +796,6 @@ impl DspState {
          const W_SC: u32 = 1 << 0;
          const W_SA: u32 = 1 << 1;
          const W_DM: u32 = 1 << 2;
@@ -252,7 +254,7 @@
          const W_MS: u32 = 1 << 4;
  
          let mut new_warnings = 0u32;
-@@ -666,14 +821,7 @@
+@@ -666,14 +821,7 @@ impl DspState {
              );
              new_warnings |= W_DM;
          }
@@ -268,7 +270,7 @@
              eprintln!(
                  "WARNING: DSP56300 memory switch mode (MS, OMR bit 7) enabled at PC=${:06X} - not implemented",
                  self.pc
-@@ -1005,8 +1153,34 @@
+@@ -1005,8 +1153,34 @@ impl DspState {
  
      // Memory access
  
@@ -305,7 +307,7 @@
          let regions = match space {
              MemSpace::X => &self.map.x_regions,
              MemSpace::Y => &self.map.y_regions,
-@@ -1029,6 +1203,41 @@
+@@ -1029,6 +1203,41 @@ impl DspState {
          0
      }
  
@@ -347,7 +349,7 @@
      // Address register update
  
      /// Reverse the low 24 bits of a value (bit-reverse addressing domain).
-@@ -1134,32 +1343,28 @@
+@@ -1134,32 +1343,28 @@ impl DspState {
      /// Write a 24-bit word to the specified memory space.
      pub fn write_memory(&mut self, space: MemSpace, addr: u32, value: u32) {
          let value = value & 0x00FF_FFFF;
@@ -396,7 +398,7 @@
  // extern "C" helpers callable from JIT-compiled code
  
  /// Update address register Rn with modulo/bit-reverse support.
-@@ -1178,6 +1383,11 @@
+@@ -1178,6 +1383,11 @@ pub unsafe extern "C" fn jit_update_rn(state: *mut DspState, numreg: u32, modifi
  /// `state` must be a valid pointer to a `DspState`.
  pub unsafe extern "C" fn jit_write_ssh(state: *mut DspState, value: u32) {
      let state = unsafe { &mut *state };
@@ -408,7 +410,7 @@
      let stack_error = state.registers[reg::SP] & (1 << 4);
      let underflow = state.registers[reg::SP] & (1 << 5);
      let stack = (state.registers[reg::SP] & 0xF) + 1;
-@@ -1226,8 +1436,18 @@
+@@ -1226,8 +1436,18 @@ pub unsafe extern "C" fn jit_write_ssh_tos(state: *mut DspState, value: u32) {
      let state = unsafe { &mut *state };
      let sp = state.registers[reg::SP];
      let idx = (sp & 0xF) as usize;
@@ -428,7 +430,7 @@
      } else {
          if sp & (1 << 4) == 0 {
              state.interrupts.add(interrupt::STACK_ERROR);
-@@ -1260,7 +1480,9 @@
+@@ -1260,7 +1480,9 @@ pub unsafe extern "C" fn jit_write_ssl(state: *mut DspState, value: u32) {
  /// `state` must be a valid pointer to a `DspState`.
  pub unsafe extern "C" fn jit_write_sp(state: *mut DspState, value: u32) {
      let state = unsafe { &mut *state };
@@ -439,7 +441,7 @@
      // A guest SP write while a parked fault is counting down defers
      // its delivery to at least 3 completions after this instruction
      // (silicon, probe_ill_in_shadow/_pad; SP reads do not
-@@ -1272,12 +1494,14 @@
+@@ -1272,12 +1494,14 @@ pub unsafe extern "C" fn jit_write_sp(state: *mut DspState, value: u32) {
      // probe_irq_sp_write_se/_2w: boundary = write start + 6
      // words flat). A UF-only write does NOT fault at the write; the
      // poisoned SP faults on the next stack operation instead
@@ -460,7 +462,7 @@
      }
      state.registers[reg::SP] = value & mask;
      // Recompute SSH/SSL from the current stack[SP] position.
-@@ -1286,6 +1510,27 @@
+@@ -1286,6 +1510,27 @@ pub unsafe extern "C" fn jit_write_sp(state: *mut DspState, value: u32) {
      state.registers[reg::SSL] = state.stack[1][idx];
  }
  
@@ -488,7 +490,7 @@
  /// Read memory. Called from JIT-compiled code for runtime-computed addresses.
  ///
  /// # Safety
-@@ -1310,14 +1555,36 @@
+@@ -1310,14 +1555,36 @@ pub unsafe extern "C" fn jit_write_mem(
          let masked = value & 0x00FF_FFFF;
          let old = state.read_memory(MemSpace::P, address);
          if old != masked {
@@ -526,9 +528,303 @@
  /// Round a 56-bit accumulator value.
  /// Implements convergent rounding (round-to-even) with three scaling modes.
  /// The value is stored as a 56-bit signed integer in an i64:
+diff --git a/crates/emu/src/dma.rs b/crates/emu/src/dma.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/emu/src/dma.rs
+@@ -0,0 +1,288 @@
++//! DMA channel done and the core interrupt it raises.
++//!
++//! DSP56300 Family Manual, DSP56300FM Rev. 5:
++//! - Table 11-3: DCR/DCO/DDR/DSR for channels 0–5 and DSTR at `X:$FFFFF4`.
++//! - Figure 10-5 and Table 10-5: DE, DIE, DTM, DRS.
++//! - Section 10.5.3.7 and Table 10-10: DTD is set when a block ends and
++//!   cleared when software sets DE. Reset leaves every DTD bit set.
++//! - Figure 2-2 and Table 2-4: IPRC DMA priority fields. `00` disables
++//!   the channel; `01`/`10`/`11` are IPL 0/1/2.
++//! - Table 2-2: DMA channel 0 vectors at `VBA:$18`; channel 5 at `VBA:$22`.
++//!
++//! Address generation, bus contention, and the three-cycle DTD clear
++//! delay are not modeled. A block is whole when its request interval
++//! elapses. The manual's default DRS list names encodings `00000`
++//! through `01010` and then says later encodings are device-specific.
++//! This model does not invent those named sources. An encoding past
++//! that list is treated as a periodic request. The period below is an
++//! inference: the family manual does not define it.
++
++use crate::core::DspState;
++
++/// Emulator cycles between inferred requests for an unidentified DRS.
++///
++/// Long enough that the core runs between completions. Short enough
++/// that a tight poll of the done bit still observes one: the handler
++/// harness treats 40 unchanged 4,000-cycle slices (160,000 cycles) as
++/// a stall.
++pub const UNIDENTIFIED_DRS_PERIOD: u32 = 50_000;
++
++const CHANNELS: usize = 6;
++/// Table 2-2: DMA channel 0 is interrupt index 12 (`VBA:$18` / 2).
++const DMA_INTERRUPT_BASE: usize = 12;
++const DE_BIT: u32 = 1 << 23;
++const DIE_BIT: u32 = 1 << 22;
++/// Last DRS value the family-manual default list names (`MDRQ0`).
++const NAMED_DRS_MAX: u32 = 0b01010;
++
++/// Programmer-visible DMA registers this model stores.
++///
++/// Reset matches the manual: every DCR field is 0, IPRC is 0, and
++/// DTD\[5:0\] are 1 (`DSTR` = `$3F`).
++#[derive(Clone, Debug)]
++pub struct DmaRegs {
++    pub dcr: [u32; CHANNELS],
++    pub dco: [u32; CHANNELS],
++    pub ddr: [u32; CHANNELS],
++    pub dsr: [u32; CHANNELS],
++    pub dstr: u32,
++    pub iprc: u32,
++    armed: [bool; CHANNELS],
++    armed_at: [u32; CHANNELS],
++}
++
++impl Default for DmaRegs {
++    fn default() -> Self {
++        Self::reset()
++    }
++}
++
++impl DmaRegs {
++    pub fn reset() -> Self {
++        Self {
++            dcr: [0; CHANNELS],
++            dco: [0; CHANNELS],
++            ddr: [0; CHANNELS],
++            dsr: [0; CHANNELS],
++            dstr: 0x3F,
++            iprc: 0,
++            armed: [false; CHANNELS],
++            armed_at: [0; CHANNELS],
++        }
++    }
++
++    /// `Some` when `addr` is one of the registers in Table 11-3 that
++    /// this model owns. DSTR is read-only.
++    pub fn read(&self, addr: u32) -> Option<u32> {
++        let addr = addr & 0x00FF_FFFF;
++        if addr == 0x00FF_FFF4 {
++            return Some(self.dstr & 0x00FF_FFFF);
++        }
++        if addr == 0x00FF_FFFF {
++            return Some(self.iprc & 0x00FF_FFFF);
++        }
++        let (channel, kind) = channel_reg(addr)?;
++        let value = match kind {
++            Kind::Dcr => self.dcr[channel],
++            Kind::Dco => self.dco[channel],
++            Kind::Ddr => self.ddr[channel],
++            Kind::Dsr => self.dsr[channel],
++        };
++        Some(value & 0x00FF_FFFF)
++    }
++
++    /// Store a write. Returns false when `addr` is not one of ours.
++    /// Setting DE clears that channel's DTD. Clearing DE sets it
++    /// (Table 10-10). DSTR ignores writes.
++    pub fn write(&mut self, addr: u32, value: u32) -> bool {
++        let addr = addr & 0x00FF_FFFF;
++        let value = value & 0x00FF_FFFF;
++        if addr == 0x00FF_FFF4 {
++            return true;
++        }
++        if addr == 0x00FF_FFFF {
++            self.iprc = value;
++            return true;
++        }
++        let Some((channel, kind)) = channel_reg(addr) else {
++            return false;
++        };
++        match kind {
++            Kind::Dco => self.dco[channel] = value,
++            Kind::Ddr => self.ddr[channel] = value,
++            Kind::Dsr => self.dsr[channel] = value,
++            Kind::Dcr => {
++                let old_de = self.dcr[channel] & DE_BIT != 0;
++                let new_de = value & DE_BIT != 0;
++                self.dcr[channel] = value;
++                if !old_de && new_de {
++                    self.dstr &= !(1 << channel);
++                    self.armed[channel] = false;
++                } else if old_de && !new_de {
++                    self.dstr |= 1 << channel;
++                    self.armed[channel] = false;
++                }
++            }
++        }
++        true
++    }
++}
++
++#[derive(Clone, Copy)]
++enum Kind {
++    Dcr,
++    Dco,
++    Ddr,
++    Dsr,
++}
++
++/// Channel register block. Channel 0 occupies `$FFFFEC`–`$FFFFEF`
++/// and each higher channel sits four words lower (Table 11-3).
++fn channel_reg(addr: u32) -> Option<(usize, Kind)> {
++    if !(0x00FF_FFD8..=0x00FF_FFEF).contains(&addr) {
++        return None;
++    }
++    let offset = (0x00FF_FFEF - addr) as usize;
++    let channel = offset / 4;
++    let kind = match offset % 4 {
++        0 => Kind::Dsr,
++        1 => Kind::Ddr,
++        2 => Kind::Dco,
++        _ => Kind::Dcr,
++    };
++    Some((channel, kind))
++}
++
++fn ipl_of(iprc: u32, channel: usize) -> i8 {
++    // Figure 2-2: channel 0 is bits 13:12, channel 5 is bits 23:22.
++    let shift = 12 + 2 * channel;
++    match (iprc >> shift) & 0x3 {
++        0 => -1,
++        pair => (pair as i8) - 1,
++    }
++}
++
++fn drs_of(dcr: u32) -> u32 {
++    (dcr >> 11) & 0x1F
++}
++
++fn dtm_of(dcr: u32) -> u32 {
++    (dcr >> 19) & 0x7
++}
++
++/// Advance armed blocks and post DMA interrupts.
++///
++/// Call this between `run` invocations. A peripheral callback must not
++/// touch the core register file; this function only writes `ipl` and
++/// the pending bits, which the run loop reads at block boundaries.
++pub fn service(dsp: &mut DspState, regs: &mut DmaRegs) {
++    for channel in 0..CHANNELS {
++        let index = DMA_INTERRUPT_BASE + channel;
++        dsp.interrupts.ipl[index] = ipl_of(regs.iprc, channel);
++    }
++
++    let now = dsp.cycle_count;
++    for channel in 0..CHANNELS {
++        let dcr = regs.dcr[channel];
++        let de = dcr & DE_BIT != 0;
++        let dtm = dtm_of(dcr);
++        let unidentified = drs_of(dcr) > NAMED_DRS_MAX;
++        // DTM 110 and 111 are reserved (Table 10-5).
++        if de && unidentified && dtm < 6 {
++            if !regs.armed[channel] {
++                regs.armed[channel] = true;
++                regs.armed_at[channel] = now;
++            } else if now.wrapping_sub(regs.armed_at[channel]) >= UNIDENTIFIED_DRS_PERIOD {
++                finish_block(regs, channel, dtm);
++            }
++        } else {
++            regs.armed[channel] = false;
++        }
++
++        let die = regs.dcr[channel] & DIE_BIT != 0;
++        let dtd = regs.dstr & (1 << channel) != 0;
++        if die && dtd {
++            dsp.interrupts.add(DMA_INTERRUPT_BASE + channel);
++        }
++    }
++}
++
++fn finish_block(regs: &mut DmaRegs, channel: usize, dtm: u32) {
++    // Table 10-5: modes 000–011 clear DE at the end of the block.
++    // Modes 100 and 101 leave DE set.
++    if dtm <= 3 {
++        regs.dcr[channel] &= !DE_BIT;
++    }
++    regs.dstr |= 1 << channel;
++    regs.armed[channel] = false;
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn dsp() -> DspState {
++        DspState::default()
++    }
++
++    #[test]
++    fn reset_dtd_bits_are_set() {
++        let regs = DmaRegs::reset();
++        assert_eq!(regs.read(0x00FF_FFF4), Some(0x3F));
++        assert_eq!(regs.read(0x00FF_FFD8), Some(0));
++        assert_eq!(regs.read(0x00FF_FF84), None);
++    }
++
++    #[test]
++    fn setting_de_clears_dtd5() {
++        let mut regs = DmaRegs::reset();
++        assert!(regs.write(0x00FF_FFD8, 0x00CC_5AC0));
++        assert_eq!(regs.dstr & (1 << 5), 0);
++        assert_eq!(regs.read(0x00FF_FFD8), Some(0x00CC_5AC0));
++    }
++
++    #[test]
++    fn unidentified_request_completes_channel_5() {
++        let mut dsp = dsp();
++        let mut regs = DmaRegs::reset();
++        // DTM 001, DRS 01011, DIE, then DE. IPRC DMA5 = IPL 0.
++        regs.write(0x00FF_FFD8, 0x004C_5AC0 | DE_BIT);
++        regs.write(0x00FF_FFFF, 1 << 22);
++        service(&mut dsp, &mut regs);
++        assert!(regs.dcr[5] & DE_BIT != 0, "the block is still armed");
++        assert!(!dsp.interrupts.pending(17));
++
++        dsp.cycle_count = UNIDENTIFIED_DRS_PERIOD;
++        service(&mut dsp, &mut regs);
++        assert_eq!(regs.dcr[5] & DE_BIT, 0);
++        assert_ne!(regs.dstr & (1 << 5), 0);
++        assert_eq!(dsp.interrupts.ipl[17], 0);
++        assert!(dsp.interrupts.pending(17));
++    }
++
++    #[test]
++    fn named_drs_is_not_invented() {
++        let mut dsp = dsp();
++        let mut regs = DmaRegs::reset();
++        // DE | DIE | DTM 001 | DRS 00000 (IRQA). IPRC DMA5 = IPL 0.
++        regs.write(0x00FF_FFD8, DE_BIT | DIE_BIT | (0b001 << 19));
++        regs.write(0x00FF_FFFF, 1 << 22);
++        dsp.cycle_count = UNIDENTIFIED_DRS_PERIOD * 4;
++        service(&mut dsp, &mut regs);
++        assert_ne!(regs.dcr[5] & DE_BIT, 0);
++        assert!(!dsp.interrupts.pending(17));
++    }
++
++    #[test]
++    fn disabled_iprc_does_not_post() {
++        let mut dsp = dsp();
++        let mut regs = DmaRegs::reset();
++        regs.write(0x00FF_FFD8, 0x004C_5AC0 | DE_BIT);
++        service(&mut dsp, &mut regs);
++        dsp.cycle_count = UNIDENTIFIED_DRS_PERIOD;
++        service(&mut dsp, &mut regs);
++        assert_ne!(regs.dstr & (1 << 5), 0);
++        assert_eq!(dsp.interrupts.ipl[17], -1);
++        assert!(!dsp.interrupts.pending(17));
++    }
++}
+diff --git a/crates/emu/src/emit/mem.rs b/crates/emu/src/emit/mem.rs
 --- a/crates/emu/src/emit/mem.rs
 +++ b/crates/emu/src/emit/mem.rs
-@@ -127,7 +127,13 @@
+@@ -127,7 +127,13 @@ impl<'a> Emitter<'a> {
  
      /// Read from a memory space at a constant address (compile-time map lookup).
      pub(super) fn read_mem(&mut self, space: MemSpace, addr: u32) -> Value {
@@ -543,7 +839,7 @@
              match region.kind {
                  RegionKind::Buffer { base, offset } => {
                      self.emit_buffer_load(base, addr - region.start + offset)
-@@ -141,12 +147,18 @@
+@@ -141,12 +147,18 @@ impl<'a> Emitter<'a> {
              }
          } else {
              self.builder.ins().iconst(types::I32, 0)
@@ -564,7 +860,7 @@
          if let Some(region) = self.map.lookup(space, addr) {
              let masked = self.mask24(val);
              match region.kind {
-@@ -282,6 +294,11 @@
+@@ -282,6 +294,11 @@ impl<'a> Emitter<'a> {
              self.builder.seal_block(merge_blk);
              self.builder.block_params(merge_blk)[0]
          };
@@ -576,7 +872,7 @@
          self.mask24(raw)
      }
  
-@@ -307,9 +324,31 @@
+@@ -307,9 +324,31 @@ impl<'a> Emitter<'a> {
              .ins()
              .iadd_imm_s(self.state_ptr, OFF_MEM_WRITE_SINK as i64);
          let ptr = self.builder.ins().select(ok, elem, sink);
@@ -611,7 +907,7 @@
          if regions.len() > 1 {
              let merge_blk = self.builder.create_block();
              let slow_blk = self.builder.create_block();
-@@ -347,4 +386,153 @@
+@@ -347,4 +386,153 @@ impl<'a> Emitter<'a> {
              .call_indirect(sig_ref, fn_ptr, &[self.state_ptr, space_val, addr, val]);
          self.invalidate_promoted();
      }
@@ -765,9 +1061,10 @@
 +            .call_indirect(sig_ref, fn_ptr, &[self.state_ptr, addr, val]);
 +    }
  }
+diff --git a/crates/emu/src/emit/mod.rs b/crates/emu/src/emit/mod.rs
 --- a/crates/emu/src/emit/mod.rs
 +++ b/crates/emu/src/emit/mod.rs
-@@ -25,9 +25,9 @@
+@@ -25,9 +25,9 @@ const HOST_CALL_CONV: CallConv = CallConv::AppleAarch64;
  const HOST_CALL_CONV: CallConv = CallConv::SystemV;
  
  use crate::core::{
@@ -780,7 +1077,7 @@
  };
  use dsp56300_core::{
      Accumulator, CondCode, Instruction, MulShiftOp, PERIPH_BASE, ParallelAlu, ParallelMoveType,
-@@ -111,6 +111,17 @@
+@@ -111,6 +111,17 @@ const PROMOTED_REGS: [usize; 36] = [
      reg::TEMP,
  ];
  
@@ -798,7 +1095,7 @@
  /// Compile-time tracking of promoted register Variables.
  struct PromotedRegs {
      /// Cranelift Variable for each promoted register, indexed by reg::* constants.
-@@ -1750,6 +1761,15 @@
+@@ -1750,6 +1761,15 @@ impl<'a> Emitter<'a> {
              let inst = decode::decode(opcode);
              let inst_len = decode::instruction_length(&inst);
  
@@ -814,7 +1111,7 @@
              // Forward conditional skip in straight-line code: compile as a
              // structured conditional instead of a block terminator (the
              // same shape `emit_do_inline` handles inside loop bodies also
-@@ -2060,7 +2080,110 @@
+@@ -2060,7 +2080,110 @@ impl<'a> Emitter<'a> {
          self.builder.ins().iadd(self.state_ptr, slot_off)
      }
  
@@ -925,7 +1222,7 @@
          let sp = self.load_reg(reg::SP);
          let c0x10 = self.builder.ins().iconst(types::I32, 0x10); // SE bit
          let c0x20 = self.builder.ins().iconst(types::I32, 0x20); // UF bit
-@@ -2140,9 +2263,36 @@
+@@ -2140,9 +2263,36 @@ impl<'a> Emitter<'a> {
          // Sync SSH/SSL registers to reflect top of stack
          self.store_reg(reg::SSH, ssh_val);
          self.store_reg(reg::SSL, ssl_val);
@@ -962,7 +1259,7 @@
          let sp = self.load_reg(reg::SP);
          let c0x10 = self.builder.ins().iconst(types::I32, 0x10);
          let c0x20 = self.builder.ins().iconst(types::I32, 0x20);
-@@ -2225,7 +2375,14 @@
+@@ -2225,7 +2375,14 @@ impl<'a> Emitter<'a> {
              .load(types::I32, Self::flags(), new_ssl_addr, 0);
          self.store_reg(reg::SSL, new_ssl);
  
@@ -978,9 +1275,10 @@
      }
  
      // helpers: condition codes
+diff --git a/crates/emu/src/jit.rs b/crates/emu/src/jit.rs
 --- a/crates/emu/src/jit.rs
 +++ b/crates/emu/src/jit.rs
-@@ -943,6 +943,23 @@
+@@ -943,6 +943,23 @@ impl Default for JitEngine {
  }
  
  impl DspState {
@@ -1004,7 +1302,7 @@
      /// Execute exactly one instruction at the current PC.
      /// Returns cycles consumed. Does not touch cycle_budget.
      pub fn execute_one(&mut self, jit: &mut JitEngine) -> i32 {
-@@ -952,8 +969,8 @@
+@@ -952,8 +969,8 @@ impl DspState {
      /// Inner instruction execution: compile/lookup, execute, advance PC,
      /// service interrupts, tick cycle counter. Returns cycles consumed.
      fn step_one(&mut self, jit: &mut JitEngine) -> i32 {
@@ -1015,7 +1313,7 @@
  
          let (func, inst_len) =
              jit.get_or_compile_instruction(self.pc, opcode, next_word, &self.map);
-@@ -1088,6 +1105,20 @@
+@@ -1088,6 +1105,20 @@ impl DspState {
  
              let pc = self.pc;
  
@@ -1036,7 +1334,7 @@
              // PC outside the configured PRAM: fall back to single-step.
              if pc as usize >= jit.pram_size {
                  let consumed = self.step_one(jit);
-@@ -1099,11 +1130,16 @@
+@@ -1099,11 +1130,16 @@ impl DspState {
                  continue;
              }
  
@@ -1054,10 +1352,11 @@
  
              // Evict if dirty or if a DO loop boundary falls within the block.
              // When stop_pc <= pc, the loop boundary is behind us (e.g. subroutine
-@@ -1733,6 +1769,223 @@
+@@ -1732,6 +1768,223 @@ mod tests {
+         std::fs::remove_file(&path).ok();
      }
  
-     #[test]
++    #[test]
 +    fn test_dsp56364_memory_switch() {
 +        let mut jit = JitEngine::new(PRAM_SIZE);
 +        let mut xram = [0u32; XRAM_SIZE];
@@ -1274,13 +1573,23 @@
 +        assert_eq!(s.registers[reg::SSH], 0x2222);
 +    }
 +
-+    #[test]
+     #[test]
      fn test_jit_engine_default() {
          let jit = JitEngine::default();
-         assert!(!jit.is_profiling());
+diff --git a/crates/emu/src/lib.rs b/crates/emu/src/lib.rs
+--- a/crates/emu/src/lib.rs
++++ b/crates/emu/src/lib.rs
+@@ -1,5 +1,6 @@
+ //! DSP56300 emulator with a JIT execution engine.
+ 
+ pub mod core;
++pub mod dma;
+ pub mod emit;
+ pub mod jit;
+diff --git a/crates/emu/tests/emu/infra.rs b/crates/emu/tests/emu/infra.rs
 --- a/crates/emu/tests/emu/infra.rs
 +++ b/crates/emu/tests/emu/infra.rs
-@@ -1088,6 +1088,7 @@
+@@ -1088,6 +1088,7 @@ fn test_read_mem_dyn_empty_region() {
              },
          }],
          y_regions: vec![], // empty!
@@ -1288,7 +1597,7 @@
          p_regions: vec![MemoryRegion {
              start: 0,
              end: pram.len() as u32,
-@@ -1124,6 +1125,7 @@
+@@ -1124,6 +1125,7 @@ fn test_write_mem_dyn_empty_region() {
              },
          }],
          y_regions: vec![], // empty!
@@ -1296,9 +1605,10 @@
          p_regions: vec![MemoryRegion {
              start: 0,
              end: pram.len() as u32,
+diff --git a/crates/emu-ffi/src/lib.rs b/crates/emu-ffi/src/lib.rs
 --- a/crates/emu-ffi/src/lib.rs
 +++ b/crates/emu-ffi/src/lib.rs
-@@ -167,6 +167,7 @@
+@@ -167,6 +167,7 @@ unsafe fn convert_create_info(info: *const CCreateInfo) -> MemoryMap {
          x_regions: unsafe { convert_regions(m.x_regions, m.x_count) },
          y_regions: unsafe { convert_regions(m.y_regions, m.y_count) },
          p_regions: unsafe { convert_regions(m.p_regions, m.p_count) },
@@ -1306,6 +1616,7 @@
      }
  }
  
+diff --git a/docs/LIMITATIONS.md b/docs/LIMITATIONS.md
 --- a/docs/LIMITATIONS.md
 +++ b/docs/LIMITATIONS.md
 @@ -1,7 +1,8 @@
@@ -1318,7 +1629,7 @@
  
  ---
  
-@@ -64,24 +65,39 @@
+@@ -64,24 +65,39 @@ preserved but no external bus to arbitrate.
  
  ---
  
@@ -1367,9 +1678,20 @@
  
  ### 2.4 External Bus and Hardware Configuration Bits
  
+@@ -143,4 +159,8 @@ DO/ENDDO, Fast Vectors", and "Nested Core Faults". Remaining gaps:
+ - Cycle counts use Appendix A Table A-1 base values only (no +pru, +lab, +lim).
+ - Wait states for external memory access are not modeled.
+ - Stack extension delays (Table A-3) are not modeled.
+-- DMA contention is not modeled.
++- DMA contention and address-generation transfers are not modeled.
++  DCR, DCO, DDR, DSR, DSTR, and IPRC are stored. A service point can
++  set DTDx and post that channel's interrupt (Table 10-5, Table 10-10,
++  Figure 2-2, Table 2-2). An unidentified DRS encoding is a periodic
++  request; the family manual does not define that period.
+diff --git a/fuzz/fuzz_targets/emu.rs b/fuzz/fuzz_targets/emu.rs
 --- a/fuzz/fuzz_targets/emu.rs
 +++ b/fuzz/fuzz_targets/emu.rs
-@@ -106,6 +106,7 @@
+@@ -106,6 +106,7 @@ fuzz_target!(|data: &[u8]| {
                  offset: 0,
              },
          }],
