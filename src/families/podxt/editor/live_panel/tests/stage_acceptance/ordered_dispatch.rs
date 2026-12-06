@@ -123,6 +123,7 @@ struct RetainedWire<'a> {
     acknowledge: Option<HeldSend>,
     mac_interrupt_ingress: bool,
     draft_frames: VecDeque<Vec<u8>>,
+    fail_library_write: bool,
 }
 
 impl Link for RetainedWire<'_> {
@@ -140,6 +141,9 @@ impl Link for RetainedWire<'_> {
     }
 
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+        if self.fail_library_write {
+            return Err("private scripted library failure".into());
+        }
         // Hold the first Program Change before it is sent.
         let outcome = if bytes.first() == Some(&0xc0)
             && let Some((reached, resume)) = self.acknowledge.take()
@@ -246,6 +250,17 @@ impl RetainedReceiver {
         fixture: ReceiverFixture,
         draft_frames: VecDeque<Vec<u8>>,
     ) -> Self {
+        Self::start_worker_with_cleanup(panel, script, acknowledge, fixture, draft_frames, None)
+    }
+
+    fn start_worker_with_cleanup(
+        panel: &LivePanel,
+        script: Requests,
+        acknowledge: Option<HeldSend>,
+        fixture: ReceiverFixture,
+        draft_frames: VecDeque<Vec<u8>>,
+        cleanup: Option<(mpsc::Sender<()>, mpsc::Receiver<()>, bool)>,
+    ) -> Self {
         let endpoint = panel.device.clone().unwrap();
         let mac_interrupt_ingress = endpoint.attachment.usb_registry_id().is_some();
         let ingress = Arc::clone(&panel.save_ingress);
@@ -264,6 +279,7 @@ impl RetainedReceiver {
             let time = Cell::new(Duration::ZERO);
             let writes = Cell::new(0);
             let expected = script.len();
+            let fail_library_write = cleanup.is_some();
             let link = RetainedWire {
                 link: FakeLink {
                     held: &held,
@@ -279,12 +295,21 @@ impl RetainedReceiver {
                 acknowledge,
                 mac_interrupt_ingress,
                 draft_frames,
+                fail_library_write,
             };
             let finish = |wire: RetainedWire<'_>| {
                 assert_eq!(writes.get(), expected);
                 assert!(wire.draft_frames.is_empty());
                 drop(wire);
                 held.set(false);
+                if let Some((started, resume, fail)) = cleanup {
+                    started.send(()).unwrap();
+                    resume.recv_timeout(WAIT).unwrap();
+                    if fail {
+                        did_close.send(()).unwrap();
+                        return Err("private scripted cleanup failure".into());
+                    }
+                }
                 did_close.send(()).unwrap();
                 Ok(())
             };
@@ -893,6 +918,92 @@ fn linux_sidebar_leaves_the_playing_tone_visible_on_a_send_failure() {
                     && row["observation"]["outcome"] == "Failed")
         );
         assert!(!rows.iter().any(|row| row["disposition"] == "applied"));
+    }
+}
+
+#[test]
+fn startup_library_failure_waits_for_checked_cleanup_before_painting() {
+    use variax_workbench::session_log::{SessionLog, Severity};
+
+    for cleanup_fails in [false, true] {
+        let ctx = egui::Context::default();
+        let root = tempfile::tempdir().unwrap();
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(root.path().join("log")), Severity::Trace);
+        let mut app = startup_app(&ctx, None);
+        app.session_log_panel.use_log(log.clone());
+        app.startup_connection = true;
+        let presence = Presence::default();
+        presence.attached.set(true);
+        app.detection = Some(DetectionService::new(Box::new(presence.clone())));
+        render_stage(&ctx, &mut app, vec![]);
+        app.podxt_mut().live.test_ordered_bank = true;
+        presence.identified.set(true);
+        app.next_detection = Instant::now();
+        let deadline = Instant::now() + WAIT;
+        while app.podxt().live.device.is_none() {
+            assert!(Instant::now() < deadline);
+            render_stage(&ctx, &mut app, vec![]);
+        }
+        let (started, waiting) = mpsc::channel();
+        let (resume, allowed) = mpsc::channel();
+        let mut receiver = RetainedReceiver::start_worker_with_cleanup(
+            &app.podxt().live,
+            vec![],
+            None,
+            ReceiverFixture::Idle(Box::new(|| Ok(false))),
+            VecDeque::new(),
+            Some((started, allowed, cleanup_fails)),
+        );
+        waiting.recv_timeout(WAIT).unwrap();
+        let pending = stage_frame(&ctx, &mut app);
+        assert!(!pending.contains("Sync failed"), "{pending}");
+        assert!(
+            !pending.contains("private scripted library failure"),
+            "{pending}"
+        );
+        resume.send(()).unwrap();
+        receiver.closed.recv_timeout(WAIT).unwrap();
+        receiver.thread.take().unwrap().join().unwrap();
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let screen = stage_frame(&ctx, &mut app);
+            if screen.contains("Sync failed") {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{screen}");
+            std::thread::yield_now();
+        }
+        drop(guard);
+        let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let rows: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let release = position(&rows, |row| row["category"] == "checked_release");
+        let failed = position(&rows, |row| {
+            row["stage"] == "sweep"
+                && matches!(row["outcome"].as_str(), Some("failed" | "cleanup_failed"))
+        });
+        let card = position(&rows, |row| {
+            row["category"] == "connection_card" && row["status"] == "sync_failed"
+        });
+        assert!(release < failed && failed < card);
+        assert_eq!(rows[release]["success"], !cleanup_fails);
+        assert_eq!(
+            rows[failed]["outcome"],
+            if cleanup_fails {
+                "cleanup_failed"
+            } else {
+                "failed"
+            }
+        );
+        assert_eq!(rows[release]["operation"], rows[failed]["operation"]);
+        assert_eq!(rows[failed]["operation"], rows[card]["operation"]);
+        assert_eq!(rows[failed]["severity"], "ERROR");
+        assert!(rows[release]["unix_ms"].as_u64() <= rows[failed]["unix_ms"].as_u64());
+        assert!(rows[failed]["unix_ms"].as_u64() <= rows[card]["unix_ms"].as_u64());
+        assert!(!text.contains("private scripted"));
     }
 }
 
