@@ -3898,9 +3898,16 @@ impl PodxtEditor {
                     }
                 }
             }
+            if let Some(log) = ui
+                .button("New collection")
+                .podxt_command(PodxtAction::NewLibraryCollection)
+            {
+                self.locker.set_visible(true);
+                self.locker.files.open_library(None, log);
+            }
             for (label, fixed, command) in [
                 ("New bundle", true, PodxtAction::NewBundle),
-                ("New collection", false, PodxtAction::NewCollection),
+                ("New starter collection", false, PodxtAction::NewCollection),
             ] {
                 if let Some(log) = ui.button(label).podxt_command(command) {
                     match pod_preset::new_podxt_bundle_with_author(fixed, &self.general_author()) {

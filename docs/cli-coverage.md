@@ -409,7 +409,8 @@ variax library delete-file next.vwm --confirm
 
 ```sh
 variax-workbench podxt --help
-variax-workbench podxt new-collection Set.l6c
+variax-workbench podxt library new Empty.l6c  # empty collection, one New Folder
+variax-workbench podxt new-collection Set.l6c  # starter collection, one tone
 variax-workbench podxt controls Set.l6c 1:1
 variax-workbench podxt edit Set.l6c Set-draft.l6c --entry 1:1 --name "Opening tone" --set TEMPO 132
 variax-workbench podxt duplicate Set-draft.l6c Set-two.l6c 1:1

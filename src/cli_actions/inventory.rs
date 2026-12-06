@@ -366,6 +366,7 @@ gui_inventory! {
       workbench(W::PodxtNewBank) => [
         NewBundle,
       ];
+      // The distinct starter collection retains its established CLI command.
       workbench(W::PodxtNewCollection) => [
         NewCollection,
       ];
@@ -393,6 +394,7 @@ gui_inventory! {
         MoveEntryUp,
         MoveEntryDown,
       ];
+      // `podxt library new` corresponds to the empty collection action.
       workbench(W::PodxtLibrary) => [
         OpenLibraryBrowser,
         NewLibraryCollection,

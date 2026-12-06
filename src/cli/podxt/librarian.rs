@@ -21,7 +21,8 @@ podxt library drop-tones INPUT OUTPUT BANK:POSITION copy|insert SOURCE BANK:TONE
 podxt library drop-banks INPUT OUTPUT POSITION copy|insert SOURCE BANK...
 podxt library export INPUT OUTPUT
 podxt save-selected INPUT DIRECTORY BANK:TONE...
-All positions are one-based. Use --cancel as OUTPUT to cancel an edit.";
+New creates an empty collection with one New Folder. All positions are one-based.
+Use --cancel as OUTPUT to cancel an edit.";
 
 pub(super) fn run(args: &[OsString]) -> Result<(), CommandError> {
     match args {
