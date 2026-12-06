@@ -1,6 +1,6 @@
 """Run the POD X3 opcode dispatcher in Unicorn and record queued replies.
 
-Bean 2.00 and live 2.00 are executed. Optional --pro only checks that the
+Bean 2.00 and live 2.01 are executed. Optional --pro only checks that the
 bean dispatcher sequences are absent from the Pro image, and does not
 start Unicorn on that image. The file image is big-endian words. Unicorn
 sees those words reversed into little-endian ARM memory. SRAM bodies are
@@ -32,8 +32,8 @@ ZERO_DWORD_SHA256 = "df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b
 COMMAND3_BYTE_SHA256 = "4bf5122f344554c53bde2ebb8cd2b7e3d1600ad631c385a5d7cce23c7785459a"
 STORED_FLAG_DWORD_SHA256 = "67abdd721024f0ff4e0b3f4c2fc13bc5bad42d0b7851d456d88d203d15aaa450"
 
-IMAGES = ("bean_2_00", "live_2_00")
-SHA = {"bean_2_00": BEAN_SHA256, "live_2_00": LIVE_SHA256}
+IMAGES = ("bean_2_00", "live_2_01")
+SHA = {"bean_2_00": BEAN_SHA256, "live_2_01": LIVE_SHA256}
 
 
 def ramp(origin, length):
@@ -575,7 +575,7 @@ def encoder_fixture(by_image):
     for name in names:
         pair = {label: next(item for item in by_image[label]["runs"] if item["name"] == name) for label in IMAGES}
         bean = pair["bean_2_00"]
-        live = pair["live_2_00"]
+        live = pair["live_2_01"]
         bean_reply = reply_view(bean)
         live_reply = reply_view(live)
         rows.append({
@@ -596,7 +596,7 @@ def catalog(bean_blob, live_blob):
     rows, tone0, tone1 = cases()
     check_headers(rows)
     images = {}
-    blobs = {"bean_2_00": bean_blob, "live_2_00": live_blob}
+    blobs = {"bean_2_00": bean_blob, "live_2_01": live_blob}
     for label in IMAGES:
         _meta, image = parse_archive(blobs[label], SHA[label])
         machine = Machine(image, label)

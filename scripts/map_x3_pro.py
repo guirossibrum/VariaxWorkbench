@@ -1,7 +1,7 @@
-"""Pin the POD X3 Pro 2.10 archive beside the bean and live 2.00 images.
+"""Pin the POD X3 Pro 2.10 archive beside the bean and live 2.01 images.
 
 The 1.21 and 2.00 JSON files stay separate pins. This script reads the Pro
-archive plus those two 2.00 archives. Local signature inputs stay in
+archive plus the bean 2.00 and Live 2.01 archives. Local signature inputs stay in
 the ignored file analysis/x3-509/pro-matchers.json. The published
 pin has semantic ids, counts, hashes, and locations. The bean dispatcher
 signatures are absent here, so the handler fixture is not started.
@@ -69,6 +69,7 @@ def load_matchers():
         if ident in seen or not isinstance(item["run"], str):
             raise ValueError(f"matcher string row {ident} is not usable")
         seen.add(ident)
+        # The ignored matcher uses its historical key; the input is not rewritten.
         for key in ("pro", "bean_2_00", "live_2_00"):
             if not isinstance(item[key], int):
                 raise ValueError(f"matcher string row {ident} has a bad count")
@@ -263,7 +264,7 @@ def label_rows(image, bean, live):
             "text_sha256": hashlib.sha256(item["run"].encode("utf-8")).hexdigest(),
             "pro": found[0],
             "bean_2_00": found[1],
-            "live_2_00": found[2],
+            "live_2_01": found[2],
         })
     return rows
 
@@ -326,7 +327,7 @@ def catalog(pro_blob, bean_blob, live_blob):
             "file_offsets": [f"0x{item:x}" for item in hits],
             "tone_records": bean_blocks[ident]["tone_records"],
             "payload_sha256": bean_blocks[ident]["payload_sha256"],
-            "payload_matches_bean_2_00_and_live_2_00": True,
+            "payload_matches_bean_2_00_and_live_2_01": True,
         })
 
     return {
@@ -366,7 +367,7 @@ def catalog(pro_blob, bean_blob, live_blob):
         "models": {
             "count": 218,
             "matches_bean_2_00": True,
-            "matches_live_2_00": True,
+            "matches_live_2_01": True,
             "names_only_in_pro": [],
         },
         "preset_banks": banks,
@@ -378,7 +379,7 @@ def catalog(pro_blob, bean_blob, live_blob):
         "labels": label_rows(image, bean, live),
         "compared_archives": {
             "bean_2_00_sha256": bean_meta["archive_sha256"],
-            "live_2_00_sha256": live_meta["archive_sha256"],
+            "live_2_01_sha256": live_meta["archive_sha256"],
         },
     }
 

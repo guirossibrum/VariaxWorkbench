@@ -81,7 +81,7 @@
   "models": {
     "count": 218,
     "matches_bean_2_00": true,
-    "matches_live_2_00": true,
+    "matches_live_2_01": true,
     "names_only_in_pro": []
   },
   "preset_banks": [
@@ -96,7 +96,7 @@
       ],
       "tone_records": 256,
       "payload_sha256": "11e9b1a53dd6c050e2df68ca0db61b654c70280d344024c7313a7f4dfa0e1d9f",
-      "payload_matches_bean_2_00_and_live_2_00": true
+      "payload_matches_bean_2_00_and_live_2_01": true
     },
     {
       "bean_ids": [
@@ -107,7 +107,7 @@
       ],
       "tone_records": 60,
       "payload_sha256": "459ce96c468579cd37bfef35d8d97b8e0003957bba929c2ba9f27a3b5018c817",
-      "payload_matches_bean_2_00_and_live_2_00": true
+      "payload_matches_bean_2_00_and_live_2_01": true
     },
     {
       "bean_ids": [
@@ -118,7 +118,7 @@
       ],
       "tone_records": 60,
       "payload_sha256": "ff657757399f5bb60964d706f24897fa9c61bcff6251002b889cdca424940adc",
-      "payload_matches_bean_2_00_and_live_2_00": true
+      "payload_matches_bean_2_00_and_live_2_01": true
     },
     {
       "bean_ids": [
@@ -129,7 +129,7 @@
       ],
       "tone_records": 40,
       "payload_sha256": "48b9711c23b53fc5595e5007a35ecb9d077178a32f9615a03b0957d19f87b773",
-      "payload_matches_bean_2_00_and_live_2_00": true
+      "payload_matches_bean_2_00_and_live_2_01": true
     },
     {
       "bean_ids": [
@@ -140,7 +140,7 @@
       ],
       "tone_records": 80,
       "payload_sha256": "2587d6e55d259beb831ade616074acba0000f06e91bd692a120fad8a19262fbf",
-      "payload_matches_bean_2_00_and_live_2_00": true
+      "payload_matches_bean_2_00_and_live_2_01": true
     },
     {
       "bean_ids": [
@@ -151,7 +151,7 @@
       ],
       "tone_records": 60,
       "payload_sha256": "86074a48adec7e4da715622e44fe4796b59dcc64cf2798534459f4d92e2d9204",
-      "payload_matches_bean_2_00_and_live_2_00": true
+      "payload_matches_bean_2_00_and_live_2_01": true
     },
     {
       "bean_ids": [
@@ -162,7 +162,7 @@
       ],
       "tone_records": 60,
       "payload_sha256": "dd5f640ff95da827904cb57fd7c0227d6fcf0beb39fb1491fbf1e1dd2cf67c75",
-      "payload_matches_bean_2_00_and_live_2_00": true
+      "payload_matches_bean_2_00_and_live_2_01": true
     },
     {
       "bean_ids": [
@@ -173,7 +173,7 @@
       ],
       "tone_records": 30,
       "payload_sha256": "f48f499968d8a475a90d14f942e79a64533b16404a4b18a68da05a6f1d7adb83",
-      "payload_matches_bean_2_00_and_live_2_00": true
+      "payload_matches_bean_2_00_and_live_2_01": true
     },
     {
       "bean_ids": [
@@ -184,7 +184,7 @@
       ],
       "tone_records": 80,
       "payload_sha256": "60f3eb060cdc7fd2c52cb6243d8eb7d8c284f0553b4f2debd7f83c1728baf525",
-      "payload_matches_bean_2_00_and_live_2_00": true
+      "payload_matches_bean_2_00_and_live_2_01": true
     },
     {
       "bean_ids": [
@@ -195,7 +195,7 @@
       ],
       "tone_records": 30,
       "payload_sha256": "8869d657ec5f99ac3e62bb02b0c52cf97a8ac7a76e6f18099e3d724793b14c70",
-      "payload_matches_bean_2_00_and_live_2_00": true
+      "payload_matches_bean_2_00_and_live_2_01": true
     }
   ],
   "dispatcher": {
@@ -257,431 +257,431 @@
       "text_sha256": "ce3188b6c8fa7a403570dc0b5208e3051baf258567e9262fb4075f8f994b3a08",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "fx_loop",
       "text_sha256": "4f6d7f03beecff44670eb31c1b96580425e2b69f6d3bde4d5575263faf718c50",
       "pro": 2,
       "bean_2_00": 2,
-      "live_2_00": 2
+      "live_2_01": 2
     },
     {
       "id": "aes_ebu",
       "text_sha256": "f2f1cb9399cd0fc9dcbc9b2d4f0b63e09d0636e85ed39828086d669373f05374",
       "pro": 4,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "aes_ebu_left",
       "text_sha256": "4b8c85b4150ce8c5aa09cb54459e19cdbf394f4a219dce9c09c129ea898aa5ca",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "aes_ebu_right",
       "text_sha256": "b8a64388423c0f7a5808ad26927a3459cbd5eda2e30e9d8875ecd88e52e80d7c",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "digital_input",
       "text_sha256": "f8747bb7266e2b1fef7e6b10597afb91f471fcb203dcdc3c160e9485d6c5e3ba",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "digital_output_441",
       "text_sha256": "5d2e2133e8ec23b105da00207f9a648dc65ca851be7299c0c866aa5be13539b6",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "digital_output_48",
       "text_sha256": "c5774a9c0e5bce126857a86b80e1bd4c46f99c1160f1092b2cb4c41abca0ecc6",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "digital_output_882",
       "text_sha256": "ce65150434a2e6b32b4a023f6db5f74dc6e9b80321852c119671b9c3bc54aad9",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "digital_output_96",
       "text_sha256": "94dd6c884fc252ae211b4f7a1c843370621757f7ce3149f134d6a61bebaeb39a",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "digital_output_aes_in",
       "text_sha256": "d1de790d8fd55ee87518dbed84ef1bfeee0eb6c0dd013696d99d933229b67f1f",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "digital_output_spdif_in",
       "text_sha256": "9cc2c6eb71df8e185d6029f993ccab9a9418570fe7babe19af15159dab5f06dd",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "spdif",
       "text_sha256": "0bfdc40732ea5cf1fe88275ad63e241beb2638d6ffd8032c406f6c4da7b3dfe5",
       "pro": 5,
       "bean_2_00": 1,
-      "live_2_00": 1
+      "live_2_01": 1
     },
     {
       "id": "spdif_left",
       "text_sha256": "4e6fd042f731337b2f826bf818498eba3a245f13cdff2d7ffbce9fbb204f1219",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "spdif_right",
       "text_sha256": "ca9ae9391360e80ba5b6746626b50afa1b61e3a73581b0a0d43fa5a84dd3baba",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "guitar_left",
       "text_sha256": "aeb3e3a9bda71e1880049b6e400db92920da9bde1b265830b220bdbf7c98fea9",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "guitar_right",
       "text_sha256": "683e0204e6a8486e695e199873fab945ef575a4889f527a833d04732c7a118ee",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "line_left",
       "text_sha256": "eb9f709a4d61dcbdb1e5c2b9086e9bee79c4425399abd9451b4ddbe78a61975d",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "line_right",
       "text_sha256": "c5c701581d165957be763cdaebe0a64853593b40c47b59b5d2cb17f9b5a034d6",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "line_1",
       "text_sha256": "10df55af956009655c885512388d942af44e990d41c0837c623ce7a3557efd29",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "line_2",
       "text_sha256": "003a7c3d152015a494a9716e54e8c5a82aadf12bf828317ab380c67b6a1fffcd",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "mic_left",
       "text_sha256": "b256c131fa3f36bce061fb032c3cc8fd60b6ec3cc876046f21ea795b407d3957",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "mic_right",
       "text_sha256": "e9cc07dd97d398de12855bec436d9027bea18b0784428eb869b7334db14410f2",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "gtr_1",
       "text_sha256": "cdbfef5ce414f961c847dbbd344567dcaedcd7bd116aef0d3169e2ff2c8d59a2",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "mic_1",
       "text_sha256": "5eea2bbfa1f74932e00f18248b96cd88d613dc696645bd5de4ba4ee11ce8de3e",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "stereo_input_marked",
       "text_sha256": "e18f7935f6e7fd17446954276b0c27cbe2c81e8e8e7c23a5549eeeb9c0765c44",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "dual_tone_blends",
       "text_sha256": "70c32c9b12910994530667aa21b09d14076f250b13f00a832668a135517f01f4",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "dual_tone_pairs",
       "text_sha256": "1edce0377903fe2cbeaf7f8a7de4d68affa3ed2dfeae3a39e42e0a5d8aa7d83c",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "side_left",
       "text_sha256": "2cba9d25c1eaf7f3ef0e86b1562165b1d66e950ff5155de71b68049916145faf",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "side_right",
       "text_sha256": "c4ce3c7ad82c8235da21fae8ea48e071a10e7b1c6df6a9e5b4603852d8b3001c",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "locked",
       "text_sha256": "a424e33d90931d1ed22f2af37a3f3491a5c9de0dfae079f6f3ff4edf0309e07f",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "stereo",
       "text_sha256": "14f0f9082358a5c95c918981d200523c9979a7062cbe39447c5b31129ff29478",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "muted",
       "text_sha256": "2346f214ad56b180a07802e162dd7c9c8f9c77ad344ee37050a1a57488d67fc1",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "unmuted",
       "text_sha256": "e962b95265b7a1b35d96b322049a301c2150a643777f786d19f4fbc71cb3d890",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "amp_colon",
       "text_sha256": "ffeaed7afac3365c0675b5fd232352546eed339f051fde0007b98b8fcc624c52",
       "pro": 4,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "volume_colon",
       "text_sha256": "ea17405740c12e482bdee60a58196a91dcc42f068f8cb3218f391966a503e54c",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "stomp_colon",
       "text_sha256": "b7e20f865fa283aaf36c1d1a66ad9b76284477ca79d6a58d8a685854b7c523e9",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "mod_colon",
       "text_sha256": "c5b6de228172be9c6e01a78888763e74832afd1dbad711c5ae767af822704bc5",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "delay_colon",
       "text_sha256": "4c141a772d455a50f4e76bd649c44113cb1a76c785be9cfdf581c6bd84647014",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "comp_colon",
       "text_sha256": "d0cebffce4312b5add4beea91155ee4d3c9e501fc5aa0d4fd3dbed57737c740c",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "gate_colon",
       "text_sha256": "2e23a50a5cab5cfd6ee306de9952105d74f4e7343dbe2d122e5da2369b528c53",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "wah_colon",
       "text_sha256": "6312e8537dd668b8ee6ec3ac44a9d2df77c7e4a6c2c87545b767c3c71689f71e",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "reverb_colon",
       "text_sha256": "fc1f83af4a74792abdc6d4130c765c1f01dad8deed2f27e3a4866e8a302f123e",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "pedal_colon",
       "text_sha256": "443a1914fef6c06659d3660ddded395efaf7f8b1c6c6309c78d736649c43105a",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "rate_441",
       "text_sha256": "b5190b942e6b37513748e9ad868029281a36b25b1cd0bb136d5a6f5211315295",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "rate_48",
       "text_sha256": "38dbc33e756318630c5841935c356b9cc04fa5722ae5df44509596c4e29bfb6c",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "rate_882",
       "text_sha256": "66a902e25d78da0a6bb450f3107aeb86447b31c583e69be3ad59149a62b987ad",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "rate_96",
       "text_sha256": "d8cd8e2e8f4962f775d441c32b10136c24a074773a644a659b8f86e078cb2264",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "match",
       "text_sha256": "03c0e806becb14255a81ae988518aad54d7464b58802b60817b1aed1eb20cfbd",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "flat",
       "text_sha256": "988ca3f92f1ab5a944a955b40586e903ce449c438191c67d9d16065172f61031",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "high_gain_electric",
       "text_sha256": "a756cbe731b677e5ea285e0720949aac0442c23a056de72248cdf30a63a1e21d",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "low_gain_electric",
       "text_sha256": "662d28cc16ff22ea820ea4eb588c1cd4b3435e4429f4794bde3c132946395eb7",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "fx_heavy_electric",
       "text_sha256": "50c051ec8e2fc5e6bc847b83ca1d7dacb263b368b0c2da7d004f6a0fa4bd5000",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "songs_for_electric_guitar",
       "text_sha256": "188b60b5106da0c3ff73c69e733f81b857d2b0a64a7b2fd10b3240bcf61aa3b8",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "elec_d",
       "text_sha256": "0a47398aecb4db31acb743c90cbcbc6c71806b9d5100fc9fb9d4791c8fecd676",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "elec_s",
       "text_sha256": "57847e7fd8ebd5535c702e33c20779dc990a04678d367cc23a4fbb23e340819e",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "acous",
       "text_sha256": "65e8e9104b27e3e4f8157d7412e9f909126132aaa4677b96e48ff5ee10db85df",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "acoustic",
       "text_sha256": "006bd27427724281092bb5547940fb67ea9987cff1deb3a2faf84ff2a9498643",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "xtra",
       "text_sha256": "a7a537735efb564164a00dbe87961c89175dbcd311f5e6143580a5aa38ee3b13",
       "pro": 2,
       "bean_2_00": 0,
-      "live_2_00": 0
+      "live_2_01": 0
     },
     {
       "id": "acoust",
       "text_sha256": "a56212746231537a35e573bd5b0002e88a54ebe25bb39110f3b5fd2168fcb8ad",
       "pro": 2,
       "bean_2_00": 2,
-      "live_2_00": 2
+      "live_2_01": 2
     },
     {
       "id": "variax_acoustic",
       "text_sha256": "55d8221fc78c018d28d142bdc97982e8bc689f813eed0b8660dae428c2e7f5c6",
       "pro": 2,
       "bean_2_00": 2,
-      "live_2_00": 2
+      "live_2_01": 2
     }
   ],
   "compared_archives": {
     "bean_2_00_sha256": "9b7dcb2c2561a36125a226d5c934ccbfe49c746dd982e0f38cc677427ac1d6c6",
-    "live_2_00_sha256": "b884ec51b17adb9fa9eaa17cf54dc586daff788f7a8a6ecfa171607e0f12a2d4"
+    "live_2_01_sha256": "b884ec51b17adb9fa9eaa17cf54dc586daff788f7a8a6ecfa171607e0f12a2d4"
   }
 }
