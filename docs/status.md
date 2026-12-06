@@ -154,7 +154,7 @@ Editors and CLI:
   chain with sourced artwork and the same Boolean file edit in the CLI.
   Synthetic tests cover selector 786438, CC 107 values 0 and 127, Pro undo,
   and desktop and Live refusal ([#486](https://github.com/guirossibrum/VariaxWorkbench/issues/486)).
-- Offline PODxt Delay Heads, Bits and Stomp SYNWAVE emit typed outcomes and share checked edits with the CLI; synthetic tests cover byte preservation and non-finite refusal ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
+- Offline PODxt Delay Heads, Bits, Stomp SYNWAVE and both Stomp Harmony controls emit typed outcomes and share checked edits with the CLI; synthetic tests cover byte preservation and non-finite refusal ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
 - PODxt, PODxt Pro and PODxt Live individual IFF files retain their target,
   version and opaque bytes through offline saves. Five synthetic offline
   tests cover tone and setup round trips, GuitarPort compatibility, invalid

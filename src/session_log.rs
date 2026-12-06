@@ -439,6 +439,8 @@ pub enum PodxtFileControl {
     DelayHeads,
     DelayBits,
     StompWave,
+    StompHarmony1M335,
+    StompHarmony1457,
     DiToModel,
     DiDelay,
     VariaxFamily,

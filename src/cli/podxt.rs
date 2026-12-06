@@ -9,9 +9,9 @@ use variax_workbench::{
     cli_actions::WorkbenchCommand,
     pod_preset::{
         DelayBitsSelection, DelayHeadsSelection, PodBundleLibrary, PodMetadata, PodModelChange,
-        PodTone, STOMP_SYNTH_WAVE_MODEL_IDS, StompWaveSelection, ToneError, list_podxt_files,
-        load_complete_podxt_backup, new_podxt_bundle_with_author, podxt_tone_from_dump,
-        read_podxt_file,
+        PodTone, STOMP_SYNTH_WAVE_MODEL_IDS, StompHarmony1M335Selection, StompHarmony1457Selection,
+        StompWaveSelection, ToneError, list_podxt_files, load_complete_podxt_backup,
+        new_podxt_bundle_with_author, podxt_tone_from_dump, read_podxt_file,
     },
     session_log::{
         Disposition, Operation, PodxtEditValue, PodxtFileControl, PodxtGesture, PodxtInput,
@@ -755,6 +755,33 @@ impl<'a> EditOptions<'a> {
                             ToneError::format("Stomp Wave choice is outside the editor domain")
                         })?;
                     tone.set_stomp_wave_selection(choice)?;
+                } else if matches!(key, "STOMP_PARAM2" | "STOMP_PARAM3")
+                    && tone
+                        .models()
+                        .iter()
+                        .any(|model| model.slot == 0x0002_0003 && model.model_id == 0x020a_0009)
+                {
+                    if key == "STOMP_PARAM2" {
+                        let choice = StompHarmony1M335Selection::ALL
+                            .into_iter()
+                            .find(|choice| choice.float_bits() == id)
+                            .ok_or_else(|| {
+                                ToneError::format(
+                                    "Stomp Harmony choice is outside the editor domain",
+                                )
+                            })?;
+                        tone.set_stomp_harmony_1m335_selection(choice)?;
+                    } else {
+                        let choice = StompHarmony1457Selection::ALL
+                            .into_iter()
+                            .find(|choice| choice.float_bits() == id)
+                            .ok_or_else(|| {
+                                ToneError::format(
+                                    "Stomp Harmony choice is outside the editor domain",
+                                )
+                            })?;
+                        tone.set_stomp_harmony_1457_selection(choice)?;
+                    }
                 } else {
                     tone.set_table_parameter(key, id)?;
                 }

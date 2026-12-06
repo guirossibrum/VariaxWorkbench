@@ -1732,13 +1732,22 @@ impl PodxtEditor {
                             let mut selected = previous;
                             let _response = ui.selectable_value(&mut selected, Some(choice), choice.label());
                             #[cfg(test)] self.pod_harmony1_choices.insert(choice, _response.rect);
-                            if selected != previous && let Some(index) = self.pod_selected { self.pod_harmony_pending = Some((index, pod_preset::StompHarmonyControl::Harmony1M335, PendingStompHarmony::Harmony1M335(choice))); }
+                            if selected != previous && let Some(index) = self.pod_selected {
+                                self.pod_harmony_pending = Some((index, pod_preset::StompHarmonyControl::Harmony1M335, PendingStompHarmony::Harmony1M335(choice)));
+                                use variax_workbench::session_log::{Disposition, PodxtEditScope, PodxtEditValue};
+                                diagnostics::operation(ui.ctx()).podxt_extended_control(diagnostics::PodxtFileControl::StompHarmony1M335, PodxtEditScope::File, diagnostics::PodxtGesture::Choice(diagnostics::click_input(&_response).unwrap_or(diagnostics::PodxtInput::Other)), previous.map(|value| PodxtEditValue::Float32(f32::from_bits(value.float_bits()))), PodxtEditValue::Float32(f32::from_bits(choice.float_bits())), Disposition::Accepted);
+                            }
                         }
                     });
                     if let Some((index, pod_preset::StompHarmonyControl::Harmony1M335, PendingStompHarmony::Harmony1M335(choice))) = self.pod_harmony_pending.filter(|(index, _, _)| Some(*index) == self.pod_selected) {
                         ui.label(format!("Pending {} (not applied)", choice.label()));
-                        if self.pod_button(ui, "pod-harmony1-apply", "Apply Harmony 1") {
-                            match self.apply_pod_stomp_harmony(index, pod_preset::StompHarmonySelection::Harmony1M335(choice)) {
+                        let apply = self.pod_button_response(ui, "pod-harmony1-apply", "Apply Harmony 1", true);
+                        if let Some(input) = diagnostics::click_input(&apply) {
+                            let result = self.apply_pod_stomp_harmony(index, pod_preset::StompHarmonySelection::Harmony1M335(choice));
+                            use variax_workbench::session_log::{Disposition, PodxtEditValue};
+                            let old = match current { pod_preset::StompHarmonyValue::Known(value) => Some(PodxtEditValue::Float32(f32::from_bits(value.float_bits()))), _ => None };
+                            diagnostics::operation(ui.ctx()).podxt_file_control(diagnostics::PodxtFileControl::StompHarmony1M335, diagnostics::PodxtGesture::Choice(input), old, PodxtEditValue::Float32(f32::from_bits(choice.float_bits())), if result.is_err() { Disposition::Failed } else if matches!(current, pod_preset::StompHarmonyValue::Known(value) if value == choice) { Disposition::NoOp } else { Disposition::Applied });
+                            match result {
                                 Ok(()) => { self.pod_harmony_pending = None; self.pod_message = format!("Applied Stomp HARMONY_1M335 {}. Nothing was sent.", choice.label()); }
                                 Err(error) => self.pod_message = error.detail(),
                             }
@@ -1756,13 +1765,22 @@ impl PodxtEditor {
                             let mut selected = previous;
                             let _response = ui.selectable_value(&mut selected, Some(choice), choice.label());
                             #[cfg(test)] self.pod_harmony2_choices.insert(choice, _response.rect);
-                            if selected != previous && let Some(index) = self.pod_selected { self.pod_harmony_pending = Some((index, pod_preset::StompHarmonyControl::Harmony1457, PendingStompHarmony::Harmony1457(choice))); }
+                            if selected != previous && let Some(index) = self.pod_selected {
+                                self.pod_harmony_pending = Some((index, pod_preset::StompHarmonyControl::Harmony1457, PendingStompHarmony::Harmony1457(choice)));
+                                use variax_workbench::session_log::{Disposition, PodxtEditScope, PodxtEditValue};
+                                diagnostics::operation(ui.ctx()).podxt_extended_control(diagnostics::PodxtFileControl::StompHarmony1457, PodxtEditScope::File, diagnostics::PodxtGesture::Choice(diagnostics::click_input(&_response).unwrap_or(diagnostics::PodxtInput::Other)), previous.map(|value| PodxtEditValue::Float32(f32::from_bits(value.float_bits()))), PodxtEditValue::Float32(f32::from_bits(choice.float_bits())), Disposition::Accepted);
+                            }
                         }
                     });
                     if let Some((index, pod_preset::StompHarmonyControl::Harmony1457, PendingStompHarmony::Harmony1457(choice))) = self.pod_harmony_pending.filter(|(index, _, _)| Some(*index) == self.pod_selected) {
                         ui.label(format!("Pending {} (not applied)", choice.label()));
-                        if self.pod_button(ui, "pod-harmony2-apply", "Apply Harmony 2") {
-                            match self.apply_pod_stomp_harmony(index, pod_preset::StompHarmonySelection::Harmony1457(choice)) {
+                        let apply = self.pod_button_response(ui, "pod-harmony2-apply", "Apply Harmony 2", true);
+                        if let Some(input) = diagnostics::click_input(&apply) {
+                            let result = self.apply_pod_stomp_harmony(index, pod_preset::StompHarmonySelection::Harmony1457(choice));
+                            use variax_workbench::session_log::{Disposition, PodxtEditValue};
+                            let old = match current { pod_preset::StompHarmonyValue::Known(value) => Some(PodxtEditValue::Float32(f32::from_bits(value.float_bits()))), _ => None };
+                            diagnostics::operation(ui.ctx()).podxt_file_control(diagnostics::PodxtFileControl::StompHarmony1457, diagnostics::PodxtGesture::Choice(input), old, PodxtEditValue::Float32(f32::from_bits(choice.float_bits())), if result.is_err() { Disposition::Failed } else if matches!(current, pod_preset::StompHarmonyValue::Known(value) if value == choice) { Disposition::NoOp } else { Disposition::Applied });
+                            match result {
                                 Ok(()) => { self.pod_harmony_pending = None; self.pod_message = format!("Applied Stomp HARMONY_1457 {}. Nothing was sent.", choice.label()); }
                                 Err(error) => self.pod_message = error.detail(),
                             }
