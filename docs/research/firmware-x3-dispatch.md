@@ -1707,6 +1707,30 @@ same live 2.01 bank:
 The second 256-tone hit is the same payload as the first. Folder
 strings are not linked to these ids.
 
+### Pro reset and RAM initialization
+
+**Static, pinned Pro archive.** The high vector's reset literal points to
+`0x80040064`. Its ARM reset path loads a flash source at `0x8006c434` and
+copies words to RAM from `0x40000040` up to, but excluding, `0x400085b0`.
+It then zeroes `0x400085b0` through `0x4000f980` (exclusive), loads
+`0x40004ad5` and branches through it. The low bit selects Thumb state;
+the target lies within the copied RAM range. The matching source address
+for the target without the Thumb bit is `0x80070ec8` (image file offset
+`0x30f14`), assuming the observed contiguous copy. The image and archive
+hashes are pinned above. This is static initialization evidence, not an
+executed boot or a device observation.
+
+The Thumb decode at that computed entry is not yet reconciled with the
+endianness and copy mapping: the first pair did not decode as an expected
+entry instruction in the attempted offline view. Do not infer a function
+body, message dispatcher, reply path or absent code from it. Resolve the
+BE32 halfword order, runtime copy mapping and entry boundary against the
+original image before following initialization; the existing bean handler
+fixture cannot be pointed at this candidate. If the source mapping proves
+incomplete, identify the missing loader or copied image. The Pro-specific
+request contract, gate, SRAM helpers and actual receiver effects remain
+unverified.
+
 Dispatcher and replies. Eight bean signature groups are counted from
 the ignored matcher file: the opcode table, three reply heads, the gate
 head, the send pool, a stride add, and the slot compare. Each count is
@@ -1722,7 +1746,7 @@ UI labels are complete printable runs in the word-swapped image. The
 matcher inputs stay in the ignored file
 `analysis/x3-509/pro-matchers.json`. The pin records a semantic id, the
 SHA-256 of the matched run, and the counts on Pro, bean 2.00, and live
-2.00. A count of 2 is one run in each ARM copy. Pro-only ids with counts
+2.01 (the display version is inferred from the pinned archive fields). A count of 2 is one run in each ARM copy. Pro-only ids with counts
 2, 0, 0 are `fx_loop_colon`, the digital-output family (`aes_ebu`,
 `aes_ebu_left`, `aes_ebu_right`, `digital_input`, `digital_output_441`,
 `digital_output_48`, `digital_output_882`, `digital_output_96`,
