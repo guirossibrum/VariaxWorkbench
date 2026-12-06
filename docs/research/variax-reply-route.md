@@ -147,14 +147,14 @@ measured cap.
 Add three fields. The family reads the route, with no OS test and no
 product-name test:
 
-- `max_guitar_reply_bytes`: measured cutoff of guitar-to-host framed replies. Absent means unknown. Do not store 200 or 963 here.
+- `max_guitar_reply_bytes`: measured cutoff of guitar-to-host framed replies. Absent means unknown. Do not store 200, 963, or 6,561 here.
 - `demonstrated_guitar_reply_bytes`: largest complete guitar-to-host framed reply on that route, with the guitar and the direction. A lower bound.
-- `stored_slot_read`: app path only. `Available` after an authorized experiment returned one complete `0x45` and the owner approved the deviation. No route is `Available` or `Unavailable`, so the field stays `Untested`.
+- `stored_slot_read`: app path only. `Untested` blocks that path and does not block a later experiment. `Available` only after an authorized experiment recorded one complete `0x45` on that route and the owner approved the deviation. `Unavailable` only if a measurement shows the route cannot return the reply. No route is `Available` or `Unavailable`.
 
 The first `0x44` is not gated on an existing `0x45`. This issue grants neither authorization:
 
 - An owner-run experiment may send `0x44` and record the result. It does not require a prior `0x45`.
-- The app path may use `0x44` for a full image only after that record, an approved deviation, and a measured cap of 6,561 framed-reply bytes.
+- The app path may use `0x44` for a full image only after that recorded reply and the approved deviation. A complete `0x45` shows the route carried 6,561 framed-reply bytes. It does not measure the cutoff above that size.
 
 Until then the library refresh stays a program change plus two 32-word
 `0x3C` reads, and a full image stays 35 chunked `0x3C` reads. On
