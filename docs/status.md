@@ -54,7 +54,10 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
   the display version 2.01 is inferred from its recorded version fields.
   A [static Pro reset trace](research/firmware-x3-dispatch.md#pro-reset-and-ram-initialization)
   identifies its RAM copy and branch; Thumb entry decoding and Pro receiver
-  behavior remain unresolved.
+  behavior remain unresolved. The guide's X3 Live Variax controls are on-device;
+  their GearBox action and VDI transaction are unverified. Resume the distinct
+  endpoint, receiver and persistence gaps with the source-qualified evidence
+  listed in the [X3 wire reference](reference/x3-wire-transactions.md#what-remains-unverified).
 
 - The [#25 application receiver](research/receiver-simulation.md#workbench-application-write-transcript-replay)
   covers 17 synthetic session and edit-buffer cases and two existing terminal-run
