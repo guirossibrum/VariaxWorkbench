@@ -611,27 +611,44 @@ difference this listing shows.
 ### Endpoint
 
 A search of the six `L6PODX3*.sys` images for a 7-byte USB endpoint
-descriptor with bulk attributes found none. The 64-bit image parses the
-configuration the device returns. `USBD_ParseConfigurationDescriptorEx`
-is the import at `0xa0620`, called at `0x94058`. The following walk
-keeps a descriptor whose byte 1 equals `5` (`cmpb $5, 1(%rcx)` at
-`0x9408b`, bytes `80 79 01 05`). Byte 2 of that descriptor is copied to
-the pipe object at `+0x1a` (`movb 2(%rbx), %al` at `0x94120`,
-`movb %al, 0x1a(%rdi)` at `0x94127`). Byte 3 is copied to `+0x1b`. In
-the public USB endpoint descriptor, byte 2 is `bEndpointAddress` and
-byte 3 is `bmAttributes`. **Inferred** names for those two offsets.
-The address byte is whatever the device descriptor contains. A compare
-at `0x94248` requires byte 9 of an internal record to equal 1 before
-that copy. What the 1 selects is **unverified**.
+descriptor with bulk attributes found none. **Static, PE32+.** At
+`0x94058` the driver calls `USBD_ParseConfigurationDescriptorEx`; its
+return is retained as an interface descriptor. The helper separately walks
+to descriptor type 5 and returns that pointer through an output argument.
+The caller at `0x94282` passes the helper's return to `0x9409c`, while
+saving the endpoint pointer separately. Consequently the copies at
+`0x94120` and `0x9412a` read interface descriptor offsets 2 and 3, not
+the separately returned endpoint descriptor. Their interface-number and
+alternate-setting names follow the USB descriptor layout. The saved endpoint
+pointer is passed to `0x944dc` at `0x942b9`; that helper constructs an
+interface list and calls an imported configuration helper at `0x9463b`.
+The subsequent binding of an endpoint to the comm object's pipe handle is
+**unverified**. A compare at `0x94248` requires byte 9 of an internal
+record to equal 1; its meaning is also **unverified**.
 
-The URB pipe handle remains the pointer at comm+8, not this address
-byte. The macOS `FindNextPipe` type and direction are not copied onto
-this driver: this listing does not contain those two immediates as a
-pair. **Unverified** which endpoint number the X3 enumerates. What
-would settle it is the configuration descriptor from the device. Bytes
-1 and 3 of the MTF record still have no store, and `ExAllocatePool`
-does not zero the frame. What would settle those two bytes is a
-capture, or a zero-fill this listing does not have.
+The URB pipe handle is loaded from comm+8. The x64 feature object associated
+with the X3 PIDs has not been followed into dispatcher `+0x600`; macOS pipe
+type and direction searches do not establish the Windows endpoint. The X3
+endpoint number needs attributable configuration descriptor evidence and a
+trace through pipe binding. No device was opened to obtain it.
+
+**Static, PE32+.** The `0x90040` wrapper calls the nonzeroing allocator,
+then the framer without an intervening clear; the framer writes record
+lengths, markers and payloads, but does not write header bytes 1 or 3. It
+passes the allocated length to slot `0x1a0`. On the traced chunker path,
+`0x88d50` divides that supplied length into `0x40` chunks and a remainder,
+copies each piece to a transfer buffer, and builds its transfer descriptor.
+This does not establish successful traffic or what a receiver requires.
+
+**Synthetic model, not observed traffic.** Starting the frame with `0xa5`
+and modeling the pinned framer stores preserves both unwritten header bytes
+for lengths 12, 252, 253 and `0x80c`. At exactly 252 bytes, the short
+branch writes a 256-byte record but the wrapper allocates and passes 260
+bytes: four trailing bytes retain the sentinel in the model. On the traced
+chunker path the supplied length yields four 64-byte pieces and a 4-byte
+remainder descriptor, conditional on successful intermediate operations.
+The model does not execute vendor code or prove those bytes reach a device;
+other host paths and receiver treatment remain unverified.
 
 ## Failure boundaries
 
@@ -675,10 +692,12 @@ opcodes, lengths, waits, and failure codes. It has no tone payload.
 ## What remains unverified
 
 - Bytes 1 and 3 of an MTF record. No builder stores them, and the
-  64-bit allocator is `ExAllocatePool`. A capture would settle them.
-- The bulk endpoint address. The 64-bit driver copies descriptor byte 2
-  into the pipe object. The number is the device's descriptor, which is
-  not in these images. Which feature object the dispatcher stores at
+  64-bit allocator is `ExAllocatePool`. Receiver analysis or attributable
+  independent traffic could establish their significance.
+- The bulk endpoint address and descriptor-to-pipe binding. The endpoint
+  descriptor is located separately from the interface fields copied by the
+  64-bit driver; its address is not established by these images. Which
+  feature object the dispatcher stores at
   `+0x600` for a Live unit was inferred from the PID compares, not
   followed as a store.
 - Which reply opcode completes a tone send. The host wakes a waiter from
