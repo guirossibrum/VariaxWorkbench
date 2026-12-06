@@ -1238,3 +1238,214 @@ fn whammy_formatted_cli_remains_distinct_from_normalized_position() {
     );
     assert_eq!(fs::read(source).unwrap(), original);
 }
+
+#[test]
+fn librarian_fixed_bank_move_matches_editor_move_and_preserves_bytes() {
+    fn chunk(tag: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut out = tag.to_vec();
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        out.extend_from_slice(data);
+        if !data.len().is_multiple_of(2) {
+            out.push(0xa5);
+        }
+        out
+    }
+    fn tone(name: u8, extras: usize) -> Vec<u8> {
+        let mut bytes = include_bytes!("fixtures/podxt-whammy-synthetic.l6t").to_vec();
+        bytes[8..12].copy_from_slice(b"L6PA");
+        let pinf = bytes.windows(4).position(|part| part == b"PINF").unwrap() + 8;
+        bytes[pinf + 8..pinf + 10].copy_from_slice(&u16::from(name).to_be_bytes());
+        for _ in 0..extras {
+            bytes.extend_from_slice(&chunk(b"EXTR", &[name, 0x55, 0x77]));
+        }
+        let length = (bytes.len() - 8) as u32;
+        bytes[4..8].copy_from_slice(&length.to_be_bytes());
+        bytes
+    }
+    fn bank(kind: &[u8; 4], name: u16, children: &[Vec<u8>]) -> Vec<u8> {
+        let mut data = kind.to_vec();
+        let mut info = vec![0; 68];
+        info[4..6].copy_from_slice(&name.to_be_bytes());
+        data.extend(chunk(b"BINF", &info));
+        for child in children {
+            data.extend_from_slice(child);
+        }
+        chunk(b"LIST", &data)
+    }
+    fn bundle(root: &[u8; 4], first_kind: &[u8; 4], children: &[Vec<u8>], other: &[u8]) -> Vec<u8> {
+        let mut data = root.to_vec();
+        data.extend(chunk(b"JUNK", &[1, 2, 3]));
+        data.extend(bank(first_kind, 65, children));
+        data.extend(bank(b"BANK", 66, &[other.to_vec()]));
+        chunk(b"FORM", &data)
+    }
+    let tones = [tone(b'A', 0), tone(b'B', 1), tone(b'C', 2)];
+    let other = tone(b'Z', 1);
+    let before = chunk(b"BEFR", &[0x11, 0x22, 0x33]);
+    let middle1 = chunk(b"MID1", &[0x44, 0x55, 0x66]);
+    let middle2 = chunk(b"MID2", &[0x77, 0x88, 0x99]);
+    let after = chunk(b"AFTR", &[0xaa, 0xbb, 0xcc]);
+    let children = |order: [usize; 3]| {
+        vec![
+            before.clone(),
+            tones[order[0]].clone(),
+            middle1.clone(),
+            tones[order[1]].clone(),
+            middle2.clone(),
+            tones[order[2]].clone(),
+            after.clone(),
+        ]
+    };
+    let original = bundle(b"L6BA", b"BANK", &children([0, 1, 2]), &other);
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.l6b");
+    fs::write(&source, &original).unwrap();
+    for (from, to, order) in [(1, 3, [1, 2, 0]), (3, 1, [2, 0, 1]), (2, 2, [0, 1, 2])] {
+        let editor = dir.path().join(format!("editor-{from}-{to}.l6b"));
+        let library = dir.path().join(format!("library-{from}-{to}.l6b"));
+        let from = format!("1:{from}");
+        let final_pos = to.to_string();
+        let target = format!("1:{to}");
+        let input = source.to_str().unwrap();
+        success(cli([
+            "move",
+            input,
+            editor.to_str().unwrap(),
+            &from,
+            &final_pos,
+        ]));
+        let command = [
+            "library",
+            "move",
+            input,
+            library.to_str().unwrap(),
+            &from,
+            &target,
+        ];
+        success(cli(command));
+        let expected = bundle(b"L6BA", b"BANK", &children(order), &other);
+        assert_eq!(fs::read(&editor).unwrap(), expected);
+        assert_eq!(fs::read(&library).unwrap(), expected);
+        let reopened = PodBundleLibrary::parse(fs::read(&library).unwrap()).unwrap();
+        assert_eq!(reopened.as_bytes(), expected);
+        assert_eq!(reopened.tone(1, 0).unwrap().as_bytes(), other);
+        refusal(cli(command), "exists");
+        assert_eq!(fs::read(&library).unwrap(), expected);
+        assert_eq!(fs::read(&source).unwrap(), original);
+    }
+    let output = dir.path().join("rejected.l6b");
+    for (from, to) in [("1:1", "1:9"), ("1:9", "1:1"), ("1:1", "2:1")] {
+        let result = cli([
+            "library",
+            "move",
+            source.to_str().unwrap(),
+            output.to_str().unwrap(),
+            from,
+            to,
+        ]);
+        assert!(!result.status.success(), "{from} {to}: {result:?}");
+        assert!(!output.exists());
+        assert_eq!(fs::read(&source).unwrap(), original);
+    }
+    let mut wrong_target = tones[0].clone();
+    let pinf = wrong_target
+        .windows(4)
+        .position(|part| part == b"PINF")
+        .unwrap();
+    wrong_target[pinf + 12..pinf + 16].copy_from_slice(&0x0003_0005u32.to_be_bytes());
+    let mut mixed = children([0, 1, 2]);
+    mixed[1] = wrong_target;
+    let mixed = bundle(b"L6BA", b"BANK", &mixed, &other);
+    fs::write(&source, &mixed).unwrap();
+    let result = cli([
+        "library",
+        "move",
+        source.to_str().unwrap(),
+        output.to_str().unwrap(),
+        "1:1",
+        "1:2",
+    ]);
+    assert!(!result.status.success());
+    assert!(!output.exists());
+    assert_eq!(fs::read(&source).unwrap(), mixed);
+    for (root, kind, unsupported_tone) in [
+        (b"L6BA", b"FLDR", false),
+        (b"L6CO", b"BANK", false),
+        (b"L6BA", b"BANK", true),
+    ] {
+        let mut altered = tones[0].clone();
+        if unsupported_tone {
+            altered[8..12].copy_from_slice(b"L6AS");
+        }
+        let mut parts = children([0, 1, 2]);
+        parts[1] = altered;
+        let invalid = bundle(root, kind, &parts, &other);
+        fs::write(&source, &invalid).unwrap();
+        let result = cli([
+            "library",
+            "move",
+            source.to_str().unwrap(),
+            output.to_str().unwrap(),
+            "1:1",
+            "1:2",
+        ]);
+        assert!(!result.status.success(), "{root:?} {kind:?}: {result:?}");
+        assert!(!output.exists());
+        assert_eq!(fs::read(&source).unwrap(), invalid);
+    }
+}
+
+#[test]
+fn librarian_collection_moves_remain_available() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.l6c");
+    let duplicate = dir.path().join("two.l6c");
+    let named = dir.path().join("named.l6c");
+    let same = dir.path().join("same.l6c");
+    let folders = dir.path().join("folders.l6c");
+    let moved = dir.path().join("moved.l6c");
+    success(cli(["new-collection", source.to_str().unwrap()]));
+    success(cli([
+        "duplicate",
+        source.to_str().unwrap(),
+        duplicate.to_str().unwrap(),
+        "1:1",
+    ]));
+    success(cli([
+        "edit",
+        duplicate.to_str().unwrap(),
+        named.to_str().unwrap(),
+        "--entry",
+        "1:2",
+        "--name",
+        "Second",
+    ]));
+    success(cli([
+        "library",
+        "move",
+        named.to_str().unwrap(),
+        same.to_str().unwrap(),
+        "1:2",
+        "1:1",
+    ]));
+    let same_bank = PodBundleLibrary::parse(fs::read(&same).unwrap()).unwrap();
+    assert_eq!(same_bank.tone(0, 0).unwrap().name(), "Second");
+    success(cli([
+        "library",
+        "add-folder",
+        same.to_str().unwrap(),
+        folders.to_str().unwrap(),
+        "Target",
+    ]));
+    success(cli([
+        "library",
+        "move",
+        folders.to_str().unwrap(),
+        moved.to_str().unwrap(),
+        "1:1",
+        "2:1",
+    ]));
+    let result = PodBundleLibrary::parse(fs::read(moved).unwrap()).unwrap();
+    assert_eq!(result.preset_count(0), Some(1));
+    assert_eq!(result.tone(1, 0).unwrap().name(), "Second");
+}
