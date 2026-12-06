@@ -499,6 +499,75 @@ fn new_folder_dialog_uses_its_own_name_and_requires_confirmation() {
 }
 
 #[test]
+fn collection_folder_spaces_survive_gui_save_and_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.l6c");
+    let copy = dir.path().join("copy.l6c");
+    pod_preset::new_empty_podxt_collection()
+        .unwrap()
+        .save_copy(&source)
+        .unwrap();
+    let ctx = egui::Context::default();
+    let mut app = Workbench::new(
+        &ctx,
+        EditorDefaults {
+            artwork: PathBuf::new(),
+            preferences: None,
+            startup_panel: None,
+        },
+    );
+    app.theme_polled = Instant::now();
+    #[cfg(feature = "usb")]
+    {
+        app.detection = None;
+    }
+    app.dialogs = Box::new(FakeDialogs {
+        save: [Some(copy.clone())].into(),
+        ..Default::default()
+    });
+    app.new_tab(&super::super::FAMILY);
+    let editor = app.podxt_mut();
+    editor.table_view_in_test = true;
+    editor.locker.set_visible(true);
+    editor.locker.files.open_library(
+        Some(source),
+        diagnostics::CommandLog::begin(&ctx, PodxtAction::OpenLibraryBrowser),
+    );
+    let headless = HeadlessLocker::new(&ctx);
+    for _ in 0..3 {
+        headless.render(&ctx, &mut app, vec![]);
+    }
+    headless.click(&ctx, &mut app, true, "New folder");
+    headless.child.borrow_mut().events = vec![egui::Event::Text("   ".into())];
+    headless.render(&ctx, &mut app, vec![]);
+    headless.click(&ctx, &mut app, true, "Cancel");
+    assert_eq!(
+        app.podxt()
+            .locker
+            .files
+            .browser
+            .as_ref()
+            .unwrap()
+            .library
+            .bank_count(),
+        1
+    );
+    headless.click(&ctx, &mut app, true, "New folder");
+    headless.child.borrow_mut().events = vec![egui::Event::Text("   ".into())];
+    headless.render(&ctx, &mut app, vec![]);
+    headless.click(&ctx, &mut app, true, "OK");
+    headless.click(&ctx, &mut app, true, "Save copy…");
+    for _ in 0..3 {
+        headless.render(&ctx, &mut app, vec![]);
+    }
+    let bytes = fs::read(copy).unwrap();
+    let info = bytes.windows(4).rposition(|part| part == b"BINF").unwrap();
+    assert_eq!(&bytes[info + 12..info + 20], &[0, 32, 0, 32, 0, 32, 0, 0]);
+    let reopened = pod_preset::PodBundleLibrary::parse(bytes).unwrap();
+    assert_eq!(reopened.bank_name(1), Some(" "));
+}
+
+#[test]
 fn library_browsers_open_independently_and_detach_from_the_locker() {
     let folder = tempfile::tempdir().unwrap();
     let make_file = |name: &str| {

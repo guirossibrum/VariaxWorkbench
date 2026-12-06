@@ -767,7 +767,7 @@ impl Browser {
         if cancel || modal.should_close() {
             folder.log.record(Disposition::Cancelled);
         } else if ok {
-            if folder.name.trim().is_empty() {
+            if folder.name.is_empty() {
                 folder.error = "You must enter a name!".into();
                 self.new_folder = Some(folder);
             } else {
