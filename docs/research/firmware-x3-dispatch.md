@@ -1,15 +1,21 @@
 # POD X3 and POD X3 Live firmware audit
 
 Partial static audit for [#502](https://github.com/guirossibrum/VariaxWorkbench/issues/502).
-The owner-fetched archives are `vendor/installers/tngbean.x3f` and
-`vendor/installers/tnglive.x3f`. An X3 Pro image is not in that directory.
+The owner-fetched archives are `vendor/installers/tngbean.x3f`,
+`vendor/installers/tnglive.x3f`, and `vendor/installers/tngRack_2.10.x3f`.
+The Pro archive is indexed in [POD X3 Pro 2.10](#pod-x3-pro-210).
 Firmware install stays out of scope. Nothing here was run on a device.
 
 A claim is **static** when it is a byte, hash, instruction encoding, string
 offset, or a sentence in a cited manual. It is **inferred** when it groups
 those facts. It is **unverified** when it describes runtime behavior, a
 checksum algorithm, a second CPU, or a handler address that this pass did
-not recover.
+not recover. It is **emulated** when an in-process Unicorn run produced
+the value with a substituted SRAM body, a forced gate word, or a zero
+page. It is **executed** when an in-process Unicorn run produced the
+value without those substitutions. The SRAM bodies in an emulated run
+are stubs, and each stub is labeled. Exact host bytes are **static**
+only where the GearBox catalog records them.
 
 ## Coverage of this pass
 
@@ -49,6 +55,14 @@ and none of the six live SRAM handler addresses. Unicorn was not run.
 Iteration 7 follows each named arm through the send trampoline. Reply
 opcodes `0x01`, `0x03`, and `0x22` are stored in flash before that
 trampoline. The trampoline body is still SRAM. Unicorn was not run.
+Layer 4 of #509 runs those named arms in Unicorn 2.1.4 on bean 2.00
+and live 2.00. The SRAM bodies stay stubs, the gate word is forced,
+and address 0 is a zero page, so those 17 rows are emulated. The
+queued replies are in the section below. That run does not include
+the word-sum. The POD X3 Pro 2.10 archive is a static index in the
+later section. Its model-name set matches bean 2.00 and live 2.00.
+The shared 40-entry table is absent from that image, so the fixture
+was not started on it.
 
 ```sh
 python3 scripts/map_x3_container.py --bean /path/to/tngbean.x3f \
@@ -67,7 +81,27 @@ python3 scripts/map_x3_fx2.py --bean /path/to/tngbean.x3f \
 python3 scripts/map_x3_121.py --bean121 /path/to/tngbean_1.21.x3f \
   --bean /path/to/tngbean.x3f --live /path/to/tnglive.x3f \
   --check research/x3-121.json
+python3 scripts/emulate_x3_handlers.py --bean /path/to/tngbean.x3f \
+  --live /path/to/tnglive.x3f --check research/x3-handler-replies.json
+python3 scripts/map_x3_pro.py --pro /path/to/tngRack_2.10.x3f \
+  --bean /path/to/tngbean.x3f --live /path/to/tnglive.x3f \
+  --check research/x3-pro.json
+python3 scripts/emulate_x3_handlers.py --bean /path/to/tngbean.x3f \
+  --live /path/to/tnglive.x3f --pro /path/to/tngRack_2.10.x3f \
+  --check research/x3-handler-replies.json
 ```
+
+`emulate_x3_handlers.py` imports Unicorn 2.1.4 from
+[requirements-linux-x86_64.txt](../../research/requirements-linux-x86_64.txt).
+It checks the archive SHA-256 values pinned by `map_x3_container.py`.
+It prints the reply JSON with no `--check`. It does not write image bytes.
+`--pro` counts the bean dispatcher signatures in the Pro image using the
+ignored matcher file `analysis/x3-509/pro-matchers.json`. Those counts
+are zero, so the command prints a skip line and does not start Unicorn
+on that image. The reply JSON stays the bean 2.00 and live 2.00 fixture.
+`map_x3_pro.py` is the separate Pro pin. It reads the same ignored
+matcher file and does not change `research/x3-121.json` or
+`research/x3-handler-replies.json`.
 
 The archive scripts pin the archive SHA-256 values and refuse a different
 file. They print JSON with no `--check`. They do not write image bytes.
@@ -106,7 +140,9 @@ words are the first two of those ids. Workbench HD's device table maps USB
 ([workbench-hd-inventory.md](../reference/workbench-hd-inventory.md)). The MIDI CC
 reference calls the desktop unit the Bean. GearBox 3.72's ASIO driver
 strings, cited below, use "POD X3", "POD X3 Live", and "POD X3 Pro" as
-three names. No local archive here has product `0x000C0002`.
+three names. The local archive `tngRack_2.10.x3f` has HEAD product
+`0x000C0002` and version word `0x02100000`. [POD X3 Pro 2.10](#pod-x3-pro-210)
+records that pin.
 
 **Inferred** display versions 2.00 and 2.01: the ASCII field is the digits
 `0200` or `0201`, and the version word's low 16 bits are clear, which is
@@ -1448,23 +1484,284 @@ this arm's reply is opcode `0x03`. **Inferred** that the unequal path
 accepts that payload. The editor store above does not call this
 function.
 
+## Handler replies under Unicorn
+
+Layer 4 of #509. `scripts/emulate_x3_handlers.py` runs the dispatcher
+entry (`bean 2.00` `0x80048C50`, live `0x80048EC8`) in Unicorn 2.1.4,
+Thumb, little-endian, in-process. Bean 1.21 is not in this run. The
+high copy is mapped at `0x80040000` after each big-endian file word is
+reversed. Before the first call the script compares the mapped entry
+with `exec_half` and the mapped tone-base pool with `be_word`.
+**Static.** The dispatcher fetch in the rows below is **emulated**.
+
+Device RAM is `0x40000000` for `0x100000` bytes and starts at zero.
+The request sits at `0x400E0000` as the firmware view: the `0x400a`
+header is already removed, and byte 3 of the first word is the table
+index. The stack is `0x400F7000`. Writes there are left out of the
+device-write list. The firmware stack literal is not used. Each
+isolated row zeros device RAM and then stores the gate word. The
+editor store is a second machine and keeps RAM across its six calls.
+
+The link register is `0xE1000001` before the call. An SRAM code hook
+stops before the SRAM instruction, and the outer loop resumes at the
+link register. Stop `returned` means the epilogue reached that
+sentinel (`final_pc` `0xE1000000`). **Emulated.** No flash function
+was stubbed. No qemu-user process was started. No 8051 code was run.
+
+| Stub | What the harness does | Label |
+| --- | --- | --- |
+| Gate word, bean `0x40007544`, live `0x40007700` | Stores 1 before every call. A zero word takes the epilogue. | The real SRAM word is absent. **Emulated** that the forced word 1 enters the table. |
+| Message, bean `0x40008B35`, live `0x40008D35` | Sets r0 to the request pointer. | Body absent. |
+| Send, bean `0x4000A181`, live `0x4000A3FD` | Records r0, r1, r2 and the bytes at r0. Registers stay as they were. | Body absent. r5 staying `0x40` is this stub, so the read's second r1 of `0x400` is the stub. |
+| Setup, bean `0x4000A0BD`, live `0x4000A339` | Records r0, r1, r2. Registers stay as they were. | Body absent. r0 is 3 and r1 is `0x0A` on every captured setup. Those immediates are not decoded here. |
+| Any other SRAM entry | Sets r0 to 0. The other registers stay as they were. | Body absent. |
+| Address 0, one zero page | A load through a 0 return is defined. Those reads are `null_reads` and are not device writes. | The pointer body is still absent. |
+
+r1 on a send, and r2 on a setup, are counted as dwords. **Inferred.**
+The host completion counts line up with the captured counts: opcode
+`0x01` has a second send of `0x400` dwords (`0x1000` bytes), opcode
+`0x03` has one status dword, and opcode `0x22` has a header plus three
+dwords. Every captured send and every device write is stored as its
+length and SHA-256.
+
+Seventeen rows ran on each image. All 17 stopped `returned`. Bean and
+live used the same instruction count, the same `null_reads`, and the
+same reply bytes on every row. Addresses differ. The fixture compares
+reply views. **Emulated.** The request layouts are the host buffers in
+[x3-wire-transactions.md](../reference/x3-wire-transactions.md). Exact
+host bytes there are **static** where GearBox builds them. That catalog
+is the verified baseline integrated at `ce095438`. The queued reply
+bytes are emulation output. They are not a device trace.
+
+| Request | Queued sends, both images | Named memory | Notes |
+| --- | --- | --- | --- |
+| `0x00` slot `0xFFFFFFFF` | one 4-byte status send, then 1024 dwords. Fresh SRAM SHA-256 `ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7` (4096 zero bytes). Setup r2 = `0x401` | no device write | 72 instructions. Outer read span is the 8-byte firmware view |
+| `0x00` slot 1 | none | none | SRAM bean `0x4000A39D` / live `0x4000A619` returned 0. The arm continues only when that call returns 1. 57 instructions |
+| `0x02` slot `0xFFFFFFFF` | one 4-byte status send, then one 4-byte zero status dword. Setup r2 = 2 | 4096 bytes at the tone base and one flag byte at bean `0x40006AE7` / live `0x40006C2F`. Digests are in the pin | 4282 instructions. Read span is the whole firmware view |
+| `0x02` slot 1 | one 4-byte status send, then one 4-byte all-ones status dword. Setup r2 = 2 | no tone copy | SRAM bean `0x4000A29D` / live `0x4000A519` returned 0. 148 instructions. The payload was not read |
+| `0x04` index 0 | one 4-byte status send, then one 4-byte zero status dword. Setup r2 = 2 | 2048 bytes at the tone base, plus one flag byte. Digests are in the pin | 2233 instructions |
+| `0x04` index 1 | one 4-byte status send, then one 4-byte zero status dword. Setup r2 = 2 | 2048 bytes at tone base + `0x800`, plus one flag byte. Digests are in the pin | 2235 instructions |
+| `0x04` index 2 | one 4-byte status send, then one 4-byte all-ones status dword. Setup r2 = 2 | no tone copy | 126 instructions. The payload was not read |
+| `0x12`, `0x13` | none | one byte at `0x40000043`. Digest is in the pin | 195 instructions, 12 null-page reads. The first argument was 0 |
+| `0x14` | none | one byte at bean `0x40000D13` / live `0x40000D9F`. Digest is in the pin | 204 instructions, 12 null-page reads |
+| `0x15` | none | that same flag byte, plus one byte at `0x40000043` | 296 instructions, 12 null-page reads |
+| `0x16` | none | short stores only. Digests are in the pin | 108 instructions, `null_reads` 0. The side sender in the static walk was not observed as a send |
+| `0x20` command id 3, value 1 | none | one byte at `0x40000043` on both images. Digest is in the pin | 135 instructions |
+| `0x21` id 3, isolated | four 4-byte sends: status, a zero dword, the id dword, and a zero dword. Setup r2 = 4 | no device write | 95 instructions. The value dword follows the byte at `0x40000043` |
+| `0x27` slot 1 | none | a 4-byte slot store at bean `0x40006AF4` / live `0x40006C3C`, a 4-byte store at bean `0x40006B00` / live `0x40006C48`, and one byte at bean `0x400077D9` / live `0x40007999`. Digests are in the pin | 80 instructions |
+| index `0x10`, layout inferred | none | 16 payload bytes at the tone base, plus one flag byte. Digests are in the pin | 188 instructions. There is no #509 row for this index |
+| index `0x11`, layout inferred | none | one byte at `0x40000043`, plus one flag byte. Digests are in the pin | 291 instructions, 12 null-page reads. The send list is empty, so builder `0x800490F8` did not reach its send trampoline |
+
+The short stores around bean `0x40000D13` and live `0x40000D9F` are in
+the JSON with address, length, and SHA-256. This page does not name that
+block. Full digests are in the JSON.
+
+The failure status on stored-slot `0x02` and on rejected index 2 is the
+stub's return 0. **Emulated** for that return. A helper return of 1
+was not supplied, so the stored-slot success path stays **unverified**.
+Opcodes `0x12` through `0x15` and index `0x11` return after reading the
+zero page. **Emulated** that they queue no `0x01`, `0x03`, or `0x22`
+send under these stubs. **PARTIAL.** The bodies that would fill the
+pointer are absent. Opcode `0x16` also queues none of those three.
+Stateful dual-tone, bank-copy, and stored-slot behavior stay open.
+SRAM `0x40008FE1`, the far side of `0x8004A4C0`, is not in the stub
+list of the editor store. The editor store does not call `0x8004A4C0`.
+
+### Editor store, emulated
+
+One machine per image, RAM kept across the calls. The two tone halves
+are synthetic ramps. Byte `0x55` of the first half is forced to 0 and
+byte `0x55` of the second half is forced to 1, which is the #509 rule
+for command id 3 value 1. **Emulated** that the dispatcher copied those
+bytes under the stubs. **Inferred** that the host compares those two
+offsets; this run does not show the firmware interpreting offset `0x55`.
+
+1. `0x27` slot 1. The slot store, the following dword, and one byte land
+   as in the table. The send list is empty.
+2. `0x04` index 0. A 4-byte status send, then a zero status dword. 2048
+   bytes land at the tone base.
+3. `0x04` index 1. The same reply shape. 2048 bytes land at tone base +
+   `0x800`.
+4. `0x20` command id 3, value 1. One byte at `0x40000043`. The send
+   list is empty.
+5. `0x00` slot `0xFFFFFFFF`. A 4-byte status send, then 1024 dwords whose
+   SHA-256 is `ad36c841b690dd57a9f0a144690fd8aa7f374a760b05690c9a2af23a634c5a1c`.
+   That digest equals the 4096 patched payload bytes, on both images.
+6. `0x21` id 3. Four 4-byte sends: status, a zero dword, the id dword,
+   and a nonzero value dword. Setup r2 = 4.
+
+The isolated query, on a freshly zeroed machine, ends in the zero dword.
+The query after command 3 ends in the other 4-byte digest pinned by the
+checker. **Emulated.** Initial SRAM is zeros, so a zero value is the
+zeroed image. Query ids above 8 and command ids 1 and 2 were not run.
+
+### Fixture for the Rust X3 encoder
+
+`research/x3-handler-replies.json` key `encoder_fixture` is the list a
+future encoder test can load. Issue #479 has no Rust X3 encoder in
+this tree
+([pod-x3-parameter-table.md](../reference/pod-x3-parameter-table.md)).
+This change does not add one. The fixture is the wire reply, separate
+from the `.l6t` IFF layout on that page.
+
+Each row has `name`, `opcode`, `layout_source` (`#509` or
+`inferred-layout`), `request`, `bean_stop`, `live_stop`, `bean_reply`,
+`live_reply`, and `replies_agree`. `request` holds the host header
+word, the command word, the argument words, `payload_length`,
+`payload_sha256`, `payload_formula`, `length`, and `host_sha256`.
+`host_sha256` is the SHA-256 of the little-endian header dword followed
+by the firmware view. A test can rebuild that buffer from the fields
+and the formula and compare the digest. The file has no firmware image
+and no vendor tone. A request stores `payload_sha256` and
+`payload_formula`. Tone copies and short device writes are SHA-256 in
+the device-write list. The 16-byte index `0x10` write is that synthetic
+ramp, stored as its digest.
+
+`bean_reply` and `live_reply` hold `setup` (the captured r0, r1, r2
+triples), `dword_sends` (every one-dword send, as length and SHA-256,
+in order), `payload` (`dword_count`, `length`, `sha256`, or null), and
+`null_reads`.
+`replies_agree` is true when those views match and the stop reasons
+match. All 17 rows are true. A Rust test compares the emulated reply
+view. SRAM addresses stay in the per-image runs and are not part of
+the reply contract. Issue #479 is the capability admission for an
+encoder. This fixture does not admit that capability.
+
+## POD X3 Pro 2.10
+
+`scripts/map_x3_pro.py` pins `vendor/installers/tngRack_2.10.x3f` in
+[x3-pro.json](../../research/x3-pro.json). The 1.21 pin and the handler
+reply pin stay separate files. **Static.** The archive is 682,550 bytes,
+MD5 `186b2996fa62051bbb09705374bc421b`, SHA-256
+`87ba3da5e38338e2804aed360b14f1385af7bb779e7da995fa17624a43507f1e`.
+HEAD product is `0x000C0002` and the version word is `0x02100000`.
+ASCII digits at image `0x40` are `0210`. The uncompressed image is
+3,366,900 bytes, SHA-256
+`aed72903fdbc1b64e172aff09abe45de1b833cf47439de3bfd0b22f964883a53`,
+HEAD MD5 `2747ae20e3fd76b23e34e22b3db98654`. The word at file `0x1C`
+is not the HEAD version word. Its SHA-256 is in the pin. `blocks()`
+requires the version word there, so the bean block chain does not
+start at file `0x18`. The L6IA word at file `0x48` equals the sum of
+the big-endian words from file `0x4C` for the count at file `0x44`.
+The checker recomputed that sum. Unicorn was not run on it. **Static.**
+
+Vector runs sit at file `0x4C` and `0x34A14`. The reset locations are
+`0x80040064` and `0x80004064`. The second copy is the first span of
+`0x349C8` bytes with link addresses shifted by `0x3C000`. Of the
+53,874 words in that span, 50,548 are equal and 3,299 differ by that
+delta. Seventeen earlier words and ten words from file `0x349E0`
+differ by another amount. The pin records those high-copy file offsets
+and one SHA-256 over the pairs. It does not record the words. The low
+copy of the pair at high file `0x349F4` is file `0x693BC`. That field
+equals the checksum already pinned for the bean and live 256-tone
+banks. A header-shaped record at file `0x693A8` matches bean bank
+`0x2`, has a version field other than the HEAD version, passes the
+published structural checks, and carries that pinned checksum. The
+payload SHA-256 matches. This pass did not walk a Pro header chain
+and did not recompute that stored word. **Static.**
+
+Model-name records: 218. The set matches bean 2.00 and live 2.00.
+`names_only_in_pro` is empty. No extra model-record name.
+
+Preset payloads whose SHA-256 matches the same bean 2.00 bank and the
+same live 2.00 bank:
+
+| Bean ids | Pro file offsets | Tones | Payload SHA-256 |
+| --- | --- | --- | --- |
+| `0x2`, `0xe` | `0x693CC`, `0x29D02C` | 256 | `11e9b1a53dd6c050e2df68ca0db61b654c70280d344024c7313a7f4dfa0e1d9f` |
+| `0x3` | `0xE93F0` | 60 | `459ce96c468579cd37bfef35d8d97b8e0003957bba929c2ba9f27a3b5018c817` |
+| `0x4` | `0x107414` | 60 | `ff657757399f5bb60964d706f24897fa9c61bcff6251002b889cdca424940adc` |
+| `0x5` | `0x125438` | 40 | `48b9711c23b53fc5595e5007a35ecb9d077178a32f9615a03b0957d19f87b773` |
+| `0x6` | `0x13945C` | 80 | `2587d6e55d259beb831ade616074acba0000f06e91bd692a120fad8a19262fbf` |
+| `0x7` | `0x161480` | 60 | `86074a48adec7e4da715622e44fe4796b59dcc64cf2798534459f4d92e2d9204` |
+| `0x8` | `0x17F4A4` | 60 | `dd5f640ff95da827904cb57fd7c0227d6fcf0beb39fb1491fbf1e1dd2cf67c75` |
+| `0x9` | `0x19D4C8` | 30 | `f48f499968d8a475a90d14f942e79a64533b16404a4b18a68da05a6f1d7adb83` |
+| `0xa` | `0x1AC4EC` | 80 | `60f3eb060cdc7fd2c52cb6243d8eb7d8c284f0553b4f2debd7f83c1728baf525` |
+| `0xb` | `0x1D4510` | 30 | `8869d657ec5f99ac3e62bb02b0c52cf97a8ac7a76e6f18099e3d724793b14c70` |
+
+The second 256-tone hit is the same payload as the first. Folder
+strings are not linked to these ids.
+
+Dispatcher and replies. Eight bean signature groups are counted from
+the ignored matcher file: the opcode table, three reply heads, the gate
+head, the send pool, a stride add, and the slot compare. Each count is
+zero. The pin stores one SHA-256 of those signature lists and does not
+store the lists. Three aligned immediates, the PLL base and the bean
+and live tone bases, also occur zero times. **Static.** This Pro section
+is an index. Unicorn was not started. There is no Pro entry address to
+pass to the layer 4 fixture. `emulate_x3_handlers.py --pro` repeats the
+count, prints `SKIP`, and leaves the reply JSON on the bean and live
+rows. It does not call the bean entry inside this image.
+
+UI labels are complete printable runs in the word-swapped image. The
+matcher inputs stay in the ignored file
+`analysis/x3-509/pro-matchers.json`. The pin records a semantic id, the
+SHA-256 of the matched run, and the counts on Pro, bean 2.00, and live
+2.00. A count of 2 is one run in each ARM copy. Pro-only ids with counts
+2, 0, 0 are `fx_loop_colon`, the digital-output family (`aes_ebu`,
+`aes_ebu_left`, `aes_ebu_right`, `digital_input`, `digital_output_441`,
+`digital_output_48`, `digital_output_882`, `digital_output_96`,
+`digital_output_aes_in`, `digital_output_spdif_in`, `spdif_left`,
+`spdif_right`), the channel labels (`guitar_left`, `guitar_right`,
+`line_left`, `line_right`, `line_1`, `line_2`, `mic_left`, `mic_right`,
+`gtr_1`, `mic_1`), `stereo_input_marked`, `dual_tone_blends`,
+`dual_tone_pairs`, the side and state labels (`side_left`, `side_right`,
+`locked`, `stereo`, `muted`, `unmuted`), the effect colon labels other
+than `amp_colon`, the rate labels (`rate_441`, `rate_48`, `rate_882`,
+`rate_96`, `match`), and the folder ids (`flat`, `high_gain_electric`,
+`low_gain_electric`, `fx_heavy_electric`, `songs_for_electric_guitar`,
+`elec_d`, `elec_s`, `acous`, `acoustic`, `xtra`). `amp_colon` is 4, 0, 0.
+`spdif` is 5, 1, 1. Shared ids `fx_loop`, `acoust`, and
+`variax_acoustic` are 2, 2, 2. **Inferred** that the colon form, the
+digital input and output labels, and the microphone and line labels are
+the Pro FX-loop and output UI. **Unverified** that any of them is a new
+host message. No extra opcode was recovered.
+
 ## Still open
 
+- Receiver gaps for this page. The 17 bean and live rows are emulated
+  dispatcher paths: SRAM bodies are stubs, the gate word is forced to
+  1, and address 0 is a zero page. Queued reply bytes are emulation
+  output. Exact host request bytes are **static** only where the
+  GearBox catalog integrated at `ce095438` and the request layout in
+  [x3-wire-transactions.md](../reference/x3-wire-transactions.md)
+  record them. Inferred MTF fields, endpoint provenance, transcript
+  matching, and untraced receiver helpers stay open. Real SRAM helpers
+  stay absent. Stateful dual-tone, bank-copy, and stored-slot success
+  stay open. Verified handler evidence stays with
+  [#502](https://github.com/guirossibrum/VariaxWorkbench/issues/502).
+  Audit depth stays with
+  [#503](https://github.com/guirossibrum/VariaxWorkbench/issues/503).
+  Capability admission for an encoder stays with
+  [#479](https://github.com/guirossibrum/VariaxWorkbench/issues/479).
+  This page does not admit a device capability.
 - The SRAM body of the send trampoline, an identity handler, and a
   bank copy. The reply opcodes and the editor-store order are in the
-  request table above. The receive pointer is still the message
-  trampoline. Opcode `0x27` stores the slot word and the byte value
-  `2` and does not copy a tone. Opcode `0x22` is both the shared
-  epilogue and the query reply built in the query arm. Indexes `0x10`
-  and `0x11` have arms and no name in the #509 catalog. Class
-  `0x10007` has no arm in this table. Setups, tuner, Variax/VDI, and
-  the live-only SysEx phrases are still open. The bytes that arrive
-  first on USB are still the iteration 3 MTF record.
+  request table above. Layer 4 emulated the dispatcher with those SRAM
+  bodies stubbed, and the emulated replies are in the Unicorn section.
+  The send body, the identity handler, and the bank copy are still
+  absent. The receive pointer is still the message trampoline. Opcode
+  `0x27` stores the slot word and the byte value `2` and does not copy
+  a tone. Opcode `0x22` is both the shared epilogue and the query reply
+  built in the query arm. Indexes `0x10` and `0x11` have arms and no
+  name in the #509 catalog. Class `0x10007` has no arm in this table.
+  Setups, tuner, Variax/VDI, and the live-only SysEx phrases are still
+  open. The bytes that arrive first on USB are still the iteration 3
+  MTF record.
+- Stored-slot success for opcodes `0x00` and `0x02`. The layer 4 stubs
+  return 0, and those arms then take the failure path. A helper return
+  of 1 was not supplied. Opcodes `0x12` through `0x15` and index `0x11`
+  read the zero page twelve times and queue no `0x01`, `0x03`, or
+  `0x22` send. Opcode `0x16` returns with an empty send list. SRAM
+  `0x40008FE1` is not reached. Query ids above 8 and command ids 1 and
+  2 were not run. Bean 1.21 was not run.
 - The instruction address of the block word-sum. The sum itself matches
   every block. The adder did not appear on the init, IRQ, or copy path,
-  so Unicorn was not run on it. The Unicorn run on record is the four
-  PLL-feed halfwords from iteration 4. Iteration 5 executed nothing.
-  Iteration 6 executed nothing. Iteration 7 executed nothing.
+  so Unicorn was not run on it. The PLL Unicorn run on record is the
+  four PLL-feed halfwords from iteration 4. Iteration 5 executed
+  nothing. Iteration 6 executed nothing. Iteration 7 executed nothing.
+  Layer 4 of #509 emulated the opcode dispatcher. The word-sum was
+  outside that run.
 - The SRAM bytes at those handler addresses and at the bank writer's
   table `0x4000052C`. The `0x3C` vector copy, the 15-byte copy to
   `0x40007746`, and the 4-byte copy to `0x40007758` do not supply them.
@@ -1484,7 +1781,10 @@ function.
 - Folder names for bank ids `0x03`–`0x0b`. The pair counts match the
   Advanced Guide. The names are not linked.
 - Header words at `+0x08`, `+0x18`, and `+0x1c`.
-- The X3 Pro archive. Workbench HD infers product `0x000C0002` for
-  `kDevName_TNGPro`. That image was not in the local set.
+- A Pro opcode for the FX loop or the digital outputs. The archive is
+  local and indexed above: product `0x000C0002`, version `0x02100000`.
+  The 40-entry table and the bean reply sequences occur zero times, so
+  the layer 4 fixture was not started. Workbench HD still infers that
+  product id for `kDevName_TNGPro`.
 - Whether any region inside `L6TD` is executable. The container is not
   8051 code. A DSP program inside it was not identified.
