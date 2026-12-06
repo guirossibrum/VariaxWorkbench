@@ -6673,7 +6673,11 @@ fn delay_heads_gui_displays_fuzzy_choice_without_writing_until_clicked() {
             original
         );
         assert!(!app.podxt().pod_library.is_dirty(0));
-        let displayed = pod_preset::DelayHeadsSelection::display_for_bits(bits).unwrap();
+        let pod_preset::DelayHeadsDisplay::Unique(displayed) =
+            pod_preset::DelayHeadsSelection::display_for_bits(bits)
+        else {
+            panic!("expected unique selection")
+        };
         select_delay_heads_choice(&context, &mut app, displayed);
         assert_eq!(
             app.podxt()
@@ -6855,6 +6859,23 @@ fn delay_association_gui_refuses_nonfinite_values_without_dirtying_the_library()
         assert!(!app.podxt().pod_library.is_dirty(0));
 
         if model_id == 0x0202_0005 {
+            if raw_bits == f32::INFINITY.to_bits() {
+                let frame = context.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1200.0, 8000.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| app.render(ctx),
+                );
+                locker::tests::label_position(&frame, "Ambiguous HEADS 0x7f800000");
+                assert_eq!(
+                    app.podxt().pod_library.tone(0).unwrap().as_bytes(),
+                    original
+                );
+            }
             assert!(matches!(
                 app.podxt().pod_library.tone(0).unwrap().delay_heads_selection(),
                 Ok(pod_preset::DelayAssociationValue::Unknown { raw_bits: found }) if found == raw_bits

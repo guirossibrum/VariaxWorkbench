@@ -2040,25 +2040,42 @@ fn association_float_bits(controller_value: u8) -> u32 {
     normalized.to_bits()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DelayHeadsDisplay {
+    NoMatch,
+    Unique(DelayHeadsSelection),
+    Ambiguous,
+}
+
 impl DelayHeadsSelection {
     pub fn float_bits(self) -> u32 {
         association_float_bits(self.controller_value())
     }
 
     /// Original fuzzy-low display lookup; never changes the stored value.
-    pub fn display_for_bits(bits: u32) -> Option<Self> {
+    pub fn display_for_bits(bits: u32) -> DelayHeadsDisplay {
         let value = f32::from_bits(bits);
-        if !value.is_finite() {
-            return None;
-        }
         let mut best: Option<(f32, Self)> = None;
+        let mut ambiguous = false;
         for choice in Self::ALL {
             let difference = value - f32::from_bits(choice.float_bits());
-            if difference >= 0.0 && best.is_none_or(|(distance, _)| difference <= distance) {
-                best = Some((difference, choice));
+            if difference >= 0.0 {
+                match best {
+                    None => best = Some((difference, choice)),
+                    Some((distance, _)) if difference < distance => {
+                        best = Some((difference, choice));
+                        ambiguous = false;
+                    }
+                    Some((distance, _)) if difference == distance => ambiguous = true,
+                    _ => {}
+                }
             }
         }
-        best.map(|(_, choice)| choice)
+        match (best, ambiguous) {
+            (None, _) => DelayHeadsDisplay::NoMatch,
+            (Some(_), true) => DelayHeadsDisplay::Ambiguous,
+            (Some((_, choice)), false) => DelayHeadsDisplay::Unique(choice),
+        }
     }
 
     pub fn from_float_bits(bits: u32) -> Option<Self> {

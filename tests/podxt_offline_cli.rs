@@ -650,7 +650,11 @@ fn delay_heads_cli_inspection_shows_fuzzy_choice_without_writing() {
         let source = dir.path().join(format!("{model:x}.l6t"));
         let output = dir.path().join(format!("{model:x}-out.l6t"));
         fs::write(&source, &bytes).unwrap();
-        let display = DelayHeadsSelection::display_for_bits(0.6f32.to_bits()).unwrap();
+        let variax_workbench::pod_preset::DelayHeadsDisplay::Unique(display) =
+            DelayHeadsSelection::display_for_bits(0.6f32.to_bits())
+        else {
+            panic!("expected unique selection")
+        };
         let listing = success(cli([
             "controls",
             source.to_str().unwrap(),
@@ -691,6 +695,26 @@ fn delay_heads_cli_inspection_shows_fuzzy_choice_without_writing() {
             variax_workbench::pod_preset::DelayAssociationValue::Known(display)
         );
         assert_eq!(fs::read(source).unwrap(), bytes);
+        for raw in [f32::INFINITY.to_bits(), f32::MAX.to_bits()] {
+            let mut tied = bytes.clone();
+            tied[offset + 8..offset + 12].copy_from_slice(&raw.to_be_bytes());
+            let path = dir.path().join(format!("{model:x}-{raw:x}.l6t"));
+            fs::write(&path, &tied).unwrap();
+            let listing = success(cli([
+                "controls",
+                path.to_str().unwrap(),
+                "--block",
+                "delay",
+            ]));
+            assert!(
+                listing
+                    .lines()
+                    .any(|line| line.starts_with("DELAY_PARAM3\t")
+                        && line.contains(&format!("{raw:#x} (ambiguous HEADS)"))),
+                "{listing}"
+            );
+            assert_eq!(fs::read(path).unwrap(), tied);
+        }
     }
 }
 

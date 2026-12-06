@@ -2300,7 +2300,7 @@ impl PodxtEditor {
                         pod_preset::DelayAssociationValue::Unknown { .. } => None,
                     };
                     let display = match current {
-                        pod_preset::DelayAssociationValue::Known(choice) => Some(choice),
+                        pod_preset::DelayAssociationValue::Known(choice) => pod_preset::DelayHeadsDisplay::Unique(choice),
                         pod_preset::DelayAssociationValue::Unknown { raw_bits } =>
                             pod_preset::DelayHeadsSelection::display_for_bits(raw_bits),
                     };
@@ -2311,7 +2311,8 @@ impl PodxtEditor {
                             choice.label().to_owned()
                         }
                         pod_preset::DelayAssociationValue::Unknown { raw_bits } => {
-                            format!("Unknown float 0x{raw_bits:08x}")
+                            let prefix = if display == pod_preset::DelayHeadsDisplay::Ambiguous { "Ambiguous HEADS" } else { "Unknown float" };
+                            format!("{prefix} 0x{raw_bits:08x}")
                         }
                     };
                     ui.horizontal_wrapped(|ui| {
@@ -2320,7 +2321,7 @@ impl PodxtEditor {
                             ui.small(selected_text);
                         }
                         for choice in pod_preset::DelayHeadsSelection::ALL {
-                            let _choice_response = ui.selectable_label(display == Some(choice), choice.label());
+                            let _choice_response = ui.selectable_label(display == pod_preset::DelayHeadsDisplay::Unique(choice), choice.label());
                             if let Some(input) = diagnostics::click_input(&_choice_response) {
                                 selected = Some(choice);
                                 selected_input = Some(input);

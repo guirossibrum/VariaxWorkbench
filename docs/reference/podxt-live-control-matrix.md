@@ -95,8 +95,12 @@ scale. `L6AssociationFormat.ToObject` returns no object when there is no pair;
 `FromString` rejects text. `FromObject` accepts an `ObjectValuePair` instance
 directly, without checking membership, or looks up a registered object.
 Fuzzy lookup can snap an unrecognized input to its lower neighbor for display.
-Rust shows that HEADS association in the GUI and CLI while retaining the raw
-word unless a recognized finite selection is explicitly made.
+Rust shows a unique HEADS association in the GUI and CLI while retaining the raw
+word unless a recognized finite selection is explicitly made. Equal float32
+distances, including positive infinity, are shown as ambiguous: the original
+uses the last tied entry visited in a Java HashMap, whose iteration order is
+not established by the pinned application. NaN, negative infinity and values
+below the first key have no matching association.
 
 | PODxt Live delay model | `SetupDelayLayouts` definition | Selector / definition position | Semantic PARM id | Source value representation |
 | --- | --- | --- | --- | --- |
