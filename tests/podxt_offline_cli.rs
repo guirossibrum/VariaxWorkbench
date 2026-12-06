@@ -614,3 +614,55 @@ fn explicit_live_conversion_logs_redacted_file_action_and_outcome() {
         assert!(log.contains("\"disposition\":\"failed\""), "{log}");
     }
 }
+
+#[test]
+fn delay_heads_cli_matches_editor_setter_and_preserves_files() {
+    use variax_workbench::pod_preset::DelayHeadsSelection;
+    let original = include_bytes!("fixtures/podxt-delay-heads-synthetic.l6t");
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.l6t");
+    let output = dir.path().join("output.l6t");
+    fs::write(&source, original).unwrap();
+    let mut expected = PodTone::parse(original.to_vec()).unwrap();
+    let choice = DelayHeadsSelection::OneTwoThreeFour;
+    expected.set_delay_heads_selection(choice).unwrap();
+    let bits = format!("0x{:x}", choice.float_bits());
+    let args = || {
+        [
+            "edit",
+            source.to_str().unwrap(),
+            output.to_str().unwrap(),
+            "--choice",
+            "DELAY_PARAM3",
+            bits.as_str(),
+        ]
+    };
+    success(cli(args()));
+    assert_eq!(fs::read(&source).unwrap(), original);
+    assert_eq!(fs::read(&output).unwrap(), expected.as_bytes());
+    let noop = dir.path().join("noop.l6t");
+    success(cli([
+        "edit",
+        output.to_str().unwrap(),
+        noop.to_str().unwrap(),
+        "--choice",
+        "DELAY_PARAM3",
+        bits.as_str(),
+    ]));
+    assert_eq!(fs::read(&noop).unwrap(), expected.as_bytes());
+    refusal(cli(args()), "exists");
+    assert_eq!(fs::read(&output).unwrap(), expected.as_bytes());
+    fs::remove_file(&output).unwrap();
+    let mut invalid = original.to_vec();
+    let marker = [0x3f, 0x10, 0, 2, 0, 0, 0, 1];
+    let offset = invalid
+        .windows(marker.len())
+        .rposition(|part| part == marker)
+        .unwrap()
+        + marker.len();
+    invalid[offset..offset + 4].copy_from_slice(&f32::NAN.to_bits().to_be_bytes());
+    fs::write(&source, &invalid).unwrap();
+    refusal(cli(args()), "non-finite");
+    assert!(!output.exists());
+    assert_eq!(fs::read(&source).unwrap(), invalid);
+}
