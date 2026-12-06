@@ -479,6 +479,7 @@ struct Bridge {
     pod: Option<&'static str>,
     guitar: Option<(u64, GuitarIdentity)>,
     guitar_verification_uncertain: bool,
+    guitar_attention: bool,
     last_guitar: Option<&'static str>,
     status: String,
     firmware_warning: Option<FirmwareNotice>,
@@ -507,6 +508,7 @@ impl Bridge {
             pod: None,
             guitar: None,
             guitar_verification_uncertain: false,
+            guitar_attention: false,
             last_guitar: None,
             status: if enabled {
                 "checking…"
@@ -552,8 +554,20 @@ impl Bridge {
                 && self.running == Some(JobKind::PollLinuxGuitar))
     }
 
+    // A silent optional guitar is ordinary PODxt-only use. Discovery still
+    // runs: a VDI arrival is not guaranteed to produce a notice on every route.
+    fn optional_guitar_unseen(&self) -> bool {
+        self.pod.is_some()
+            && self.guitar.is_none()
+            && self.last_guitar.is_none()
+            && !self.guitar_attention
+            && !self.driver_unbound
+            && !self.suspended
+    }
+
     fn can_retry_guitar(&self, mac: bool) -> bool {
-        self.can_queue_guitar_retry(mac)
+        !self.optional_guitar_unseen()
+            && self.can_queue_guitar_retry(mac)
             && (self.guitar_verification_uncertain
                 || self.driver_unbound
                 || !matches!(self.guitar, Some((_, GuitarIdentity::Verified(_)))))
@@ -726,6 +740,7 @@ impl Bridge {
                         }
                     }
                     Guitar::Verified(firmware) => {
+                        self.guitar_attention = false;
                         self.remember_guitar(GuitarIdentity::Verified(firmware), generation);
                         self.last_guitar = Some(firmware);
                         self.status = if mac {
@@ -737,6 +752,7 @@ impl Bridge {
                         };
                     }
                     Guitar::Unverified(reply) => {
+                        self.guitar_attention = true;
                         self.guitar_verification_uncertain = false;
                         if reply.is_variax {
                             self.remember_guitar(
@@ -754,6 +770,7 @@ impl Bridge {
                         };
                     }
                     other => {
+                        self.guitar_attention = true;
                         if !matches!(other, Guitar::CleanupFailed | Guitar::DriverUnbound(_)) {
                             self.guitar = None;
                         }
@@ -2854,20 +2871,22 @@ impl DetectionService {
                         } else {
                             (
                                 support,
-                                Some(
+                                (!bridge.optional_guitar_unseen()).then(|| {
                                     attachment
                                         .readiness_reason
                                         .as_ref()
                                         .filter(|_| !attachment.identity_started)
                                         .cloned()
                                         .unwrap_or_else(|| {
-                                            if !mac && bridge.pod.is_none() && !bridge.pending() {
+                                            if !mac && bridge.pod.is_none() && bridge.pending() {
+                                                "Checking PODxt Live identity…".into()
+                                            } else if !mac && bridge.pod.is_none() {
                                                 bridge.status.clone()
                                             } else {
                                                 bridge.label_with_status(None, mac)
                                             }
-                                        }),
-                                ),
+                                        })
+                                }),
                                 bridge.firmware_warning,
                                 bridge.pod_warning,
                                 bridge.can_retry_guitar(mac),

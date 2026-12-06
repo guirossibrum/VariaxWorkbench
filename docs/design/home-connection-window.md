@@ -83,3 +83,16 @@ cleanup retain separate handling. Verify a fresh download in a new process
 and RAM reuse after a verified reconnect within that process. The packaged
 Linux and macOS hardware checks are pending. Correlate the state and retry
 evidence through [#320](https://github.com/guirossibrum/VariaxWorkbench/issues/320).
+
+## PODxt without a guitar (#550)
+
+An optional guitar that has never been identified does not create a missing
+guitar message or Retry action on the PODxt editor or Home. A verified
+previous guitar and actual identity or cleanup errors keep their recovery
+status. Discovery still runs: the owner observed a late VDI attachment on
+Build 910, and native notice delivery is not established on every route
+([#201](https://github.com/guirossibrum/VariaxWorkbench/issues/201),
+[#310](https://github.com/guirossibrum/VariaxWorkbench/issues/310#issuecomment-7460579505)).
+The existing paced, attachment-scoped identity checks therefore remain the
+fallback when no notice arrives; the Linux absent interval is three seconds.
+This retains the checked route and does not add an exchange or gate override.
