@@ -72,10 +72,20 @@ impl PodBundleLibrary {
                 .map(|unit| u16::from_be_bytes(*unit))
                 .take_while(|&unit| unit != 0)
                 .collect();
-            let name = String::from_utf16(&units)
-                .map_err(|_| ToneError::format("invalid UTF-16 bank name"))?
-                .trim_end()
-                .to_owned();
+            let decoded = String::from_utf16(&units)
+                .map_err(|_| ToneError::format("invalid UTF-16 bank name"))?;
+            let name = if collection && preset::container(&bytes, bank, b"FLDR") {
+                // Line 6 Edit strips ASCII spaces on reload, but keeps one
+                // when a nonempty name consists entirely of spaces.
+                let trimmed = decoded.trim_end_matches(' ');
+                if trimmed.is_empty() && !decoded.is_empty() {
+                    " ".to_owned()
+                } else {
+                    trimmed.to_owned()
+                }
+            } else {
+                decoded.trim_end().to_owned()
+            };
             let mut entry_ranges = Vec::new();
             let mut tone_names = Vec::new();
             let mut child_spans = Vec::with_capacity(children.len());

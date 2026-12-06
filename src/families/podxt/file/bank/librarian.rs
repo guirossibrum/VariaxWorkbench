@@ -497,7 +497,7 @@ fn bank_span(bank: &PodBundleBank) -> Range<usize> {
 
 fn folder_name(name: &str) -> Result<[u8; 64], ToneError> {
     let units: Vec<_> = name.encode_utf16().collect();
-    if name.trim().is_empty() || units.len() > 32 || name.contains('\0') {
+    if name.is_empty() || units.len() > 32 || name.contains('\0') {
         return Err(ToneError::format(
             "Enter a folder name of up to 32 UTF-16 units.",
         ));
@@ -572,6 +572,25 @@ pub fn save_selected_podxt_tones(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn collection_name_rules_are_scoped_to_editable_folders() {
+        let mut collection = new_empty_podxt_collection().unwrap();
+        for invalid in ["", "x\0y", &"a".repeat(33)] {
+            assert!(collection.add_folder(invalid).is_err());
+        }
+        collection.rename_folder(0, "A\u{a0}").unwrap();
+        assert_eq!(collection.bank_name(0), Some("A\u{a0}"));
+        collection
+            .insert_tone(0, 0, &PodTone::new_podxt_tone("Test").unwrap())
+            .unwrap();
+        let mut fixed = collection.as_bytes().to_vec();
+        fixed[8..12].copy_from_slice(b"L6BA");
+        let folder = fixed.windows(4).position(|part| part == b"FLDR").unwrap();
+        fixed[folder..folder + 4].copy_from_slice(b"BANK");
+        let fixed = PodBundleLibrary::parse(fixed).unwrap();
+        assert_eq!(fixed.bank_name(0), Some("A"));
+    }
 
     #[test]
     fn grouped_folders_swap_or_insert_in_tree_order_and_copy_without_mutating_source() {

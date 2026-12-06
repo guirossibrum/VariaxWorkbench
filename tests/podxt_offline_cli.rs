@@ -1396,6 +1396,57 @@ fn librarian_fixed_bank_move_matches_editor_move_and_preserves_bytes() {
 }
 
 #[test]
+fn collection_folder_names_preserve_bytes_and_original_reload_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.l6c");
+    success(cli(["library", "new", source.to_str().unwrap()]));
+    for (index, (name, expected)) in [
+        (" ", " "),
+        ("   ", " "),
+        ("Tone  ", "Tone"),
+        ("Tone\u{a0}", "Tone\u{a0}"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let output = dir.path().join(format!("{index}.l6c"));
+        success(cli([
+            "library",
+            "add-folder",
+            source.to_str().unwrap(),
+            output.to_str().unwrap(),
+            name,
+        ]));
+        let bytes = fs::read(&output).unwrap();
+        let info = bytes.windows(4).rposition(|part| part == b"BINF").unwrap();
+        let mut encoded = vec![0; 64];
+        for (unit, pair) in name.encode_utf16().zip(encoded.as_chunks_mut::<2>().0) {
+            pair.copy_from_slice(&unit.to_be_bytes());
+        }
+        assert_eq!(&bytes[info + 12..info + 76], &encoded);
+        let reopened = PodBundleLibrary::parse(bytes).unwrap();
+        assert_eq!(reopened.bank_name(1), Some(expected));
+        let browse = success(cli(["library", "browse", output.to_str().unwrap()]));
+        assert!(
+            browse.contains(&format!("bank 2\t{expected:?}")),
+            "{browse:?}"
+        );
+    }
+    let invalid = dir.path().join("invalid.l6c");
+    refusal(
+        cli([
+            "library",
+            "add-folder",
+            source.to_str().unwrap(),
+            invalid.to_str().unwrap(),
+            "",
+        ]),
+        "folder name",
+    );
+    assert!(!invalid.exists());
+}
+
+#[test]
 fn librarian_collection_moves_remain_available() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source.l6c");
