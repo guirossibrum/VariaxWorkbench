@@ -1449,3 +1449,153 @@ fn librarian_collection_moves_remain_available() {
     assert_eq!(result.preset_count(0), Some(1));
     assert_eq!(result.tone(1, 0).unwrap().name(), "Second");
 }
+
+#[test]
+fn librarian_delete_locked_only_refuses_without_publishing() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("fixed.l6b");
+    let output = dir.path().join("output.l6b");
+    success(cli(["new-bank", source.to_str().unwrap()]));
+    let original = fs::read(&source).unwrap();
+    for selection in [&["1"][..], &["1:1"], &["1:1", "1:1"], &["1", "1:1"]] {
+        for occupied in [false, true] {
+            if occupied {
+                fs::write(&output, b"occupied").unwrap();
+            }
+            let args = [
+                "library",
+                "delete",
+                source.to_str().unwrap(),
+                output.to_str().unwrap(),
+            ];
+            let result = cli(args
+                .into_iter()
+                .chain(selection.iter().copied())
+                .chain(["--confirm"]));
+            refusal(result, "locked");
+            if occupied {
+                assert_eq!(fs::read(&output).unwrap(), b"occupied");
+                fs::remove_file(&output).unwrap();
+            } else {
+                assert!(!output.exists());
+            }
+            assert_eq!(fs::read(&source).unwrap(), original);
+        }
+    }
+    let result = cli([
+        "library",
+        "delete",
+        source.to_str().unwrap(),
+        output.to_str().unwrap(),
+        "1:1",
+        "99:1",
+        "--confirm",
+    ]);
+    assert!(!result.status.success());
+    assert!(!output.exists());
+    assert_eq!(fs::read(&source).unwrap(), original);
+}
+
+#[test]
+fn librarian_delete_preserves_mixed_unlocked_and_replacement_behavior() {
+    fn chunk(tag: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut out = tag.to_vec();
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        out.extend_from_slice(data);
+        if !data.len().is_multiple_of(2) {
+            out.push(0xa5);
+        }
+        out
+    }
+    fn bank(kind: &[u8; 4], tone: &[u8]) -> Vec<u8> {
+        let mut data = kind.to_vec();
+        data.extend(chunk(b"BINF", &[0; 68]));
+        data.extend_from_slice(tone);
+        chunk(b"LIST", &data)
+    }
+    let mut tone = include_bytes!("fixtures/podxt-whammy-synthetic.l6t").to_vec();
+    tone[8..12].copy_from_slice(b"L6PA");
+    let mut root = b"L6CO".to_vec();
+    root.extend(bank(b"BANK", &tone));
+    root.extend(bank(b"FLDR", &tone));
+    let mixed = chunk(b"FORM", &root);
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("mixed.l6c");
+    let output = dir.path().join("partial.l6c");
+    fs::write(&source, &mixed).unwrap();
+    success(cli([
+        "library",
+        "delete",
+        source.to_str().unwrap(),
+        output.to_str().unwrap(),
+        "1:1",
+        "2:1",
+        "--confirm",
+    ]));
+    let after = PodBundleLibrary::parse(fs::read(&output).unwrap()).unwrap();
+    assert_eq!(after.tone(0, 0).unwrap().as_bytes(), tone);
+    assert_eq!(after.preset_count(1), Some(0));
+    assert_eq!(fs::read(&source).unwrap(), mixed);
+    let folder_deleted = dir.path().join("folder-deleted.l6c");
+    success(cli([
+        "library",
+        "delete",
+        source.to_str().unwrap(),
+        folder_deleted.to_str().unwrap(),
+        "2",
+        "--confirm",
+    ]));
+    let remaining = PodBundleLibrary::parse(fs::read(folder_deleted).unwrap()).unwrap();
+    assert_eq!(remaining.bank_count(), 1);
+    assert_eq!(remaining.tone(0, 0).unwrap().as_bytes(), tone);
+
+    let fixed = dir.path().join("fixed.l6b");
+    let unlocked = dir.path().join("unlocked.l6c");
+    let deleted = dir.path().join("deleted.l6c");
+    let replacement = dir.path().join("replacement.l6t");
+    let pasted = dir.path().join("pasted.l6b");
+    success(cli(["new-bank", fixed.to_str().unwrap()]));
+    success(cli([
+        "extract",
+        fixed.to_str().unwrap(),
+        replacement.to_str().unwrap(),
+        "1:1",
+    ]));
+    success(cli([
+        "library",
+        "paste",
+        fixed.to_str().unwrap(),
+        pasted.to_str().unwrap(),
+        "1:2",
+        replacement.to_str().unwrap(),
+        "--confirm",
+    ]));
+    let fixed_bundle = PodBundleLibrary::parse(fs::read(&fixed).unwrap()).unwrap();
+    let pasted_bundle = PodBundleLibrary::parse(fs::read(&pasted).unwrap()).unwrap();
+    assert_eq!(fixed_bundle.entry_count(), pasted_bundle.entry_count());
+    assert_eq!(
+        pasted_bundle.tone(0, 1).unwrap().as_bytes(),
+        fs::read(&replacement).unwrap()
+    );
+    success(cli([
+        "library",
+        "unlock",
+        fixed.to_str().unwrap(),
+        unlocked.to_str().unwrap(),
+        "--confirm",
+    ]));
+    success(cli([
+        "library",
+        "delete",
+        unlocked.to_str().unwrap(),
+        deleted.to_str().unwrap(),
+        "1:1",
+        "--confirm",
+    ]));
+    let unlocked_bundle = PodBundleLibrary::parse(fs::read(unlocked).unwrap()).unwrap();
+    let deleted_bundle = PodBundleLibrary::parse(fs::read(deleted).unwrap()).unwrap();
+    assert_eq!(
+        deleted_bundle.entry_count() + 1,
+        unlocked_bundle.entry_count()
+    );
+}
