@@ -808,18 +808,15 @@ fn expected_cached_bridge_binding_only_shows_the_pod_while_checking() {
     assert_eq!(tabs[0].0, "podxt");
     assert_eq!(
         tabs[0].2.device.guitar_status.as_deref(),
-        Some("Guitar: checking…")
+        Some("Checking PODxt Live identity…")
     );
     let parent = tabs[0].2.device.key.attachment.clone();
     source.finish(parent.clone(), SimulatedGuitar::Silent);
     tick(&ctx, &mut app);
     let tabs = entries(&app);
     assert_eq!(tabs.len(), 1);
-    assert_eq!(
-        tabs[0].2.device.guitar_status.as_deref(),
-        Some("Guitar: no guitar answered")
-    );
-    assert!(tabs[0].2.device.refresh_guitar);
+    assert_eq!(tabs[0].2.device.guitar_status, None);
+    assert!(!tabs[0].2.device.refresh_guitar);
     source.guitar(parent);
     tick(&ctx, &mut app);
     assert_eq!(entries(&app).len(), 1);
@@ -840,7 +837,7 @@ fn preflight_or_local_contention_stays_in_checking_status() {
     tick(&ctx, &mut app);
     assert_eq!(
         entries(&app)[0].2.device.guitar_status.as_deref(),
-        Some("Guitar: checking…")
+        Some("Checking PODxt Live identity…")
     );
 }
 
@@ -850,7 +847,10 @@ fn refresh_button_waits_while_the_rig_is_busy_and_opens_only_after_verification(
     source.usb(true, false);
     tick(&ctx, &mut app);
     let attachment = entries(&app)[0].2.device.key.attachment.clone();
-    source.finish(attachment.clone(), SimulatedGuitar::Silent);
+    source.finish(
+        attachment.clone(),
+        SimulatedGuitar::Unavailable("injected identity failure".into()),
+    );
     tick(&ctx, &mut app);
     source
         .0
@@ -953,15 +953,7 @@ fn pod_notices_trigger_identity_and_duplicates_do_not_recheck() {
     source.notice(&attachment, SimulatedNotice::Connected);
     tick(&ctx, &mut app);
     assert_eq!(entries(&app).len(), 1, "a notice alone cannot add a tab");
-    assert!(
-        entries(&app)[0]
-            .2
-            .device
-            .guitar_status
-            .as_ref()
-            .unwrap()
-            .contains("checking")
-    );
+    assert_eq!(entries(&app)[0].2.device.guitar_status, None);
     source.guitar(attachment.clone());
     tick(&ctx, &mut app);
     let tabs = entries(&app);
@@ -3772,13 +3764,40 @@ fn finish_frame_guitar_download(ctx: &egui::Context, app: &mut Workbench) {
 
 #[cfg(feature = "usb")]
 #[test]
+fn pod_only_startup_hides_optional_guitar_during_rechecks() {
+    let (ctx, mut app, source, _) = startup_with_pod_and_no_guitar(None);
+    let relay = app.detection.as_ref().unwrap().attachment_key("8-2.1");
+    for _ in 0..3 {
+        let quiet = frame(&ctx, &mut app, vec![]);
+        assert!(!has_label(&quiet.shapes, "Retry guitar connection"));
+        assert!(!has_label(&quiet.shapes, "Guitar: no guitar answered"));
+        assert!(!has_label(&quiet.shapes, "Guitar: checking…"));
+        let before = source.0.borrow().completed.len();
+        source.finish(relay.clone(), SimulatedGuitar::Silent);
+        app.detection
+            .as_mut()
+            .unwrap()
+            .make_linux_guitar_poll_due(&relay);
+        tick(&ctx, &mut app);
+        assert_eq!(source.0.borrow().completed.len(), before + 1);
+        assert_eq!(entries(&app)[0].2.device.guitar_status, None);
+        assert!(!entries(&app)[0].2.device.refresh_guitar);
+    }
+    click_sync_label(&ctx, &mut app, "Home");
+    let home = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&home.shapes, "Open PODxt Live"));
+    assert!(!has_label(&home.shapes, "Retry guitar connection"));
+}
+
+#[cfg(feature = "usb")]
+#[test]
 fn retry_verifying_the_first_guitar_after_startup_closes_downloads_automatically() {
     let (ctx, mut app, source, pod) = startup_with_pod_and_no_guitar(None);
     let relay = app.detection.as_ref().unwrap().attachment_key("8-2.1");
     let pod_tab = app.tabs.active;
     enable_frame_guitar_reader(&ctx);
 
-    detection_button(&ctx, &mut app, "retry-guitar");
+    app.refresh_guitar(&ctx, &relay);
     source.guitar(relay);
     tick(&ctx, &mut app);
     assert_eq!(
@@ -4851,7 +4870,7 @@ fn home_only_offers_live_editors_for_verified_devices() {
     app.connections.dismiss();
     let healthy_pod = frame(&ctx, &mut app, vec![]);
     assert!(has_label(&healthy_pod.shapes, "Open PODxt Live"));
-    assert!(has_label(&healthy_pod.shapes, "Retry guitar connection"));
+    assert!(!has_label(&healthy_pod.shapes, "Retry guitar connection"));
     let y = |label| visible_label_position(&healthy_pod, label).unwrap().y;
     assert!(y("Connecting") < y("Open PODxt Live"));
     assert!(y("Open PODxt Live") < y("Supported"));
