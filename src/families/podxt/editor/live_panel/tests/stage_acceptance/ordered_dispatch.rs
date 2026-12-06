@@ -834,50 +834,66 @@ fn linux_sidebar_sends_one_program_without_readback_or_a_reply() {
 
 #[test]
 fn linux_sidebar_leaves_the_playing_tone_visible_on_a_send_failure() {
-    let ctx = egui::Context::default();
-    let (a, b) = recall_pair();
-    let saved_a = valid_dump("Saved 2A");
-    let saved_b = valid_dump("Saved 2B");
-    let (mut app, _, steps) = recall_startup(&ctx, &saved_a);
-    let log = EditorLog::attach(&ctx, &mut app);
-    let mut script = startup_library(&saved_a, &saved_b);
-    script.extend(cached_recall::fast_requests(b));
-    let (reached, wait) = mpsc::channel();
-    let (send_result, acknowledge) = mpsc::channel();
-    let receiver = RetainedReceiver::start(&app.podxt().live, script, Some((reached, acknowledge)));
-    download_startup_bank(&ctx, &mut app, &steps);
-    click_text(&ctx, &mut app, "2B  Saved 2B");
-    wait.recv_timeout(WAIT).unwrap();
-    send_result
-        .send(Err("Scripted MIDI send failure.".into()))
-        .unwrap();
-    finish_action(&ctx, &mut app, &steps);
-    receiver.finish();
+    use variax_workbench::session_log::Severity;
+    for level in [Severity::Trace, Severity::Error] {
+        let ctx = egui::Context::default();
+        let (a, b) = recall_pair();
+        let saved_a = valid_dump("Saved 2A");
+        let saved_b = valid_dump("Saved 2B");
+        let (mut app, _, steps) = recall_startup(&ctx, &saved_a);
+        let log = EditorLog::attach_with_level(&ctx, &mut app, level);
+        let mut script = startup_library(&saved_a, &saved_b);
+        script.extend(cached_recall::fast_requests(b));
+        let (reached, wait) = mpsc::channel();
+        let (send_result, acknowledge) = mpsc::channel();
+        let receiver =
+            RetainedReceiver::start(&app.podxt().live, script, Some((reached, acknowledge)));
+        download_startup_bank(&ctx, &mut app, &steps);
+        click_text(&ctx, &mut app, "2B  Saved 2B");
+        wait.recv_timeout(WAIT).unwrap();
+        send_result
+            .send(Err("Scripted MIDI send failure.".into()))
+            .unwrap();
+        finish_action(&ctx, &mut app, &steps);
+        receiver.finish();
 
-    rendered(
-        &ctx,
-        &mut app,
-        &["Playing · 2A", "Could not send the channel switch."],
-    );
-    assert_eq!(app.podxt().live.playing_channel(), Some(a));
-    assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&saved_a));
-    let rows = operation_for(
-        &log.read(&["Saved 2A", "Saved 2B", "Scripted MIDI send failure"]),
-        b,
-    );
-    assert_eq!(
-        rows.iter()
-            .filter(|row| row["observation"]["stage"] == "Send"
-                && row["observation"]["outcome"] != "Started")
-            .count(),
-        1
-    );
-    assert!(
-        rows.iter()
-            .any(|row| row["observation"]["podxt"]["phase"] == "send"
-                && row["observation"]["outcome"] == "Failed")
-    );
-    assert!(!rows.iter().any(|row| row["disposition"] == "applied"));
+        rendered(
+            &ctx,
+            &mut app,
+            &["Playing · 2A", "Could not send the channel switch."],
+        );
+        assert_eq!(app.podxt().live.playing_channel(), Some(a));
+        assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&saved_a));
+        let records = log.read(&["Saved 2A", "Saved 2B", "Scripted MIDI send failure"]);
+        if level == Severity::Error {
+            assert!(!records.is_empty());
+            assert!(records.iter().all(|row| row["severity"] == "ERROR"));
+            assert!(records.iter().any(|row| row["reason"] == "failed"));
+            continue;
+        }
+        let rows = operation_for(&records, b);
+        assert!(
+            rows.iter()
+                .any(|row| row["severity"] == "WARN" && row["observation"]["outcome"] == "Failed")
+        );
+        assert!(
+            rows.iter()
+                .any(|row| row["severity"] == "ERROR" && row["reason"] == "failed")
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row["observation"]["stage"] == "Send"
+                    && row["observation"]["outcome"] != "Started")
+                .count(),
+            1
+        );
+        assert!(
+            rows.iter()
+                .any(|row| row["observation"]["podxt"]["phase"] == "send"
+                    && row["observation"]["outcome"] == "Failed")
+        );
+        assert!(!rows.iter().any(|row| row["disposition"] == "applied"));
+    }
 }
 
 #[test]
@@ -1272,6 +1288,10 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
         assert_eq!(app.podxt().live.save_ingress.revision(), baseline);
         assert!(!app.podxt().live.library_needs_verification());
 
+        if let Some((log, _)) = &trace {
+            app.podxt_mut().live.editor.use_session_log(log.clone());
+            crate::editor::podxt_panel::diagnostics::use_log(&ctx, log.clone());
+        }
         click_text(&ctx, &mut app, "2B  Saved 2B");
         finish_action(&ctx, &mut app, &steps);
         assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&saved_b));
@@ -1503,6 +1523,74 @@ fn check_build_591_trace(text: &str) {
             );
         }
     }
+    let waiting = position(&records, |row| {
+        row["endpoint"] == "podxt"
+            && row["category"] == "connection_card"
+            && row["status"] == "waiting"
+    });
+    let progress = position(&records, |row| {
+        row["endpoint"] == "podxt"
+            && row["category"] == "connection_card"
+            && row["status"] == "sync_progress"
+    });
+    let complete = position(&records, |row| {
+        row["endpoint"] == "podxt"
+            && row["category"] == "connection_card"
+            && row["status"] == "sync_complete"
+    });
+    assert!(waiting < progress && progress < complete);
+    assert_eq!(
+        records[waiting]["operation"],
+        records[progress]["operation"]
+    );
+    assert_eq!(
+        records[progress]["operation"],
+        records[complete]["operation"]
+    );
+    assert_eq!(records[progress]["total"], 299);
+    assert_eq!(records[waiting]["severity"], "INFO");
+    assert_eq!(records[progress]["severity"], "DEBUG");
+    assert_eq!(records[complete]["severity"], "INFO");
+    let interrupted = position(&records, |row| {
+        row["outcome"] == "interrupted" && row["reason"] == "superseded_by_verification"
+    });
+    let holder = &records[interrupted]["operation"];
+    let requester = &records[interrupted]["caused_by"];
+    let waiting_for_holder = position(&records, |row| {
+        row["category"] == "route_use"
+            && row["state"] == "waiting"
+            && row["holder_operation"] == *holder
+            && row["operation"] == *requester
+    });
+    let recovered = position(&records, |row| {
+        row["outcome"] == "recovered" && row["caused_by"] == *holder
+    });
+    assert!(waiting_for_holder < interrupted && interrupted < recovered);
+    assert_eq!(records[interrupted]["severity"], "WARN");
+    assert_eq!(records[recovered]["severity"], "INFO");
+    let (a, b) = recall_pair();
+    for target in [a, b] {
+        let operation = operation_for(&records, target);
+        let send = position(&operation, program_sent);
+        let cached = position(&operation, |row| {
+            row["reason"] == "sent" && row["evidence"] == "cached_slot"
+        });
+        let applied = position(&operation, |row| {
+            row["control"] == "podxt_channel" && row["disposition"] == "applied"
+        });
+        assert_eq!(operation.iter().filter(|row| program_sent(row)).count(), 1);
+        assert!(send < cached && cached < applied);
+        assert_eq!(
+            operation[send]["observation"]["route"],
+            "linux_podxt_raw_midi"
+        );
+        assert!(operation[send]["observation"]["duration_ms"].is_number());
+        assert!(
+            operation
+                .iter()
+                .all(|row| row["session_id"] == records[waiting]["session_id"])
+        );
+    }
     let events: Vec<_> = records
         .into_iter()
         .filter(|record| record["endpoint"] == "variax")
@@ -1521,6 +1609,8 @@ fn check_build_591_trace(text: &str) {
     assert_eq!(retries.len(), 2);
     for (offset, &(retry_index, retry)) in retries.iter().enumerate() {
         assert_eq!(retry["reason"], "identity_incomplete_second_reply");
+        assert_eq!(retry["severity"], "INFO");
+        assert!(retry["retry"]["delay_ms"].as_u64().is_some_and(|ms| ms > 0));
         assert_eq!(retry["route"], "linux_variax_via_podxt_usb");
         assert_eq!(retry["retry"]["attempt"], offset + 2);
         let sends: Vec<_> = events
@@ -1545,6 +1635,12 @@ fn check_build_591_trace(text: &str) {
             .collect::<Vec<_>>();
         assert!(observations.iter().any(|event| {
             event["variax"]["operation"] == "Preflight" && event["outcome"] == "Incomplete"
+        }));
+        assert!(events[..retry_index].iter().any(|event| {
+            event["operation"] == retry["operation"]
+                && event["observation"]["variax"]["operation"] == "Preflight"
+                && event["observation"]["outcome"] == "Incomplete"
+                && event["severity"] == "WARN"
         }));
         assert!(
             observations

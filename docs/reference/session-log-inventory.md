@@ -838,7 +838,7 @@ from the private run.
 
 ## Integration points
 
-- **#384**. Bind the admitted sync card to its operation with
+- **#384**. The shell binds the admitted sync card to its operation with
   `Connections::observe_sync_status`. At the scheduling boundary write
   `route_use` when ownership is contested, acquired, yielded or released.
   Name the observed holder, if available, and record elapsed wait and a
@@ -848,8 +848,8 @@ from the private run.
   `connection_recovered` when that interrupted work is verified, and
   `connection_reason` with `Failed` for a terminal decision. Exercise
   overlapping work with fake workers and assert both visible card and log order.
-- **#386**. Preserve the switch operation across the actual drain, settle
-  and verification waits. Emit typed boundaries in the shared PODxt
-  diagnostics and serialize them under the existing transport vocabulary,
-  with measured duration and outcome. Assert the phase order against the
-  fake switch transcript and keep its sends and wait behavior intact.
+- **#386**. The approved normal selection sends one Program Change before
+  showing the cached tone. The operation records the send and optional
+  matching echoes; it does not perform the historical drain, settle or
+  post-verification waits. Separate checked procedures retain their own waits.
+  See the [channel switch audit](../research/podxt-channel-switch-audit.md).

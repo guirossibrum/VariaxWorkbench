@@ -1752,9 +1752,17 @@ pub(super) struct EditorLog {
 
 impl EditorLog {
     pub(super) fn attach(ctx: &egui::Context, app: &mut Workbench) -> Self {
+        Self::attach_with_level(ctx, app, Severity::Trace)
+    }
+
+    pub(super) fn attach_with_level(
+        ctx: &egui::Context,
+        app: &mut Workbench,
+        level: Severity,
+    ) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let (sink, guard) =
-            SessionLog::open_lossless_for_test(Some(folder.path().join("logs")), Severity::Trace);
+            SessionLog::open_lossless_for_test(Some(folder.path().join("logs")), level);
         app.podxt_mut().live.editor.use_session_log(sink.clone());
         crate::editor::podxt_panel::diagnostics::use_log(ctx, sink.clone());
         Self {
