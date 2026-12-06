@@ -1610,10 +1610,11 @@ this does not establish hardware behavior or stored-slot persistence.
 A separate **synthetic host model**, based on the static flag-clear store
 order in the [host catalog](../reference/x3-wire-transactions.md#store),
 checks equal and unequal bytes on success and on negative first- or
-second-tone results. **Static, Windows PE:** a negative first result skips
-the second send, but the comparison still runs; differing bytes send
-command 3 even after either failure. This continuation is not independently
-verified for macOS. The synthetic model treats statuses as call results;
+second-tone results. **Static, Windows PE and macOS i386 Mach-O:** a
+negative first result skips the second send, but the comparison still runs;
+differing bytes send command 3 even after either failure. The instruction
+locations are in the [host catalog](../reference/x3-wire-transactions.md#store).
+The reconstructed synthetic model treats statuses as call results;
 it does not execute GearBox or establish actual reply and timing behavior.
 The command's meaning remains unverified. In separate **emulated** bean
 and Live runs, the fixture primes command 3 to 1 and confirms it with a
