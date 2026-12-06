@@ -8,38 +8,72 @@
     "equal_zero": [
       "select-slot",
       "send-tone-0",
-      "wait-tone-0",
+      "tone-0-result",
       "send-tone-1",
-      "wait-tone-1"
+      "tone-1-result",
+      "return-success"
     ],
     "equal_nonzero": [
       "select-slot",
       "send-tone-0",
-      "wait-tone-0",
+      "tone-0-result",
       "send-tone-1",
-      "wait-tone-1"
+      "tone-1-result",
+      "return-success"
     ],
     "forward": [
       "select-slot",
       "send-tone-0",
-      "wait-tone-0",
+      "tone-0-result",
       "send-tone-1",
-      "wait-tone-1",
-      "command-3-value-1"
+      "tone-1-result",
+      "command-3-value-1",
+      "return-success"
     ],
     "reversed": [
       "select-slot",
       "send-tone-0",
-      "wait-tone-0",
+      "tone-0-result",
       "send-tone-1",
-      "wait-tone-1",
-      "command-3-value-0"
+      "tone-1-result",
+      "command-3-value-0",
+      "return-success"
     ],
-    "first_failure": [
+    "first_failure_equal": [
       "select-slot",
       "send-tone-0",
-      "wait-tone-0"
+      "tone-0-result",
+      "return-failure"
+    ],
+    "first_failure_different": [
+      "select-slot",
+      "send-tone-0",
+      "tone-0-result",
+      "command-3-value-1",
+      "return-failure"
+    ],
+    "second_failure_equal": [
+      "select-slot",
+      "send-tone-0",
+      "tone-0-result",
+      "send-tone-1",
+      "tone-1-result",
+      "return-failure"
+    ],
+    "second_failure_different": [
+      "select-slot",
+      "send-tone-0",
+      "tone-0-result",
+      "send-tone-1",
+      "tone-1-result",
+      "command-3-value-0",
+      "return-failure"
     ]
+  },
+  "synthetic_property_input": {
+    "channel": 3,
+    "property_byte": 1,
+    "scope": "fixture input; not a universal librarian counter"
   },
   "memory": {
     "flash": "big-endian file words reversed into little-endian memory at 0x80040000",

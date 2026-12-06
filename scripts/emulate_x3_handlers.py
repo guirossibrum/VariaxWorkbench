@@ -58,8 +58,16 @@ def header_for(total_bytes):
     return 0x400A0000 | ((total_bytes // 4) - 1)
 
 
-def host_message(opcode, arguments, payload=b"", header=None):
-    command = (opcode << 24) | 0x301
+# Explicit synthetic fixture input, not a universal librarian counter.
+FIXTURE_CHANNEL = 3
+FIXTURE_PROPERTY_BYTE = 1
+
+
+def host_message(opcode, arguments, payload=b"", header=None, *,
+                 channel=FIXTURE_CHANNEL, property_byte=FIXTURE_PROPERTY_BYTE):
+    if not (0 <= channel <= 0xff and 0 <= property_byte <= 0xff):
+        raise ValueError("synthetic channel and property byte must fit in one byte")
+    command = (opcode << 24) | (channel << 8) | property_byte
     body = le32(command) + b"".join(le32(item) for item in arguments) + payload
     total = 4 + len(body)
     resolved = header_for(total) if header is None else header
@@ -420,35 +428,47 @@ def store_tones(tone0, tone1):
     return bytes(first), bytes(second)
 
 
-def host_store_model(first_status, first_byte, second_byte):
-    """Model only the catalogued flag-clear host branch, not receiver replies."""
-    events = ["select-slot", "send-tone-0", "wait-tone-0"]
-    if first_status & 0x80000000:
-        return events
-    events.extend(["send-tone-1", "wait-tone-1"])
+def host_store_model(first_status, first_byte, second_byte, second_status=0):
+    """Model the traced Windows flag-clear branch with synthetic outcomes."""
+    events = ["select-slot", "send-tone-0", "tone-0-result"]
+    failed = bool(first_status & 0x80000000)
+    if not failed:
+        events.extend(["send-tone-1", "tone-1-result"])
+        failed = bool(second_status & 0x80000000)
     if first_byte != second_byte:
         events.append(f"command-3-value-{int(first_byte == 0)}")
+    events.append("return-failure" if failed else "return-success")
     return events
 
 
 def host_model_checks():
-    prefix = ["select-slot", "send-tone-0", "wait-tone-0"]
-    success = prefix + ["send-tone-1", "wait-tone-1"]
+    prefix = ["select-slot", "send-tone-0", "tone-0-result"]
+    both = prefix + ["send-tone-1", "tone-1-result"]
     cases = {
         "equal_zero": host_store_model(0, 0, 0),
         "equal_nonzero": host_store_model(0, 1, 1),
         "forward": host_store_model(0, 0, 1),
         "reversed": host_store_model(0, 1, 0),
-        "first_failure": host_store_model(0x80000001, 0, 1),
+        "first_failure_equal": host_store_model(0x80000001, 0, 0),
+        "first_failure_different": host_store_model(0x80000001, 0, 1),
+        "second_failure_equal": host_store_model(0, 0, 0, 0x80000001),
+        "second_failure_different": host_store_model(0, 1, 0, 0x80000001),
     }
     expected = {
-        "equal_zero": success, "equal_nonzero": success,
-        "forward": success + ["command-3-value-1"],
-        "reversed": success + ["command-3-value-0"],
-        "first_failure": prefix,
+        "equal_zero": both + ["return-success"],
+        "equal_nonzero": both + ["return-success"],
+        "forward": both + ["command-3-value-1", "return-success"],
+        "reversed": both + ["command-3-value-0", "return-success"],
+        "first_failure_equal": prefix + ["return-failure"],
+        "first_failure_different": prefix + ["command-3-value-1", "return-failure"],
+        "second_failure_equal": both + ["return-failure"],
+        "second_failure_different": both + ["command-3-value-0", "return-failure"],
     }
     if cases != expected:
-        raise ValueError("synthetic host store model moved")
+        raise ValueError("synthetic Windows host store model moved")
+    sample = host_message(0x04, [0], channel=3, property_byte=2)
+    if sample["command"] != "0x04000302":
+        raise ValueError("synthetic property input was not applied")
     return cases
 
 
@@ -616,6 +636,11 @@ def catalog(bean_blob, live_blob):
         "claim": "emulated in Unicorn with substituted SRAM bodies, a forced gate word, and a zero page; queued reply bytes are emulation output; request layouts follow the GearBox catalog; r1 as a dword count is inferred",
         "coverage": "emulated",
         "synthetic_host_model": host_model_checks(),
+        "synthetic_property_input": {
+            "channel": FIXTURE_CHANNEL,
+            "property_byte": FIXTURE_PROPERTY_BYTE,
+            "scope": "fixture input; not a universal librarian counter",
+        },
         "memory": {
             "flash": "big-endian file words reversed into little-endian memory at 0x80040000",
             "sram": "zeroed 0x40000000-0x40100000",

@@ -295,15 +295,23 @@ below `0x80` and the slot is occupied:
    `0x8000a002` is a different function. This store branch returns 0.
 2. Opcode `0x27` with the slot. No wait.
 3. Pad both names, as above.
-4. Opcode `0x04`, index 0, first tone. Wait 500 ms. Stop if that status
-   is negative.
-5. Opcode `0x04`, index 1, second tone. Wait 500 ms.
+4. Opcode `0x04`, index 0, first tone. A nonnegative immediate send is
+   followed by a wait of up to 500 ms. On a negative result the Windows
+   branch skips index 1 and continues at the comparison in step 6.
+5. Otherwise opcode `0x04`, index 1, second tone. A nonnegative immediate
+   send is followed by a wait of up to 500 ms. The Windows path continues
+   at step 6 even if this result is negative.
 6. If record byte `0x59` differs from record byte `0x859`, session
    command `3` with value 1 when byte `0x59` is 0, else 0. Those record
    bytes are tone offset `0x55` in each half. **Static** comparison.
    **Unverified** name. It is a candidate for the Dual Tone lock only
    because the two tones are compared. Do not treat it as CC 67.
-7. Strip the padded spaces.
+7. Strip the padded spaces. The detailed negative-result continuation above
+   is **static, Windows PE**, not yet independently checked on macOS.
+
+The store uses the librarian property object. Its channel and counter byte
+are object inputs; the first editor-session `0x301` inference above is not
+a universal librarian value.
 
 When the flag is nonzero the same function reads slot `0xffffffff` into
 the first half and strips both names. It does not send opcode `0x27` or
