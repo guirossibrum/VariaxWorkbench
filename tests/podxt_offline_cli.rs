@@ -783,3 +783,162 @@ fn delay_bits_dispatch_keeps_other_models_numeric_control() {
     assert_eq!(fs::read(&source).unwrap(), original);
     assert!(output.exists());
 }
+
+#[test]
+fn stomp_wave_all_cli_choices_match_gui_setter_and_preserve_files() {
+    use variax_workbench::pod_preset::StompWaveSelection;
+    let original = include_bytes!("fixtures/podxt-stomp-wave-synthetic.l6t");
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.l6t");
+    fs::write(&source, original).unwrap();
+    for choice in StompWaveSelection::ALL {
+        let output = dir.path().join(format!("{}.l6t", choice.label()));
+        let noop = dir.path().join(format!("noop-{}.l6t", choice.label()));
+        let bits = format!("0x{:x}", choice.float_bits());
+        let args = |input: &Path, target: &Path| {
+            [
+                "edit".to_owned(),
+                input.display().to_string(),
+                target.display().to_string(),
+                "--choice".to_owned(),
+                "STOMP_PARAM2".to_owned(),
+                bits.clone(),
+            ]
+        };
+        let mut expected = PodTone::parse(original.to_vec()).unwrap();
+        expected.set_stomp_wave_selection(choice).unwrap();
+        success(cli(args(&source, &output)));
+        assert_eq!(fs::read(&output).unwrap(), expected.as_bytes());
+        success(cli(args(&output, &noop)));
+        assert_eq!(fs::read(&noop).unwrap(), expected.as_bytes());
+        refusal(cli(args(&source, &output)), "exists");
+        assert_eq!(fs::read(&output).unwrap(), expected.as_bytes());
+        assert_eq!(fs::read(&source).unwrap(), original);
+    }
+    let mut invalid = original.to_vec();
+    let marker = [0x3f, 0x10, 0, 1, 0, 0, 0, 1, 0x3e, 0xcc, 0xcc, 0xcd];
+    let offset = invalid
+        .windows(marker.len())
+        .rposition(|part| part == marker)
+        .unwrap()
+        + 8;
+    for bits in [
+        f32::NAN.to_bits(),
+        f32::INFINITY.to_bits(),
+        f32::NEG_INFINITY.to_bits(),
+    ] {
+        invalid[offset..offset + 4].copy_from_slice(&bits.to_be_bytes());
+        fs::write(&source, &invalid).unwrap();
+        let output = dir.path().join("rejected.l6t");
+        refusal(
+            cli([
+                "edit",
+                source.to_str().unwrap(),
+                output.to_str().unwrap(),
+                "--choice",
+                "STOMP_PARAM2",
+                "0x3f60c183",
+            ]),
+            "non-finite",
+        );
+        assert!(!output.exists());
+        assert_eq!(fs::read(&source).unwrap(), invalid);
+    }
+}
+
+#[test]
+fn stomp_wave_cli_rejects_wrong_model_target_and_version() {
+    let original = include_bytes!("fixtures/podxt-stomp-wave-synthetic.l6t");
+    let dir = tempfile::tempdir().unwrap();
+    for case in ["model", "target", "version"] {
+        let mut bytes = original.to_vec();
+        let pinf = bytes.windows(4).position(|part| part == b"PINF").unwrap();
+        match case {
+            "model" => {
+                let offset = bytes
+                    .windows(4)
+                    .position(|part| part == 0x020a_0001u32.to_be_bytes())
+                    .unwrap();
+                bytes[offset..offset + 4].copy_from_slice(&0x020a_0000u32.to_be_bytes());
+            }
+            "target" => bytes[pinf + 12..pinf + 16].copy_from_slice(&0x0003_0005u32.to_be_bytes()),
+            "version" => bytes[pinf + 80..pinf + 84].copy_from_slice(&0u32.to_be_bytes()),
+            _ => unreachable!(),
+        }
+        let source = dir.path().join(format!("{case}.l6t"));
+        let target = dir.path().join(format!("{case}-output.l6t"));
+        fs::write(&source, &bytes).unwrap();
+        let result = cli([
+            "edit",
+            source.to_str().unwrap(),
+            target.to_str().unwrap(),
+            "--choice",
+            "STOMP_PARAM2",
+            "0x3f60c183",
+        ]);
+        assert!(!result.status.success(), "{case}: {result:?}");
+        assert!(!target.exists(), "{case}");
+        assert_eq!(fs::read(source).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn stomp_wave_accepts_eight_models_and_preserves_percent_and_harmony_dispatch() {
+    use variax_workbench::pod_preset::{STOMP_SYNTH_WAVE_MODEL_IDS, StompWaveSelection};
+    let original = include_bytes!("fixtures/podxt-stomp-wave-synthetic.l6t");
+    let dir = tempfile::tempdir().unwrap();
+    for model in STOMP_SYNTH_WAVE_MODEL_IDS {
+        let mut bytes = original.to_vec();
+        let offset = bytes
+            .windows(8)
+            .position(|part| part == [0x02, 0x0a, 0, 1, 0, 2, 0, 3])
+            .unwrap();
+        bytes[offset..offset + 4].copy_from_slice(&model.to_be_bytes());
+        let source = dir.path().join(format!("{model:x}.l6t"));
+        let output = dir.path().join(format!("{model:x}-out.l6t"));
+        fs::write(&source, &bytes).unwrap();
+        let mut expected = PodTone::parse(bytes.clone()).unwrap();
+        expected
+            .set_stomp_wave_selection(StompWaveSelection::Wave8)
+            .unwrap();
+        success(cli([
+            "edit",
+            source.to_str().unwrap(),
+            output.to_str().unwrap(),
+            "--choice",
+            "STOMP_PARAM2",
+            "0x3f60c183",
+        ]));
+        assert_eq!(fs::read(&output).unwrap(), expected.as_bytes());
+        assert_eq!(fs::read(&source).unwrap(), bytes);
+    }
+    let mut harmony = original.to_vec();
+    let offset = harmony
+        .windows(8)
+        .position(|part| part == [0x02, 0x0a, 0, 1, 0, 2, 0, 3])
+        .unwrap();
+    harmony[offset..offset + 4].copy_from_slice(&0x020a_0009u32.to_be_bytes());
+    let source = dir.path().join("harmony.l6t");
+    let edited = dir.path().join("harmony-edit.l6t");
+    let percent = dir.path().join("percent-edit.l6t");
+    fs::write(&source, &harmony).unwrap();
+    success(cli([
+        "edit",
+        source.to_str().unwrap(),
+        edited.to_str().unwrap(),
+        "--choice",
+        "STOMP_PARAM2",
+        "0x3f7efdfc",
+    ]));
+    success(cli([
+        "edit",
+        source.to_str().unwrap(),
+        percent.to_str().unwrap(),
+        "--set",
+        "STOMP_PARAM4",
+        "42",
+    ]));
+    assert_eq!(fs::read(&source).unwrap(), harmony);
+    assert_ne!(fs::read(&edited).unwrap(), harmony);
+    assert_ne!(fs::read(&percent).unwrap(), harmony);
+}

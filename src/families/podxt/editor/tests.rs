@@ -6384,6 +6384,7 @@ fn stomp_wave_gui_refuses_nonfinite_values_without_dirtying_the_library() {
         f32::NEG_INFINITY.to_bits(),
     ] {
         let (context, mut app) = app();
+        let log_capture = capture_close_log(&context);
         let directory = tempfile::tempdir().unwrap();
         let source = directory.path().join("nonfinite-stomp-wave.l6t");
         let original = sample_stomp_wave_pod_tone_with_bits(raw_bits);
@@ -6414,6 +6415,19 @@ fn stomp_wave_gui_refuses_nonfinite_values_without_dirtying_the_library() {
         ));
         assert!(!app.podxt().pod_library.is_dirty(0));
         assert!(app.podxt().pod_message.contains("non-finite"));
+        let (_dir, log, guard) = log_capture;
+        drop(guard);
+        let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let rows: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert!(
+            rows.iter()
+                .any(|row| row["podxt_file_control"] == "stomp_wave"
+                    && row["disposition"] == "failed"),
+            "{text}"
+        );
         const {
             assert!(!hardware_gates::is_locked(Gate::CurrentSettingsRead));
         }
@@ -7019,6 +7033,85 @@ fn delay_bits_gui_hides_choice_for_wrong_model_target_or_version() {
         app.select_test_editor::<PodxtEditor>();
         recording_frame_tall(&context, &mut app, vec![]);
         assert!(app.podxt().pod_delay_bits_choices.is_empty(), "{case}");
+        assert_eq!(app.podxt().pod_library.tone(0).unwrap().as_bytes(), bytes);
+        assert!(!app.podxt().pod_library.is_dirty(0));
+    }
+}
+
+#[test]
+fn stomp_wave_all_gui_choices_match_shared_fixture_and_log_once() {
+    use pod_preset::StompWaveSelection;
+    let original = include_bytes!("../../../../tests/fixtures/podxt-stomp-wave-synthetic.l6t");
+    for choice in StompWaveSelection::ALL {
+        let (context, mut app) = app();
+        let (dir, log, guard) = capture_close_log(&context);
+        let source = dir.path().join("private-source.l6t");
+        let saved = dir.path().join("copy.l6t");
+        std::fs::write(&source, original).unwrap();
+        app.dialogs = Box::new(FakeDialogs {
+            pod_open: [Some(source.clone())].into(),
+            pod_save: [Some(saved.clone())].into(),
+            ..Default::default()
+        });
+        click_pod(&context, &mut app, "open-pod");
+        click_pod(&context, &mut app, "load-pod");
+        recording_frame(&context, &mut app, vec![]);
+        select_stomp_wave_choice(&context, &mut app, choice);
+        select_stomp_wave_choice(&context, &mut app, choice);
+        let mut expected = pod_preset::PodTone::parse(original.to_vec()).unwrap();
+        expected.set_stomp_wave_selection(choice).unwrap();
+        assert_eq!(
+            app.podxt().pod_library.tone(0).unwrap().as_bytes(),
+            expected.as_bytes()
+        );
+        drop(guard);
+        let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let rows: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let records: Vec<_> = rows
+            .iter()
+            .filter(|row| row["podxt_file_control"] == "stomp_wave")
+            .collect();
+        assert_eq!(records.len(), 1, "{text}");
+        assert_eq!(records[0]["disposition"], "applied");
+        assert!(!text.contains("private-source"));
+        app.request_close(&context);
+        click_prompt(&context, &mut app, "save");
+        assert_eq!(std::fs::read(&source).unwrap(), original);
+        assert_eq!(std::fs::read(&saved).unwrap(), expected.as_bytes());
+    }
+}
+
+#[test]
+fn stomp_wave_gui_hides_choice_for_wrong_model_target_or_version() {
+    let original = include_bytes!("../../../../tests/fixtures/podxt-stomp-wave-synthetic.l6t");
+    for case in ["model", "target", "version"] {
+        let mut bytes = original.to_vec();
+        let pinf = bytes.windows(4).position(|part| part == b"PINF").unwrap();
+        match case {
+            "model" => {
+                let offset = bytes
+                    .windows(4)
+                    .position(|part| part == 0x020a_0001u32.to_be_bytes())
+                    .unwrap();
+                bytes[offset..offset + 4].copy_from_slice(&0x020a_0009u32.to_be_bytes());
+            }
+            "target" => bytes[pinf + 12..pinf + 16].copy_from_slice(&0x0003_0005u32.to_be_bytes()),
+            "version" => bytes[pinf + 80..pinf + 84]
+                .copy_from_slice(&(pod_preset::PODXT_LIVE_HOST_MIN_VERSION - 1).to_be_bytes()),
+            _ => unreachable!(),
+        }
+        let (context, mut app) = app();
+        app.podxt_mut()
+            .pod_library
+            .import_bytes(bytes.clone())
+            .unwrap();
+        app.podxt_mut().pod_selected = Some(0);
+        app.select_test_editor::<PodxtEditor>();
+        recording_frame_tall(&context, &mut app, vec![]);
+        assert!(app.podxt().pod_stomp_wave_choices.is_empty(), "{case}");
         assert_eq!(app.podxt().pod_library.tone(0).unwrap().as_bytes(), bytes);
         assert!(!app.podxt().pod_library.is_dirty(0));
     }

@@ -1739,7 +1739,7 @@ impl StompWaveSelection {
         normalized.to_bits()
     }
 
-    pub(super) fn from_float_bits(bits: u32) -> Option<Self> {
+    pub fn from_float_bits(bits: u32) -> Option<Self> {
         Self::ALL
             .into_iter()
             .find(|choice| choice.float_bits() == bits)
