@@ -551,7 +551,10 @@ pub fn identify_for_refresh<L: Link>(
                 PreflightMiss::IncompleteSecondReply,
             ));
         }
-        Err(variax::IdentityExchangeError::Other(error)) => {
+        Err(
+            variax::IdentityExchangeError::UnexpectedReply(error)
+            | variax::IdentityExchangeError::Other(error),
+        ) => {
             event
                 .reason(Reason::ReadFailed)
                 .record(session, Outcome::Failed);

@@ -171,19 +171,32 @@ pub(super) type Identify = fn(
     &AtomicBool,
     Option<&TraceOperation>,
     &TraceOperation,
-    &mpsc::Sender<Outcome>,
+    &mpsc::Sender<StartupReport>,
     Option<&AtomicBool>,
 ) -> Outcome;
 
 #[cfg(test)]
 pub(super) type Identify = Arc<
-    dyn Fn(&Job, &AtomicBool, &TraceOperation, &mpsc::Sender<Outcome>) -> Outcome + Send + Sync,
+    dyn Fn(&Job, &AtomicBool, &TraceOperation, &mpsc::Sender<StartupReport>) -> Outcome
+        + Send
+        + Sync,
 >;
 
 #[derive(PartialEq, Eq)]
 enum Cancellation {
     ObservationRevoked,
     Quit,
+}
+
+#[derive(Debug)]
+pub(in crate::editor) enum StartupReport {
+    #[cfg_attr(
+        not(all(feature = "usb", any(test, target_os = "linux"))),
+        allow(dead_code)
+    )]
+    Terminal(Outcome),
+    #[cfg_attr(not(all(feature = "usb", target_os = "macos")), allow(dead_code))]
+    MacPodReady(&'static str),
 }
 
 pub(super) struct Worker {
@@ -193,7 +206,7 @@ pub(super) struct Worker {
     cancel: Arc<AtomicBool>,
     handle: JoinHandle<Outcome>,
     cancellation: Option<Cancellation>,
-    early: mpsc::Receiver<Outcome>,
+    early: mpsc::Receiver<StartupReport>,
     pub early_published: bool,
 }
 
@@ -215,7 +228,7 @@ impl Worker {
             &AtomicBool,
             &TraceOperation,
             Option<&TraceOperation>,
-            &mpsc::Sender<Outcome>,
+            &mpsc::Sender<StartupReport>,
         ) -> Outcome
         + Send
         + 'static,
@@ -270,7 +283,7 @@ impl Worker {
         })
     }
 
-    pub fn early_outcome(&self) -> Option<Outcome> {
+    pub fn early_outcome(&self) -> Option<StartupReport> {
         self.early.try_recv().ok()
     }
 
@@ -381,7 +394,7 @@ pub(in crate::editor) mod pod {
     pub(in crate::editor) fn identify_and_release<L, E, Lease>(
         cancel: &AtomicBool,
         trace: &TraceOperation,
-        publish: &mpsc::Sender<Outcome>,
+        publish: &mpsc::Sender<StartupReport>,
         lease: Lease,
         open: impl FnOnce() -> Result<L, String>,
         finish: impl FnOnce(L) -> Result<(), E> + Send + 'static,
@@ -421,7 +434,7 @@ pub(in crate::editor) mod pod {
             Err(error) => Err(unavailable(error)),
         };
         if let Err(outcome) = terminal(exchange.clone()) {
-            let _ = publish.send(outcome);
+            let _ = publish.send(StartupReport::Terminal(outcome));
         }
         release
             .send(link)
@@ -578,7 +591,10 @@ pub(in crate::editor) mod pod {
                     }) => {
                         assert!(!release_fails);
                         assert_eq!(error.contains("No PODxt identity answered."), !cancelled);
-                        assert!(matches!(early.try_recv(), Ok(Outcome::Finished { .. })));
+                        assert!(matches!(
+                            early.try_recv(),
+                            Ok(StartupReport::Terminal(Outcome::Finished { .. }))
+                        ));
                     }
                     other => panic!("unexpected identity: {other:?}"),
                 }

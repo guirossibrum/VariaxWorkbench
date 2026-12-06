@@ -96,3 +96,11 @@ Build 910, and native notice delivery is not established on every route
 The existing paced, attachment-scoped identity checks therefore remain the
 fallback when no notice arrives; the Linux absent interval is three seconds.
 This retains the checked route and does not add an exchange or gate override.
+
+On macOS, PODxt startup publishes identity only after the interface-0 release
+is checked; the worker continues the optional guitar exchange under its
+existing lease. Silent or malformed guitar identity replies after checked
+release withhold live verification without treating them as a physical
+unplug. These transitions have fake-transport coverage; owner-rig acceptance
+remains open under #310 and #322. The existing duplicate survey and message
+sequence are unchanged.

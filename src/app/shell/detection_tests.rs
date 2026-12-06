@@ -2056,8 +2056,7 @@ fn mac_identity_diagnostics_keep_current_usb_and_historical_guitar_distinct() {
     assert_eq!(guitar.support, DeviceSupport::PresenceUncertain);
     assert_eq!(pod.support, DeviceSupport::Verified("3.01"));
     let status = pod.guitar_status.as_deref().unwrap();
-    assert!(status.contains("One Variax identity request went unanswered"));
-    assert!(status.contains("USB release completed"));
+    assert!(status.contains("Guitar identity reply missing or incomplete; checking again."));
     assert!(status.contains("last verified Variax 600 3.10"));
     let details = pod.mac_identity_details.as_deref().unwrap();
     assert!(details.contains("path 8-2.1"));
@@ -2952,6 +2951,52 @@ fn silent_podxt_publishes_with_retry_on_linux_and_macos_in_every_launch_view() {
 
 #[cfg(feature = "usb")]
 #[test]
+fn mac_startup_publishes_pod_while_late_guitar_identity_remains_in_flight() {
+    use super::super::detection::SimulatedStartupReport;
+    use std::sync::{Arc, Mutex, mpsc};
+    let (ctx, mut app, source) = fixture();
+    app.startup_connection = true;
+    source.usb(true, false);
+    source.0.borrow_mut().registry_id = Some(30);
+    let (finish, blocked) = mpsc::channel();
+    let blocked = Mutex::new(blocked);
+    app.detection = Some(
+        DetectionService::new(Box::new(source.clone())).with_fixture_worker(Arc::new(
+            move |_, _, _, publish| {
+                publish
+                    .send(SimulatedStartupReport::MacPodReady("3.01"))
+                    .unwrap();
+                blocked.lock().unwrap().recv().unwrap();
+                SimulatedOutcome::Finished {
+                    pod_firmware: Some("3.01"),
+                    guitar: SimulatedGuitar::Verified("3.10"),
+                }
+            },
+        )),
+    );
+    let pod = wait_for_connection_frame(&ctx, &mut app, true, "PODxt Live Connected");
+    assert!(!has_label(&pod.shapes, "Variax 300/600 Connected"));
+    assert_eq!(
+        entries(&app)
+            .iter()
+            .filter(|entry| entry.0 == "podxt")
+            .count(),
+        1
+    );
+    finish.send(()).unwrap();
+    let late = wait_for_connection_frame(&ctx, &mut app, true, "Variax 300/600 Connected");
+    assert!(has_label(&late.shapes, "PODxt Live Connected"));
+    assert_eq!(
+        entries(&app)
+            .iter()
+            .filter(|entry| entry.0 == "variax")
+            .count(),
+        1
+    );
+}
+
+#[cfg(feature = "usb")]
+#[test]
 fn startup_port_close_can_block_through_quit_without_hiding_timeout_or_retaining_the_rig_lease() {
     use super::super::detection::{PODXT_RELEASE_HUNG, identify_and_release};
     use line6_devices::{
@@ -3232,7 +3277,15 @@ fn connection_records(text: &str) -> Vec<serde_json::Value> {
 }
 
 fn startup_rig_with_log(log: Option<variax_workbench::session_log::SessionLog>) -> StartupRig {
+    startup_rig_with_log_and_registry(log, None)
+}
+
+fn startup_rig_with_log_and_registry(
+    log: Option<variax_workbench::session_log::SessionLog>,
+    registry: Option<u64>,
+) -> StartupRig {
     let (ctx, mut app, source) = fixture();
+    source.0.borrow_mut().registry_id = registry;
     if let Some(log) = log {
         app.session_log_panel.use_log(log);
     }
@@ -3253,6 +3306,10 @@ fn startup_rig_with_log(log: Option<variax_workbench::session_log::SessionLog>) 
 
     source.notice(&relay, SimulatedNotice::Connected);
     source.guitar(relay);
+    #[cfg(feature = "usb")]
+    if registry.is_some() {
+        app.detection.as_mut().unwrap().make_mac_identity_due();
+    }
     app.next_detection = Instant::now();
     app.poll_detection(&ctx);
     app.tabs.entries[1].editor = Box::new(SyncEditor {
@@ -4718,6 +4775,65 @@ fn noticed_vdi_return_offers_the_closed_guitar_editor_after_verification() {
     assert!(!has_label(&opened.shapes, "Open guitar editor"));
     assert_eq!(guitar.borrow().starts, 1);
     assert_eq!(pod.borrow().starts, 1);
+}
+
+#[cfg(feature = "usb")]
+#[test]
+fn mac_transient_identity_loss_keeps_the_editor_and_library_until_reverified() {
+    let mut rig = startup_rig_with_log_and_registry(None, Some(30));
+    rig.pod.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Ok(())));
+    frame(&rig.ctx, &mut rig.app, vec![]);
+    frame(&rig.ctx, &mut rig.app, vec![]);
+    rig.guitar.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Ok(())));
+    frame(&rig.ctx, &mut rig.app, vec![]);
+    click_sync_label(&rig.ctx, &mut rig.app, "PODxt Live Connected");
+    rig.app.connections.dismiss();
+    let guitar_tab = entries(&rig.app)[1].1;
+    let key = entries(&rig.app)[1].2.device.key.clone();
+    rig.guitar.borrow_mut().gain = 7;
+    let active = rig.app.tabs.active;
+    let devices = rig
+        .app
+        .detection
+        .as_mut()
+        .unwrap()
+        .simulate_mac_timed_result(
+            &key.attachment,
+            SimulatedGuitar::Incomplete,
+            registry::DEVICE_PROFILES,
+        );
+    rig.app.reconcile_connection_inventory(&devices);
+    rig.app
+        .tabs
+        .reconcile_devices(devices, registry::FAMILIES, &rig.app.defaults)
+        .unwrap();
+    let waiting = frame(&rig.ctx, &mut rig.app, vec![]);
+    assert!(!has_label(&waiting.shapes, "Disconnected"));
+    assert_eq!(entries(&rig.app)[1].1, guitar_tab);
+    assert!(entries(&rig.app)[1].2.verified_attachment().is_none());
+    assert!(rig.guitar.borrow().complete_library);
+    assert_eq!(rig.guitar.borrow().gain, 7);
+    let devices = rig
+        .app
+        .detection
+        .as_mut()
+        .unwrap()
+        .simulate_mac_timed_result(
+            &key.attachment,
+            SimulatedGuitar::Verified("3.10"),
+            registry::DEVICE_PROFILES,
+        );
+    rig.app.reconcile_connection_inventory(&devices);
+    rig.app
+        .tabs
+        .reconcile_devices(devices, registry::FAMILIES, &rig.app.defaults)
+        .unwrap();
+    frame(&rig.ctx, &mut rig.app, vec![]);
+    assert_eq!(entries(&rig.app)[1].2.device.key, key);
+    assert!(entries(&rig.app)[1].2.verified_attachment().is_some());
+    assert_eq!(rig.app.tabs.active, active);
+    assert_eq!(rig.guitar.borrow().gain, 7);
+    assert_eq!(rig.guitar.borrow().starts, 1);
 }
 
 #[cfg(feature = "usb")]

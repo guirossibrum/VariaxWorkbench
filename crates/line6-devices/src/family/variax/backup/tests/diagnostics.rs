@@ -119,7 +119,7 @@ fn macos_startup_and_sweep_reproduce_silence_orphan_and_reopen_loop() {
         vec![first_silence.clone(), tail.clone()],
     );
     let mut session = Session::new(startup, &Policy(None), &mut quiet);
-    let Err(IdentityExchangeError::Other(message)) =
+    let Err(IdentityExchangeError::UnexpectedReply(message)) =
         identify_if_present_cancellable_classified(&mut session, delay, &|| false)
     else {
         panic!("expected a startup framing rejection");
