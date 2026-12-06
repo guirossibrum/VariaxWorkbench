@@ -574,6 +574,24 @@ same three numbers. The store of that object into dispatcher `+0x600`
 was not followed. The `0x4149` and `0x4155` object is a second
 `0x90000` path. Which products those two words are is **unverified**.
 
+**Static, PE32+.** The construction path at `0x15ae9` allocates a
+`0x2208`-byte feature object. It initializes object+`0x21e8` to zero,
+installs vtable `0xa5a80` and stores the object at owner+`0x6f08f8`.
+Vtable slot `0x10` is `0x82698`: it stores its second argument at
+feature+`0x21e8`, stores its third at +`0x21f0`, and compares the word at
+the third argument+`0x6f0648` with the X3 product IDs. The slot `0x1a0`
+thunk at `0x82c08` later loads feature+`0x21e8` for the chunker.
+
+A caller at `0x18964` loads owner+`0x6f08f8` and calls slot `0x10`
+with a zero second argument and the owner as third argument; this call
+therefore does not establish a selected pipe. A separate call at `0x1779b`
+passes owner+`0x6f08f8` to `0x2c8e0`, which stores it at its own +`0x130`.
+Those instructions do not establish the nonzero initializer caller, the
+selected pipe record, or installation into dispatcher+`0x600`. The latter
+field is zeroed at `0x2a00c`; that is not an installation of the feature.
+The construction branch and virtual calls still need to be connected for
+an attributable X3 Live instance.
+
 Both slot-`0x1a0` functions jump to `0x88d50`. `0x90040` computes the
 frame size as `length + 4 * (length / 0xfc) + 4`, using magic
 `0x4104105` and `shrl $7`, allocates that many bytes with
@@ -622,15 +640,24 @@ the separately returned endpoint descriptor. Their interface-number and
 alternate-setting names follow the USB descriptor layout. The saved endpoint
 pointer is passed to `0x944dc` at `0x942b9`; that helper constructs an
 interface list and calls an imported configuration helper at `0x9463b`.
-The subsequent binding of an endpoint to the comm object's pipe handle is
-**unverified**. A compare at `0x94248` requires byte 9 of an internal
+At `0x94366`–`0x94385` the code matches an interface entry against an
+internal selector. At `0x94414`–`0x9444d` it compares another selector
+with byte +`0x1a` of each 24-byte entry in that interface, and on a match
+stores the entry pointer in an internal record at `0x944cc`. That layout
+is consistent with the documented USBD pipe structure, but its names and
+relationship to the send object are **inferred**. The binding of that
+record to the comm object's pipe handle remains **unverified**. A compare at `0x94248` requires byte 9 of an internal
 record to equal 1; its meaning is also **unverified**.
 
 The URB pipe handle is loaded from comm+8. The x64 feature object associated
 with the X3 PIDs has not been followed into dispatcher `+0x600`; macOS pipe
 type and direction searches do not establish the Windows endpoint. The X3
 endpoint number needs attributable configuration descriptor evidence and a
-trace through pipe binding. No device was opened to obtain it.
+trace through pipe binding. An existing attributable complete configuration
+descriptor or recorded enumeration needs model/PID and firmware provenance,
+interface and alternate setting, and endpoint addresses and transfer types;
+a recovered source-pinned descriptor would also help. No device was opened
+to obtain it.
 
 **Static, PE32+.** The `0x90040` wrapper calls the nonzeroing allocator,
 then the framer without an intervening clear; the framer writes record
