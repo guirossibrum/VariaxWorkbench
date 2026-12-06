@@ -1,6 +1,8 @@
 """Run the POD X3 opcode dispatcher in Unicorn and record queued replies.
 
-Bean 2.00 and live 2.00 are executed. The file image is big-endian words. Unicorn
+Bean 2.00 and live 2.00 are executed. Optional --pro only checks that the
+bean dispatcher sequences are absent from the Pro image, and does not
+start Unicorn on that image. The file image is big-endian words. Unicorn
 sees those words reversed into little-endian ARM memory. SRAM bodies are
 absent: the send trampoline is captured, and every other SRAM entry returns
 to its caller. Nothing here is a device run. Captured sends and device
@@ -554,21 +556,35 @@ def assert_executed(result):
             raise ValueError("bean and live read replies diverged")
 
 
+def pro_fixture_skipped(blob):
+    """Count the bean dispatcher on Pro. A hit must be emulated, not skipped."""
+    from map_x3_pro import PRODUCT, PRO_SHA256, dispatcher_counts
+    meta, image = parse_archive(blob, PRO_SHA256)
+    if meta["product_id"] != PRODUCT or meta["version_word"] != "0x02100000":
+        raise ValueError("Pro archive product or version moved")
+    dispatcher_counts(image)
+    return "SKIP: POD X3 Pro 2.10 fixture was not started; bean dispatcher sequences are absent"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bean", type=Path, required=True)
     parser.add_argument("--live", type=Path, required=True)
+    parser.add_argument("--pro", type=Path)
     parser.add_argument("--check", type=Path)
     args = parser.parse_args(argv)
     try:
         result = catalog(args.bean.read_bytes(), args.live.read_bytes())
         assert_executed(result)
+        skip = pro_fixture_skipped(args.pro.read_bytes()) if args.pro is not None else None
         if args.check is None:
             print(json.dumps(result, indent=2))
         elif result != json.loads(args.check.read_text()):
             raise ValueError(f"handler replies differ from {args.check}")
         else:
             print("PASS: POD X3 handler replies")
+        if skip is not None:
+            print(skip)
     except (OSError, ValueError, struct.error, json.JSONDecodeError) as error:
         parser.exit(1, f"{parser.prog}: {error}\n")
 

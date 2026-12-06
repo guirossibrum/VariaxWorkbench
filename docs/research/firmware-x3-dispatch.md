@@ -1,8 +1,9 @@
 # POD X3 and POD X3 Live firmware audit
 
 Partial static audit for [#502](https://github.com/guirossibrum/VariaxWorkbench/issues/502).
-The owner-fetched archives are `vendor/installers/tngbean.x3f` and
-`vendor/installers/tnglive.x3f`. An X3 Pro image is not in that directory.
+The owner-fetched archives are `vendor/installers/tngbean.x3f`,
+`vendor/installers/tnglive.x3f`, and `vendor/installers/tngRack_2.10.x3f`.
+The Pro archive is indexed in [POD X3 Pro 2.10](#pod-x3-pro-210).
 Firmware install stays out of scope. Nothing here was run on a device.
 
 A claim is **static** when it is a byte, hash, instruction encoding, string
@@ -58,7 +59,10 @@ Layer 4 of #509 runs those named arms in Unicorn 2.1.4 on bean 2.00
 and live 2.00. The SRAM bodies stay stubs, the gate word is forced,
 and address 0 is a zero page, so those 17 rows are emulated. The
 queued replies are in the section below. That run does not include
-the word-sum.
+the word-sum. The POD X3 Pro 2.10 archive is a static index in the
+later section. Its model-name set matches bean 2.00 and live 2.00.
+The shared 40-entry table is absent from that image, so the fixture
+was not started on it.
 
 ```sh
 python3 scripts/map_x3_container.py --bean /path/to/tngbean.x3f \
@@ -79,13 +83,25 @@ python3 scripts/map_x3_121.py --bean121 /path/to/tngbean_1.21.x3f \
   --check research/x3-121.json
 python3 scripts/emulate_x3_handlers.py --bean /path/to/tngbean.x3f \
   --live /path/to/tnglive.x3f --check research/x3-handler-replies.json
+python3 scripts/map_x3_pro.py --pro /path/to/tngRack_2.10.x3f \
+  --bean /path/to/tngbean.x3f --live /path/to/tnglive.x3f \
+  --check research/x3-pro.json
+python3 scripts/emulate_x3_handlers.py --bean /path/to/tngbean.x3f \
+  --live /path/to/tnglive.x3f --pro /path/to/tngRack_2.10.x3f \
+  --check research/x3-handler-replies.json
 ```
 
 `emulate_x3_handlers.py` imports Unicorn 2.1.4 from
 [requirements-linux-x86_64.txt](../../research/requirements-linux-x86_64.txt).
 It checks the archive SHA-256 values pinned by `map_x3_container.py`.
 It prints the reply JSON with no `--check`. It does not write image bytes.
-It does not change `research/x3-121.json`.
+`--pro` counts the bean dispatcher signatures in the Pro image using the
+ignored matcher file `analysis/x3-509/pro-matchers.json`. Those counts
+are zero, so the command prints a skip line and does not start Unicorn
+on that image. The reply JSON stays the bean 2.00 and live 2.00 fixture.
+`map_x3_pro.py` is the separate Pro pin. It reads the same ignored
+matcher file and does not change `research/x3-121.json` or
+`research/x3-handler-replies.json`.
 
 The archive scripts pin the archive SHA-256 values and refuse a different
 file. They print JSON with no `--check`. They do not write image bytes.
@@ -124,7 +140,9 @@ words are the first two of those ids. Workbench HD's device table maps USB
 ([workbench-hd-inventory.md](../reference/workbench-hd-inventory.md)). The MIDI CC
 reference calls the desktop unit the Bean. GearBox 3.72's ASIO driver
 strings, cited below, use "POD X3", "POD X3 Live", and "POD X3 Pro" as
-three names. No local archive here has product `0x000C0002`.
+three names. The local archive `tngRack_2.10.x3f` has HEAD product
+`0x000C0002` and version word `0x02100000`. [POD X3 Pro 2.10](#pod-x3-pro-210)
+records that pin.
 
 **Inferred** display versions 2.00 and 2.01: the ASCII field is the digits
 `0200` or `0201`, and the version word's low 16 bits are clear, which is
@@ -1609,6 +1627,96 @@ view. SRAM addresses stay in the per-image runs and are not part of
 the reply contract. Issue #479 is the capability admission for an
 encoder. This fixture does not admit that capability.
 
+## POD X3 Pro 2.10
+
+`scripts/map_x3_pro.py` pins `vendor/installers/tngRack_2.10.x3f` in
+[x3-pro.json](../../research/x3-pro.json). The 1.21 pin and the handler
+reply pin stay separate files. **Static.** The archive is 682,550 bytes,
+MD5 `186b2996fa62051bbb09705374bc421b`, SHA-256
+`87ba3da5e38338e2804aed360b14f1385af7bb779e7da995fa17624a43507f1e`.
+HEAD product is `0x000C0002` and the version word is `0x02100000`.
+ASCII digits at image `0x40` are `0210`. The uncompressed image is
+3,366,900 bytes, SHA-256
+`aed72903fdbc1b64e172aff09abe45de1b833cf47439de3bfd0b22f964883a53`,
+HEAD MD5 `2747ae20e3fd76b23e34e22b3db98654`. The word at file `0x1C`
+is not the HEAD version word. Its SHA-256 is in the pin. `blocks()`
+requires the version word there, so the bean block chain does not
+start at file `0x18`. The L6IA word at file `0x48` equals the sum of
+the big-endian words from file `0x4C` for the count at file `0x44`.
+The checker recomputed that sum. Unicorn was not run on it. **Static.**
+
+Vector runs sit at file `0x4C` and `0x34A14`. The reset locations are
+`0x80040064` and `0x80004064`. The second copy is the first span of
+`0x349C8` bytes with link addresses shifted by `0x3C000`. Of the
+53,874 words in that span, 50,548 are equal and 3,299 differ by that
+delta. Seventeen earlier words and ten words from file `0x349E0`
+differ by another amount. The pin records those high-copy file offsets
+and one SHA-256 over the pairs. It does not record the words. The low
+copy of the pair at high file `0x349F4` is file `0x693BC`. That field
+equals the checksum already pinned for the bean and live 256-tone
+banks. A header-shaped record at file `0x693A8` matches bean bank
+`0x2`, has a version field other than the HEAD version, passes the
+published structural checks, and carries that pinned checksum. The
+payload SHA-256 matches. This pass did not walk a Pro header chain
+and did not recompute that stored word. **Static.**
+
+Model-name records: 218. The set matches bean 2.00 and live 2.00.
+`names_only_in_pro` is empty. No extra model-record name.
+
+Preset payloads whose SHA-256 matches the same bean 2.00 bank and the
+same live 2.00 bank:
+
+| Bean ids | Pro file offsets | Tones | Payload SHA-256 |
+| --- | --- | --- | --- |
+| `0x2`, `0xe` | `0x693CC`, `0x29D02C` | 256 | `11e9b1a53dd6c050e2df68ca0db61b654c70280d344024c7313a7f4dfa0e1d9f` |
+| `0x3` | `0xE93F0` | 60 | `459ce96c468579cd37bfef35d8d97b8e0003957bba929c2ba9f27a3b5018c817` |
+| `0x4` | `0x107414` | 60 | `ff657757399f5bb60964d706f24897fa9c61bcff6251002b889cdca424940adc` |
+| `0x5` | `0x125438` | 40 | `48b9711c23b53fc5595e5007a35ecb9d077178a32f9615a03b0957d19f87b773` |
+| `0x6` | `0x13945C` | 80 | `2587d6e55d259beb831ade616074acba0000f06e91bd692a120fad8a19262fbf` |
+| `0x7` | `0x161480` | 60 | `86074a48adec7e4da715622e44fe4796b59dcc64cf2798534459f4d92e2d9204` |
+| `0x8` | `0x17F4A4` | 60 | `dd5f640ff95da827904cb57fd7c0227d6fcf0beb39fb1491fbf1e1dd2cf67c75` |
+| `0x9` | `0x19D4C8` | 30 | `f48f499968d8a475a90d14f942e79a64533b16404a4b18a68da05a6f1d7adb83` |
+| `0xa` | `0x1AC4EC` | 80 | `60f3eb060cdc7fd2c52cb6243d8eb7d8c284f0553b4f2debd7f83c1728baf525` |
+| `0xb` | `0x1D4510` | 30 | `8869d657ec5f99ac3e62bb02b0c52cf97a8ac7a76e6f18099e3d724793b14c70` |
+
+The second 256-tone hit is the same payload as the first. Folder
+strings are not linked to these ids.
+
+Dispatcher and replies. Eight bean signature groups are counted from
+the ignored matcher file: the opcode table, three reply heads, the gate
+head, the send pool, a stride add, and the slot compare. Each count is
+zero. The pin stores one SHA-256 of those signature lists and does not
+store the lists. Three aligned immediates, the PLL base and the bean
+and live tone bases, also occur zero times. **Static.** This Pro section
+is an index. Unicorn was not started. There is no Pro entry address to
+pass to the layer 4 fixture. `emulate_x3_handlers.py --pro` repeats the
+count, prints `SKIP`, and leaves the reply JSON on the bean and live
+rows. It does not call the bean entry inside this image.
+
+UI labels are complete printable runs in the word-swapped image. The
+matcher inputs stay in the ignored file
+`analysis/x3-509/pro-matchers.json`. The pin records a semantic id, the
+SHA-256 of the matched run, and the counts on Pro, bean 2.00, and live
+2.00. A count of 2 is one run in each ARM copy. Pro-only ids with counts
+2, 0, 0 are `fx_loop_colon`, the digital-output family (`aes_ebu`,
+`aes_ebu_left`, `aes_ebu_right`, `digital_input`, `digital_output_441`,
+`digital_output_48`, `digital_output_882`, `digital_output_96`,
+`digital_output_aes_in`, `digital_output_spdif_in`, `spdif_left`,
+`spdif_right`), the channel labels (`guitar_left`, `guitar_right`,
+`line_left`, `line_right`, `line_1`, `line_2`, `mic_left`, `mic_right`,
+`gtr_1`, `mic_1`), `stereo_input_marked`, `dual_tone_blends`,
+`dual_tone_pairs`, the side and state labels (`side_left`, `side_right`,
+`locked`, `stereo`, `muted`, `unmuted`), the effect colon labels other
+than `amp_colon`, the rate labels (`rate_441`, `rate_48`, `rate_882`,
+`rate_96`, `match`), and the folder ids (`flat`, `high_gain_electric`,
+`low_gain_electric`, `fx_heavy_electric`, `songs_for_electric_guitar`,
+`elec_d`, `elec_s`, `acous`, `acoustic`, `xtra`). `amp_colon` is 4, 0, 0.
+`spdif` is 5, 1, 1. Shared ids `fx_loop`, `acoust`, and
+`variax_acoustic` are 2, 2, 2. **Inferred** that the colon form, the
+digital input and output labels, and the microphone and line labels are
+the Pro FX-loop and output UI. **Unverified** that any of them is a new
+host message. No extra opcode was recovered.
+
 ## Still open
 
 - Receiver gaps for this page. The 17 bean and live rows are emulated
@@ -1673,7 +1781,10 @@ encoder. This fixture does not admit that capability.
 - Folder names for bank ids `0x03`–`0x0b`. The pair counts match the
   Advanced Guide. The names are not linked.
 - Header words at `+0x08`, `+0x18`, and `+0x1c`.
-- The X3 Pro archive. Workbench HD infers product `0x000C0002` for
-  `kDevName_TNGPro`. That image was not in the local set.
+- A Pro opcode for the FX loop or the digital outputs. The archive is
+  local and indexed above: product `0x000C0002`, version `0x02100000`.
+  The 40-entry table and the bean reply sequences occur zero times, so
+  the layer 4 fixture was not started. Workbench HD still infers that
+  product id for `kDevName_TNGPro`.
 - Whether any region inside `L6TD` is executable. The container is not
   8051 code. A DSP program inside it was not identified.
