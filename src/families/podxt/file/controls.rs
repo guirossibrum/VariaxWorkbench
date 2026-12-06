@@ -2053,11 +2053,11 @@ impl DelayHeadsSelection {
 }
 
 impl DelayBitsSelection {
-    pub(super) fn float_bits(self) -> u32 {
+    pub fn float_bits(self) -> u32 {
         association_float_bits(self.controller_value())
     }
 
-    pub(super) fn from_float_bits(bits: u32) -> Option<Self> {
+    pub fn from_float_bits(bits: u32) -> Option<Self> {
         Self::ALL
             .into_iter()
             .find(|choice| choice.float_bits() == bits)

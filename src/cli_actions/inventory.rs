@@ -562,6 +562,7 @@ gui_inventory! {
         VolumePedalLevel,
         DelayCrossover,
         DelayHeads,
+        DelayBits,
         DiToModel,
         DiDelay,
         VariaxFamily,
