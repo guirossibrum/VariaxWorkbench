@@ -180,9 +180,7 @@ impl PodBundleLibrary {
         to_slot: usize,
     ) -> Result<(), ToneError> {
         if from_bank == to_bank {
-            return self
-                .reorder_entry(from_bank, from_slot, to_slot)
-                .map(|_| ());
+            return self.move_entry(from_bank, from_slot, to_slot).map(|_| ());
         }
         let mut next = self.clone();
         let tone = next.tone(from_bank, from_slot)?;
