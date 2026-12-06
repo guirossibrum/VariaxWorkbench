@@ -558,7 +558,7 @@ impl FileBrowser {
         let mut document = None;
         if let Some(view) = &self.mixed_view {
             let mut open = true;
-            egui::Window::new("Mixed PODxt collection · read only").id(egui::Id::new(("mixed-podxt-collection", services.tab))).open(&mut open).show(ui.ctx(), |ui| {
+            egui::Window::new("Mixed PODxt collection · read only").id(egui::Id::new(("mixed-podxt-collection", services.tab))).vscroll(true).open(&mut open).show(ui.ctx(), |ui| {
                 ui.label("Read-only collection. Editing, saving, preview and device operations are unavailable.");
                 for (bank, group) in view.banks().iter().enumerate() {
                     ui.strong(format!("{} · {}", bank + 1, group.name));
