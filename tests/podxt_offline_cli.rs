@@ -771,6 +771,70 @@ fn delay_heads_cli_matches_editor_setter_and_preserves_files() {
 }
 
 #[test]
+fn delay_bits_cli_inspection_and_cancel_preserve_raw_values() {
+    use variax_workbench::pod_preset::{DelayAssociationValue, DelayBitsSelection};
+    let dir = tempfile::tempdir().unwrap();
+    let mut original = include_bytes!("fixtures/podxt-delay-bits-synthetic.l6t").to_vec();
+    let marker = [0x3f, 0x10, 0, 3, 0, 0, 0, 1];
+    let offset = original
+        .windows(marker.len())
+        .rposition(|w| w == marker)
+        .unwrap()
+        + marker.len();
+    for (raw, expected) in [
+        (0.6f32.to_bits(), "0x3f19999a (8)"),
+        (f32::INFINITY.to_bits(), "0x7f800000 (ambiguous BITS)"),
+        (f32::MAX.to_bits(), "0x7f7fffff (ambiguous BITS)"),
+    ] {
+        original[offset..offset + 4].copy_from_slice(&raw.to_be_bytes());
+        let input = dir.path().join(format!("{raw:x}.l6t"));
+        fs::write(&input, &original).unwrap();
+        let listing = success(cli([
+            "controls",
+            input.to_str().unwrap(),
+            "--block",
+            "delay",
+        ]));
+        assert!(
+            listing
+                .lines()
+                .any(|line| line.starts_with("DELAY_PARAM4\t") && line.contains(expected)),
+            "{listing}"
+        );
+        refusal(
+            cli([
+                "edit",
+                input.to_str().unwrap(),
+                "--cancel",
+                "--choice",
+                "DELAY_PARAM4",
+                &format!("0x{:x}", DelayBitsSelection::Eight.float_bits()),
+            ]),
+            "Cancelled",
+        );
+        assert_eq!(fs::read(&input).unwrap(), original);
+        if raw == 0.6f32.to_bits() {
+            let output = dir.path().join("edited.l6t");
+            success(cli([
+                "edit",
+                input.to_str().unwrap(),
+                output.to_str().unwrap(),
+                "--choice",
+                "DELAY_PARAM4",
+                &format!("0x{:x}", DelayBitsSelection::Eight.float_bits()),
+            ]));
+            assert_eq!(
+                PodTone::parse(fs::read(output).unwrap())
+                    .unwrap()
+                    .delay_bits_selection()
+                    .unwrap(),
+                DelayAssociationValue::Known(DelayBitsSelection::Eight)
+            );
+        }
+    }
+}
+
+#[test]
 fn delay_bits_all_cli_choices_match_gui_setter_and_preserve_files() {
     use variax_workbench::pod_preset::DelayBitsSelection;
     let original = include_bytes!("fixtures/podxt-delay-bits-synthetic.l6t");

@@ -2365,14 +2365,19 @@ impl PodxtEditor {
                         pod_preset::DelayAssociationValue::Known(choice) => Some(choice),
                         pod_preset::DelayAssociationValue::Unknown { .. } => None,
                     };
-                    let mut selected = previous;
+                    let display = match current {
+                        pod_preset::DelayAssociationValue::Known(choice) => pod_preset::DelayBitsDisplay::Unique(choice),
+                        pod_preset::DelayAssociationValue::Unknown { raw_bits } => pod_preset::DelayBitsSelection::display_for_bits(raw_bits),
+                    };
+                    let mut selected = None;
                     let mut selected_input = None;
                     let selected_text = match current {
                         pod_preset::DelayAssociationValue::Known(choice) => {
                             choice.label().to_owned()
                         }
                         pod_preset::DelayAssociationValue::Unknown { raw_bits } => {
-                            format!("Unknown float 0x{raw_bits:08x}")
+                            let prefix = if display == pod_preset::DelayBitsDisplay::Ambiguous { "Ambiguous BITS" } else { "Unknown float" };
+                            format!("{prefix} 0x{raw_bits:08x}")
                         }
                     };
                     ui.horizontal_wrapped(|ui| {
@@ -2381,17 +2386,17 @@ impl PodxtEditor {
                             ui.small(selected_text);
                         }
                         for choice in pod_preset::DelayBitsSelection::ALL {
-                            let _choice_response =
-                                ui.selectable_value(&mut selected, Some(choice), choice.label());
-                            if _choice_response.changed() {
-                                selected_input = Some(diagnostics::click_input(&_choice_response).unwrap_or(diagnostics::PodxtInput::Other));
+                            let _choice_response = ui.selectable_label(display == pod_preset::DelayBitsDisplay::Unique(choice), choice.label());
+                            if let Some(input) = diagnostics::click_input(&_choice_response) {
+                                selected = Some(choice);
+                                selected_input = Some(input);
                             }
                             #[cfg(test)]
                             self.pod_delay_bits_choices.insert(choice, _choice_response.rect);
                         }
                     });
-                    if selected != previous
-                        && let (Some(index), Some(choice)) = (self.pod_selected, selected)
+                    if let (Some(index), Some(choice)) = (self.pod_selected, selected)
+                        && Some(choice) != previous
                     {
                         let result = self.edit_pod_tone(index, |tone| {
                             tone.set_delay_bits_selection(choice)

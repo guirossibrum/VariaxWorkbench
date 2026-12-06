@@ -2047,6 +2047,13 @@ pub enum DelayHeadsDisplay {
     Ambiguous,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DelayBitsDisplay {
+    NoMatch,
+    Unique(DelayBitsSelection),
+    Ambiguous,
+}
+
 impl DelayHeadsSelection {
     pub fn float_bits(self) -> u32 {
         association_float_bits(self.controller_value())
@@ -2088,6 +2095,17 @@ impl DelayHeadsSelection {
 impl DelayBitsSelection {
     pub fn float_bits(self) -> u32 {
         association_float_bits(self.controller_value())
+    }
+
+    /// BITS and HEADS use identical source keys and fuzzy-low selection.
+    pub fn display_for_bits(bits: u32) -> DelayBitsDisplay {
+        match DelayHeadsSelection::display_for_bits(bits) {
+            DelayHeadsDisplay::NoMatch => DelayBitsDisplay::NoMatch,
+            DelayHeadsDisplay::Ambiguous => DelayBitsDisplay::Ambiguous,
+            DelayHeadsDisplay::Unique(choice) => DelayBitsDisplay::Unique(
+                Self::from_float_bits(choice.float_bits()).expect("shared association key"),
+            ),
+        }
     }
 
     pub fn from_float_bits(bits: u32) -> Option<Self> {
