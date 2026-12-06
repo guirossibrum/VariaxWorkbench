@@ -461,11 +461,18 @@ the class-read helper `FUN_0018f4d8` use the same classes: `0x40001` at
 `0x18b86a`. The call at `0x187779` stores the four bytes at
 session+`0x200`. None of those immediates is class `0x90000`.
 
-**Variax / VDI.** No VDI opcode is built. The model ids `0x020b000c`
-through `0x020b000e` are product ids, not this buffer. The optional
-`0xC0` / `0xB0` bytes are the MIDI callback above. A case-insensitive
-search for `vdi` in GearBox.exe hits `L6DrvDiag`, which is a different
-word.
+**Variax / VDI.** The X3 Advanced Guide describes selecting the Variax
+input for Tone 1 or 2 and enabling or disabling Global Control on the X3
+Live itself ([guide summary](../research/firmware-x3-dispatch.md#what-the-manuals-say)).
+That does not establish a GearBox action or host transaction. The bounded
+host-builder search above found no VDI opcode; it does not exclude a builder
+that bypasses the checked helpers. Model ids `0x020b000c` through
+`0x020b000e` are product ids. The optional `0xC0` / `0xB0` callback is not
+tied to the guide action or VDI; both traced connect calls pass a null
+callback. The `vdi` search hit `L6DrvDiag`, a different word. Resume with
+an original GearBox action-to-builder and X3 Live route call chain, or an
+attributable historical action-correlated host trace and receiver contract.
+A source-backed scope decision is needed if the action is only on-device.
 
 ## Reply and acknowledgement
 
@@ -674,8 +681,10 @@ endpoint number needs attributable configuration descriptor evidence and a
 trace through pipe binding. An existing attributable complete configuration
 descriptor or recorded enumeration needs model/PID and firmware provenance,
 interface and alternate setting, and endpoint addresses and transfer types;
-a recovered source-pinned descriptor would also help. No device was opened
-to obtain it.
+a recovered source-pinned descriptor would also help. That would establish
+endpoint inventory, not which endpoint the send uses: separately trace or
+correlate the selected entry through feature+`0x21e8`, dispatcher+`0x600`
+and the URB handle. No device was opened to obtain evidence.
 
 **Static, PE32+.** The `0x90040` wrapper calls the nonzeroing allocator,
 then the framer without an intervening clear; the framer writes record
@@ -746,7 +755,9 @@ opcodes, lengths, waits, and failure codes. It has no tone payload.
   `+0x600` for a Live unit was inferred from the PID compares, not
   followed as a store.
 - Which reply opcode completes a tone send. The host wakes a waiter from
-  reply `0x01`, `0x03`, and `0x22` only.
+  reply `0x01`, `0x03`, and `0x22` only. Resume with an attributable reply
+  trace or source-backed receiver/send helper, including its framing and
+  length contract; stubbed sends do not establish actual replies.
 - Names for session command ids 0, 1, 2, 3, 6, 7, and 8. The callers
   name the id by the immediate only.
 - A USB message for a factory folder, a setup, a tuner, or VDI. Every
@@ -756,5 +767,10 @@ opcodes, lengths, waits, and failure codes. It has no tone payload.
   `0x10007`, `0x4000f`, `0x40001`, and `0x30004`.
 - Whether a session method later overwrites the constructor byte at
   session+`0x1c`. That absolute address occurs nowhere in GearBox.exe.
-- The firmware handler that consumes this buffer. That is the deferred
-  half of #509 and stays with #502.
+- The full receiver and persistence criteria. The bean and Live dispatcher
+  fixtures substitute SRAM helpers and force a gate; Pro has no verified
+  entry. Resume with the missing #502 receive/send and storage helper bodies
+  or independently verified contracts, a source-qualified Pro entry, and
+  attributable request/reply evidence. Stored-slot verification also needs
+  the nonvolatile layout, commit and reset/boot semantics, and an independent
+  write/reset/readback oracle. Synthetic retained RAM is not persistence.
