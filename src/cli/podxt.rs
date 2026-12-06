@@ -584,6 +584,19 @@ pub(super) fn describe_controls(
                         }
                     };
                 }
+                if control.parameter.key == "DELAY_PARAM4" && tone.delay_bits_selection().is_ok() {
+                    return match DelayBitsSelection::display_for_bits(bits) {
+                        variax_workbench::pod_preset::DelayBitsDisplay::Unique(choice) => {
+                            format!("{bits:#x} ({})", choice.label())
+                        }
+                        variax_workbench::pod_preset::DelayBitsDisplay::Ambiguous => {
+                            format!("{bits:#x} (ambiguous BITS)")
+                        }
+                        variax_workbench::pod_preset::DelayBitsDisplay::NoMatch => {
+                            format!("{bits:#x}")
+                        }
+                    };
+                }
                 if control.choices.is_empty()
                     && let Some(number) = control.displayed(bits)
                 {

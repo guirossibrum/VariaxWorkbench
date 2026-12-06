@@ -6010,6 +6010,49 @@ fn delay_heads_display_uses_fuzzy_low_without_changing_exact_choices() {
 }
 
 #[test]
+fn delay_bits_display_shares_source_keys_boundaries_and_ambiguity() {
+    let choices = DelayBitsSelection::ALL;
+    for (index, choice) in choices.into_iter().enumerate() {
+        let key = f32::from_bits(choice.float_bits());
+        assert_eq!(
+            DelayBitsSelection::display_for_bits(key.to_bits()),
+            DelayBitsDisplay::Unique(choice)
+        );
+        assert_eq!(
+            DelayBitsSelection::display_for_bits(key.next_down().to_bits()),
+            index
+                .checked_sub(1)
+                .map(|i| DelayBitsDisplay::Unique(choices[i]))
+                .unwrap_or(DelayBitsDisplay::NoMatch)
+        );
+        assert_eq!(
+            DelayBitsSelection::display_for_bits(key.next_up().to_bits()),
+            DelayBitsDisplay::Unique(choice)
+        );
+    }
+    assert_eq!(
+        DelayBitsSelection::display_for_bits(0.6f32.to_bits()),
+        DelayBitsDisplay::Unique(DelayBitsSelection::Eight)
+    );
+    assert_eq!(
+        DelayBitsSelection::display_for_bits(2.0f32.to_bits()),
+        DelayBitsDisplay::Unique(DelayBitsSelection::Four)
+    );
+    for value in [f32::NAN, f32::NEG_INFINITY, -1.0] {
+        assert_eq!(
+            DelayBitsSelection::display_for_bits(value.to_bits()),
+            DelayBitsDisplay::NoMatch
+        );
+    }
+    for value in [f32::INFINITY, f32::MAX] {
+        assert_eq!(
+            DelayBitsSelection::display_for_bits(value.to_bits()),
+            DelayBitsDisplay::Ambiguous
+        );
+    }
+}
+
+#[test]
 fn delay_association_edits_are_typed_exact_last_match_value_word_patches() {
     let families = [
         (0x0202_0005, 0x0010_0002, 0x0005_0004),

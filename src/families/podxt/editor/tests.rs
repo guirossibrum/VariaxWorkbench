@@ -6693,6 +6693,38 @@ fn delay_heads_gui_displays_fuzzy_choice_without_writing_until_clicked() {
 }
 
 #[test]
+fn delay_bits_gui_displays_fuzzy_choice_without_writing_until_clicked() {
+    let (context, mut app) = app();
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("bits.l6t");
+    let original = sample_delay_association_pod_tone_with_bits(0x0202_000d, 0.6f32.to_bits());
+    std::fs::write(&source, &original).unwrap();
+    app.dialogs = Box::new(FakeDialogs {
+        pod_open: [Some(source)].into(),
+        ..Default::default()
+    });
+    click_pod(&context, &mut app, "open-pod");
+    click_pod(&context, &mut app, "load-pod");
+    recording_frame_tall(&context, &mut app, vec![]);
+    assert_eq!(
+        app.podxt().pod_library.tone(0).unwrap().as_bytes(),
+        original
+    );
+    assert!(!app.podxt().pod_library.is_dirty(0));
+    select_delay_bits_choice(&context, &mut app, pod_preset::DelayBitsSelection::Eight);
+    assert_eq!(
+        app.podxt()
+            .pod_library
+            .tone(0)
+            .unwrap()
+            .delay_bits_selection()
+            .unwrap(),
+        pod_preset::DelayAssociationValue::Known(pod_preset::DelayBitsSelection::Eight)
+    );
+    assert!(app.podxt().pod_library.is_dirty(0));
+}
+
+#[test]
 fn delay_association_combos_keep_unknown_values_until_explicit_choice_and_save_reopen() {
     for model_id in [0x0202_0005, 0x0202_000d] {
         let (context, mut app) = app();
@@ -6857,6 +6889,24 @@ fn delay_association_gui_refuses_nonfinite_values_without_dirtying_the_library()
             original
         );
         assert!(!app.podxt().pod_library.is_dirty(0));
+
+        if model_id == 0x0202_000d && raw_bits == f32::INFINITY.to_bits() {
+            let frame = context.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1200.0, 8000.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| app.render(ctx),
+            );
+            locker::tests::label_position(&frame, "Ambiguous BITS 0x7f800000");
+            assert_eq!(
+                app.podxt().pod_library.tone(0).unwrap().as_bytes(),
+                original
+            );
+        }
 
         if model_id == 0x0202_0005 {
             if raw_bits == f32::INFINITY.to_bits() {
