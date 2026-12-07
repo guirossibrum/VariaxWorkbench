@@ -86,6 +86,9 @@ pub fn line6_usb_label(vendor: u16, product: u16) -> Option<String> {
             0x534d => "Variax USB Interface".into(),
             _ => unreachable!(),
         }),
+        Line6Product::SupportedPendingRoute(name) => {
+            Some(format!("{name} — supported, connection pending"))
+        }
         Line6Product::Known(names) => Some(format!(
             "{} — detected, not supported yet",
             names.join(" / ")
