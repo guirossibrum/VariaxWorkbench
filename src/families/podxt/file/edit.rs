@@ -1253,8 +1253,8 @@ impl PodTone {
     }
 
     /// Writes an existing Mod NOTE record. Positive choices recalculate SPEED
-    /// from the source System Tempo; Off changes only NOTE. Delay NOTE must be
-    /// Off because the original shared callback also recalculates Delay TIME.
+    /// from source System Tempo and also recalculates active Delay TIME.
+    /// Off remains limited to inactive Delay NOTE pending same-choice evidence.
     pub fn set_mod_note_choice(&mut self, choice: ModNoteChoice) -> Result<(), ToneError> {
         self.require_control_edit_profile("Mod NOTE")?;
         let mod_model = self.unique_control_model(
@@ -1293,17 +1293,34 @@ impl PodTone {
             } => bits,
             _ => unreachable!("unique_control_parameter checked integer type"),
         };
-        if delay_note != 0 {
+        let delay_choice = DelayNoteChoice::from_value(delay_note)
+            .ok_or_else(|| ToneError::format("stored Delay NOTE is outside 0..=13"))?;
+        if delay_note != 0 && choice == ModNoteChoice::Off {
             return Err(ToneError::format(
-                "Mod NOTE edit requires Delay NOTE Off to avoid a coupled Delay TIME write",
+                "Mod NOTE Off requires Delay NOTE Off until its callback semantics are verified",
             ));
         }
+
+        let delay_target = if delay_note != 0 {
+            let target =
+                self.unique_control_parameter(delay_model, 0x0010_0000, true, "Delay TIME")?;
+            let current = self.float_parameter_bits(delay_model, target.0, "Delay TIME")?;
+            if !current.is_finite() || !(0.0..=1.0).contains(&current) {
+                return Err(ToneError::format(
+                    "stored Delay TIME is outside finite raw range 0..=1",
+                ));
+            }
+            Some((target, current.to_bits()))
+        } else {
+            None
+        };
 
         let speed_target = if choice != ModNoteChoice::Off {
             Some(self.unique_control_parameter(mod_model, 0x0010_0000, true, "Mod SPEED")?)
         } else {
             None
         };
+        let mut delay_bits = None;
         let speed_bits = if let Some((speed_index, _)) = speed_target {
             let old_speed = self.float_parameter_bits(mod_model, speed_index, "Mod SPEED")?;
             if !old_speed.is_finite() || !(0.0..=1.0).contains(&old_speed) {
@@ -1326,6 +1343,9 @@ impl PodTone {
                     "stored Tempo is outside finite BPM range 30..=240",
                 ));
             }
+            if delay_target.is_some() {
+                delay_bits = Some(delay_note_time_raw(delay_choice, tempo));
+            }
             let multiplier = choice.multiplier().expect("positive Mod NOTE choice");
             let q = multiplier * 4.0_f32;
             let displayed_hz = (tempo / (q * 60.0_f32)).clamp(0.1, 15.0);
@@ -1338,12 +1358,18 @@ impl PodTone {
             .map(|(index, _)| self.float_parameter_bits(mod_model, index, "Mod SPEED"))
             .transpose()?
             .map(f32::to_bits);
-        if old_note == choice.value() && speed_bits == current_speed_bits {
+        if old_note == choice.value()
+            && speed_bits == current_speed_bits
+            && delay_bits == delay_target.map(|(_, current)| current)
+        {
             return Ok(());
         }
         self.write_parameter_bits(mod_model, note_index, note_offset, choice.value());
         if let (Some(bits), Some((index, offset))) = (speed_bits, speed_target) {
             self.write_parameter_bits(mod_model, index, offset, bits);
+        }
+        if let (Some(bits), Some(((index, offset), _))) = (delay_bits, delay_target) {
+            self.write_parameter_bits(delay_model, index, offset, bits);
         }
         Ok(())
     }

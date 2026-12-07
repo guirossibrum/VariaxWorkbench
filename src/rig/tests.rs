@@ -3151,7 +3151,7 @@ fn pod_mod_note_session_is_role_gated_and_uses_the_shared_offline_backend() {
     let bytes = pod_preset::tests::delay_note_fixture(
         DELAY_SLOT,
         pod_preset::DELAY_CONTROL_MODEL_IDS[0],
-        0,
+        6,
         0x3e80_0000,
         Some(MOD_SLOT),
         pod_preset::MOD_CONTROL_MODEL_IDS[0],
@@ -3162,6 +3162,11 @@ fn pod_mod_note_session_is_role_gated_and_uses_the_shared_offline_backend() {
     let applied = session
         .set_pod_mod_note_choice(RoleKind::Pod, &bytes, pod_preset::ModNoteChoice::Quarter)
         .unwrap();
+    let mut expected = pod_preset::PodTone::parse(bytes.clone()).unwrap();
+    expected
+        .set_mod_note_choice(pod_preset::ModNoteChoice::Quarter)
+        .unwrap();
+    assert_eq!(applied, expected.as_bytes());
     let tone = pod_preset::PodTone::parse(applied).unwrap();
     assert_eq!(
         tone.mod_note_value().unwrap(),

@@ -8542,7 +8542,7 @@ fn mod_note_model_slots_and_manual_speed_lower_boundary_are_bounded() {
 }
 
 #[test]
-fn mod_note_off_isolated_and_positive_cross_effect_guard_is_atomic() {
+fn mod_note_off_isolated_and_positive_cross_effect_is_atomic() {
     let mut off = PodTone::parse(delay_note_fixture(
         DELAY_SLOT,
         DELAY_CONTROL_MODEL_IDS[0],
@@ -8602,8 +8602,46 @@ fn mod_note_off_isolated_and_positive_cross_effect_guard_is_atomic() {
     ))
     .unwrap();
     let before = guarded.as_bytes().to_vec();
-    assert!(guarded.set_mod_note_choice(ModNoteChoice::Quarter).is_err());
+    let mut expected = before;
+    patch_expected_parameter(&guarded, &mut expected, MOD_SLOT, 0x0020_0000, 6);
+    patch_expected_parameter(&guarded, &mut expected, MOD_SLOT, 0x0010_0000, 0x3e02_93c2);
+    patch_expected_parameter(
+        &guarded,
+        &mut expected,
+        DELAY_SLOT,
+        0x0010_0000,
+        0x3e78_3e11,
+    );
+    guarded.set_mod_note_choice(ModNoteChoice::Quarter).unwrap();
+    assert_eq!(guarded.as_bytes(), expected);
+    let before = guarded.as_bytes().to_vec();
+    assert!(guarded.set_mod_note_choice(ModNoteChoice::Off).is_err());
     assert_eq!(guarded.as_bytes(), before);
+
+    let input = delay_note_fixture(
+        DELAY_SLOT,
+        DELAY_CONTROL_MODEL_IDS[0],
+        6,
+        0x3e80_0000,
+        Some(MOD_SLOT),
+        MOD_CONTROL_MODEL_IDS[0],
+        0,
+        Some(120.0),
+    );
+    let mut library = Library::default();
+    let mut table_tone = PodTone::parse(input.clone()).unwrap();
+    table_tone.set_table_parameter("MOD_NOTE", 6).unwrap();
+    assert_eq!(table_tone.as_bytes(), expected);
+    library.import_bytes(input.clone()).unwrap();
+    library
+        .set_mod_note_choice(0, ModNoteChoice::Quarter)
+        .unwrap();
+    assert_eq!(library.tone(0).unwrap().as_bytes(), expected);
+    let mut bundle = PodBundleLibrary::parse(membership_bundle(b"L6CO", &[input], &[])).unwrap();
+    bundle
+        .set_mod_note_choice(0, ModNoteChoice::Quarter)
+        .unwrap();
+    assert_eq!(bundle.tone(0, 0).unwrap().as_bytes(), expected);
 }
 
 #[test]
@@ -8749,8 +8787,42 @@ fn mod_note_and_speed_rejections_are_transactional() {
     for (label, rows) in [
         ("missing Delay", vec![]),
         (
-            "active Delay NOTE",
-            vec![(DELAY_SLOT, DELAY_CONTROL_MODEL_IDS[0], delay_rows(6))],
+            "missing active Delay TIME",
+            vec![(
+                DELAY_SLOT,
+                DELAY_CONTROL_MODEL_IDS[0],
+                vec![note(0x3f, 0, 6)],
+            )],
+        ),
+        (
+            "wrong-type active Delay TIME",
+            vec![(
+                DELAY_SLOT,
+                DELAY_CONTROL_MODEL_IDS[0],
+                vec![
+                    drive_record(0x3f, 0x0010_0000, 0, 0).to_vec(),
+                    note(0x3f, 0, 6),
+                ],
+            )],
+        ),
+        (
+            "duplicate active Delay TIME",
+            vec![(
+                DELAY_SLOT,
+                DELAY_CONTROL_MODEL_IDS[0],
+                vec![speed(), speed(), note(0x3f, 0, 6)],
+            )],
+        ),
+        (
+            "invalid active Delay TIME",
+            vec![(
+                DELAY_SLOT,
+                DELAY_CONTROL_MODEL_IDS[0],
+                vec![
+                    drive_record(0x3f, 0x0010_0000, 1, f32::NAN.to_bits()).to_vec(),
+                    note(0x3f, 0, 6),
+                ],
+            )],
         ),
         (
             "duplicate Delay slots",

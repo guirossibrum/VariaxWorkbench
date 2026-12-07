@@ -212,11 +212,11 @@ The callback also establishes separate edit behavior. A positive Mod NOTE
 event updates Mod SPEED and updates Delay TIME if Delay NOTE is positive. A
 manual Mod SPEED event clears a positive Mod NOTE and otherwise writes SPEED;
 Mod NOTE Off does not recompute SPEED. System Tempo changes use the same
-`UpdateNoteValues()` path. The bounded implementation requires Delay NOTE to
-be the unique existing integer zero value before either Mod NOTE event,
-preventing the cross-Delay TIME side effect. Positive Mod NOTE updates NOTE
-and derived SPEED atomically; Off writes only NOTE and does not read SPEED or
-Tempo. Manual SPEED is a separate Hz operation; it clears an active Mod NOTE
+`UpdateNoteValues()` path. The bounded implementation requires a unique existing
+Delay NOTE. Positive Mod NOTE updates NOTE, derived SPEED, and, when Delay NOTE
+is active, derived Delay TIME atomically. Off requires Delay NOTE Off and writes
+only NOTE without reading SPEED or Tempo; its active-Delay behavior remains
+outside this change. Manual SPEED is a separate Hz operation; it clears an active Mod NOTE
 and requires no Delay or System context. Positive Mod NOTE validates unique
 canonical Mod SPEED and Tempo. All touched values and required contexts are
 validated before writing; unsupported, ambiguous, opaque, wrong-type,
@@ -225,9 +225,8 @@ noncanonical or unknown consumed values reject without changing bytes.
 Literal synthetic expectations for NOTE `6` (Quarter) at 120 BPM are `q =
 1.0f`, Mod SPEED `2.0f Hz`, normalized SPEED bits `0x3e0293c2`, Delay TIME
 `500.0000305175781f ms`, and normalized TIME bits `0x3e783e11`. If Delay NOTE
-is positive, the TIME bits are the independent cross-effect the source
-callback would also write; the proposed Mod NOTE operation rejects that
-fixture before mutation. With Delay NOTE zero, it writes Mod NOTE ordinal 6
+is positive, the offline Mod NOTE operation writes those TIME bits along with
+Mod NOTE ordinal 6 and the SPEED bits. With Delay NOTE zero, it writes Mod NOTE ordinal 6
 and SPEED bits `0x3e0293c2`, preserving Delay TIME and all other bytes. Manual
 3.0 Hz SPEED converts to `0x3e474d51` and clears positive Mod NOTE. Mod NOTE
 Off preserves the prior SPEED word. These are synthetic expectations, not a
