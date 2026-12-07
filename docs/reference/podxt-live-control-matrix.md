@@ -221,6 +221,10 @@ and requires no Delay or System context. Positive Mod NOTE validates unique
 canonical Mod SPEED and Tempo. All touched values and required contexts are
 validated before writing; unsupported, ambiguous, opaque, wrong-type,
 noncanonical or unknown consumed values reject without changing bytes.
+The general table editor used by the CLI has a broader existing contract: it
+can create missing records and uses 120 BPM when Tempo is absent. In the
+synthetic missing-Tempo fixture, that path synchronizes both rates at 120 BPM,
+while the typed existing-record operation rejects without changing bytes.
 
 Literal synthetic expectations for NOTE `6` (Quarter) at 120 BPM are `q =
 1.0f`, Mod SPEED `2.0f Hz`, normalized SPEED bits `0x3e0293c2`, Delay TIME

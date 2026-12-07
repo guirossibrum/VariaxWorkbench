@@ -8645,6 +8645,28 @@ fn mod_note_off_isolated_and_positive_cross_effect_is_atomic() {
 }
 
 #[test]
+fn mod_note_missing_tempo_differs_between_typed_and_general_table_paths() {
+    let bytes = delay_note_fixture(
+        DELAY_SLOT,
+        DELAY_CONTROL_MODEL_IDS[0],
+        6,
+        0x3e80_0000,
+        Some(MOD_SLOT),
+        MOD_CONTROL_MODEL_IDS[0],
+        0,
+        None,
+    );
+    let mut typed = PodTone::parse(bytes.clone()).unwrap();
+    assert!(typed.set_mod_note_choice(ModNoteChoice::Quarter).is_err());
+    assert_eq!(typed.as_bytes(), bytes);
+    let mut table = PodTone::parse(bytes).unwrap();
+    table.set_table_parameter("MOD_NOTE", 6).unwrap();
+    assert_eq!(parm_bits(&table, MOD_SLOT, 0x0020_0000), 6);
+    assert_eq!(parm_bits(&table, MOD_SLOT, 0x0010_0000), 0x3e02_93c2);
+    assert_eq!(parm_bits(&table, DELAY_SLOT, 0x0010_0000), 0x3e78_3e11);
+}
+
+#[test]
 fn delay_positive_note_uses_source_default_system_id_only() {
     for system_id in [0x3e70_0000, 0x3e80_0000, 0xdead_beef] {
         let tempo = drive_record(0x3f, 0x0020_0001, 1, 120.0_f32.to_bits());
