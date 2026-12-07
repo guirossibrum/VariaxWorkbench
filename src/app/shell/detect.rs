@@ -209,7 +209,15 @@ impl Workbench {
                 .min_size(egui::vec2(theme::TARGET, theme::TARGET)),
         );
         #[cfg(test)]
-        self.detection_buttons.insert("retry-guitar", response.rect);
+        {
+            self.detection_buttons.insert("retry-guitar", response.rect);
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(
+                    egui::Id::new("test-retry-guitar-enabled"),
+                    response.enabled(),
+                );
+            });
+        }
         response.clicked()
     }
 

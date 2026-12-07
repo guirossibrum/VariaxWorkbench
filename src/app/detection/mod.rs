@@ -181,6 +181,7 @@ pub(super) struct DetectedDevice {
     pub guitar_warning: Option<FirmwareNotice>,
     pub pod_warning: Option<FirmwareNotice>,
     pub refresh_guitar: bool,
+    pub show_guitar_retry: bool,
     pub retry_podxt_identity: bool,
     pub podxt_identity_busy: bool,
 }
@@ -567,12 +568,16 @@ impl Bridge {
             && !self.suspended
     }
 
-    fn can_retry_guitar(&self, mac: bool) -> bool {
-        !self.optional_guitar_unseen()
-            && self.can_queue_guitar_retry(mac)
+    fn show_guitar_retry(&self) -> bool {
+        self.pod.is_some()
+            && !self.optional_guitar_unseen()
             && (self.guitar_verification_uncertain
                 || self.driver_unbound
                 || !matches!(self.guitar, Some((_, GuitarIdentity::Verified(_)))))
+    }
+
+    fn can_retry_guitar(&self, mac: bool) -> bool {
+        self.show_guitar_retry() && self.can_queue_guitar_retry(mac)
     }
 
     fn linux_poll_kind(&self) -> JobKind {
@@ -3038,6 +3043,9 @@ impl DetectionService {
                         guitar_warning: warning,
                         pod_warning,
                         refresh_guitar: refresh,
+                        show_guitar_retry: info.id == "podxt"
+                            && attachment.open_candidate
+                            && bridge.is_some_and(Bridge::show_guitar_retry),
                         retry_podxt_identity: info.id == "podxt"
                             && attachment.open_candidate
                             && attachment.identity_started

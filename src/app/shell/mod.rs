@@ -1162,6 +1162,22 @@ impl Workbench {
             .show(ctx, |ui| {
                 let mut guitar_refresh = None;
                 let allow_refresh = !self.has_prompt() && !self.permit_close;
+                let active_retry = self
+                    .tabs
+                    .active
+                    .and_then(|id| self.tabs.index(id))
+                    .is_some_and(|index| {
+                        self.tabs.entries[index].device.as_ref().is_some_and(|tab| {
+                            self.connection_inventory
+                                .guitar_retry_routes()
+                                .any(|relay| relay.key.attachment == tab.device.key.attachment)
+                        })
+                    });
+                if active_retry {
+                    // The changing connection status can wrap to a second line.
+                    // Reserve both lines throughout a retry so the footer does not move.
+                    ui.set_min_height(theme::TARGET * 2.0 + theme::SPACE_4);
+                }
                 // The build number stays at the bottom-right. Status text
                 // wraps in the width that remains, so a device line, an
                 // error, or a long filename cannot cover it. A right-to-left
@@ -1226,6 +1242,22 @@ impl Workbench {
                             );
                         }
                         if let Some(index) = self.tabs.active.and_then(|id| self.tabs.index(id)) {
+                            let attachment =
+                                self.tabs.entries[index].device.as_ref().and_then(|tab| {
+                                    self.connection_inventory
+                                        .guitar_retry_routes()
+                                        .find(|relay| {
+                                            relay.key.attachment == tab.device.key.attachment
+                                        })
+                                        .map(|relay| {
+                                            (relay.key.attachment.clone(), relay.refresh_guitar)
+                                        })
+                                });
+                            if let Some((attachment, can_retry)) = attachment
+                                && self.retry_guitar_button(ui, allow_refresh && can_retry)
+                            {
+                                guitar_refresh = Some(attachment);
+                            }
                             let (status, error) = self.tabs.entries[index].editor.status();
                             if !status.is_empty() {
                                 status_line(ui, status, theme::MUTED);
@@ -1272,17 +1304,6 @@ impl Workbench {
                                 }
                             } else if !variax {
                                 chrome::status_chip(ui, chrome::LinkState::NoDevice);
-                            }
-                            let attachment = entry.device.as_ref().and_then(|tab| {
-                                self.connection_inventory
-                                    .guitar_retry_routes()
-                                    .find(|relay| relay.key.attachment == tab.device.key.attachment)
-                                    .map(|relay| relay.key.attachment.clone())
-                            });
-                            if let Some(attachment) = attachment
-                                && self.retry_guitar_button(ui, allow_refresh)
-                            {
-                                guitar_refresh = Some(attachment);
                             }
                         } else if self
                             .connection_inventory
@@ -1763,16 +1784,22 @@ impl Workbench {
         let retry_routes: Vec<_> = self
             .connection_inventory
             .guitar_retry_routes()
-            .map(|relay| (relay.key.attachment.clone(), relay.guitar_status.clone()))
+            .map(|relay| {
+                (
+                    relay.key.attachment.clone(),
+                    relay.guitar_status.clone(),
+                    relay.refresh_guitar,
+                )
+            })
             .collect();
-        for (attachment, status) in retry_routes {
+        for (attachment, status, can_retry) in retry_routes {
             ui.push_id(("guitar-retry", &attachment), |ui| {
                 ui.horizontal_wrapped(|ui| {
+                    if self.retry_guitar_button(ui, can_retry) {
+                        self.refresh_guitar(ui.ctx(), &attachment);
+                    }
                     if let Some(status) = status {
                         status_line(ui, &status, theme::MUTED);
-                    }
-                    if self.retry_guitar_button(ui, true) {
-                        self.refresh_guitar(ui.ctx(), &attachment);
                     }
                 });
             });

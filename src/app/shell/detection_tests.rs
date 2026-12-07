@@ -6009,3 +6009,154 @@ fn device_check_shows_backup_progress_and_failure_with_the_partial_folder() {
     );
     assert!(app.device_check_visible.contains(path.to_str().unwrap()));
 }
+
+#[cfg(feature = "usb")]
+#[test]
+fn retry_guitar_stays_in_place_while_a_known_loss_is_checked() {
+    let StartupRig {
+        ctx,
+        mut app,
+        source,
+        ..
+    } = completed_startup_rig();
+    let parent = entries(&app)[1].2.device.key.attachment.clone();
+    simulate_guitar_poll(&ctx, &mut app, &source, &parent, SimulatedGuitar::Silent);
+    app.tabs.active = None;
+    app.connections.dismiss();
+    let lost = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&lost.shapes, "Retry guitar connection"));
+    let before = app.detection_buttons["retry-guitar"];
+    let route = app
+        .connection_inventory
+        .guitar_retry_routes()
+        .next()
+        .unwrap();
+    assert!(route.refresh_guitar);
+
+    app.refresh_guitar(&ctx, &parent);
+    for _ in 0..3 {
+        let checking = frame(&ctx, &mut app, vec![]);
+        assert!(has_label(&checking.shapes, "Retry guitar connection"));
+        assert_eq!(app.detection_buttons["retry-guitar"], before);
+        let route = app
+            .connection_inventory
+            .guitar_retry_routes()
+            .next()
+            .unwrap();
+        assert!(!route.refresh_guitar);
+    }
+    source.guitar(parent);
+    tick(&ctx, &mut app);
+    let recovered = frame(&ctx, &mut app, vec![]);
+    assert!(!has_label(&recovered.shapes, "Retry guitar connection"));
+}
+
+#[cfg(all(feature = "usb", target_os = "linux"))]
+#[test]
+fn active_variax_follow_keeps_retry_stable_during_guitar_checks() {
+    let (ctx, mut app, source, _) = startup_with_pod_and_no_guitar(None);
+    let parent = app.detection.as_ref().unwrap().attachment_key("8-2.1");
+    enable_frame_guitar_reader(&ctx);
+    app.refresh_guitar(&ctx, &parent);
+    source.guitar(parent.clone());
+    tick(&ctx, &mut app);
+    finish_frame_guitar_download(&ctx, &mut app);
+    let guitar_tab = app.test_editor_id::<VariaxEditor>();
+    app.tabs.active = Some(guitar_tab);
+    app.connections.dismiss();
+    app.variax_mut().use_fake_follow_for_shell_test();
+    let connected = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&connected.shapes, "Follow selector"));
+    assert!(app.variax().fake_follow_is_enabled());
+
+    simulate_guitar_poll(&ctx, &mut app, &source, &parent, SimulatedGuitar::Silent);
+    let lost = frame(&ctx, &mut app, vec![]);
+    assert_eq!(app.tabs.active, Some(guitar_tab));
+    assert!(app.variax().test_follow_is_enabled());
+    assert!(has_label(&lost.shapes, "Retry guitar connection"));
+    let before = app.detection_buttons["retry-guitar"];
+    let enabled = || {
+        ctx.data(|data| {
+            data.get_temp::<bool>(egui::Id::new("test-retry-guitar-enabled"))
+                .unwrap()
+        })
+    };
+    assert!(enabled());
+    assert!(
+        app.connection_inventory
+            .guitar_retry_routes()
+            .next()
+            .unwrap()
+            .refresh_guitar
+    );
+
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let release_rx = std::sync::Mutex::new(release_rx);
+    let service = app
+        .detection
+        .take()
+        .unwrap()
+        .with_fixture_worker(std::sync::Arc::new(move |job, _, _, _| {
+            if job.kind == super::super::detection::SimulatedJobKind::Listen {
+                return SimulatedOutcome::Notices(Vec::new());
+            }
+            assert_eq!(
+                job.kind,
+                super::super::detection::SimulatedJobKind::PollLinuxGuitar
+            );
+            started_tx.send(()).unwrap();
+            release_rx
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap();
+            SimulatedOutcome::Finished {
+                pod_firmware: Some("3.01"),
+                guitar: SimulatedGuitar::Verified("3.10"),
+            }
+        }));
+    app.detection = Some(service);
+    app.detection
+        .as_mut()
+        .unwrap()
+        .make_linux_guitar_poll_due(&parent);
+    tick(&ctx, &mut app);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while started_rx.try_recv().is_err() {
+        assert!(Instant::now() < deadline, "background check did not start");
+        frame(&ctx, &mut app, vec![]);
+        std::thread::yield_now();
+    }
+    for _ in 0..3 {
+        let checking = frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.tabs.active, Some(guitar_tab));
+        assert!(app.variax().test_follow_is_enabled());
+        assert!(has_label(&checking.shapes, "Retry guitar connection"));
+        assert_eq!(app.detection_buttons["retry-guitar"], before);
+        assert!(!enabled());
+        assert!(
+            !app.connection_inventory
+                .guitar_retry_routes()
+                .next()
+                .unwrap()
+                .refresh_guitar
+        );
+    }
+    release_tx.send(()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while app
+        .connection_inventory
+        .guitar_retry_routes()
+        .next()
+        .is_some()
+    {
+        assert!(Instant::now() < deadline, "background check did not finish");
+        tick(&ctx, &mut app);
+        std::thread::yield_now();
+    }
+    let recovered = frame(&ctx, &mut app, vec![]);
+    assert_eq!(app.tabs.active, Some(guitar_tab));
+    assert!(app.variax().test_follow_is_enabled());
+    assert!(!has_label(&recovered.shapes, "Retry guitar connection"));
+}

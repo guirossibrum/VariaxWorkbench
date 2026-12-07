@@ -824,7 +824,7 @@ impl ConnectionInventory {
     pub(super) fn guitar_retry_routes(&self) -> impl Iterator<Item = &DetectedDevice> {
         self.devices
             .values()
-            .filter(|device| device.key.family_id == "podxt" && device.refresh_guitar)
+            .filter(|device| device.key.family_id == "podxt" && device.show_guitar_retry)
     }
 
     #[cfg(test)]

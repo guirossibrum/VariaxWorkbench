@@ -1158,6 +1158,17 @@ impl VariaxEditor {
         true
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    pub(in crate::editor) fn use_fake_follow_for_shell_test(&mut self) {
+        self.follow.test_source = Some(paired_follow_fixture::unavailable);
+        self.follow.use_held_fixture(true);
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub(in crate::editor) fn fake_follow_is_enabled(&self) -> bool {
+        self.follow.active()
+    }
+
     pub(super) fn follow_panel(&mut self, ui: &mut egui::Ui) {
         #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
         if self.follow.attachment.is_some()
