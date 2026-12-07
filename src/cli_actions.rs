@@ -203,20 +203,16 @@ mod tests {
     }
 
     #[test]
-    fn inflight_podxt_undo_gap_and_temporary_cancel_exemption_are_distinct() {
+    fn inflight_podxt_undo_actions_have_temporary_exemptions() {
         let rows = inventory_rows();
-        assert!(rows.iter().any(|(row, coverage)| row
-            == "`PodxtAction::UndoStageEdit · while a direct edit is in flight`"
-            && matches!(
-                coverage,
-                Coverage::Pending {
-                    issue: 556,
-                    split: Split::LiveEdits
-                }
-            )));
-        assert!(rows.iter().any(|(row, coverage)|
-            row == "`PodxtAction::CancelLiveUndo · while a direct edit is in flight`"
-                && matches!(coverage, Coverage::Exempt { issue: 556, reason } if reason.contains("one line at a time"))));
+        for name in [
+            "PodxtAction::UndoStageEdit · while a direct edit is in flight",
+            "PodxtAction::CancelLiveUndo · while a direct edit is in flight",
+        ] {
+            assert!(rows.iter().any(|(row, coverage)|
+                row == &format!("`{name}`")
+                    && matches!(coverage, Coverage::Exempt { issue: 556, reason } if reason.contains("one line at a time"))));
+        }
     }
 
     #[test]

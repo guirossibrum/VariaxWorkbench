@@ -24,7 +24,7 @@ The parent
 [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316) tracks the
 splits that still need a child issue. The owner approved 50 exemptions on
 2026-11-29, covering 13 desktop gestures and 37 catalogue capabilities, plus
-one temporary PODxt in-flight cancellation exemption on 2026-12-07.
+two temporary PODxt in-flight Undo exemptions on 2026-12-07.
 [Owner decision summary](https://github.com/guirossibrum/VariaxWorkbench/issues/316#issuecomment-7258731876)
 
 The inventory uses the typed Shell, Device Check, Variax, PODxt, HD500X,
@@ -1144,6 +1144,7 @@ send. The CLI does not currently cancel an in-flight Undo.
 
 | Action | Temporary exemption | Tracking |
 | --- | --- | --- |
+| Request PODxt Undo during an in-flight direct send | The CLI processes one line at a time; `history undo` typed during a send runs after it completes and restores the same value. [Owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/317#issuecomment-7497600573). | [#556](https://github.com/guirossibrum/VariaxWorkbench/issues/556) tracks in-flight Undo and removal of this exemption. |
 | Cancel pending PODxt Undo during an in-flight direct send | The CLI processes one line at a time and cannot accept cancellation during a send. [Owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/556#issuecomment-7493724285). | [#556](https://github.com/guirossibrum/VariaxWorkbench/issues/556) tracks in-flight Undo and cancellation and removal of this exemption. |
 
 Enter Live or Recover reads a new baseline. The GUI also resets the addressed

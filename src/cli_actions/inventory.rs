@@ -41,9 +41,9 @@ macro_rules! gui_inventory {
 const DESKTOP_METADATA: &[(&str, Coverage)] = &[
     (
         "PodxtAction::UndoStageEdit · while a direct edit is in flight",
-        Coverage::Pending {
+        Coverage::Exempt {
             issue: 556,
-            split: Split::LiveEdits,
+            reason: "Temporary: the CLI processes one line at a time, so Undo runs after the send completes.",
         },
     ),
     (
