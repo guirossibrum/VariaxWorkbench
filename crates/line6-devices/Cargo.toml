@@ -12,7 +12,7 @@ usb = ["dep:rusb", "dep:macos-usb-inventory"]
 
 test-support = ["macos-usb-inventory?/test-support"]
 
-winmm-candidate = ["dep:windows-sys"]
+winmm-candidate = []
 
 [dependencies]
 rusb = { version = "=0.9.4", path = "../../third_party/usb/rusb-0.9.4", optional = true }
@@ -25,7 +25,7 @@ rusb = { version = "=0.9.4", path = "../../third_party/usb/rusb-0.9.4", optional
 
 [target.'cfg(windows)'.dependencies]
 # SDK bindings already pinned in the app lockfile. Only the WinMM candidate uses them.
-windows-sys = { version = "=0.61.2", optional = true, features = [
+windows-sys = { version = "=0.61.2", features = [
   "Win32_Devices_DeviceAndDriverInstallation",
   "Win32_Devices_Properties",
   "Win32_Foundation",

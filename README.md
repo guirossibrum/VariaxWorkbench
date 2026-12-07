@@ -143,7 +143,9 @@ Earlier captures from floating windows using test presets with device discovery 
   The [HD500X CLI session](docs/cli-coverage.md#hd500x-offline-session-adoption)
   keeps drafts and staged choices open across commands.
 - **Device connection.** Linux detection and device tabs have been tested on
-  the Variax 600 and PODxt Live. Startup downloads verified device libraries
+  the Variax 600 and PODxt Live. Passive USB discovery also lists other Line 6
+  products as unsupported; Windows discovery is untested on hardware.
+  Startup downloads verified device libraries
   automatically. A verified paired relay can find a guitar connected later,
   download its library, and reuse that library after a verified return in the
   same session. The guitar temporarily switches presets during its first

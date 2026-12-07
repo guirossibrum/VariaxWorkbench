@@ -73,6 +73,24 @@ pub fn classify_line6_usb(vendor: u16, product: u16) -> Option<Line6Product> {
     })
 }
 
+/// A shared display label for passive observations, never an identity claim.
+pub fn line6_usb_label(vendor: u16, product: u16) -> Option<String> {
+    match classify_line6_usb(vendor, product)? {
+        Line6Product::Admitted => Some(match product {
+            0x4650 => "PODxt Live".into(),
+            0x534d => "Variax USB Interface".into(),
+            _ => unreachable!(),
+        }),
+        Line6Product::Known(names) => Some(format!(
+            "{} — detected, not supported yet",
+            names.join(" / ")
+        )),
+        Line6Product::Unknown => Some(format!(
+            "Line 6 device {vendor:04X}:{product:04X} — detected, not supported yet"
+        )),
+    }
+}
+
 #[cfg(test)]
 #[test]
 fn passive_line6_product_catalogue_keeps_aliases_and_unknowns() {

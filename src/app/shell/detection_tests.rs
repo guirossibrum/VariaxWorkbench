@@ -151,6 +151,44 @@ fn fixture() -> (egui::Context, Workbench, FakePresence) {
     (ctx, app, source)
 }
 
+#[test]
+fn passive_unknown_and_ambiguous_rows_follow_hotplug() {
+    let (ctx, mut app, source) = fixture();
+    let mut usb = SyntheticSysfs::new();
+    usb.add_device("8-5", 0x0e41, 0x4152, "fixture", &[]);
+    usb.add_device("8-6", 0x0e41, 0xffff, "fixture", &[]);
+    usb.add_device("8-7", 0x1234, 0xffff, "other", &[]);
+    source.0.borrow_mut().usb = usb.usb_devices().unwrap();
+    app.poll_detection(&ctx);
+    let rows: Vec<_> = app
+        .detection
+        .as_ref()
+        .unwrap()
+        .unsupported_inventory()
+        .collect();
+    assert_eq!(rows.len(), 2);
+    assert!(
+        rows.iter()
+            .any(|(_, name)| name.contains("KB37") && name.contains("POD Studio KB37"))
+    );
+    assert!(rows.iter().any(|(_, name)| name.contains("0E41:FFFF")));
+    let _ = app
+        .connection_inventory
+        .attachment_for_test("8-5", "line6-unsupported");
+    source.0.borrow_mut().usb.clear();
+    app.next_detection = Instant::now();
+    app.poll_detection(&ctx);
+    assert_eq!(
+        app.detection
+            .as_ref()
+            .unwrap()
+            .unsupported_inventory()
+            .count(),
+        0
+    );
+    assert!(source.0.borrow().completed.is_empty());
+}
+
 fn frame(ctx: &egui::Context, app: &mut Workbench, events: Vec<egui::Event>) -> egui::FullOutput {
     ctx.run(
         egui::RawInput {

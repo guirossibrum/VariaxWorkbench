@@ -72,7 +72,12 @@ pub(super) enum Source {
     // The native adapter can retain a previous observation between samples.
     // Only the worker ever locks it.
     #[cfg_attr(
-        not(any(target_os = "linux", test, all(target_os = "macos", feature = "usb"))),
+        not(any(
+            target_os = "linux",
+            target_os = "windows",
+            test,
+            all(target_os = "macos", feature = "usb")
+        )),
         allow(dead_code)
     )]
     Background(Arc<Mutex<Box<dyn PresenceSource + Send>>>),
@@ -81,7 +86,12 @@ pub(super) enum Source {
 }
 
 impl Source {
-    #[cfg(any(target_os = "linux", test, all(target_os = "macos", feature = "usb")))]
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "windows",
+        test,
+        all(target_os = "macos", feature = "usb")
+    ))]
     pub(super) fn background(source: Box<dyn PresenceSource + Send>) -> Self {
         Self::Background(Arc::new(Mutex::new(source)))
     }
