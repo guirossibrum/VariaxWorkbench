@@ -1,7 +1,10 @@
 //! Workbench HD 2.15 `SetCurrentGuitar` and `ChangePreset` protocol slice
 //! (H01 and H05, #505 wire notes). Exercised with fake links.
 
-use std::time::Duration;
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
 pub mod dialog_frames;
 
@@ -38,13 +41,22 @@ impl PresetSlot {
 /// Static host request plan. Native reads remain unavailable until #540.
 /// `WB2GuitarComm::RequestEditBuffer` selects the original firmware branch.
 pub fn edit_buffer_requests(firmware: u32) -> Vec<Vec<u8>> {
+    read_requests(firmware, 0x7f)
+}
+
+/// Static host request plan for one addressed library slot.
+pub fn preset_requests(firmware: u32, slot: PresetSlot) -> Vec<Vec<u8>> {
+    read_requests(firmware, slot.0)
+}
+
+fn read_requests(firmware: u32, program: u8) -> Vec<Vec<u8>> {
     if firmware < 0x0200_006a {
-        return vec![vec![0xf0, 0, 1, 0x0c, 7, 5, 0x44, 0x7f, 0xf7]];
+        return vec![vec![0xf0, 0, 1, 0x0c, 7, 5, 0x44, program, 0xf7]];
     }
     let mut requests = Vec::with_capacity(4);
     for start in [0x000_u32, 0x333, 0x666, 0x999] {
         let end = start + 0x332;
-        let mut frame = vec![0xf0, 0, 1, 0x0c, 7, 5, 0x21, 0x7f];
+        let mut frame = vec![0xf0, 0, 1, 0x0c, 7, 5, 0x21, program];
         for value in [start, end] {
             for shift in [0, 4, 8, 12, 16, 20] {
                 frame.push(((value >> shift) & 0xf) as u8);
@@ -61,7 +73,15 @@ enum GuitarRequest {
     Identity,
     SessionOn,
     Model,
-    Select { status: u8, slot: PresetSlot },
+    Select {
+        status: u8,
+        slot: PresetSlot,
+    },
+    Read {
+        slot: PresetSlot,
+        firmware: u32,
+        chunk: usize,
+    },
 }
 
 impl Request for GuitarRequest {
@@ -71,6 +91,11 @@ impl Request for GuitarRequest {
             Self::SessionOn => vec![0xf0, 0, 1, 0x0c, 7, 5, 0x2a, 1, 0xf7],
             Self::Model => vec![0xf0, 0, 1, 0x0c, 7, 5, 0x18, 0, 0, 0xf7],
             Self::Select { status, slot } => vec![status, slot.0],
+            Self::Read {
+                slot,
+                firmware,
+                chunk,
+            } => preset_requests(firmware, slot)[chunk].clone(),
         }
     }
 
@@ -82,8 +107,89 @@ impl Request for GuitarRequest {
         match self {
             Self::Identity | Self::SessionOn | Self::Model => Operation::WorkbenchHdIdentity,
             Self::Select { .. } => Operation::WorkbenchHdPresetSwitch,
+            Self::Read { .. } => Operation::WorkbenchHdLibraryRead,
         }
     }
+}
+
+/// Run the HD library exchange on the identified guitar's session. The
+/// caller owns the link and supplies its checked release operation.
+pub fn download_all<L: Link>(
+    guitar: &mut Guitar<'_, '_, L>,
+    firmware: u32,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(usize),
+    release: impl FnOnce(&mut L) -> Result<(), String>,
+) -> Result<Vec<Vec<Vec<u8>>>, String> {
+    let session = &mut *guitar.session;
+    let work = (|| {
+        if !guitar.caps.accepts_firmware(firmware) {
+            return Err("Firmware does not meet this route's floor.".to_owned());
+        }
+        let mut presets = Vec::with_capacity(BANKS_PER_BUNDLE * PRESETS_PER_BANK);
+        for bank in 0..BANKS_PER_BUNDLE {
+            for slot in 0..PRESETS_PER_BANK {
+                let slot = PresetSlot::new(bank, slot)?;
+                let requests = preset_requests(firmware, slot);
+                let mut replies = Vec::with_capacity(requests.len());
+                for (chunk, request) in requests.iter().enumerate() {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err("Download cancelled; guitar state is unverified.".into());
+                    }
+                    session.send(GuitarRequest::Read {
+                        slot,
+                        firmware,
+                        chunk,
+                    })?;
+                    let reply = session.wait_for_checked(
+                        Duration::from_secs(5),
+                        |frame| synthetic_reply_matches(frame, request),
+                        false,
+                        || {
+                            if cancel.load(Ordering::Relaxed) {
+                                Err("Download cancelled; guitar state is unverified.".into())
+                            } else {
+                                Ok(())
+                            }
+                        },
+                    )?;
+                    match reply {
+                        Wait::Found(frame) => replies.push(frame),
+                        _ => {
+                            return Err(
+                                "HD preset read timed out; guitar state is unverified.".into()
+                            );
+                        }
+                    }
+                }
+                presets.push(replies);
+                progress(presets.len());
+            }
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Download cancelled.".to_owned());
+        }
+        Ok(presets)
+    })();
+    let released = release(&mut session.link);
+    guitar.verified = false;
+    match released {
+        Ok(()) => work.map_err(|error| format!("{error} Guitar state is unverified.")),
+        Err(error) => Err(format!(
+            "Checked release failed; guitar state is unverified: {error}"
+        )),
+    }
+}
+
+// These synthetic layouts exercise the host-side fixture only. Native reply
+// capacity and the meaning of the source buffer remain unresolved in #540.
+fn synthetic_reply_matches(frame: &[u8], request: &[u8]) -> bool {
+    let (length, prefix) = match request[6] {
+        0x21 => (963, &request[..20]),
+        0x44 => (0x19a1, &request[..8]),
+        _ => return false,
+    };
+    frame.len() == length && frame.starts_with(prefix) && frame.last() == Some(&0xf7)
 }
 
 /// A guitar identified and queried over the same session used for selection.
@@ -93,6 +199,7 @@ pub struct Guitar<'session, 'policy, L: Link> {
     identity: Identity,
     model_byte: u8,
     selected: Option<PresetSlot>,
+    verified: bool,
 }
 
 impl<'session, 'policy, L: Link> Guitar<'session, 'policy, L> {
@@ -122,6 +229,7 @@ impl<'session, 'policy, L: Link> Guitar<'session, 'policy, L> {
             identity,
             model_byte: model[6],
             selected: None,
+            verified: true,
         })
     }
 
@@ -137,8 +245,15 @@ impl<'session, 'policy, L: Link> Guitar<'session, 'policy, L> {
         self.selected
     }
 
+    pub fn is_verified(&self) -> bool {
+        self.verified
+    }
+
     /// Publish the selection after the program change and its settle time.
     pub fn select(&mut self, slot: PresetSlot) -> Result<(), String> {
+        if !self.verified {
+            return Err("Workbench HD guitar needs identity verification.".into());
+        }
         self.session.send(GuitarRequest::Select {
             status: self.caps.program_change_status(),
             slot,
