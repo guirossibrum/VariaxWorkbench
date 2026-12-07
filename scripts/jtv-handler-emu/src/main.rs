@@ -6,7 +6,7 @@
 
 use std::env;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -32,6 +32,11 @@ use dsp56300_emu::jit::JitEngine;
 const P_WORDS: usize = 0x8000;
 const X_WORDS: usize = 0x4_0000;
 const Y_WORDS: usize = 0x1_0000;
+const REGION_MAX_BYTES: usize = 0x4_0000;
+const HIGH_Y_BASE: u32 = 0x03_0000;
+const LATER_CHECK_ENTRY: u32 = 0x28B5;
+const LOW_STAGING_START: usize = 3;
+const LOW_STAGING_WORDS: usize = 4;
 const FLASH_BYTES: usize = 0xC_1000;
 const SLOT_BASE: u32 = 0x4_0000;
 const STUB: u32 = 0x7F00;
@@ -74,6 +79,17 @@ fn main() {
     };
     let only = env::var("JTV_ONLY").unwrap_or_default();
 
+    let region = env::var_os("JTV_REGION_FILE").map(|path| {
+        assert!(
+            env::var_os("JTV_SYNTHETIC_HEX").is_some(),
+            "JTV_REGION_FILE requires JTV_SYNTHETIC_HEX"
+        );
+        read_region(Path::new(&path), &main_checkout().join("analysis"))
+            .expect("invalid private region file")
+    });
+    let region_bytes = region.as_ref().map(Vec::len);
+    let mut high_y = region.as_deref().map(pack_region_words).unwrap_or_default();
+
     let (p_image, x_image, y_image) = load_image(&image);
     let mut pram = vec![0u32; P_WORDS];
     let mut xram = vec![0u32; X_WORDS];
@@ -98,7 +114,7 @@ fn main() {
     pram[STUB as usize + 3] = STUB + 2;
 
     let peri = Box::leak(Box::new(Periph::new()));
-    let map = memory_map(&mut pram, &mut xram, &mut yram, peri);
+    let map = memory_map(&mut pram, &mut xram, &mut yram, &mut high_y, peri);
     let mut jit = JitEngine::new(P_WORDS);
     let p_snap = pram.clone();
     let x_snap = xram.clone();
@@ -416,7 +432,16 @@ fn main() {
         eprint!("run {} ({} bytes) ... ", step.id, step.bytes.len());
         let _ = io::stderr().flush();
         let result = execute(
-            &mut pram, &mut xram, &mut yram, &map, &mut jit, peri, step, &run_dir,
+            &mut pram,
+            &mut xram,
+            &mut yram,
+            &mut high_y,
+            region_bytes,
+            &map,
+            &mut jit,
+            peri,
+            step,
+            &run_dir,
         );
         eprintln!(
             "{} pc={} cycles={}",
@@ -507,12 +532,21 @@ struct Outcome {
     effects_sha: String,
     stack: StopStack,
     ranges: Vec<String>,
+    staged: Option<StagedHashes>,
+}
+
+struct StagedHashes {
+    input_bytes: usize,
+    low: String,
+    high: String,
 }
 
 fn execute(
     pram: &mut [u32],
     xram: &mut [u32],
     yram: &mut [u32],
+    high_y: &mut [u32],
+    region_bytes: Option<usize>,
     map: &MemoryMap,
     jit: &mut JitEngine,
     peri: &mut Periph,
@@ -565,9 +599,16 @@ fn execute(
         dsp.registers[reg::LC],
         dsp.registers[reg::LA],
     );
-    while (dsp.cycle_count as u64) < step.budget {
+    loop {
         if peri.persistent_blocked {
             stop = "persistent-write-blocked";
+            break;
+        }
+        if region_bytes.is_some() && dsp.pc == LATER_CHECK_ENTRY {
+            stop = "later-check-entry";
+            break;
+        }
+        if (dsp.cycle_count as u64) >= step.budget {
             break;
         }
         rx_fill(xram, &step.bytes, &mut cursor);
@@ -765,11 +806,17 @@ fn execute(
                 pram,
                 xram,
                 yram,
+                high_y,
             )
             .expect("invalid observation ranges")
         } else {
             Vec::new()
         },
+        staged: region_bytes.map(|input_bytes| StagedHashes {
+            input_bytes,
+            low: sha256(&words_bytes(yram, LOW_STAGING_START, LOW_STAGING_WORDS)),
+            high: sha256(&words_bytes(high_y, 0, high_y.len())),
+        }),
     }
 }
 
@@ -908,6 +955,7 @@ fn memory_map(
     pram: &mut [u32],
     xram: &mut [u32],
     yram: &mut [u32],
+    high_y: &mut [u32],
     peri: *mut Periph,
 ) -> MemoryMap {
     let ram = |buf: &mut [u32]| MemoryRegion {
@@ -927,10 +975,22 @@ fn memory_map(
             write_fn,
         },
     };
+    let mut y_regions = vec![ram(yram)];
+    if !high_y.is_empty() {
+        y_regions.push(MemoryRegion {
+            start: HIGH_Y_BASE,
+            end: HIGH_Y_BASE + high_y.len() as u32,
+            kind: RegionKind::Buffer {
+                base: high_y.as_mut_ptr(),
+                offset: 0,
+            },
+        });
+    }
+    y_regions.push(hook(read_y, write_y));
     MemoryMap {
         p_regions: vec![ram(pram)],
         x_regions: vec![ram(xram), hook(read_x, write_x)],
-        y_regions: vec![ram(yram), hook(read_y, write_y)],
+        y_regions,
         // DSP56364 SC=0 switch. The harness sets OMR.MS after reset so the
         // bank at P:$200–$4FF stays program memory, matching post-boot.
         memory_switch: true,
@@ -1006,7 +1066,57 @@ fn synthetic_input(text: &str) -> Result<Vec<u8>, &'static str> {
     Ok(hex_bytes(text))
 }
 
-fn report_ranges(spec: &str, p: &[u32], x: &[u32], y: &[u32]) -> Result<Vec<String>, &'static str> {
+/// Accept only an existing regular file under the main checkout's private
+/// analysis tree. Bound the read as well as the metadata check.
+fn read_region(path: &Path, analysis: &Path) -> io::Result<Vec<u8>> {
+    let root = analysis.canonicalize()?;
+    let path = path.canonicalize()?;
+    if !path.starts_with(&root) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "region must be under analysis/",
+        ));
+    }
+    let file = File::open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > REGION_MAX_BYTES as u64 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "region size must be 1..=262144 bytes",
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take(REGION_MAX_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.is_empty() || bytes.len() > REGION_MAX_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "region size changed or exceeds limit",
+        ));
+    }
+    Ok(bytes)
+}
+
+/// Deterministic synthetic byte-to-word packing; this is not a claim about
+/// the original DMA transfer. The last short word is zero-padded.
+fn pack_region_words(bytes: &[u8]) -> Vec<u32> {
+    bytes
+        .chunks(3)
+        .map(|chunk| {
+            chunk.iter().enumerate().fold(0u32, |word, (offset, byte)| {
+                word | ((*byte as u32) << (8 * offset))
+            })
+        })
+        .collect()
+}
+
+fn report_ranges(
+    spec: &str,
+    p: &[u32],
+    x: &[u32],
+    y: &[u32],
+    high_y: &[u32],
+) -> Result<Vec<String>, &'static str> {
     if spec.is_empty() {
         return Ok(Vec::new());
     }
@@ -1030,17 +1140,31 @@ fn report_ranges(spec: &str, p: &[u32], x: &[u32], y: &[u32]) -> Result<Vec<Stri
         if fields.next().is_some() || count == 0 || count > 4096 {
             return Err("invalid range");
         }
-        let status = if start
+        let high_start = start.checked_sub(HIGH_Y_BASE as usize);
+        let mapped = if space == "Y"
+            && high_start.is_some_and(|offset| {
+                offset
+                    .checked_add(count)
+                    .is_some_and(|end| end <= high_y.len())
+            }) {
+            Some((high_y, high_start.unwrap()))
+        } else if start
             .checked_add(count)
             .is_some_and(|end| end <= words.len())
         {
-            format!(
-                "observed sha256={}",
-                sha256(&words_bytes(words, start, count))
-            )
+            Some((words, start))
         } else {
-            "unavailable".into()
+            None
         };
+        let status = mapped.map_or_else(
+            || "unavailable".into(),
+            |(words, offset)| {
+                format!(
+                    "observed sha256={}",
+                    sha256(&words_bytes(words, offset, count))
+                )
+            },
+        );
         reports.push(format!("{space}:{start:X}:{count:X} {status}"));
     }
     Ok(reports)
@@ -1379,6 +1503,11 @@ impl Outcome {
         num(&mut text, "x_changed", changed_count(&self.effects, 'X'));
         num(&mut text, "y_changed", changed_count(&self.effects, 'Y'));
         field(&mut text, "effects_sha256", &self.effects_sha, true);
+        if let Some(staged) = &self.staged {
+            num(&mut text, "staged_region_bytes", staged.input_bytes as u64);
+            field(&mut text, "low_staging_sha256", &staged.low, true);
+            field(&mut text, "high_staging_sha256", &staged.high, true);
+        }
         num(&mut text, "spi_transfers", self.spi_count);
         num(&mut text, "spi_read_count", self.read_count);
         num(&mut text, "flash_program_bytes", self.prog_count);
@@ -1947,8 +2076,13 @@ unsafe extern "C" fn write_y(opaque: *mut std::ffi::c_void, addr: u32, value: u3
 #[cfg(test)]
 mod tests {
     use super::{
-        CmdState, Periph, RX_BASE, fresh_run_dir, publish_new, report_ranges, rx_fill,
-        synthetic_input,
+        CmdState, HIGH_Y_BASE, LATER_CHECK_ENTRY, P_WORDS, Periph, REGION_MAX_BYTES, RX_BASE, STUB,
+        Step, X_WORDS, Y_WORDS, execute, fresh_run_dir, memory_map, pack_region_words, publish_new,
+        read_region, report_ranges, rx_fill, sha256, synthetic_input, words_bytes,
+    };
+    use dsp56300_emu::{
+        core::{DspState, MemSpace},
+        jit::JitEngine,
     };
     use std::fs;
 
@@ -1972,12 +2106,96 @@ mod tests {
         assert!(synthetic_input("0").is_err());
         assert!(synthetic_input(&"00".repeat(4097)).is_err());
         assert!(synthetic_input("zz").is_err());
-        let reports = report_ranges("P:0:2,X:1:2,Y:0:1", &[1, 2], &[3, 4], &[]).unwrap();
+        let reports = report_ranges("P:0:2,X:1:2,Y:0:1", &[1, 2], &[3, 4], &[], &[]).unwrap();
         assert!(reports[0].contains("observed sha256="));
         assert!(reports[1].ends_with("unavailable"));
         assert!(reports[2].ends_with("unavailable"));
-        assert!(report_ranges("P:0:0", &[], &[], &[]).is_err());
-        assert!(report_ranges("Z:0:1", &[], &[], &[]).is_err());
+        assert!(report_ranges("P:0:0", &[], &[], &[], &[]).is_err());
+        assert!(report_ranges("Z:0:1", &[], &[], &[], &[]).is_err());
+    }
+
+    #[test]
+    fn private_region_is_bounded_and_cannot_escape_analysis() {
+        let root = scratch();
+        let analysis = root.join("analysis");
+        fs::create_dir(&analysis).unwrap();
+        let region = analysis.join("region.bin");
+        fs::write(&region, [1, 2, 3, 4]).unwrap();
+        assert_eq!(read_region(&region, &analysis).unwrap(), [1, 2, 3, 4]);
+        let outside = root.join("outside.bin");
+        fs::write(&outside, [1]).unwrap();
+        assert!(read_region(&outside, &analysis).is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, analysis.join("escape")).unwrap();
+            assert!(read_region(&analysis.join("escape"), &analysis).is_err());
+        }
+        fs::write(&region, []).unwrap();
+        assert!(read_region(&region, &analysis).is_err());
+        fs::write(&region, vec![0xA5; REGION_MAX_BYTES]).unwrap();
+        assert_eq!(
+            read_region(&region, &analysis).unwrap().len(),
+            REGION_MAX_BYTES
+        );
+        fs::write(&region, vec![0; REGION_MAX_BYTES + 1]).unwrap();
+        assert!(read_region(&region, &analysis).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn region_maps_disjoint_words_and_stops_before_later_check() {
+        let mut p = vec![0; P_WORDS];
+        let mut x = vec![0; X_WORDS];
+        let mut y = vec![0; Y_WORDS];
+        let input = [1, 2, 3, 4];
+        let mut high = pack_region_words(&input);
+        assert_eq!(high, [0x030201, 0x000004]);
+        p[STUB as usize] = 0x0B_F080;
+        p[STUB as usize + 1] = LATER_CHECK_ENTRY;
+        let mut periph = Periph::new();
+        periph.stop_before_persistent = true;
+        let map = memory_map(&mut p, &mut x, &mut y, &mut high, &mut periph);
+        let cpu = DspState::new(map.clone());
+        assert_eq!(cpu.read_memory(MemSpace::Y, HIGH_Y_BASE), 0x030201);
+        assert_eq!(cpu.read_memory(MemSpace::Y, HIGH_Y_BASE + 1), 4);
+        assert_eq!(cpu.read_memory(MemSpace::Y, HIGH_Y_BASE - 1), 0);
+        let observations = report_ranges("Y:30000:2,Y:2FFFF:2", &p, &x, &y, &high).unwrap();
+        assert!(observations[0].contains("observed sha256="));
+        assert!(observations[1].ends_with("unavailable"));
+        let root = scratch();
+        let step = Step {
+            id: "synthetic-input",
+            bytes: vec![0],
+            budget: 100_000,
+            fresh: true,
+            redact: true,
+        };
+        let mut jit = JitEngine::new(P_WORDS);
+        let result = execute(
+            &mut p,
+            &mut x,
+            &mut y,
+            &mut high,
+            Some(input.len()),
+            &map,
+            &mut jit,
+            &mut periph,
+            &step,
+            &root,
+        );
+        assert_eq!(result.stop, "later-check-entry");
+        assert_eq!(result.stop_pc, "0x28B5");
+        assert_eq!(periph.prog_count, 0);
+        assert!(periph.erase_addrs.is_empty());
+        assert!(!periph.persistent_blocked);
+        let hashes = result.staged.as_ref().unwrap();
+        assert_eq!(hashes.input_bytes, 4);
+        assert_eq!(hashes.high, sha256(&words_bytes(&high, 0, high.len())));
+        assert_eq!(hashes.low, sha256(&words_bytes(&y, 3, 4)));
+        let json = result.json(&step);
+        assert!(json.contains("\"high_staging_sha256\""));
+        assert!(json.contains("\"low_staging_sha256\""));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
