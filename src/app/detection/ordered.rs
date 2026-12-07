@@ -55,7 +55,17 @@ struct Work {
 pub(in crate::editor) struct ChannelGeneration {
     attachment: AttachmentKey,
     generation: u64,
+    owner: Arc<()>,
 }
+
+impl PartialEq for ChannelGeneration {
+    fn eq(&self, other: &Self) -> bool {
+        self.attachment == other.attachment
+            && self.generation == other.generation
+            && Arc::ptr_eq(&self.owner, &other.owner)
+    }
+}
+impl Eq for ChannelGeneration {}
 
 type Offer = (AttachmentKey, SyncSender<Work>);
 type WorkResult<T> = mpsc::Receiver<Option<Result<T, String>>>;
@@ -91,6 +101,7 @@ pub(in crate::editor) enum AfterExchange<T> {
 pub(in crate::editor) struct Dispatch {
     offer: Mutex<Option<Offer>>,
     channel_generation: AtomicU64,
+    channel_owner: Arc<()>,
     connection: Mutex<Option<(AttachmentKey, Arc<ReceiverClose>)>>,
     program: Mutex<Option<PodxtProgram>>,
     presence: Mutex<Option<PresenceMailbox>>,
@@ -220,6 +231,19 @@ impl Dispatch {
         )
     }
 
+    /// Capture the epoch from inside the owning receiver's retained callback.
+    /// The caller must still validate it against the offered receiver before use.
+    pub(in crate::editor) fn capture_owner_generation(
+        &self,
+        attachment: &AttachmentKey,
+    ) -> ChannelGeneration {
+        ChannelGeneration {
+            attachment: attachment.clone(),
+            generation: self.channel_generation.load(Ordering::Acquire),
+            owner: Arc::clone(&self.channel_owner),
+        }
+    }
+
     /// Capture the current receiver epoch while its matching attachment is offered.
     #[allow(dead_code)] // The editor queue is activated in a later phase.
     pub(in crate::editor) fn channel_generation(
@@ -231,6 +255,7 @@ impl Dispatch {
         Some(ChannelGeneration {
             attachment: attachment.clone(),
             generation: self.channel_generation.load(Ordering::Acquire),
+            owner: Arc::clone(&self.channel_owner),
         })
     }
 
@@ -1021,6 +1046,7 @@ impl Receiver<'_> {
                 if let Some(guard) = &work.channel_guard {
                     let checked = self.drain_before_guarded_send(&mut session).and_then(|()| {
                         if guard.attachment != *self.attachment
+                            || !Arc::ptr_eq(&guard.owner, &self.dispatch.channel_owner)
                             || guard.generation
                                 != self.dispatch.channel_generation.load(Ordering::Acquire)
                         {
@@ -1569,6 +1595,22 @@ mod tests {
             stopping.store(true, Ordering::Release);
             worker.join().unwrap();
         }
+    }
+
+    #[test]
+    fn generation_is_bound_to_its_own_dispatch_even_when_numbers_match() {
+        let key = AttachmentKey {
+            path: "fake".into(),
+            address: Some(2),
+            generation: 3,
+            standalone_variax: false,
+            registry_id: None,
+        };
+        let first = Dispatch::default();
+        let second = Dispatch::default();
+        let original = first.capture_owner_generation(&key);
+        assert_eq!(original, first.capture_owner_generation(&key));
+        assert_ne!(original, second.capture_owner_generation(&key));
     }
 
     #[test]
