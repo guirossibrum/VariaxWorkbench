@@ -236,6 +236,41 @@ pub(super) trait PresenceSource {
 #[cfg(all(target_os = "linux", not(test)))]
 struct CachedUsbPresence(variax_workbench::device_probe::LinuxSysfs);
 
+#[cfg(all(target_os = "windows", not(test)))]
+struct WindowsUsbPresence;
+
+#[cfg(all(target_os = "windows", not(test)))]
+impl PresenceSource for WindowsUsbPresence {
+    fn usb_devices(&self) -> Result<Vec<UsbDevice>, MetadataError> {
+        use variax_workbench::hardware_gates::{Gate, run_if_unlocked};
+        run_if_unlocked(
+            Gate::OsDiscovery,
+            line6_devices::transport::windows_inventory::inventory,
+        )
+        .map(|items| {
+            items
+                .into_iter()
+                .map(|item| UsbDevice {
+                    sysfs_name: item.instance,
+                    vendor_id: 0x0e41,
+                    product_id: item.product,
+                    product: None,
+                    bcd_device: None,
+                    interfaces: Vec::new(),
+                })
+                .collect()
+        })
+        .map_err(MetadataError::Unreadable)
+    }
+
+    fn usb_address(&self, _: &str) -> Option<u8> {
+        None
+    }
+    fn usb_open_candidate(&self, _: &str) -> bool {
+        false
+    }
+}
+
 #[cfg(all(target_os = "linux", not(test)))]
 impl PresenceSource for CachedUsbPresence {
     fn metadata(&self) -> &dyn variax_workbench::device_probe::OsMetadataSource {
@@ -1055,9 +1090,14 @@ impl DetectionService {
             variax_workbench::macos_usb_available()
                 .then(|| Self::background(Box::new(MacUsbPresence::default())))
         }
+        #[cfg(all(target_os = "windows", not(test)))]
+        {
+            Some(Self::background(Box::new(WindowsUsbPresence)))
+        }
         #[cfg(not(any(
             all(target_os = "linux", not(test)),
-            all(target_os = "macos", feature = "usb", not(test))
+            all(target_os = "macos", feature = "usb", not(test)),
+            all(target_os = "windows", not(test))
         )))]
         {
             None
@@ -1069,19 +1109,32 @@ impl DetectionService {
         Self::with_source(inventory::Source::InlineFixture(source))
     }
 
-    #[cfg(any(target_os = "linux", test, all(target_os = "macos", feature = "usb")))]
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "windows",
+        test,
+        all(target_os = "macos", feature = "usb")
+    ))]
     pub fn background(source: Box<dyn PresenceSource + Send>) -> Self {
         Self::with_source(inventory::Source::background(source))
     }
 
-    #[cfg(any(target_os = "linux", test, all(target_os = "macos", feature = "usb")))]
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "windows",
+        test,
+        all(target_os = "macos", feature = "usb")
+    ))]
     fn with_source(source: inventory::Source) -> Self {
         Self {
             source,
             attachments: BTreeMap::new(),
             known: BTreeMap::new(),
             generation: 0,
+            #[cfg(not(all(target_os = "windows", not(test))))]
             identify: identity::platform(),
+            #[cfg(all(target_os = "windows", not(test)))]
+            identify: None,
             worker: None,
             next_mac_identity: None,
             trace_root: None,
@@ -1136,6 +1189,27 @@ impl DetectionService {
         self.known.values().filter(|device| {
             device.key.attachment.usb_registry_id().is_some()
                 && device.key.linked_generation.is_none()
+        })
+    }
+
+    pub fn unsupported_inventory(&self) -> impl Iterator<Item = (DeviceKey, String)> + '_ {
+        self.attachments.values().filter_map(|attachment| {
+            use variax_workbench::device_probe::{
+                Line6Product, classify_line6_usb, line6_usb_label,
+            };
+            let usb = &attachment.usb;
+            let class = classify_line6_usb(usb.vendor_id, usb.product_id)?;
+            if matches!(class, Line6Product::Admitted) {
+                return None;
+            }
+            Some((
+                DeviceKey {
+                    attachment: attachment.key.clone(),
+                    family_id: "line6-unsupported",
+                    linked_generation: None,
+                },
+                line6_usb_label(usb.vendor_id, usb.product_id)?,
+            ))
         })
     }
 

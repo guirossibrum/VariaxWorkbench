@@ -948,6 +948,95 @@ fn list(bridges: &[Bridge]) -> Report {
     Report { units, error: None }
 }
 
+#[cfg(any(test, not(feature = "test-support")))]
+fn passive_unit(id: String, vendor: u16, product: u16) -> Option<UnitReport> {
+    let detail = crate::device_probe::line6_usb_label(vendor, product)?;
+    Some(UnitReport {
+        id,
+        family: "line6",
+        model: "Line 6 device",
+        firmware: None,
+        route: "USB metadata",
+        state: State::Observed,
+        operations: Vec::new(),
+        detail: Some(detail),
+        settings: None,
+        recall: None,
+        tone: None,
+        diagnostic: None,
+        backup: None,
+        edit: None,
+        stored_slot: None,
+        variax_recall: None,
+        variax_sync: None,
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn passive_device_listing_shares_ambiguous_and_unknown_labels() {
+    let alias = passive_unit("fixture".into(), 0x0e41, 0x4152).unwrap();
+    let detail = alias.detail.unwrap();
+    assert!(detail.contains("KB37") && detail.contains("POD Studio KB37"));
+    let unknown = passive_unit("fixture".into(), 0x0e41, 0xffff).unwrap();
+    assert!(unknown.detail.unwrap().contains("0E41:FFFF"));
+    assert!(passive_unit("other".into(), 0x1234, 0x4152).is_none());
+}
+
+#[cfg(not(any(test, feature = "test-support")))]
+fn passive_line6_inventory() -> Result<Vec<(String, u16)>, String> {
+    #[cfg(any(target_os = "windows", all(target_os = "macos", feature = "usb")))]
+    use crate::hardware_gates::{Gate, run_if_unlocked};
+    #[cfg(target_os = "linux")]
+    {
+        use crate::device_probe::OsMetadataSource;
+        return crate::device_probe::LinuxSysfs::new()
+            .usb_devices()
+            .map(|items| {
+                items
+                    .into_iter()
+                    .filter(|d| d.vendor_id == 0x0e41)
+                    .map(|d| (d.sysfs_name, d.product_id))
+                    .collect()
+            })
+            .map_err(|e| e.to_string());
+    }
+    #[cfg(all(target_os = "macos", feature = "usb"))]
+    {
+        return run_if_unlocked(
+            Gate::OsDiscovery,
+            line6_devices::transport::usb::macos_inventory::vendor_inventory,
+        )
+        .map(|(pods, direct, other)| {
+            pods.into_iter()
+                .map(|p| (format!("registry-{}", p.registry_id), 0x4650))
+                .chain(direct.into_iter().map(|d| (d.path, 0x534d)))
+                .chain(
+                    other
+                        .into_iter()
+                        .map(|(id, p)| (format!("registry-{id}"), p)),
+                )
+                .collect()
+        });
+    }
+    #[cfg(target_os = "windows")]
+    {
+        return run_if_unlocked(
+            Gate::OsDiscovery,
+            line6_devices::transport::windows_inventory::inventory,
+        )
+        .map(|items| items.into_iter().map(|d| (d.instance, d.product)).collect());
+    }
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "windows",
+        all(target_os = "macos", feature = "usb")
+    )))]
+    {
+        Err("Passive USB inventory is unavailable in this build.".into())
+    }
+}
+
 #[cfg(all(target_os = "linux", any(test, not(feature = "test-support"))))]
 fn linux_inventory(
     source: &dyn crate::device_probe::OsMetadataSource,
@@ -999,9 +1088,12 @@ fn system_inventory() -> Result<Vec<Bridge>, String> {
         target_os = "macos"
     ))]
     return native::mac_inventory();
+    #[cfg(all(not(any(test, feature = "test-support")), target_os = "windows"))]
+    return Ok(Vec::new());
     #[cfg(all(
         not(any(test, feature = "test-support")),
         not(target_os = "linux"),
+        not(target_os = "windows"),
         not(all(feature = "usb", target_os = "macos"))
     ))]
     Err(crate::offline_device_notice()
@@ -1321,10 +1413,59 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
         }));
     }
     let report = match &request.action {
-        Action::List => discover(&trace, system_inventory).map_or_else(
-            |detail| Report::failed(admission_error(detail)),
-            |found| list(&found),
-        ),
+        Action::List => {
+            #[cfg(not(any(test, feature = "test-support")))]
+            {
+                match passive_line6_inventory() {
+                    Ok(passive) => {
+                        let mut report = discover(&trace, system_inventory).map_or_else(
+                            |detail| Report::failed(admission_error(detail)),
+                            |found| list(&found),
+                        );
+                        for (id, product) in passive {
+                            use crate::device_probe::{Line6Product, classify_line6_usb};
+                            use crate::session_log::{
+                                ConnectionOutcome, ConnectionReason, ConnectionRoute,
+                                ConnectionStage,
+                            };
+                            let reason = match classify_line6_usb(0x0e41, product) {
+                                Some(Line6Product::Admitted) => ConnectionReason::Line6Admitted,
+                                Some(Line6Product::Known(names)) if names.len() > 1 => {
+                                    ConnectionReason::Line6Ambiguous
+                                }
+                                Some(Line6Product::Known(_)) => {
+                                    ConnectionReason::Line6KnownUnsupported
+                                }
+                                Some(Line6Product::Unknown) => ConnectionReason::Line6Unknown,
+                                None => continue,
+                            };
+                            trace.connection_reason(
+                                ConnectionRoute::Unspecified,
+                                ConnectionStage::Presence,
+                                ConnectionOutcome::Observed,
+                                reason,
+                            );
+                            #[cfg(not(target_os = "windows"))]
+                            if matches!(product, 0x4650 | 0x534d) {
+                                continue;
+                            }
+                            if let Some(unit) = passive_unit(id, 0x0e41, product) {
+                                report.units.push(unit);
+                            }
+                        }
+                        report
+                    }
+                    Err(error) => Report::failed(admission_error(error)),
+                }
+            }
+            #[cfg(any(test, feature = "test-support"))]
+            {
+                discover(&trace, system_inventory).map_or_else(
+                    |detail| Report::failed(admission_error(detail)),
+                    |found| list(&found),
+                )
+            }
+        }
         _ => {
             #[cfg(all(
                 not(test),
