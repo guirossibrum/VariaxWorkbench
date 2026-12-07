@@ -16,6 +16,7 @@ use variax::{
 mod compact_buffer;
 mod custom_restore;
 mod diagnostics;
+mod electric_500;
 mod snapshot;
 mod sweep_matrix;
 
