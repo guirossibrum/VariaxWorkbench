@@ -3,6 +3,7 @@
 use super::{WorkbenchHdTab, egui};
 use variax_workbench::workbench_hd_dialogs::LevelAction;
 pub(super) use variax_workbench::workbench_hd_dialogs::ViewAction;
+use variax_workbench::workbench_hd_tuning::{SelectionMode, TuningAction, valid_dialog_name};
 use variax_workbench::{
     session_log::{Disposition, Endpoint, Operation, WidgetInput},
     ui::{chrome, interaction::button_input},
@@ -34,7 +35,23 @@ pub(super) fn navigate(editor: &mut WorkbenchHdTab, action: ViewAction, input: W
             }
             editor.dialog = Some(Dialog::Levels);
         }
-        ViewAction::Tunings => editor.dialog = Some(Dialog::Tunings),
+        ViewAction::Tunings => {
+            if let Some((link, user)) = editor.fake_tuning_link.take() {
+                editor.tuning_error = None;
+                editor.tuning_rename = None;
+                editor.fake_tunings = Some(
+                    variax_workbench::workbench_hd_tuning::FakeTuningSession::open(link, user),
+                );
+                if editor
+                    .fake_tunings
+                    .as_ref()
+                    .is_some_and(|tunings| tunings.error().is_some())
+                {
+                    disposition = Disposition::Failed;
+                }
+            }
+            editor.dialog = Some(Dialog::Tunings);
+        }
         ViewAction::Close => editor.dialog = None,
     }
     action.record_outcome(&Operation::begin(Endpoint::WorkbenchHd), input, disposition);
@@ -87,6 +104,7 @@ pub(super) fn show(ctx: &egui::Context, editor: &mut WorkbenchHdTab) {
     enum Choice {
         Close(WidgetInput),
         Level(LevelAction, WidgetInput),
+        Tuning(TuningAction, WidgetInput),
     }
     let values = editor
         .fake_levels
@@ -97,8 +115,56 @@ pub(super) fn show(ctx: &egui::Context, editor: &mut WorkbenchHdTab) {
         .as_ref()
         .and_then(|levels| levels.error())
         .map(str::to_owned);
+    let tuning_active = editor
+        .fake_tunings
+        .as_ref()
+        .is_some_and(|tunings| tunings.active());
+    let tuning_error = editor.tuning_error.clone().or_else(|| {
+        editor
+            .fake_tunings
+            .as_ref()
+            .and_then(|tunings| tunings.error())
+            .map(str::to_owned)
+    });
+    let guitar = editor
+        .fake_tunings
+        .as_ref()
+        .map(|tunings| {
+            tunings
+                .lists()
+                .guitar()
+                .iter()
+                .enumerate()
+                .map(|(index, tuning)| {
+                    (
+                        String::from_utf8_lossy(&tuning.name).into_owned(),
+                        tunings.lists().guitar_selection().contains(&index),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let user = editor
+        .fake_tunings
+        .as_ref()
+        .map(|tunings| {
+            tunings
+                .lists()
+                .user()
+                .iter()
+                .enumerate()
+                .map(|(index, tuning)| {
+                    (
+                        String::from_utf8_lossy(&tuning.name).into_owned(),
+                        tunings.lists().user_selection().contains(&index),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
     let close = egui::Modal::new(egui::Id::new("workbench-hd-dialog")).show(ctx, |ui| {
         let mut level_change = None;
+        let mut tuning_change = None;
         match dialog {
             Dialog::Levels => {
                 ui.set_min_width(640.0);
@@ -150,25 +216,155 @@ pub(super) fn show(ctx: &egui::Context, editor: &mut WorkbenchHdTab) {
             Dialog::Tunings => {
                 ui.set_min_width(540.0);
                 ui.heading("Alternate Tunings");
-                ui.horizontal(|ui| {
-                    ui.group(|ui| {
-                        ui.label("Guitar Alt Tuning Presets");
-                        ui.label("No guitar connected");
+                if tuning_active {
+                    let count = editor
+                        .fake_tunings
+                        .as_ref()
+                        .expect("active fake")
+                        .link()
+                        .fixture_count();
+                    ui.label(format!("Offline simulation: {count} of 11 guitar tunings"));
+                }
+                if let Some(error) = &tuning_error {
+                    ui.label(error);
+                }
+                ui.add_enabled_ui(tuning_active && editor.tuning_rename.is_none(), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.group(|ui| {
+                            ui.label("Guitar Alt Tuning Presets");
+                            if !tuning_active {
+                                ui.label(if tuning_error.is_some() {
+                                    "Synthetic read incomplete"
+                                } else {
+                                    "No guitar connected"
+                                });
+                            }
+                            for (index, (name, selected)) in guitar.iter().enumerate() {
+                                let response = ui.selectable_label(*selected, name);
+                                #[cfg(test)]
+                                editor
+                                    .tuning_rects
+                                    .insert(format!("guitar{index}"), response.rect);
+                                if let Some(input) = button_input(&response) {
+                                    let mode = if ui.input(|input| input.modifiers.shift) {
+                                        SelectionMode::Range
+                                    } else if ui.input(|input| {
+                                        input.modifiers.command || input.modifiers.ctrl
+                                    }) {
+                                        SelectionMode::Toggle
+                                    } else {
+                                        SelectionMode::Replace
+                                    };
+                                    tuning_change = Some(Choice::Tuning(
+                                        TuningAction::SelectGuitar { index, mode },
+                                        input,
+                                    ));
+                                }
+                            }
+                        });
+                        ui.vertical(|ui| {
+                            let copy = chrome::toolbar_button(
+                                ui,
+                                ">>",
+                                tuning_active && guitar.iter().any(|(_, selected)| *selected),
+                                "Select guitar tunings first.",
+                            );
+                            #[cfg(test)]
+                            editor.tuning_rects.insert("copy".into(), copy.rect);
+                            if let Some(input) = button_input(&copy) {
+                                tuning_change =
+                                    Some(Choice::Tuning(TuningAction::CopyToUser, input));
+                            }
+                            chrome::toolbar_button(ui, "<<", false, "Unavailable.");
+                        });
+                        ui.group(|ui| {
+                            ui.label("User Alt Tuning Presets");
+                            if !tuning_active {
+                                ui.label("List unavailable");
+                            }
+                            for (index, (name, selected)) in user.iter().enumerate() {
+                                let response = ui.selectable_label(*selected, name);
+                                #[cfg(test)]
+                                editor
+                                    .tuning_rects
+                                    .insert(format!("user{index}"), response.rect);
+                                if let Some(input) = button_input(&response) {
+                                    let mode = if ui.input(|input| input.modifiers.shift) {
+                                        SelectionMode::Range
+                                    } else if ui.input(|input| {
+                                        input.modifiers.command || input.modifiers.ctrl
+                                    }) {
+                                        SelectionMode::Toggle
+                                    } else {
+                                        SelectionMode::Replace
+                                    };
+                                    tuning_change = Some(Choice::Tuning(
+                                        TuningAction::SelectUser { index, mode },
+                                        input,
+                                    ));
+                                }
+                            }
+                        });
                     });
-                    ui.vertical(|ui| {
-                        chrome::toolbar_button(ui, ">>", false, "Unavailable.");
-                        chrome::toolbar_button(ui, "<<", false, "Unavailable.");
-                    });
-                    ui.group(|ui| {
-                        ui.label("User Alt Tuning Presets");
-                        ui.label("List unavailable");
+                    ui.horizontal(|ui| {
+                        chrome::toolbar_button(ui, "Rename guitar", false, "Unavailable.");
+                        let selected: Vec<_> =
+                            user.iter().filter(|(_, selected)| *selected).collect();
+                        let rename = chrome::toolbar_button(
+                            ui,
+                            "Rename user",
+                            tuning_active && selected.len() == 1,
+                            "Select one user tuning.",
+                        );
+                        #[cfg(test)]
+                        editor.tuning_rects.insert("rename".into(), rename.rect);
+                        if let Some(input) = button_input(&rename) {
+                            tuning_change = Some(Choice::Tuning(TuningAction::BeginRename, input));
+                        }
+                        let delete = chrome::toolbar_button(
+                            ui,
+                            "Delete user",
+                            tuning_active && !selected.is_empty(),
+                            "Select user tunings first.",
+                        );
+                        #[cfg(test)]
+                        editor.tuning_rects.insert("delete".into(), delete.rect);
+                        if let Some(input) = button_input(&delete) {
+                            tuning_change = Some(Choice::Tuning(TuningAction::DeleteUsers, input));
+                        }
                     });
                 });
-                ui.horizontal(|ui| {
-                    for label in ["Rename guitar", "Rename user", "Delete user"] {
-                        chrome::toolbar_button(ui, label, false, "Unavailable.");
-                    }
-                });
+                if let Some(name) = editor.tuning_rename.as_mut() {
+                    ui.label("Tuning name");
+                    let name_response = ui.text_edit_singleline(name);
+                    #[cfg(test)]
+                    editor
+                        .tuning_rects
+                        .insert("name".into(), name_response.rect);
+                    #[cfg(not(test))]
+                    let _ = name_response;
+                    ui.horizontal(|ui| {
+                        let save = chrome::toolbar_button(
+                            ui,
+                            "Save name",
+                            valid_dialog_name(name),
+                            "Enter a nonempty name within the 18-unit limit.",
+                        );
+                        #[cfg(test)]
+                        editor.tuning_rects.insert("save".into(), save.rect);
+                        if let Some(input) = button_input(&save) {
+                            tuning_change = Some(Choice::Tuning(
+                                TuningAction::RenameUser(name.as_bytes().to_vec()),
+                                input,
+                            ));
+                        }
+                        if let Some(input) =
+                            button_input(&chrome::toolbar_button(ui, "Cancel rename", true, ""))
+                        {
+                            tuning_change = Some(Choice::Tuning(TuningAction::CancelRename, input));
+                        }
+                    });
+                }
             }
         }
         match dialog {
@@ -198,9 +394,23 @@ pub(super) fn show(ctx: &egui::Context, editor: &mut WorkbenchHdTab) {
                 })
                 .inner
             }
-            Dialog::Tunings => {
-                button_input(&chrome::toolbar_button(ui, "Close", true, "")).map(Choice::Close)
-            }
+            Dialog::Tunings => tuning_change.or_else(|| {
+                let response = chrome::toolbar_button(
+                    ui,
+                    "Close",
+                    editor.tuning_rename.is_none(),
+                    "Finish or cancel the rename first.",
+                );
+                #[cfg(test)]
+                editor.tuning_rects.insert("close".into(), response.rect);
+                button_input(&response).map(|input| {
+                    if tuning_active {
+                        Choice::Tuning(TuningAction::Close, input)
+                    } else {
+                        Choice::Close(input)
+                    }
+                })
+            }),
         }
     });
     match close.inner {
@@ -210,6 +420,36 @@ pub(super) fn show(ctx: &egui::Context, editor: &mut WorkbenchHdTab) {
                 let result = levels.apply(action, input, &Operation::begin(Endpoint::WorkbenchHd));
                 if result.is_ok() && matches!(action, LevelAction::Store | LevelAction::Cancel) {
                     navigate(editor, ViewAction::Close, input);
+                }
+            }
+        }
+        Some(Choice::Tuning(action, input)) => {
+            let close = matches!(&action, TuningAction::Close);
+            let begin_rename = matches!(&action, TuningAction::BeginRename);
+            let finish_rename = matches!(
+                &action,
+                TuningAction::RenameUser(_) | TuningAction::CancelRename
+            );
+            if let Some(tunings) = editor.fake_tunings.as_mut() {
+                match tunings.apply(action, input, &Operation::begin(Endpoint::WorkbenchHd)) {
+                    Ok(()) => {
+                        editor.tuning_error = None;
+                        if begin_rename {
+                            editor.tuning_rename = tunings
+                                .lists()
+                                .user_selection()
+                                .first()
+                                .and_then(|index| tunings.lists().user().get(*index))
+                                .map(|tuning| String::from_utf8_lossy(&tuning.name).into_owned());
+                        }
+                        if finish_rename {
+                            editor.tuning_rename = None;
+                        }
+                        if close {
+                            navigate(editor, ViewAction::Close, input);
+                        }
+                    }
+                    Err(error) => editor.tuning_error = Some(error),
                 }
             }
         }

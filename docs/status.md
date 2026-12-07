@@ -241,8 +241,10 @@ Editors and CLI:
 - Workbench HD Strings and disconnected dialog shells expose typed navigation
   with CLI coverage. Synthetic level dialog fixtures exercise fake read, edits,
   OK, Cancel and checked release; the simulation-only CLI uses the same typed
-  actions. No native route is admitted. Alternate Tunings workflow integration
-  and tuning-list editing remain pending ([#534](https://github.com/guirossibrum/VariaxWorkbench/issues/534)).
+  actions. Synthetic tuning fixtures cover `0x1B` reads, local multi-selection,
+  guitar-to-user copy, rename, delete and checked fake release, with typed GUI
+  and CLI actions. No native route is admitted and the fake does not load or
+  save user files ([#534](https://github.com/guirossibrum/VariaxWorkbench/issues/534)).
 - Workbench HD 2.15 tuning streams read and write LIST/TUNE, preserving the
   six stored ALTT float bit patterns. Six synthetic offline tests cover
   round-trip, slot mapping and malformed streams ([#522](https://github.com/guirossibrum/VariaxWorkbench/issues/522)).
