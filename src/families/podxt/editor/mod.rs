@@ -3328,6 +3328,43 @@ impl PodxtEditor {
         Ok(())
     }
 
+    fn apply_empty_bank_action(&mut self, add: bool) -> Disposition {
+        let Some(mut candidate) = self.pod_bundle.clone() else {
+            return Disposition::Blocked;
+        };
+        let result = if add {
+            candidate.add_empty_bank("New Bank")
+        } else {
+            candidate.delete_empty_bank(self.pod_bank)
+        };
+        match result {
+            Ok(()) => {
+                self.pod_bank = if add {
+                    candidate.bank_count() - 1
+                } else {
+                    self.pod_bank.min(candidate.bank_count() - 1)
+                };
+                self.pod_bundle = Some(candidate);
+                if add {
+                    self.pod_selected = None;
+                } else {
+                    self.show_pod_channel(self.pod_bank, 0);
+                }
+                self.pod_message = if add {
+                    "Added an empty bank."
+                } else {
+                    "Deleted the empty bank."
+                }
+                .into();
+                Disposition::Applied
+            }
+            Err(error) => {
+                self.pod_message = error.detail();
+                Disposition::Failed
+            }
+        }
+    }
+
     fn apply_pod_membership_action(
         &mut self,
         action: PodMembershipAction,

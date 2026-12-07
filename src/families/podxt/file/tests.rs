@@ -11995,3 +11995,57 @@ fn cabinet_class_changes_mic_labels_with_unmodified_ordinals() {
         assert_eq!((change.parameter.cc(), change.value), (70, ordinal as u16));
     }
 }
+
+#[test]
+fn empty_fixed_bank_edits_preserve_other_chunks_and_reject_unsupported_cases() {
+    let live = fixture(
+        ContainerKind::L6pa,
+        PODXT_LIVE_TONE_ID,
+        PODXT_LIVE_HOST_MIN_VERSION,
+        &[(AMP_SLOT, 0x1111_0002)],
+    );
+    let mut original = membership_bundle(b"L6BA", &[], std::slice::from_ref(&live));
+    for offset in (0..original.len().saturating_sub(4))
+        .filter(|&i| &original[i..i + 4] == b"FLDR")
+        .collect::<Vec<_>>()
+    {
+        original[offset..offset + 4].copy_from_slice(b"BANK");
+    }
+    let mut library = PodBundleLibrary::parse(original.clone()).unwrap();
+    assert!(library.empty_bank_structure_editable());
+    assert!(library.delete_empty_bank(1).is_err());
+    assert_eq!(library.as_bytes(), original);
+    library.add_empty_bank("New 🎸").unwrap();
+    assert_eq!(library.bank_count(), 4);
+    assert_eq!(library.bank_name(3), Some("New 🎸"));
+    assert_eq!(library.preset_count(3), Some(0));
+    assert_eq!(library.tone(1, 0).unwrap().as_bytes(), live);
+    let reopened = PodBundleLibrary::parse(library.as_bytes().to_vec()).unwrap();
+    assert_eq!(reopened.bank_count(), 4);
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("copy.l6b");
+    reopened.save_copy(&output).unwrap();
+    assert!(reopened.save_copy(&output).is_err());
+    library.delete_empty_bank(3).unwrap();
+    assert_eq!(library.as_bytes(), original);
+    assert!(!library.is_dirty());
+    for kind in [ContainerKind::L6fs, ContainerKind::L6as] {
+        let unsupported = fixture(
+            kind,
+            PODXT_LIVE_TONE_ID,
+            PODXT_LIVE_HOST_MIN_VERSION,
+            &[(AMP_SLOT, 0x1111_0002)],
+        );
+        let mut bytes = membership_bundle(b"L6BA", &[live.clone(), unsupported], &[]);
+        for offset in (0..bytes.len().saturating_sub(4))
+            .filter(|&i| &bytes[i..i + 4] == b"FLDR")
+            .collect::<Vec<_>>()
+        {
+            bytes[offset..offset + 4].copy_from_slice(b"BANK");
+        }
+        let mut mixed = PodBundleLibrary::parse(bytes.clone()).unwrap();
+        assert!(!mixed.empty_bank_structure_editable());
+        assert!(mixed.add_empty_bank("New").is_err());
+        assert_eq!(mixed.as_bytes(), bytes);
+    }
+}

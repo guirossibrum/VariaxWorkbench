@@ -7742,3 +7742,37 @@ fn whammy_gui_numeric_entry_matches_transition_boundaries() {
         }
     }
 }
+
+#[test]
+fn empty_fixed_bank_actions_keep_the_library_reachable_without_a_selected_tone() {
+    let (context, mut app) = app();
+    let tone = as_fixed_bank_tone(sample_pod_tone());
+    let original = sample_fixed_pod_bank(&[tone]);
+    app.select_test_editor::<PodxtEditor>();
+    app.podxt_mut()
+        .load_pod_bundle_bytes(original.clone())
+        .unwrap();
+    assert_eq!(
+        app.podxt_mut().apply_empty_bank_action(true),
+        Disposition::Applied
+    );
+    assert_eq!(app.podxt().pod_selected, None);
+    assert_eq!(
+        app.podxt()
+            .pod_bundle
+            .as_ref()
+            .unwrap()
+            .preset_count(app.podxt().pod_bank),
+        Some(0)
+    );
+    recording_frame(&context, &mut app, vec![]);
+    assert_eq!(
+        app.podxt_mut().apply_empty_bank_action(false),
+        Disposition::Applied
+    );
+    assert_eq!(app.podxt().pod_selected, Some(0));
+    assert_eq!(
+        app.podxt().pod_bundle.as_ref().unwrap().as_bytes(),
+        original
+    );
+}

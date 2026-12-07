@@ -26,6 +26,62 @@ impl PodBundleLibrary {
         self.apply_librarian_edit(bytes)
     }
 
+    /// Restrict bank-structure edits to homogeneous existing fixed bundles.
+    pub fn empty_bank_structure_editable(&self) -> bool {
+        !self.collection
+            && !self.banks.is_empty()
+            && self.banks.iter().all(|bank| !bank.folder)
+            && (0..self.bank_count()).all(|bank| {
+                (0..self.preset_count(bank).unwrap_or(0)).all(|slot| {
+                    self.tone(bank, slot).is_ok_and(|tone| {
+                        tone.container() == ContainerKind::L6pa
+                            && tone.device_id() == PODXT_LIVE_TONE_ID
+                    })
+                })
+            })
+    }
+
+    /// Append an empty fixed bank, leaving all existing chunks unchanged.
+    pub fn add_empty_bank(&mut self, name: &str) -> Result<(), ToneError> {
+        if !self.empty_bank_structure_editable() {
+            return Err(ToneError::format(
+                "Bank edits require a homogeneous PODxt Live L6BA bundle.",
+            ));
+        }
+        let mut info = vec![0; 68];
+        info[4..].copy_from_slice(&folder_name(name)?);
+        let mut data = b"BANK".to_vec();
+        data.extend(chunk(b"BINF", &info));
+        let encoded = chunk(b"LIST", &data);
+        if self.bytes.len() + encoded.len() > BUNDLE_BYTES_CEILING as usize {
+            return Err(ToneError::format(
+                "POD bank exceeds the 16 MiB offline librarian ceiling",
+            ));
+        }
+        let mut bytes = self.bytes.clone();
+        bytes.extend(encoded);
+        self.apply_librarian_edit(bytes)
+    }
+
+    /// Delete an empty fixed bank; nonempty banks are never removed here.
+    pub fn delete_empty_bank(&mut self, index: usize) -> Result<(), ToneError> {
+        if !self.empty_bank_structure_editable() {
+            return Err(ToneError::format(
+                "Bank edits require a homogeneous PODxt Live L6BA bundle.",
+            ));
+        }
+        let bank = self
+            .banks
+            .get(index)
+            .ok_or_else(|| ToneError::format("Bank index is outside the file."))?;
+        if !bank.entry_ranges.is_empty() {
+            return Err(ToneError::format("Only an empty bank can be deleted."));
+        }
+        let mut bytes = self.bytes.clone();
+        bytes.drain(bank_span(bank));
+        self.apply_librarian_edit(bytes)
+    }
+
     pub fn add_folder(&mut self, name: &str) -> Result<(), ToneError> {
         if !self.collection {
             return Err(ToneError::format(
