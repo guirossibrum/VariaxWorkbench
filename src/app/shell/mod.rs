@@ -1162,6 +1162,22 @@ impl Workbench {
             .show(ctx, |ui| {
                 let mut guitar_refresh = None;
                 let allow_refresh = !self.has_prompt() && !self.permit_close;
+                let active_retry = self
+                    .tabs
+                    .active
+                    .and_then(|id| self.tabs.index(id))
+                    .is_some_and(|index| {
+                        self.tabs.entries[index].device.as_ref().is_some_and(|tab| {
+                            self.connection_inventory
+                                .guitar_retry_routes()
+                                .any(|relay| relay.key.attachment == tab.device.key.attachment)
+                        })
+                    });
+                if active_retry {
+                    // The changing connection status can wrap to a second line.
+                    // Reserve both lines throughout a retry so the footer does not move.
+                    ui.set_min_height(theme::TARGET * 2.0 + theme::SPACE_4);
+                }
                 // The build number stays at the bottom-right. Status text
                 // wraps in the width that remains, so a device line, an
                 // error, or a long filename cannot cover it. A right-to-left
