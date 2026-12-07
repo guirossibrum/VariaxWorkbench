@@ -166,6 +166,7 @@ dependencies = [
  "macos-usb-inventory",
  "rusb",
  "sha2",
+ "windows-sys",
 ]
 
 [[package]]

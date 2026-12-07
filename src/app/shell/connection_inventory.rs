@@ -64,12 +64,17 @@ impl Workbench {
         };
         let mut devices: BTreeMap<_, _> = service
             .offline_inventory(registry::DEVICE_PROFILES)
-            .map(|(key, name)| (key, (name, Some(Verification::Unsupported))))
+            .map(|(key, name)| (key, (name.to_owned(), Some(Verification::Unsupported))))
             .collect();
+        devices.extend(
+            service
+                .unsupported_inventory()
+                .map(|(key, name)| (key, (name, Some(Verification::Unsupported)))),
+        );
         devices.extend(detected.iter().map(|device| {
             (
                 device.key.clone(),
-                (device_name(device), verification(device)),
+                (device_name(device).to_owned(), verification(device)),
             )
         }));
         self.connection_inventory.devices = detected
@@ -835,7 +840,7 @@ impl ConnectionInventory {
     fn reconcile(
         &mut self,
         connections: &mut Connections,
-        devices: BTreeMap<DeviceKey, (&'static str, Option<Verification>)>,
+        devices: BTreeMap<DeviceKey, (String, Option<Verification>)>,
         startup: bool,
     ) {
         for row in self.rows.values_mut() {
@@ -921,13 +926,14 @@ impl ConnectionInventory {
                 connections.arrived(
                     row.attachment,
                     Device {
-                        name: name.into(),
+                        name,
                         artwork: if key.attachment.standalone_variax {
                             None
                         } else {
                             card_icon(key.family_id)
                         },
-                        offline_editor: Some(key.family_id),
+                        offline_editor: (key.family_id != "line6-unsupported")
+                            .then_some(key.family_id),
                         upstream,
                     },
                 );

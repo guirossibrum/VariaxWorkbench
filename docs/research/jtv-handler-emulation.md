@@ -123,6 +123,24 @@ unavailable. A mapped range may contain synthetic initialization; observation
 does not prove its contents were accessed by the handler. Outputs remain
 subject to the private evidence and non-overwrite rules below.
 
+For the bounded later-check experiment, set `JTV_REGION_FILE` to an existing
+regular file under the main checkout's ignored `analysis/`, and also set
+`JTV_SYNTHETIC_HEX`. The file must contain 1–262,144 bytes, no more than the
+largest pinned region. The harness packs each three consecutive bytes into a
+24-bit word in little-endian order, zero-padding the last short word, and maps
+them into a separate `Y:0x030000` window. This packing is an experimental
+input convention, not evidence of the original DMA transfer. The low Y mapping
+is unchanged and addresses between the two windows remain unmapped. The single-step run stops
+on entry to `P:0x28B5`, before the check and the simulated flash guard.
+`staged_region_bytes`, `low_staging_sha256` and `high_staging_sha256` record
+the input length and hashes of `Y:3` for four words and the mapped high window,
+respectively. Hashes use the same three-byte little-endian word encoding,
+including final padding. They are reported for any stop, so only
+`later-check-entry` establishes that the entry was reached. The region bytes
+remain private and are never placed in the output. This is **emulated** and
+the original DMA address generation, transfer encoding and hardware timing
+remain **unverified**.
+
 Each run creates `analysis/jtv-506/runs/<nanoseconds>-<pid>/` on the main
 checkout and writes one `{id}.txt` there. The directory create and each
 effect file are exclusive, so a second run gets a new directory and leaves
