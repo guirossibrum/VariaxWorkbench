@@ -10,6 +10,8 @@ pub mod backup;
 pub mod diagnostic;
 pub mod driver;
 pub mod editor_library;
+#[cfg(any(test, feature = "test-support"))]
+pub mod electric_read;
 pub mod firmware_read;
 mod follow;
 pub mod procedures;

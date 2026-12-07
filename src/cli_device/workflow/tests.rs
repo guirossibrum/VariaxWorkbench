@@ -796,6 +796,8 @@ fn device_json_payloads_match_schema_one() {
     store.stored_slot = Some("1B".into());
     let mut sync = guitar();
     sync.variax_sync = Some(crate::cli_device::variax_sync::ResultRow {
+        #[cfg(all(test, feature = "test-support"))]
+        electric: None,
         verified: vec![(2, 0)],
         pending: vec![],
         store_unknown: false,

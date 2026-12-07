@@ -298,6 +298,8 @@ pub(super) fn run_prepared<B: Backend>(
 
     let writes = request.action.writes();
     let mut slots = ResultRow {
+        #[cfg(all(test, feature = "test-support"))]
+        electric: None,
         verified: sync_report
             .verified
             .iter()
