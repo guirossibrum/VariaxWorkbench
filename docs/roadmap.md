@@ -176,6 +176,9 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
   model-specific labels and tables are available for subsequent integration.
   Original-app WBAT byte equivalence remains unverified. The owner accepted
   source-based synthetic verification for [#529 closure](https://github.com/guirossibrum/VariaxWorkbench/issues/529#issuecomment-7414734843).
+  [#534](https://github.com/guirossibrum/VariaxWorkbench/issues/534) retains
+  fake-exchange wiring to the dialogs, tuning-list editing and Pitch FX data
+  semantics; the disconnected shells do not send device messages.
   Live Workbench HD routes, guitar reply capacity and old-firmware `0x44`
   handling remain pending. The [route capability table](design/workbench-hd-design.md#route-capabilities)
   records the other VDI hosts as unsupported for Workbench HD pending

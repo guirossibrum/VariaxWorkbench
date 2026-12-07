@@ -1,4 +1,5 @@
 pub mod bank_bundle;
+pub mod dialogs;
 pub mod factory;
 pub mod file_document;
 pub mod model;

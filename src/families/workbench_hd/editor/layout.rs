@@ -232,10 +232,29 @@ fn guitar(ui: &mut Ui, height: f32) {
 
 fn inspector(ui: &mut Ui, editor: &mut WorkbenchHdTab, height: f32) {
     ui.horizontal_wrapped(|ui| {
-        ui.strong("Pickups");
-        disabled_button(ui, "Strings");
+        for (label, action, selected) in [
+            (
+                "Pickups",
+                super::dialogs::ViewAction::Pickups,
+                !editor.strings_visible,
+            ),
+            (
+                "Strings",
+                super::dialogs::ViewAction::Strings,
+                editor.strings_visible,
+            ),
+        ] {
+            let response = chrome::toolbar_button(ui, label, !selected, "Already selected.");
+            if let Some(input) = button_input(&response) {
+                super::dialogs::navigate(editor, action, input);
+            }
+        }
         disabled_button(ui, "Pots");
     });
+    if editor.strings_visible {
+        super::dialogs::strings(ui, editor);
+        return;
+    }
     if editor.drafts.active().is_none() {
         chrome::section_panel(ui, "Pickup controls", |ui| {
             for label in ["Model", "Position", "Angle", "Level", "Wiring", "Polarity"] {

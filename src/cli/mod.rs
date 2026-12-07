@@ -317,6 +317,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
             (W::RecordingSession, _) => recording::run(values),
             (W::Wb2Quit, _) => workbench_hd::quit(values),
             (W::Wb2Factory, _) => workbench_hd::factory(values),
+            (W::Wb2DialogView, _) => workbench_hd::dialog_view(values),
             (W::WorkbenchHdEdit, [file, edits @ ..]) => workbench_hd::edit(Path::new(file), edits),
             (W::Coverage, _) => Err(CommandError::usage(format!(
                 "Usage: variax-workbench {}",
