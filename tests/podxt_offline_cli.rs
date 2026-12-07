@@ -33,6 +33,39 @@ fn refusal(output: Output, message: &str) {
 }
 
 #[test]
+fn mod_note_cli_synchronizes_active_delay() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.l6t");
+    let delay = dir.path().join("delay.l6t");
+    let result = dir.path().join("result.l6t");
+    success(cli(["new-tone", source.to_str().unwrap()]));
+    success(cli([
+        "edit",
+        source.to_str().unwrap(),
+        delay.to_str().unwrap(),
+        "--set",
+        "TEMPO",
+        "120",
+        "--choice",
+        "DELAY_NOTE",
+        "6",
+    ]));
+    let mut expected = PodTone::parse(fs::read(&delay).unwrap()).unwrap();
+    expected
+        .set_mod_note_choice(variax_workbench::pod_preset::ModNoteChoice::Quarter)
+        .unwrap();
+    success(cli([
+        "edit",
+        delay.to_str().unwrap(),
+        result.to_str().unwrap(),
+        "--choice",
+        "MOD_NOTE",
+        "6",
+    ]));
+    assert_eq!(fs::read(result).unwrap(), expected.as_bytes());
+}
+
+#[test]
 fn podxt_help_matches_registry_and_describes_file_safety() {
     use variax_workbench::cli_actions::{Section, WorkbenchCommand};
     let help = success(cli(["--help"]));

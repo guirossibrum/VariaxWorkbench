@@ -4784,7 +4784,7 @@ fn mod_note_gui_stages_per_tone_and_applies_only_on_request() {
     app.podxt_mut().pod_selected = Some(
         app.podxt_mut()
             .pod_library
-            .import_bytes(sample_delay_note_tone(0, 0))
+            .import_bytes(sample_delay_note_tone(6, 0))
             .unwrap(),
     );
     app.podxt_mut()
@@ -4822,6 +4822,14 @@ fn mod_note_gui_stages_per_tone_and_applies_only_on_request() {
     recording_frame_tall(&context, &mut app, vec![]);
     stage_mod_note_choice(&context, &mut app, pod_preset::ModNoteChoice::Quarter);
     click_pod(&context, &mut app, "pod-mod-apply");
+    let mut expected = pod_preset::PodTone::parse(original).unwrap();
+    expected
+        .set_mod_note_choice(pod_preset::ModNoteChoice::Quarter)
+        .unwrap();
+    assert_eq!(
+        app.podxt().pod_library.tone(0).unwrap().as_bytes(),
+        expected.as_bytes()
+    );
     assert_eq!(
         app.podxt()
             .pod_library
