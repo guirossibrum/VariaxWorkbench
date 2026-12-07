@@ -2,7 +2,7 @@
   "issue": 505,
   "title": "Identity and program change",
   "device_id_byte": "05",
-  "device_id_label": "Mac SetCurrentGuitar stores 0x05 at +0x62 after MIDI product id 0x70005. The Mac failure path stores 0x7F and sends nothing. Windows FUN_0040b240 returns 0x80000008 when product 0x70005 is missing and sends nothing. The Windows success-path store from the scan stack was not confirmed in the PE. Fixtures use 0x05.",
+  "device_id_label": "Static: Mac SetCurrentGuitar stores 0x05 at +0x62 after MIDI product id 0x70005. Windows FUN_0040b240 PE 0x40b4e1-0x40b54b stores the matched product's low seven bits at +0x3A, giving 0x05. Failure stores 0x7F and bypasses identity builders; missing product returns 0x80000008. Fixtures use 0x05.",
   "detect_timing_ms": {
     "before_scan": 1000,
     "usb_scan_budget": 500,
@@ -26,7 +26,7 @@
       "names": "Inventory H01 maps 8000900D to EICG, 80009011 to EICV and 80009012 to EHDU. This pass read the table words. It did not re-read that event switch."
     },
     "packing": "major<<24 | minor_tens<<20 | minor_ones<<16 | build<<8 | suffix, from the firmware-page reading of SetVersionNum. 2.23 with no build packs to 0x02230000.",
-    "label": "static compares. Fourcc bytes were read from the Mach-O table."
+    "label": "Static compares on Mac 0x100015f94 and Windows FUN_0040d4a0. Fourcc bytes were read from the Mach-O table. Physical model coverage is unverified."
   },
   "transcripts": [
     {

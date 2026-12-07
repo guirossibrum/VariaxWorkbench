@@ -99,9 +99,7 @@ Recorded differences:
 - Busy-retry edges. Windows decrements the remaining time only when the buffer pointer is non-null, so a null buffer that kept returning `0x9000` would not run down. Mac's loop condition treats an original timeout of 0 as "keep going". Real guitar sends pass a buffer and a positive timeout, so the 10 ms cadence matches on those calls.
 - Checksum store. Windows copies a dword from `+0x164`. Mac stores a 24-bit little-endian word at `+0x248`. The request bytes match. The stored result's endianness was not compared as bytes.
 - Object layout. Windows flags `+0x38` / `+0x39`, detect result `+0x140`, device-id byte `+0x3A`, abort flag `+0x120`. Mac flags `+0x60` / `+0x61`, detect result `+0x218`, device-id byte `+0x62`, abort flag `+0x1D8`. The transfer object is `0x4C` bytes on Windows and `0x70` bytes on macOS. These offsets are not wire differences.
-- Device id on the Windows success path. The decompile's store from the scan stack slot was not confirmed in the PE bytes. Mac still stores `0x05` after MIDI product `0x70005`. Fixtures keep `05`. The failure path's `0x7F`, with no `2A` or `18`, remains the Mac listing; no product `0x70005` returns `0x80000008` on Windows as well.
 - Detect registration. Windows registers `JTVDetectCallback` (`FUN_0040df70`) as `(uVar7 | 0x7F, 0xFFFFFFFF, callback)`. The `0x7007F` filter is inferred unless `uVar7` is shown to be `0x70000`.
-- Scan callback body. `FUN_0040d4a0` logs `POD HD` and was not read through the version compares. The Mac rules `(id & 0x7F0000) == 0x70000`, `id == 0x70005`, floor `0x01990070`, and the POD HD floor `0x0200006A` stay Mac-static.
 - PIFX preload size. Windows `SendParam` calls `FUN_00418100` into a 516-byte local buffer. That function was not measured, so the Mac 78-word / 488-byte preload is not restated as a Windows byte count.
 - Default preset name after a type 2 failure `-0x7FFFFFF7`. Mac names it `?` and loads `DAT_10014bfa8`. Windows calls `FUN_004176a0` and uses `DAT_004eee9c`. Those characters were not read.
 - Incoming program change. The Windows machine applies byte `+0x168` after the queue as `bank = byte / 5`, `slot = byte % 5`, then clears it. The Mac rule that applies the byte immediately when no transfer is queued was not re-derived on Windows.
@@ -143,9 +141,11 @@ Every guitar SysEx built by these functions is
 `F0 00 01 0C 07 <device-id> <opcode> … F7`. The builders store the first
 four bytes as the little-endian constant `0x0C0100F0` on both hosts.
 On the Mac success path the device id is `0x05`, written at
-`GuitarComm+0x62` after MIDI product `0x70005`. The Mac failure path
-stores `0x7F` and does not send the identity messages. Fixtures use
-`05`. The Windows device-id store is the difference listed above.
+`GuitarComm+0x62` after MIDI product `0x70005`. Windows `FUN_0040b240`
+stores the matched product's low seven bits at `+0x3A`, giving `0x05`.
+Its PE instructions at `0x40b4e1`–`0x40b54b` also show `0x7F` on
+failure and branch past the identity builders. The Mac failure path
+does the same. Fixtures use `05`. These are static host findings.
 
 `VXWORDToNibbleized` (`0x100030049`) writes six bytes, low nibble first:
 `out[i] = word & 0xF; word >>= 4`. `NibbleizedToVXWORD` (`0x100030066`)
@@ -280,8 +280,10 @@ other status becomes `80009001`. The inventory maps `8000900D` to
 is the formula in the dispatch page: 2.23 with no build is
 `0x02230000`, above both floors, so the audited firmware takes the
 `21` read path. The `44` request remains host-static for older
-firmware. The Windows per-device scan callback was not read through
-those compares.
+firmware. Windows `FUN_0040d4a0` checks the same family and exact ID,
+minimum version and POD HD floor, recording statuses 3, 2 and 4 on
+the corresponding failures. These are static scan predicates, not
+physical model verification.
 
 `JTVDetectCallback` stores one byte and fires the detect event. Mac
 `0x100013d92` stores `(char)param_4` at `+0x218` and fires `+0x210`.
@@ -663,7 +665,7 @@ checkout, outside this worktree.
 | On-wire `21` reply, and checksum endianness (`+0x164` dword versus Mac 24-bit) | One captured 963-byte chunk, or a firmware trace of `P:0x39E8` compared with a known word |
 | `44` / `45` on firmware 2.23 | Already absent in the dispatch. A capture can only confirm silence. |
 | Apple libSystem and Windows CRT float bits | #504, using the formulas and vectors in the math section |
-| Windows scan-callback version compares, Windows device-id store, PIFX preload length, `DAT_004eee9c` | Read `FUN_0040d4a0`, the detect success store in the PE, `FUN_00418100`, and that string |
+| Windows PIFX preload length and `DAT_004eee9c` | Read `FUN_00418100` and that string |
 | `FromSysEx` default image bytes | Decode `DAT_10014bfa8` / `FUN_004176a0` |
 | Windows `midiIn` reassembly, and immediate program-change apply | The Windows counterparts of `FeedSysExBytes` and of the Mac no-queue branch |
 | Rig timing, flash completion, and whether a `71` means the slot changed | An owner-run capture. This page does not authorize one. |
