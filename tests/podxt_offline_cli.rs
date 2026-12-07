@@ -871,6 +871,38 @@ fn delay_heads_cli_inspection_shows_fuzzy_choice_without_writing() {
 }
 
 #[test]
+fn echo_platter_heads_cli_changes_only_the_last_matching_value_word() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("echo-platter.l6t");
+    let output = dir.path().join("edited.l6t");
+    let mut original = include_bytes!("fixtures/podxt-delay-heads-synthetic.l6t").to_vec();
+    let model_offset = original
+        .windows(4)
+        .position(|word| word == 0x0202_0005_u32.to_be_bytes())
+        .unwrap();
+    original[model_offset..model_offset + 4].copy_from_slice(&0x0202_000c_u32.to_be_bytes());
+    let marker = [0x3f, 0x10, 0, 2, 0, 0, 0, 1];
+    let value_offset = original
+        .windows(marker.len())
+        .rposition(|window| window == marker)
+        .unwrap()
+        + marker.len();
+    fs::write(&source, &original).unwrap();
+    success(cli([
+        "edit",
+        source.to_str().unwrap(),
+        output.to_str().unwrap(),
+        "--choice",
+        "DELAY_PARAM3",
+        "0x3f7efdfc",
+    ]));
+    let mut expected = original.clone();
+    expected[value_offset..value_offset + 4].copy_from_slice(&0x3f7e_fdfc_u32.to_be_bytes());
+    assert_eq!(fs::read(&output).unwrap(), expected);
+    assert_eq!(fs::read(&source).unwrap(), original);
+}
+
+#[test]
 fn delay_heads_cli_matches_editor_setter_and_preserves_files() {
     use variax_workbench::pod_preset::DelayHeadsSelection;
     let original = include_bytes!("fixtures/podxt-delay-heads-synthetic.l6t");

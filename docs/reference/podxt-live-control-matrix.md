@@ -298,10 +298,10 @@ audio streams remain disabled.
 ## Remaining source/input gaps — 2026-11-19
 
 The admitted Line6Edit 3.06 trace and synthetic Rust coverage establish
-Delay `HEADS` on `0x02020005`, `BITS` on `0x0202000D`, Stomp `SYNWAVE` on
+Delay `HEADS` on `0x02020005` and `0x0202000C`, `BITS` on `0x0202000D`, Stomp `SYNWAVE` on
 exactly eight models, and normalized Stomp `WHAMMY_INTERVAL` Heel/Toe positions
 on `0x020a000e` as editable offline controls under the restrictions above.
-Other Delay association layouts, EQ reset transmission, EQ model creation or
+There is no third Delay association layout in `SetupDelayLayouts`. EQ reset transmission, EQ model creation or
 replacement, unsupported EQ definition paths, broad amp model
 replacement/creation/defaults, and pack conversion remain unresolved. The
 source-backed selector for 43 existing AMP choices is implemented above. CAB/MIC edits follow the separate
