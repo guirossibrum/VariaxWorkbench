@@ -6009,3 +6009,44 @@ fn device_check_shows_backup_progress_and_failure_with_the_partial_folder() {
     );
     assert!(app.device_check_visible.contains(path.to_str().unwrap()));
 }
+
+#[cfg(feature = "usb")]
+#[test]
+fn retry_guitar_stays_in_place_while_a_known_loss_is_checked() {
+    let StartupRig {
+        ctx,
+        mut app,
+        source,
+        ..
+    } = completed_startup_rig();
+    let parent = entries(&app)[1].2.device.key.attachment.clone();
+    simulate_guitar_poll(&ctx, &mut app, &source, &parent, SimulatedGuitar::Silent);
+    app.tabs.active = None;
+    app.connections.dismiss();
+    let lost = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&lost.shapes, "Retry guitar connection"));
+    let before = app.detection_buttons["retry-guitar"];
+    let route = app
+        .connection_inventory
+        .guitar_retry_routes()
+        .next()
+        .unwrap();
+    assert!(route.refresh_guitar);
+
+    app.refresh_guitar(&ctx, &parent);
+    for _ in 0..3 {
+        let checking = frame(&ctx, &mut app, vec![]);
+        assert!(has_label(&checking.shapes, "Retry guitar connection"));
+        assert_eq!(app.detection_buttons["retry-guitar"], before);
+        let route = app
+            .connection_inventory
+            .guitar_retry_routes()
+            .next()
+            .unwrap();
+        assert!(!route.refresh_guitar);
+    }
+    source.guitar(parent);
+    tick(&ctx, &mut app);
+    let recovered = frame(&ctx, &mut app, vec![]);
+    assert!(!has_label(&recovered.shapes, "Retry guitar connection"));
+}
