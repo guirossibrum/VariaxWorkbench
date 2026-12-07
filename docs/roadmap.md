@@ -179,8 +179,8 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
   source-based synthetic verification for [#529 closure](https://github.com/guirossibrum/VariaxWorkbench/issues/529#issuecomment-7414734843).
   [#534](https://github.com/guirossibrum/VariaxWorkbench/issues/534) retains
   real user tuning collection and quit-session integration; the synthetic
-  tuning list does not load or publish `AltTunings.dat`. Pitch FX mix wire
-  encoding remains under [#559](https://github.com/guirossibrum/VariaxWorkbench/issues/559); the synthetic transcript labels it pending.
+  tuning list does not load or publish `AltTunings.dat`. Pitch FX wire
+  exchanges have synthetic coverage; native device sends remain unverified.
   The disconnected shells do not send device messages.
   Live Workbench HD routes, guitar reply capacity and old-firmware `0x44`
   handling remain pending. The [route capability table](design/workbench-hd-design.md#route-capabilities)

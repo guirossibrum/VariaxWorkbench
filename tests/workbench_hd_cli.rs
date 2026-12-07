@@ -870,12 +870,6 @@ fn pitch_fx_simulation_uses_typed_controls_and_separate_sends() {
     assert!(text.contains("synthetic Pitch"), "{text}");
     assert!(text.contains("synthetic Mix"), "{text}");
     assert!(
-        text.contains(
-            "wire encoding pending https://github.com/guirossibrum/VariaxWorkbench/issues/559"
-        ),
-        "{text}"
-    );
-    assert!(
         text.contains("string 0: +12=false cents=0 mix=0%"),
         "{text}"
     );

@@ -245,7 +245,7 @@ Editors and CLI:
   guitar-to-user copy, rename, delete and checked fake release, with typed GUI
   and CLI actions. Synthetic Pitch FX controls cover the 16 traced pitch
   examples, locks, pitch `0x43` frames and ordered pitch/mix transcripts.
-  Mix transcripts carry percentages and the [#559](https://github.com/guirossibrum/VariaxWorkbench/issues/559) wire-encoding-pending marker. No native route is admitted and the fake does not load or
+  Synthetic mix frames use the traced 12-word encoding from [#559](https://github.com/guirossibrum/VariaxWorkbench/issues/559). No native route is admitted and the fake does not load or
   save user files ([#534](https://github.com/guirossibrum/VariaxWorkbench/issues/534)).
 - Workbench HD 2.15 tuning streams read and write LIST/TUNE, preserving the
   six stored ALTT float bit patterns. Six synthetic offline tests cover

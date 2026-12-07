@@ -37,22 +37,12 @@ pub enum PitchFxAction {
     Preset { pitch: [f32; 6], mix: [f32; 6] },
 }
 
-/// Synthetic-only transcript. Pitch frames use the traced 0x43 builder;
-/// mix is intentionally logical until the twelve-word encoding is established.
+/// Synthetic-only transcript, using traced 0x43 pitch and mix builders.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SyntheticSend {
-    Pitch {
-        words: [u32; 6],
-        frame: Vec<u8>,
-    },
-    Mix {
-        percentages: [f32; 6],
-        wire_encoding_pending: &'static str,
-    },
+    Pitch { words: [u32; 6], frame: Vec<u8> },
+    Mix { words: [u32; 12], frame: Vec<u8> },
 }
-
-pub const MIX_ENCODING_PENDING: &str =
-    "wire encoding pending https://github.com/guirossibrum/VariaxWorkbench/issues/559";
 
 fn push_word(frame: &mut Vec<u8>, mut word: u32) {
     for _ in 0..6 {
@@ -61,11 +51,13 @@ fn push_word(frame: &mut Vec<u8>, mut word: u32) {
     }
 }
 
+fn quantize(value: f32) -> u32 {
+    let scaled = f64::from(value.clamp(-1.0, 1.0)) * 8_388_607.0;
+    ((scaled + 0.5_f64.copysign(scaled)) as i32 as u32) & 0xff_ffff
+}
+
 fn pitch_send(pitch: [f32; 6]) -> SyntheticSend {
-    let words = pitch.map(|value| {
-        let scaled = f64::from((value / 12.0).clamp(-1.0, 1.0)) * 8_388_607.0;
-        ((scaled + 0.5_f64.copysign(scaled)) as i32 as u32) & 0xff_ffff
-    });
+    let words = pitch.map(|value| quantize(value / 12.0));
     let mut frame = vec![0xf0, 0, 1, 0x0c, 7, 5, 0x43];
     push_word(&mut frame, 6);
     push_word(&mut frame, 0x2a8);
@@ -77,10 +69,21 @@ fn pitch_send(pitch: [f32; 6]) -> SyntheticSend {
 }
 
 fn mix_send(mix: [f32; 6]) -> SyntheticSend {
-    SyntheticSend::Mix {
-        percentages: mix.map(|value| value * 100.0),
-        wire_encoding_pending: MIX_ENCODING_PENDING,
+    let words = std::array::from_fn(|index| {
+        if index < 6 {
+            quantize(1.0 - mix[index])
+        } else {
+            quantize(mix[index - 6])
+        }
+    });
+    let mut frame = vec![0xf0, 0, 1, 0x0c, 7, 5, 0x43];
+    push_word(&mut frame, 12);
+    push_word(&mut frame, 0x2f0);
+    for word in words {
+        push_word(&mut frame, word);
     }
+    frame.push(0xf7);
+    SyntheticSend::Mix { words, frame }
 }
 
 #[derive(Clone, Debug)]
@@ -284,7 +287,7 @@ mod tests {
     }
 
     #[test]
-    fn synthetic_pitch_frame_uses_traced_fractional_words_and_mix_is_labeled() {
+    fn synthetic_pitch_and_mix_frames_use_traced_fractional_words() {
         let SyntheticSend::Pitch { words, frame } = pitch_send([-12.0, -1.0, 0.0, 1.0, 12.0, 24.0])
         else {
             panic!("pitch")
@@ -305,15 +308,45 @@ mod tests {
                 .fold(0u32, |acc, nibble| (acc << 4) | u32::from(*nibble));
             assert_eq!(decoded, word);
         }
-        let SyntheticSend::Mix {
-            percentages,
-            wire_encoding_pending,
-        } = mix_send([0.0, 0.25, 0.5, 0.75, 1.0, 0.1])
+        let SyntheticSend::Mix { words, frame } = mix_send([0.0, 0.25, 0.5, 0.75, 1.0, 0.01])
         else {
             panic!("mix")
         };
-        assert_eq!(percentages, [0.0, 25.0, 50.0, 75.0, 100.0, 10.0]);
-        assert_eq!(wire_encoding_pending, MIX_ENCODING_PENDING);
+        assert_eq!(
+            words,
+            [
+                0x7fffff, 0x5fffff, 0x400000, 0x200000, 0, 0x7eb851, 0, 0x200000, 0x400000,
+                0x5fffff, 0x7fffff, 0x0147ae
+            ]
+        );
+        assert_eq!(
+            &frame[..19],
+            &[
+                0xf0, 0, 1, 0x0c, 7, 5, 0x43, 12, 0, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0
+            ]
+        );
+        assert_eq!(frame.len(), 92);
+        assert_eq!(frame.last(), Some(&0xf7));
+        for (nibbles, word) in frame[19..91].as_chunks::<6>().0.iter().zip(words) {
+            let decoded = nibbles
+                .iter()
+                .rev()
+                .fold(0u32, |acc, nibble| (acc << 4) | u32::from(*nibble));
+            assert_eq!(decoded, word);
+        }
+        for (value, companion, mix_word) in [
+            (1.0, 0, 0x7fffff),
+            (0.5, 0x400000, 0x400000),
+            (0.25, 0x5fffff, 0x200000),
+            (0.01, 0x7eb851, 0x0147ae),
+            (2.0, 0x800001, 0x7fffff),
+        ] {
+            let SyntheticSend::Mix { words, .. } = mix_send([value; 6]) else {
+                unreachable!()
+            };
+            assert_eq!(&words[..6], &[companion; 6]);
+            assert_eq!(&words[6..], &[mix_word; 6]);
+        }
     }
 
     #[test]
