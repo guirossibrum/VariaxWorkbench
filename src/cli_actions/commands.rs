@@ -160,6 +160,9 @@ command_specs! { WorkbenchCommand {
     VariaxFactoryArchive => ["variax", "factory-archive"], "[--data-dir DIR] [--set FILE | --cancel]", "Inspect or remember the factory firmware archive", Variax;
     Wb2Quit => ["workbench-hd", "quit"], "DATA_DIR [--source-dir DIR] --yes|--decline", "Resolve Workbench HD session file saves offline", WorkbenchHd;
     Wb2Factory => ["workbench-hd", "factory"], "DATA_DIR", "Load the local Workbench HD factory library", WorkbenchHd;
+    Wb2SendEdit => ["workbench-hd", "send-to-guitar"], "", "Send the HD edit buffer when a supported route is available", WorkbenchHd;
+    Wb2Store => ["workbench-hd", "write-to-slot"], "--confirm", "Store an HD preset when a supported route is available", WorkbenchHd;
+    Wb2UploadAll => ["workbench-hd", "upload-all"], "--confirm", "Back up and upload the HD library when a supported route is available", WorkbenchHd;
     Wb2DownloadAll => ["workbench-hd", "download-all"], "", "Download the Workbench HD library when a supported route is available", WorkbenchHd;
     VariaxPanel => ["variax", "panel"], "body|pickups|controls FILE [--slot BANK SLOT] [--json]", "Show a Variax editor inspector panel as text or JSON", Variax;
     PodxtPacks => ["podxt", "model-packs"], "", "List the model pack names and masks used by the offline editor", Podxt;

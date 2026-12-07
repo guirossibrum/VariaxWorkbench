@@ -101,6 +101,9 @@ gui_inventory! {
     WorkbenchHdIntent {
       workbench(W::WorkbenchHdEdit) => [SelectPreset, SelectAll, CopyPresets, PastePresets, SetParameter, Undo, Redo, RevertToOriginal,];
       workbench(W::Wb2DialogView) => [ViewPickups, ViewStrings, OpenStringLevels, OpenAltTunings, CloseHdDialog,];
+      workbench(W::Wb2SendEdit) => [SendHdEdit,];
+      workbench(W::Wb2Store) => [StoreHdSlot,];
+      workbench(W::Wb2UploadAll) => [UploadHdAll, CancelHdUpload,];
       workbench(W::Wb2DownloadAll) => [DownloadHdLibrary, CancelHdDownload,];
       workbench(W::Wb2LevelSimulation) => [HdStringLevel, StoreHdStringLevels, CancelHdStringLevels,];
       workbench(W::Wb2PitchSimulation) => [StartHdPitchSimulation, HdPitchOctave, HdPitchCents, HdPitchMix, HdPitchCentsLock, HdPitchMixLock, HdPitchPreset,];

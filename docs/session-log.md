@@ -97,6 +97,10 @@ unavailable. Window records contain no titles, PIDs, native window addresses,
 workspace IDs, monitor names or raw compositor messages.
 [Hyprland IPC](https://wiki.hypr.land/ipc/)
 
+Synthetic Workbench HD uploads record `send_hd_edit`, `store_hd_slot`,
+`upload_hd_all`, and `cancel_hd_upload` as typed editor intents; those events
+omit preset data and paths. Native sends remain unavailable (#533).
+
 Workbench HD records `open_wb2_preset`, `open_wb2_bank`, `open_wb2_bundle`,
 `save_wb2_preset_as`, `save_wb2_bank_as`, and `save_wb2_bundle_as` as shell
 commands. Picker admission and completion share an operation ID. File errors

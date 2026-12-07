@@ -12,3 +12,4 @@ pub mod preview;
 pub mod program;
 pub mod quit;
 pub mod tuning;
+pub mod upload;

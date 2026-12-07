@@ -129,6 +129,10 @@ pub enum WorkbenchHdIntent {
     CancelHdStringLevels,
     DownloadHdLibrary,
     CancelHdDownload,
+    SendHdEdit,
+    StoreHdSlot,
+    UploadHdAll,
+    CancelHdUpload,
     SelectHdGuitarTuning {
         index: usize,
         mode: SelectionMode,
