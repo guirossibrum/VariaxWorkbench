@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod stream;
+
 /// The emulator writes these buffers through the raw pointers in the memory
 /// map. A normal load in this function is not allowed to see that write:
 /// the slice reference is `noalias` and `DspState::run` does not borrow it.
@@ -79,16 +81,27 @@ fn main() {
     };
     let only = env::var("JTV_ONLY").unwrap_or_default();
 
+    let stream_input = env::var("JTV_STREAM_INPUT").is_ok_and(|value| value == "1");
+    assert!(
+        !stream_input || env::var_os("JTV_SYNTHETIC_HEX").is_none(),
+        "stream and synthetic input are mutually exclusive"
+    );
+
     let region = env::var_os("JTV_REGION_FILE").map(|path| {
         assert!(
-            env::var_os("JTV_SYNTHETIC_HEX").is_some(),
-            "JTV_REGION_FILE requires JTV_SYNTHETIC_HEX"
+            stream_input || env::var_os("JTV_SYNTHETIC_HEX").is_some(),
+            "JTV_REGION_FILE requires a synthetic frame or stream mode"
         );
         read_region(Path::new(&path), &main_checkout().join("analysis"))
             .expect("invalid private region file")
     });
     let region_bytes = region.as_ref().map(Vec::len);
+    assert!(
+        !stream_input || region.is_some(),
+        "JTV_STREAM_INPUT requires JTV_REGION_FILE"
+    );
     let mut high_y = region.as_deref().map(pack_region_words).unwrap_or_default();
+    let mut high_watch = HighWatch::new(&mut high_y);
 
     let (p_image, x_image, y_image) = load_image(&image);
     let mut pram = vec![0u32; P_WORDS];
@@ -114,7 +127,14 @@ fn main() {
     pram[STUB as usize + 3] = STUB + 2;
 
     let peri = Box::leak(Box::new(Periph::new()));
-    let map = memory_map(&mut pram, &mut xram, &mut yram, &mut high_y, peri);
+    let map = memory_map(
+        &mut pram,
+        &mut xram,
+        &mut yram,
+        &mut high_y,
+        stream_input.then_some(&mut high_watch),
+        peri,
+    );
     let mut jit = JitEngine::new(P_WORDS);
     let p_snap = pram.clone();
     let x_snap = xram.clone();
@@ -371,7 +391,8 @@ fn main() {
         &frame_words(&[0; 30]),
         20_000_000,
     );
-    if env::var_os("JTV_SYNTHETIC_HEX").is_none()
+    if !stream_input
+        && env::var_os("JTV_SYNTHETIC_HEX").is_none()
         && let Ok(path) = env::var("JTV_HOST_PROGRAM")
     {
         if !path.is_empty() {
@@ -393,6 +414,20 @@ fn main() {
             id: "synthetic-input",
             bytes,
             budget: 20_000_000,
+            fresh: true,
+            redact: true,
+        });
+    }
+
+    if stream_input {
+        let frames =
+            stream::build(region.as_deref().expect("region")).expect("bounded type-0 stream");
+        let bytes = frames.into_iter().flatten().collect();
+        plan.clear();
+        plan.push(Step {
+            id: "region-stream",
+            bytes,
+            budget: 200_000_000,
             fresh: true,
             redact: true,
         });
@@ -428,7 +463,7 @@ fn main() {
         } else {
             peri.reset_log();
         }
-        peri.stop_before_persistent = step.id == "synthetic-input";
+        peri.stop_before_persistent = matches!(step.id, "synthetic-input" | "region-stream");
         eprint!("run {} ({} bytes) ... ", step.id, step.bytes.len());
         let _ = io::stderr().flush();
         let result = execute(
@@ -437,6 +472,7 @@ fn main() {
             &mut yram,
             &mut high_y,
             region_bytes,
+            stream_input.then_some(&raw mut high_watch),
             &map,
             &mut jit,
             peri,
@@ -539,6 +575,11 @@ struct StagedHashes {
     input_bytes: usize,
     low: String,
     high: String,
+    high_reads: Option<u64>,
+    high_writes: Option<u64>,
+    high_cpu_writes: Option<u64>,
+    high_dma_writes: Option<u64>,
+    high_written_words: Option<usize>,
 }
 
 fn execute(
@@ -547,6 +588,7 @@ fn execute(
     yram: &mut [u32],
     high_y: &mut [u32],
     region_bytes: Option<usize>,
+    high_watch: Option<*mut HighWatch>,
     map: &MemoryMap,
     jit: &mut JitEngine,
     peri: &mut Periph,
@@ -574,7 +616,7 @@ fn execute(
     // P:0x1893, P:0x1887, and P:0x187A write DCO5, DDR5, and DSR5.
     // P:0x17F8–17F9 leave IPRC DMA5 at IPL 0. Static boot immediates.
     seed_post_boot_dma(&mut peri.dma);
-    dma_service(&mut dsp, &mut peri.dma);
+    service_dma(&mut dsp, &mut peri.dma, high_watch);
     let trace_from = env::var("JTV_TRACE_FROM")
         .ok()
         .and_then(|text| text.parse::<u64>().ok())
@@ -635,7 +677,7 @@ fn execute(
                 stop = "persistent-write-blocked";
                 break;
             }
-            dma_service(&mut dsp, &mut peri.dma);
+            service_dma(&mut dsp, &mut peri.dma, high_watch);
             let sen_now = dsp.registers[reg::OMR] & (1 << 20) != 0;
             if watch || (sen_now && !sen_before) {
                 eprintln!(
@@ -664,10 +706,10 @@ fn execute(
                 stop = "persistent-write-blocked";
                 break;
             }
-            dma_service(&mut dsp, &mut peri.dma);
+            service_dma(&mut dsp, &mut peri.dma, high_watch);
         } else {
             dsp.run(jit, SLICE);
-            dma_service(&mut dsp, &mut peri.dma);
+            service_dma(&mut dsp, &mut peri.dma, high_watch);
         }
         if peri.persistent_blocked {
             stop = "persistent-write-blocked";
@@ -781,6 +823,10 @@ fn execute(
     }
     let effects = memory_effects(&p_before, pram, &x_before, xram, &y_before, yram);
     let effects_sha = write_effects(effects_dir, step.id, &effects);
+    if step.id == "region-stream" {
+        publish_new(&effects_dir.join("region-stream-reply.bin"), &reply)
+            .expect("private stream reply");
+    }
     Outcome {
         stop,
         stop_pc: format!("0x{:04X}", dsp.pc),
@@ -800,7 +846,7 @@ fn execute(
         effects,
         effects_sha,
         stack: stop_stack(&dsp),
-        ranges: if step.id == "synthetic-input" {
+        ranges: if matches!(step.id, "synthetic-input" | "region-stream") {
             report_ranges(
                 &env::var("JTV_OBSERVE_RANGES").unwrap_or_default(),
                 pram,
@@ -816,6 +862,13 @@ fn execute(
             input_bytes,
             low: sha256(&words_bytes(yram, LOW_STAGING_START, LOW_STAGING_WORDS)),
             high: sha256(&words_bytes(high_y, 0, high_y.len())),
+            high_reads: high_watch.map(|watch| unsafe { volatile_u64(&(*watch).reads) }),
+            high_writes: high_watch.map(|watch| unsafe { volatile_u64(&(*watch).writes) }),
+            high_cpu_writes: high_watch.map(|watch| unsafe { volatile_u64(&(*watch).cpu_writes) }),
+            high_dma_writes: high_watch.map(|watch| unsafe { volatile_u64(&(*watch).dma_writes) }),
+            high_written_words: high_watch.map(|watch| unsafe {
+                (*watch).written.iter().filter(|written| **written).count()
+            }),
         }),
     }
 }
@@ -951,11 +1004,72 @@ fn paint_flash(mem: &mut [u8]) {
     }
 }
 
+/// Count accesses without recording region contents. The backing buffer stays
+/// allocated until the emulator has stopped.
+struct HighWatch {
+    base: *mut u32,
+    written: Vec<bool>,
+    reads: u64,
+    writes: u64,
+    cpu_writes: u64,
+    dma_writes: u64,
+    in_dma: bool,
+}
+
+impl HighWatch {
+    fn new(words: &mut [u32]) -> Self {
+        Self {
+            base: words.as_mut_ptr(),
+            written: vec![false; words.len()],
+            reads: 0,
+            writes: 0,
+            cpu_writes: 0,
+            dma_writes: 0,
+            in_dma: false,
+        }
+    }
+}
+
+unsafe extern "C" fn read_high_y(opaque: *mut std::ffi::c_void, addr: u32) -> u32 {
+    let watch = unsafe { &mut *(opaque as *mut HighWatch) };
+    let index = (addr - HIGH_Y_BASE) as usize;
+    watch.reads = watch.reads.saturating_add(1);
+    unsafe { std::ptr::read_volatile(watch.base.add(index)) }
+}
+
+unsafe extern "C" fn write_high_y(opaque: *mut std::ffi::c_void, addr: u32, value: u32) {
+    let watch = unsafe { &mut *(opaque as *mut HighWatch) };
+    let index = (addr - HIGH_Y_BASE) as usize;
+    watch.writes = watch.writes.saturating_add(1);
+    if watch.in_dma {
+        watch.dma_writes = watch.dma_writes.saturating_add(1);
+    } else {
+        watch.cpu_writes = watch.cpu_writes.saturating_add(1);
+    }
+    watch.written[index] = true;
+    unsafe { std::ptr::write_volatile(watch.base.add(index), value & 0x00ff_ffff) };
+}
+
+fn service_dma(dsp: &mut DspState, dma: &mut DmaRegs, watch: Option<*mut HighWatch>) {
+    if let Some(watch) = watch {
+        unsafe {
+            (*watch).in_dma = true;
+        }
+    }
+    dma_service(dsp, dma);
+    if let Some(watch) = watch {
+        unsafe {
+            (*watch).in_dma = false;
+        }
+    }
+}
+
 fn memory_map(
     pram: &mut [u32],
     xram: &mut [u32],
     yram: &mut [u32],
     high_y: &mut [u32],
+    high_watch: Option<&mut HighWatch>,
     peri: *mut Periph,
 ) -> MemoryMap {
     let ram = |buf: &mut [u32]| MemoryRegion {
@@ -980,10 +1094,17 @@ fn memory_map(
         y_regions.push(MemoryRegion {
             start: HIGH_Y_BASE,
             end: HIGH_Y_BASE + high_y.len() as u32,
-            kind: RegionKind::Buffer {
-                base: high_y.as_mut_ptr(),
-                offset: 0,
-            },
+            kind: high_watch.map_or_else(
+                || RegionKind::Buffer {
+                    base: high_y.as_mut_ptr(),
+                    offset: 0,
+                },
+                |watch| RegionKind::Callback {
+                    opaque: watch as *mut HighWatch as *mut _,
+                    read_fn: read_high_y,
+                    write_fn: write_high_y,
+                },
+            ),
         });
     }
     y_regions.push(hook(read_y, write_y));
@@ -1392,6 +1513,21 @@ fn changed_count(lines: &[String], tag: char) -> u64 {
         .count() as u64
 }
 
+fn reply_counts(reply: &[u8]) -> [u64; 6] {
+    let mut counts = [0; 6];
+    for frame in reply.split_inclusive(|&byte| byte == 0xf7) {
+        match frame {
+            [0xf0, 0, 1, 0x0c, 7, 5, 0x71, 0xf7] => counts[0] += 1,
+            [0xf0, 0, 1, 0x0c, 7, 5, 0x66, 0xf7] => counts[1] += 1,
+            [0xf0, 0, 1, 0x0c, 7, 5, 0x73, 0xf7] => counts[2] += 1,
+            [0xf0, 0, 1, 0x0c, 7, 5, 0x7f, 0xf7] => counts[3] += 1,
+            [0xf0, 0, 1, 0x0c, 7, 5, 0x6e, 0xf7] => counts[4] += 1,
+            _ => counts[5] += 1,
+        }
+    }
+    counts
+}
+
 fn reply_class(reply: &[u8]) -> &'static str {
     match reply {
         [0xF0, 0x00, 0x01, 0x0C, 0x07, 0x05, 0x71, 0xF7] => "ack-71",
@@ -1496,6 +1632,15 @@ impl Outcome {
         num(&mut text, "reply_bytes", self.reply.len() as u64);
         field(&mut text, "reply_sha256", &reply_sha, true);
         field(&mut text, "reply_class", reply_class(&self.reply), true);
+        if step.id == "region-stream" {
+            let [ack, nack, reject, code_7f, code_6e, other] = reply_counts(&self.reply);
+            num(&mut text, "reply_ack_71_count", ack);
+            num(&mut text, "reply_nack_66_count", nack);
+            num(&mut text, "reply_reject_73_count", reject);
+            num(&mut text, "reply_7f_count", code_7f);
+            num(&mut text, "reply_6e_count", code_6e);
+            num(&mut text, "reply_other_count", other);
+        }
         num(&mut text, "rx_unconsumed", self.rx_left as u64);
         num(&mut text, "rx_pending_bytes", self.rx_pending as u64);
         field(&mut text, "program_buffer_sha256", &self.program_sha, true);
@@ -1507,6 +1652,29 @@ impl Outcome {
             num(&mut text, "staged_region_bytes", staged.input_bytes as u64);
             field(&mut text, "low_staging_sha256", &staged.low, true);
             field(&mut text, "high_staging_sha256", &staged.high, true);
+            if let (Some(reads), Some(writes), Some(words)) = (
+                staged.high_reads,
+                staged.high_writes,
+                staged.high_written_words,
+            ) {
+                num(&mut text, "high_window_reads", reads);
+                num(&mut text, "high_window_writes", writes);
+                num(
+                    &mut text,
+                    "high_window_cpu_writes",
+                    staged.high_cpu_writes.unwrap_or(0),
+                );
+                num(
+                    &mut text,
+                    "high_window_dma_writes",
+                    staged.high_dma_writes.unwrap_or(0),
+                );
+                num(
+                    &mut text,
+                    "high_window_distinct_written_words",
+                    words as u64,
+                );
+            }
         }
         num(&mut text, "spi_transfers", self.spi_count);
         num(&mut text, "spi_read_count", self.read_count);
@@ -2154,7 +2322,7 @@ mod tests {
         p[STUB as usize + 1] = LATER_CHECK_ENTRY;
         let mut periph = Periph::new();
         periph.stop_before_persistent = true;
-        let map = memory_map(&mut p, &mut x, &mut y, &mut high, &mut periph);
+        let map = memory_map(&mut p, &mut x, &mut y, &mut high, None, &mut periph);
         let cpu = DspState::new(map.clone());
         assert_eq!(cpu.read_memory(MemSpace::Y, HIGH_Y_BASE), 0x030201);
         assert_eq!(cpu.read_memory(MemSpace::Y, HIGH_Y_BASE + 1), 4);
@@ -2177,6 +2345,7 @@ mod tests {
             &mut y,
             &mut high,
             Some(input.len()),
+            None,
             &map,
             &mut jit,
             &mut periph,
@@ -2196,6 +2365,43 @@ mod tests {
         assert!(json.contains("\"high_staging_sha256\""));
         assert!(json.contains("\"low_staging_sha256\""));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn high_window_watcher_counts_reads_and_distinct_written_words() {
+        let mut p = vec![0; P_WORDS];
+        let mut x = vec![0; X_WORDS];
+        let mut y = vec![0; Y_WORDS];
+        let mut high = vec![0x123456, 0xabcdef];
+        let mut watch = super::HighWatch::new(&mut high);
+        let mut periph = Periph::new();
+        let map = memory_map(
+            &mut p,
+            &mut x,
+            &mut y,
+            &mut high,
+            Some(&mut watch),
+            &mut periph,
+        );
+        let mut cpu = DspState::new(map);
+        assert_eq!(cpu.read_memory(MemSpace::Y, HIGH_Y_BASE), 0x123456);
+        cpu.write_memory(MemSpace::Y, HIGH_Y_BASE, 0x123456);
+        cpu.write_memory(MemSpace::Y, HIGH_Y_BASE, 0x010203);
+        assert_eq!(cpu.read_memory(MemSpace::Y, HIGH_Y_BASE), 0x010203);
+        assert_eq!(watch.reads, 2);
+        assert_eq!(watch.writes, 2);
+        assert_eq!(watch.cpu_writes, 2);
+        assert_eq!(watch.dma_writes, 0);
+        assert_eq!(watch.written.iter().filter(|written| **written).count(), 1);
+    }
+
+    #[test]
+    fn stream_reply_summary_counts_complete_known_and_partial_frames() {
+        let bytes = [
+            0xf0, 0, 1, 0x0c, 7, 5, 0x71, 0xf7, 0xf0, 0, 1, 0x0c, 7, 5, 0x73, 0xf7, 0xf0, 0,
+        ];
+        assert_eq!(super::reply_counts(&bytes), [1, 0, 1, 0, 0, 1]);
+        assert_eq!(super::reply_counts(&[]), [0; 6]);
     }
 
     #[test]
