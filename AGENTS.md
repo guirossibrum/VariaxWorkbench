@@ -1,44 +1,82 @@
 # Project instructions
 
-## Herdr lane handoffs (owner decision 2026-11-27)
+## AC coordination (owner decision 2026-12-06)
 
-The AC workflow is retired and the Herdr Dispatcher is stopped and disabled.
-Send assignments and reports directly in the project's named Herdr tabs.
-Use the GitHub issue and the Gatekeeper handoff to track the assigned lane,
-evidence, review, and release.
-Keep the archived Dispatcher ledger available for historical reconciliation.
-Use the current chat for owner decisions, tests, and important updates when
-the owner is available here. Use Owner Inbox when the owner is traveling.
+The owner reinstated the host AC dispatcher with a process rewritten from
+scratch. This project is enrolled in AC with base `master` and direct
+integration. Every pane reads the shared guide at
+`~/.local/share/ac-dispatch/current/AC.md` and uses `ac --help` and
+`ac <command> --help` for syntax. Use the guide for AC commands and roles, and
+this file for the project's gates, checks, hardware boundary and publication
+rules.
+
+- Send assignments, claims, questions, reviews, results and Gatekeeper
+  handoffs through `ac`, not as direct Herdr messages. Run `ac read inbox`
+  when AC wakes the pane. Keep durable findings and decisions on the GitHub
+  issue.
+- The Gatekeeper queues work with `ac assign issue ISSUE --lane SLOT
+  --instructions TEXT`, repeating `--read URL` in reading order. It resets a
+  worker that moves to a different job with `ac new_chat ROLE` and verifies
+  the new session first. It transfers authority with `ac prepare handoff` and
+  `ac accept handoff`, and keeps the Gatekeeper handoff snapshot under
+  `backups/` in step.
+- Lanes claim with `ac claim issue`, work in the AC-managed issue worktree,
+  and submit the exact tested commit with `ac report work_result ISSUE --head
+  SHA --comment URL`. They send blockers with `ac ask issue`.
+- For independent review, AC routes each submitted revision to a free
+  Operations slot that did not implement the issue. The reviewer finishes with
+  `ac report review_result`. AC returns changes to the same lane and session
+  and sends a pass to the Gatekeeper.
+- Only the Gatekeeper asks the owner. Record each owner question with
+  `ac ask owner` as the guide describes, and each ruling with
+  `ac answer owner`. Discuss with the owner in the current chat when they are
+  available here, and use Owner Inbox when they are traveling.
+- Read the current state from AC rather than from Herdr panes:
+  `ac report work VariaxWorkbench` for what each lane is running, what is
+  queued, what is parked and what needs cleanup (add `--issue ISSUE` to trace
+  one issue); `ac report operations` for reviews and CI in progress;
+  `ac report submissions` for submitted results and verdicts;
+  `ac report questions` for open owner questions; `ac report roles` for pane
+  bindings; and `ac report health` for the service and delivery blockers.
+  Park unfinished work only with `ac park issue`, recorded owner approval and
+  a resume condition, and restart it with `ac resume issue`.
+- The earlier direct Herdr relay, the Herdr Dispatcher and the older Agent
+  Coordinator stay retired. Keep their archived ledgers for historical
+  reconciliation only.
 
 ## Mandatory Gatekeeper merge and handoff checklist (#303)
 
 The Gatekeeper must complete this checklist in the same coordination cycle
-as each reviewed and verified lane merge. Record the outcome in the
-Gatekeeper handoff.
+as each reviewed and verified lane merge. Record the outcome in AC and on the
+GitHub issue.
 
-1. Verify the lane's departure and that its worktree-local jobs have stopped
-   before merging. Record departure in the Gatekeeper handoff. Review the
-   exact delivered head, run the required offline merge checks, and verify
-   the integrated commit on `origin/master`.
+1. Confirm through AC that the lane and the reviewer have left the clean issue
+   worktree and that its worktree-local jobs have stopped. Review the exact
+   head that passed independent review. Prepare the integration candidate
+   with `ac prepare integration`, run the required offline merge checks on it,
+   and record them with `ac check integration`. Verify that `origin/master`
+   still equals the pinned base before pushing, then verify the integrated
+   commit on `origin/master`.
 2. Preserve durable evidence and owner-requested outputs under the main
-   checkout's ignored `backups/`, verify and report their new paths, and
-   remove the completed disposable worktree without force. Confirm the
-   removal and keep the branch. Follow the
-   [worktree cleanup procedure](docs/parallel-work.md#worktree-cleanup-after-merge).
+   checkout's ignored `backups/`, and verify and report their new paths before
+   any cleanup. Follow the
+   [worktree cleanup procedure](docs/parallel-work.md#worktree-cleanup-after-merge)
+   for private evidence.
 3. Update each linked GitHub issue with the verified merge and checks.
-   Close each issue directly once its acceptance criteria are verified.
-   Record pending criteria on open issues. Record the lane release on the
-   issue and in the Gatekeeper handoff after confirmed cleanup.
-4. Follow the [free-lane rule](docs/parallel-work.md#free-lanes) to select the
-   next eligible canonical GitHub issue. Verify the named lane in Herdr.
-   Confirm the lane has left the issue worktree before sending `/new` separately.
-   Confirm the fresh chat, then send the assignment.
-   Record its issue, lane, and receipt evidence in the handoff. Verify
-   receipt in that chat before counting the assignment as delivered.
+   Close each issue directly once its acceptance criteria are verified, then
+   run `ac finish issue ISSUE --merge SHA --comment URL` to remove the managed
+   worktree and free the lane. For a published phase of an issue that stays
+   open, use `ac record integration` and queue the documented next phase with
+   `ac continue issue`. Record pending criteria on open issues.
+4. Decide the next issue AC presents to the Gatekeeper, and keep the lane
+   queues filled with eligible canonical GitHub issues through
+   `ac assign issue`. AC delivers each lane's next issue after its current one
+   leaves the queue. Confirm the receipt in AC before counting an assignment
+   as delivered.
 
-If review, cleanup, issue eligibility, or direct delivery
-blocks the next step, record the concrete blocker and next action in the
-Gatekeeper handoff and report them before ending the cycle. Incomplete or
+If review, cleanup, issue eligibility, or delivery blocks the next step,
+record the concrete blocker and next action on the issue and in AC, and report
+them before ending the cycle. Incomplete or
 unmerged work remains assigned unless the owner explicitly approves parking.
 GitHub issue closure follows verified acceptance. Keep pending hardware tests,
 package acceptance, and later feedback on the issue while the completed lane
@@ -247,9 +285,9 @@ reviewed, merged and verified, remove its disposable worktree and free the lane
 immediately. Track pending acceptance on the issue while freeing the
 checkout and lane. Incomplete or
 unmerged implementation still reserves its lane.
-Read `docs/parallel-work.md` for current issue ownership, the delivery and
-cleanup procedure, and the free-lane rule. Do not duplicate another agent's
-reserved issues.
+AC holds the lane queues, assignments and review routing; check them with
+`ac report work`. Read `docs/parallel-work.md` for the evidence and cleanup
+procedure. Do not duplicate another agent's assigned issues.
 
 Target 30–60 minutes of agent time per issue; after more than two review rounds,
 stop and propose splitting the issue.
@@ -308,42 +346,40 @@ or relax any hardware-access boundary.
 
 ## Review and merge (owner decision 2026-11-26)
 
-Claude Code and Codex are the Gatekeepers. The agent-coordinator dispatcher is
-retired: do not use its receipts, CI approval or auto-merge, and do not try to
-restore it. `AGENT_COORDINATOR.md` and `docs/archive/roles/` are kept for history only;
-where they disagree with this section, this section applies.
+Claude Code and Codex are the Gatekeepers and coordinate through AC as
+described in [AC coordination](#ac-coordination-owner-decision-2026-12-06).
+The older Agent Coordinator stays retired: do not use its receipts, CI
+approval or auto-merge. `AGENT_COORDINATOR.md` and `docs/archive/roles/` are
+kept for history only; where they disagree with this file, this file applies.
 
-Lane agents work as described in `docs/parallel-work.md`: one worktree per issue
-from `origin/master`, local commits, no push, no PR, and a report when done.
-At lane startup, the Gatekeeper asks the agent to read `AGENTS.md` and
-`docs/parallel-work.md` from current `origin/master`. For an existing lane,
-ask it to reread the relevant file when its rules have changed since that
-lane read it. Name the change and the commit that contains it. Each delivery
-prompt repeats the worktree requirements for the final report.
-Use the fixed Markdown headings in the completed handoff template in
-`docs/parallel-work.md` only when delivering finished work for Gatekeeper
-review. Reply in plain language to questions, acknowledgements, progress
-requests, and blockers.
+Lane agents work in the AC-managed worktree for their issue, branched from
+`origin/master`: local commits, no push, no PR, and an AC work result when
+done. Each assignment names its required reading with `--read`, starting with
+`AGENTS.md` and `docs/parallel-work.md` from current `origin/master` for a new
+lane. When those rules change for an existing lane, the Gatekeeper sends it the
+change and the commit that contains it through AC.
 
-A Gatekeeper reviews the exact head against each acceptance criterion and this
-file. It then merges the branch onto current `origin/master` in a throwaway
-worktree, runs the checks listed under Implementation (plus the crate and probe
-checks when touched), and pushes that tested result to `origin/master`. It also
-updates the issues and the ledgers and completes the
+A Gatekeeper reviews the exact head that passed independent review against
+each acceptance criterion and this file. It then merges the branch onto
+current `origin/master` in a throwaway worktree, runs the checks listed under
+Implementation (plus the crate and probe checks when touched), and pushes that
+tested result to `origin/master`. It also updates the issues and the ledgers
+and completes the
 [mandatory merge and handoff checklist](#mandatory-gatekeeper-merge-and-handoff-checklist-303).
-A Herdr idle or completion badge asks the Gatekeeper to verify the delivery.
-Use direct Herdr messages for lane assignments and reports.
+An AC delivery, not a Herdr idle badge, tells the Gatekeeper that work is
+waiting.
 
-After committing and checking the worktree, the lane agent leaves it. Its final
-report must give the absolute worktree path and explicitly confirm the agent has
-left it and stopped its worktree-local jobs. Report the branch, commit, any local
-files to keep, and any shared build path in use. If the agent cannot leave safely,
-it reports the reason and the worktree stays in place.
+After committing and checking the worktree, the lane agent leaves it and stops
+its worktree-local jobs before it submits. Its work result names the exact
+commit, the absolute worktree path, any local files to keep and any shared
+build path in use. If the agent cannot leave safely, it reports the reason
+through AC and the worktree stays in place.
 
-If review needs changes, the Gatekeeper sends the agent back to the same
+If review needs changes, AC returns the work to the same lane, session and
 worktree. After the assigned implementation is reviewed, merged and verified
-on `origin/master`, and the lane has left and no process is using the worktree,
-the Gatekeeper removes that disposable worktree immediately with
+on `origin/master`, and the lane has left and no process is using the
+worktree, the Gatekeeper preserves its evidence and removes the managed
+worktree with `ac finish issue`. Remove any worktree outside AC with
 `git worktree remove` without force. Continue tracking pending acceptance on the issue. Move evidence and other durable local files into the
 main checkout's ignored `backups/` area and report their new paths. Discard
 verified disposable build output and checkout-only scratch work. Shared build
