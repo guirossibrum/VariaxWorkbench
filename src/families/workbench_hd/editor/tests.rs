@@ -12,6 +12,50 @@ use variax_workbench::{
 mod workbench_hd_link;
 
 #[test]
+fn offline_strings_and_dialogs_render_without_a_guitar() {
+    use super::dialogs::{self, ViewAction};
+    let mut editor = WorkbenchHdTab {
+        drafts: Drafts::default(),
+        file: None,
+        factory_names: Vec::new(),
+        gesture: None,
+        error: None,
+        strings_visible: false,
+        dialog: None,
+        volume_rect: None,
+    };
+    let ctx = egui::Context::default();
+    dialogs::navigate(&mut editor, ViewAction::Strings, WidgetInput::Other);
+    assert!(editor.strings_visible);
+    for (action, expected) in [
+        (ViewAction::Levels, "String Levels"),
+        (ViewAction::Tunings, "Alternate Tunings"),
+    ] {
+        dialogs::navigate(&mut editor, action, WidgetInput::Other);
+        let draw = |editor: &mut WorkbenchHdTab| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1024.0, 768.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| dialogs::show(ctx, editor),
+            )
+        };
+        let _ = draw(&mut editor);
+        let output = draw(&mut editor);
+        assert!(output.shapes.iter().any(|shape| match &shape.shape {
+            egui::Shape::Text(text) => text.galley.text().contains(expected),
+            _ => false,
+        }));
+        dialogs::navigate(&mut editor, ViewAction::Close, WidgetInput::Other);
+        assert!(editor.dialog.is_none());
+    }
+}
+
+#[test]
 fn librarian_row_uses_the_verified_guitar_before_painting_selection() {
     use line6_devices::{
         family::workbench_hd::Guitar,
@@ -27,6 +71,8 @@ fn librarian_row_uses_the_verified_guitar_before_painting_selection() {
         factory_names: Vec::new(),
         gesture: None,
         error: None,
+        strings_visible: false,
+        dialog: None,
         volume_rect: None,
     };
     let mut fake = Fake::new(RouteClass::HelixVdi);
@@ -365,6 +411,8 @@ fn librarian_buttons_copy_a_retained_draft_and_paint_the_shared_status() {
         factory_names: Vec::new(),
         gesture: None,
         error: None,
+        strings_visible: false,
+        dialog: None,
         volume_rect: None,
     };
     let ctx = egui::Context::default();

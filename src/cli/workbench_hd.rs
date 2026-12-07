@@ -20,6 +20,37 @@ use variax_workbench::{
     workbench_hd_preview::FILE_BYTES_CEILING,
 };
 
+pub(super) fn dialog_view(args: &[OsString]) -> Result<(), CommandError> {
+    use variax_workbench::workbench_hd_dialogs::ViewAction;
+    let [action] = args else {
+        return Err(CommandError::usage(
+            "Use dialog-view pickups|strings|levels|tunings|close.",
+        ));
+    };
+    let (action, label) = match action.to_str() {
+        Some("pickups") => (ViewAction::Pickups, "Pickup controls"),
+        Some("strings") => (ViewAction::Strings, "Strings: tuning, Pitch, Cents, Mix"),
+        Some("levels") => (
+            ViewAction::Levels,
+            "String Levels: unavailable without a verified connection",
+        ),
+        Some("tunings") => (
+            ViewAction::Tunings,
+            "Alternate Tunings: guitar and user lists",
+        ),
+        Some("close") => (ViewAction::Close, "Dialog closed"),
+        _ => {
+            return Err(CommandError::usage(
+                "Use dialog-view pickups|strings|levels|tunings|close.",
+            ));
+        }
+    };
+    let _log = session_log::start(variax_workbench::output_paths::log());
+    action.record(&Operation::begin(Endpoint::WorkbenchHd), WidgetInput::Other);
+    outputln!("{label}")?;
+    Ok(())
+}
+
 pub(super) fn factory(args: &[OsString]) -> Result<(), CommandError> {
     let [data_root] = args else {
         return Err(CommandError::usage(format!(

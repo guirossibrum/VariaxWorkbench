@@ -335,11 +335,8 @@ impl VariaxEditor {
                         ui.set_width(52.0);
                         ui.label(format!("{:.2}", values[index]));
                         let old = values[index];
-                        let response = ui.add(
-                            egui::Slider::new(&mut values[index], 0.0..=1.0)
-                                .vertical()
-                                .step_by(0.001)
-                                .show_value(false),
+                        let response = variax_workbench::ui::global_string_levels::slider(
+                            ui, &mut values[index], 0.0..=1.0, 0.001,
                         );
                         if old != values[index] {
                             let preview = trace.child(diagnostics::Endpoint::Variax);

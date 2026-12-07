@@ -22,6 +22,7 @@ use variax_workbench::{
     workbench_hd_preview::{FILE_BYTES_CEILING, FileKind},
 };
 
+mod dialogs;
 mod layout;
 #[cfg(test)]
 pub(super) mod tests;
@@ -64,6 +65,8 @@ impl ProductFamily for Family {
             factory_names: Vec::new(),
             gesture: None,
             error: None,
+            strings_visible: false,
+            dialog: None,
             #[cfg(test)]
             volume_rect: None,
         }))
@@ -76,6 +79,8 @@ pub(super) struct WorkbenchHdTab {
     factory_names: Vec<String>,
     gesture: Option<ParameterKey>,
     error: Option<String>,
+    strings_visible: bool,
+    dialog: Option<dialogs::Dialog>,
     #[cfg(test)]
     volume_rect: Option<egui::Rect>,
 }
@@ -249,6 +254,7 @@ impl WorkbenchHdTab {
 impl FamilyTab for WorkbenchHdTab {
     fn show(&mut self, ui: &mut egui::Ui, _services: &mut EditorServices<'_>) {
         layout::show(ui, self, None);
+        dialogs::show(ui.ctx(), self);
         if self.gesture.is_some()
             && !ui.input(|input| input.focused && input.pointer.primary_down())
         {
