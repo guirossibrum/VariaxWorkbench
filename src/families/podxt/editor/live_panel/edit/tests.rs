@@ -571,6 +571,8 @@ fn automatic_edits_hide_progress_and_success_but_keep_errors_visible() {
             command_log: None,
             control_log: None,
             replay: None,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            read_generation: Arc::default(),
             action,
             device: None,
             stop: Arc::default(),
@@ -1002,6 +1004,8 @@ fn undo_never_queues_behind_non_control_jobs() {
             command_log: None,
             control_log: None,
             replay: None,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            read_generation: Arc::default(),
             action,
             device: Some(fixture.device.clone()),
             stop: Arc::default(),
@@ -1029,4 +1033,192 @@ fn queued_undo_expires_when_a_fresh_read_updates_the_snapshot() {
     assert_eq!(active.current.channel, other_channel.channel);
     assert_eq!(active.original.tone, other_channel.tone);
     fixture.assert_actions(&[Action::Controls]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn read_snapshot_provenance_requires_the_same_uninterrupted_owner() {
+    use detection::ordered::AfterExchange;
+    use std::sync::mpsc;
+
+    struct FakeReceiver {
+        ready: Option<mpsc::Sender<()>>,
+        packets: mpsc::Receiver<Vec<u8>>,
+    }
+    impl Link for FakeReceiver {
+        fn path(&self) -> line6_devices::session::Path {
+            line6_devices::session::Path::PodxtMidi
+        }
+        fn check_receive_continuity(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+        fn write(&mut self, _: &[u8]) -> Result<(), String> {
+            panic!("provenance test must not write")
+        }
+        fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+            if let Some(ready) = self.ready.take() {
+                ready.send(()).unwrap();
+            }
+            match self.packets.recv_timeout(wait) {
+                Ok(packet) => Ok(Some(packet)),
+                Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
+                Err(mpsc::RecvTimeoutError::Disconnected) => Ok(None),
+            }
+        }
+        fn elapsed(&self) -> Duration {
+            Duration::ZERO
+        }
+        fn pause(&mut self, _: Duration) {}
+    }
+
+    let ctx = egui::Context::default();
+    let (app, _) = super::super::tests::connected_fixture(&ctx);
+    let device = app.podxt().live.device.clone().unwrap();
+    let ingress = Arc::new(detection::PodxtSaveIngress::default());
+    ingress.set_follow_repaint(Some(&ctx));
+    let stopping = Arc::new(AtomicBool::new(false));
+    let (ready, wait_ready) = mpsc::channel();
+    let (packets, receive_packets) = mpsc::channel();
+    let worker = std::thread::spawn({
+        let ingress = Arc::clone(&ingress);
+        let attachment = device.attachment.clone();
+        let stopping = Arc::clone(&stopping);
+        move || {
+            detection::ordered::run_fixture(
+                &attachment,
+                &ingress,
+                &AtomicBool::new(false),
+                FakeReceiver {
+                    ready: Some(ready),
+                    packets: receive_packets,
+                },
+                || stopping.load(Ordering::Acquire),
+                |_| Ok(()),
+            );
+        }
+    });
+    wait_ready.recv_timeout(Duration::from_secs(5)).unwrap();
+    let source = sample(20, 17);
+    let read_snapshot = source.clone();
+    let retained_ingress = Arc::clone(&ingress);
+    let attachment = device.attachment.clone();
+    let ticket = ingress
+        .ordered
+        .submit_retained_nonblocking(&device.attachment, ReadBufferPolicy, None, move |_, _| {
+            let generation = retained_ingress
+                .ordered
+                .capture_owner_generation(&attachment);
+            Ok(AfterExchange::Retain((read_snapshot, generation)))
+        })
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let (snapshot, generation) = loop {
+        match ticket.try_result() {
+            Err(mpsc::TryRecvError::Empty) => {
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            result => break result.unwrap().unwrap().unwrap(),
+        }
+    };
+    let mut editor = LiveEditor {
+        ordered_ingress: Some(Arc::clone(&ingress)),
+        ..Default::default()
+    };
+    editor.completed(Action::Get, Ok(snapshot.clone()));
+    editor.set_live(true);
+    editor.snapshot_provenance = Some(SnapshotProvenance {
+        device: device.clone(),
+        snapshot: snapshot.clone(),
+        generation: Some(generation.clone()),
+    });
+    assert_eq!(
+        editor.queued_snapshot_generation(&device),
+        Some(generation.clone())
+    );
+    let mut different_device = device.clone();
+    different_device.attachment.path.push_str("-replacement");
+    assert!(
+        editor
+            .queued_snapshot_generation(&different_device)
+            .is_none()
+    );
+    editor.snapshot_provenance.as_mut().unwrap().generation = None;
+    assert!(
+        editor.queued_snapshot_generation(&device).is_none(),
+        "released read has no continuity proof"
+    );
+    editor.snapshot_provenance.as_mut().unwrap().generation = Some(generation.clone());
+    packets.send(vec![0xc0, 18]).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ingress.ordered.channel_generation(&device.attachment) == Some(generation.clone()) {
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert!(
+        editor.queued_snapshot_generation(&device).is_none(),
+        "physical channel changed"
+    );
+    let changed_generation = ingress
+        .ordered
+        .channel_generation(&device.attachment)
+        .unwrap();
+    packets.send(vec![0xc0, 17]).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ingress.ordered.channel_generation(&device.attachment) == Some(changed_generation.clone())
+    {
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert!(
+        editor.queued_snapshot_generation(&device).is_none(),
+        "returning to the old channel does not restore proof"
+    );
+    stopping.store(true, Ordering::Release);
+    worker.join().unwrap();
+    assert!(
+        editor.queued_snapshot_generation(&device).is_none(),
+        "released owner cannot validate proof"
+    );
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn released_editor_read_records_snapshot_but_no_receiver_continuity() {
+    let ctx = egui::Context::default();
+    let (app, _) = super::super::tests::connected_fixture(&ctx);
+    let device = app.podxt().live.device.clone().unwrap();
+    let mut editor = LiveEditor {
+        fake_get: true,
+        ..Default::default()
+    };
+    editor.set_live(true);
+    editor.get(&device, &ctx, None);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if editor.poll(Some(&device), true, &ctx).is_some() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "fake Get did not finish");
+        std::thread::yield_now();
+    }
+    let proof = editor
+        .snapshot_provenance
+        .as_ref()
+        .expect("actual read snapshot");
+    assert_eq!(proof.device, device);
+    let current = editor.direct_current().unwrap();
+    assert_eq!(proof.snapshot.channel, current.channel);
+    assert_eq!(proof.snapshot.tone, current.tone);
+    assert_eq!(proof.snapshot.packs, current.packs);
+    assert!(
+        proof.generation.is_none(),
+        "checked release does not prove a new receiver"
+    );
+    assert!(editor.queued_snapshot_generation(&device).is_none());
+    editor.accept_follow(current.clone());
+    assert!(
+        editor.snapshot_provenance.is_none(),
+        "new editor state discards read evidence"
+    );
 }

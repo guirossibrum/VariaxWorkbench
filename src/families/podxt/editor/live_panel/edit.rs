@@ -36,6 +36,8 @@ pub(super) struct LiveEditor {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) ordered_ingress: Option<Arc<detection::PodxtSaveIngress>>,
     session: Option<ActiveEdit>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    snapshot_provenance: Option<SnapshotProvenance>,
     selected_tone_read: Option<podxt::StoredTone>,
     drafts: Drafts,
     worker: Option<EditWorker>,
@@ -68,6 +70,8 @@ impl Default for LiveEditor {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             ordered_ingress: None,
             session: None,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            snapshot_provenance: None,
             selected_tone_read: None,
             drafts: Drafts::default(),
             worker: None,
@@ -92,6 +96,33 @@ impl Default for LiveEditor {
             #[cfg(test)]
             fake_native_admission: false,
         }
+    }
+}
+
+/// Evidence for the exact snapshot returned by an ordinary editor read.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+struct SnapshotProvenance {
+    device: detection::DeviceKey,
+    snapshot: EditorBuffer,
+    generation: Option<detection::ordered::ChannelGeneration>,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl SnapshotProvenance {
+    fn matches(
+        &self,
+        device: &detection::DeviceKey,
+        buffer: &EditorBuffer,
+        generation: Option<&detection::ordered::ChannelGeneration>,
+    ) -> bool {
+        self.device == *device
+            && self.snapshot.channel == buffer.channel
+            && self.snapshot.tone == buffer.tone
+            && self.snapshot.packs == buffer.packs
+            && self
+                .generation
+                .as_ref()
+                .is_some_and(|captured| Some(captured) == generation)
     }
 }
 
@@ -213,6 +244,8 @@ struct EditWorker {
     command_log: Option<CommandLog>,
     control_log: Option<Arc<ControlBatch>>,
     replay: Option<Arc<DraftReplay>>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    read_generation: Arc<Mutex<Option<detection::ordered::ChannelGeneration>>>,
     thread: Option<std::thread::JoinHandle<Result<EditOutcome, String>>>,
 }
 
@@ -406,9 +439,10 @@ fn edit_on_session<'a>(
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn ordered_edit(
     device: &detection::DeviceKey,
-    ingress: &detection::PodxtSaveIngress,
+    ingress: &Arc<detection::PodxtSaveIngress>,
     job: &Arc<Job>,
     stop: &Arc<AtomicBool>,
+    read_generation: &Arc<Mutex<Option<detection::ordered::ChannelGeneration>>>,
 ) -> Option<Result<EditOutcome, String>> {
     // Channel selection uses the held editor route. Only a sent PC has an echo.
     if !LiveEditor::admitted_on(true, job.action.native_approval(), job.action)
@@ -427,6 +461,7 @@ fn ordered_edit(
     let log = job.operation().cloned();
     let retain = matches!(job.action, Action::ReplayDraft(_))
         || device.attachment.usb_registry_id().is_some() && job.action.is_read();
+    let capture_read_generation = job.action == Action::Get;
     let job = Arc::clone(job);
     let stop = Arc::clone(stop);
     let run = move |session: &mut MidiSession<'_, &mut dyn Link>| {
@@ -460,13 +495,28 @@ fn ordered_edit(
         }
         result
     } else if retain {
+        let capture = capture_read_generation;
+        let recorded = Arc::clone(read_generation);
+        let attachment = device.attachment.clone();
+        let ingress_for_read = Arc::clone(ingress);
         ingress.ordered.submit_retained(
             &device.attachment,
             policy,
             log,
             Duration::ZERO,
             || false,
-            move |session, _| run(session).map(AfterExchange::Retain),
+            move |session, _| {
+                let generation = capture.then(|| {
+                    ingress_for_read
+                        .ordered
+                        .capture_owner_generation(&attachment)
+                });
+                let outcome = run(session)?;
+                if let Some(generation) = generation {
+                    *recorded.lock().expect("PODxt read generation") = Some(generation);
+                }
+                Ok(AfterExchange::Retain(outcome))
+            },
         )
     } else {
         ingress.ordered.submit(&device.attachment, policy, log, run)
@@ -632,6 +682,10 @@ impl LiveEditor {
     }
 
     pub(super) fn detach(&mut self) {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            self.snapshot_provenance = None;
+        }
         self.cancel();
         if let Some(worker) = &mut self.worker {
             worker.device = None;
@@ -911,6 +965,10 @@ impl LiveEditor {
     }
 
     pub(super) fn accept_follow(&mut self, buffer: EditorBuffer) {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            self.snapshot_provenance = None;
+        }
         if let Some(worker) = &self.worker
             && matches!(worker.action, Action::ReplayDraft(_))
         {
@@ -1053,6 +1111,10 @@ impl LiveEditor {
             }
             return;
         }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            self.snapshot_provenance = None;
+        }
         if let Some(log) = &command_log {
             log.record(Disposition::Accepted);
         }
@@ -1094,6 +1156,10 @@ impl LiveEditor {
         let endpoint = device.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = Arc::clone(&stop);
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let read_generation = Arc::new(Mutex::new(None));
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let worker_read_generation = Arc::clone(&read_generation);
         let repaint = ctx.clone();
         #[cfg(test)]
         let fake_get = action == Action::Get && self.fake_get;
@@ -1129,7 +1195,13 @@ impl LiveEditor {
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 let run = || {
                     if let Some(ingress) = &ordered_ingress
-                        && let Some(result) = ordered_edit(&endpoint, ingress, &job, &worker_stop)
+                        && let Some(result) = ordered_edit(
+                            &endpoint,
+                            ingress,
+                            &job,
+                            &worker_stop,
+                            &worker_read_generation,
+                        )
                     {
                         return result;
                     }
@@ -1159,6 +1231,8 @@ impl LiveEditor {
                     command_log,
                     control_log,
                     replay,
+                    #[cfg(any(target_os = "linux", target_os = "macos"))]
+                    read_generation,
                     thread: Some(thread),
                 });
             }
@@ -1461,9 +1535,30 @@ impl LiveEditor {
                         }
                     }
                 }
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                let read_provenance = if worker.action == Action::Get && !stopped {
+                    match &result {
+                        Ok(EditOutcome::Buffer(snapshot)) => Some(SnapshotProvenance {
+                            device: device.clone(),
+                            snapshot: snapshot.clone(),
+                            generation: worker
+                                .read_generation
+                                .lock()
+                                .expect("PODxt read generation")
+                                .clone(),
+                        }),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
                 let verified = self
                     .complete_job(worker.action, stopped, result, worker.recall_log.take())
                     .is_some();
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                if worker.action == Action::Get {
+                    self.snapshot_provenance = if verified { read_provenance } else { None };
+                }
                 self.finish_queued_undo(device, read_idle, ctx, stopped, verified);
                 return if verified {
                     self.session.as_ref().map(|active| &active.current)
@@ -2104,6 +2199,26 @@ impl LiveEditor {
 pub(super) mod tests;
 
 impl LiveEditor {
+    /// A queued edit may only reuse evidence from the actual read and the
+    /// still-offered owner. Missing or stale proof keeps the synchronous path.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[allow(dead_code)] // Consumed by the later queue activation phase.
+    pub(super) fn queued_snapshot_generation(
+        &self,
+        device: &detection::DeviceKey,
+    ) -> Option<detection::ordered::ChannelGeneration> {
+        let provenance = self.snapshot_provenance.as_ref()?;
+        let current = self.direct_current()?;
+        let generation = self
+            .ordered_ingress
+            .as_ref()?
+            .ordered
+            .channel_generation(&device.attachment)?;
+        provenance
+            .matches(device, current, Some(&generation))
+            .then_some(generation)
+    }
+
     pub(super) fn direct_current(&self) -> Option<&EditorBuffer> {
         self.session
             .as_ref()
