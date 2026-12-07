@@ -161,14 +161,21 @@ impl PodTone {
                 continue;
             };
             let model = &self.models[index];
-            let definition = definition(row, Some(model.model_id));
-            if row.file_field == Some(FileField::Parameter) && definition.is_none() {
+            let wire_def = wire_definition(row, Some(model.model_id));
+            if row.file_field == Some(FileField::Parameter) && wire_def.is_none() {
                 continue;
             }
-            let Some(_) = self.read_table_bits(row, definition)? else {
+            let Some(bits) = self.read_table_bits(row, wire_def)? else {
                 continue;
             };
-            let Some(fields) = self.table_tone_field(&row.key) else {
+            let fields = if row.key == "REVERB_PREDELAY"
+                && definition(row, Some(model.model_id)).is_none()
+            {
+                encode_tone_field(pod_parameter_table(), row, bits, false)
+            } else {
+                self.table_tone_field(&row.key)
+            };
+            let Some(fields) = fields else {
                 // The original editor does not send model-specific controls outside their layout.
                 if !row.applicable_amp_ids.is_empty() {
                     continue;
@@ -261,7 +268,7 @@ impl PodTone {
                 };
                 continue;
             }
-            let Some(definition) = definition(row, Some(model.id)) else {
+            let Some(definition) = wire_definition(row, Some(model.id)) else {
                 continue;
             };
             let raw = |scale: f32| {
@@ -302,7 +309,7 @@ impl PodTone {
     pub fn new_podxt_tone(name: &str) -> Result<Self, ToneError> {
         let mut payload = [0; PODXT_PAYLOAD_BYTES];
         // Line 6 Edit 3.06's Default Tone projected through EncodePatch.
-        // The starter explicitly has no Variax link.
+        // Family 0 selects legacy Variax; its model 0 means Don't Control.
         const DEFAULT_CONTROLLERS: &[(usize, u8)] = &[
             (4, 63),
             (7, 127),
@@ -343,7 +350,6 @@ impl PodTone {
             (87, 127),
             (89, 9),
             (90, 48),
-            (101, 127),
             (105, 99),
             (111, 127),
             (114, 64),
@@ -358,6 +364,16 @@ impl PodTone {
         tone.rename(name)?;
         Ok(tone)
     }
+}
+
+// EncodePatch preserves the stored pre-delay even when the current reverb
+// layout has no corresponding editor knob. This does not add a UI control.
+fn wire_definition(row: &PodParameter, model: Option<u32>) -> Option<&'static Definition> {
+    definition(row, model).or_else(|| {
+        (row.key == "REVERB_PREDELAY")
+            .then(|| pod_parameter_table().definitions.get("PREDLY"))
+            .flatten()
+    })
 }
 
 pub(super) fn definition(row: &PodParameter, model: Option<u32>) -> Option<&'static Definition> {

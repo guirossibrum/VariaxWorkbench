@@ -33,6 +33,29 @@ fn refusal(output: Output, message: &str) {
 }
 
 #[test]
+fn cli_new_tone_keeps_original_starter_link_and_hidden_predelay() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("new.l6t");
+    success(cli(["new-tone", path.to_str().unwrap(), "CLI Tone"]));
+    let tone = PodTone::parse(fs::read(&path).unwrap()).unwrap();
+    assert_eq!(tone.name(), "CLI Tone");
+    let payload = tone.to_podxt_payload().unwrap();
+    assert_eq!(
+        (payload[32 + 40], payload[32 + 101], payload[32 + 120]),
+        (64, 0, 0)
+    );
+    assert!(
+        tone.table_controls(0)
+            .iter()
+            .all(|row| row.parameter.key != "REVERB_PREDELAY")
+    );
+    refusal(
+        cli(["new-tone", path.to_str().unwrap(), "Another"]),
+        "exist",
+    );
+}
+
+#[test]
 fn mod_note_cli_synchronizes_active_delay() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source.l6t");

@@ -301,6 +301,25 @@ fn pro_fx_loop_toggles_in_the_chain_and_supports_undo() {
 }
 
 #[test]
+fn new_tone_opens_legacy_variax_panel_without_controlling_a_model() {
+    let mut gui = StageGui::new(VIEWPORTS[0], vec![linked_tone("Previous")]);
+    assert_eq!(gui.app.podxt().stage.variax_panel, VariaxPanel::None);
+    let tone = PodTone::new_podxt_tone("Default Tone").unwrap();
+    let log = diagnostics::CommandLog::begin(&gui.ctx, PodxtAction::NewTone);
+    gui.app
+        .podxt_mut()
+        .open_created_document(tone.into_bytes(), log);
+    gui.frame(vec![]);
+    gui.frame(vec![]);
+    assert_eq!(gui.app.podxt().stage.variax_panel, VariaxPanel::Electric);
+    assert!(gui.label("Variax 300/500/700").is_some());
+    assert!(gui.label("Model").is_some());
+    assert!(gui.label("(Don't Control)").is_some());
+    let payload = gui.tone(0).to_podxt_payload().unwrap();
+    assert_eq!((payload[32 + 101], payload[32 + 120]), (0, 0));
+}
+
+#[test]
 fn linked_picker_exposes_the_original_panels_without_editing_the_tone() {
     for (panel, names) in [
         (VariaxPanel::Electric, &["Model", "Tone"][..]),

@@ -631,7 +631,13 @@ impl PodxtEditor {
             }
             return;
         }
+        let new_tone = log
+            .as_ref()
+            .is_some_and(|entry| entry.action == PodxtAction::NewTone);
         self.adopt_stage_document(document);
+        if new_tone {
+            self.stage.variax_panel = VariaxPanel::Electric;
+        }
         if let Some(log) = log {
             log.result(true);
         }
