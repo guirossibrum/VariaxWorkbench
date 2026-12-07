@@ -355,7 +355,9 @@ fn main() {
         &frame_words(&[0; 30]),
         20_000_000,
     );
-    if let Ok(path) = env::var("JTV_HOST_PROGRAM") {
+    if env::var_os("JTV_SYNTHETIC_HEX").is_none()
+        && let Ok(path) = env::var("JTV_HOST_PROGRAM")
+    {
         if !path.is_empty() {
             let words = load_host_words(Path::new(&path));
             plan.push(Step {
@@ -366,6 +368,18 @@ fn main() {
                 redact: true,
             });
         }
+    }
+
+    if let Ok(input) = env::var("JTV_SYNTHETIC_HEX") {
+        let bytes = synthetic_input(&input).expect("invalid synthetic input");
+        plan.clear();
+        plan.push(Step {
+            id: "synthetic-input",
+            bytes,
+            budget: 20_000_000,
+            fresh: true,
+            redact: true,
+        });
     }
 
     let selected = plan
@@ -398,6 +412,7 @@ fn main() {
         } else {
             peri.reset_log();
         }
+        peri.stop_before_persistent = step.id == "synthetic-input";
         eprint!("run {} ({} bytes) ... ", step.id, step.bytes.len());
         let _ = io::stderr().flush();
         let result = execute(
@@ -491,6 +506,7 @@ struct Outcome {
     effects: Vec<String>,
     effects_sha: String,
     stack: StopStack,
+    ranges: Vec<String>,
 }
 
 fn execute(
@@ -550,6 +566,10 @@ fn execute(
         dsp.registers[reg::LA],
     );
     while (dsp.cycle_count as u64) < step.budget {
+        if peri.persistent_blocked {
+            stop = "persistent-write-blocked";
+            break;
+        }
         rx_fill(xram, &step.bytes, &mut cursor);
         let before = dsp.cycle_count;
         dsp.cycle_budget = 0;
@@ -570,6 +590,10 @@ fn execute(
                 0 | 2 | 0x5A | 0x6A | 0x6F | 0x15B8 | 0x15C0 | 0x4A3D
             ) || (uf_now && !prev_uf);
             dsp.execute_one(jit);
+            if peri.persistent_blocked {
+                stop = "persistent-write-blocked";
+                break;
+            }
             dma_service(&mut dsp, &mut peri.dma);
             let sen_now = dsp.registers[reg::OMR] & (1 << 20) != 0;
             if watch || (sen_now && !sen_before) {
@@ -593,9 +617,20 @@ fn execute(
                 stop = "trace";
                 break;
             }
+        } else if peri.stop_before_persistent {
+            dsp.execute_one(jit);
+            if peri.persistent_blocked {
+                stop = "persistent-write-blocked";
+                break;
+            }
+            dma_service(&mut dsp, &mut peri.dma);
         } else {
             dsp.run(jit, SLICE);
             dma_service(&mut dsp, &mut peri.dma);
+        }
+        if peri.persistent_blocked {
+            stop = "persistent-write-blocked";
+            break;
         }
         if trace_until > 0 && (dsp.cycle_count as u64) >= trace_until {
             stop = "trace";
@@ -724,6 +759,17 @@ fn execute(
         effects,
         effects_sha,
         stack: stop_stack(&dsp),
+        ranges: if step.id == "synthetic-input" {
+            report_ranges(
+                &env::var("JTV_OBSERVE_RANGES").unwrap_or_default(),
+                pram,
+                xram,
+                yram,
+            )
+            .expect("invalid observation ranges")
+        } else {
+            Vec::new()
+        },
     }
 }
 
@@ -947,6 +993,57 @@ fn hex_bytes(text: &str) -> Vec<u8> {
         .step_by(2)
         .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
         .collect()
+}
+
+fn synthetic_input(text: &str) -> Result<Vec<u8>, &'static str> {
+    if text.is_empty()
+        || text.len() > 8192
+        || !text.len().is_multiple_of(2)
+        || !text.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err("expected 1..=4096 hex-encoded bytes");
+    }
+    Ok(hex_bytes(text))
+}
+
+fn report_ranges(spec: &str, p: &[u32], x: &[u32], y: &[u32]) -> Result<Vec<String>, &'static str> {
+    if spec.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut reports = Vec::new();
+    for entry in spec.split(',') {
+        if reports.len() == 16 {
+            return Err("at most 16 ranges");
+        }
+        let mut fields = entry.split(':');
+        let space = fields.next().ok_or("missing space")?;
+        let words = match space {
+            "P" => p,
+            "X" => x,
+            "Y" => y,
+            _ => return Err("unknown space"),
+        };
+        let start = usize::from_str_radix(fields.next().ok_or("missing start")?, 16)
+            .map_err(|_| "invalid start")?;
+        let count = usize::from_str_radix(fields.next().ok_or("missing count")?, 16)
+            .map_err(|_| "invalid count")?;
+        if fields.next().is_some() || count == 0 || count > 4096 {
+            return Err("invalid range");
+        }
+        let status = if start
+            .checked_add(count)
+            .is_some_and(|end| end <= words.len())
+        {
+            format!(
+                "observed sha256={}",
+                sha256(&words_bytes(words, start, count))
+            )
+        } else {
+            "unavailable".into()
+        };
+        reports.push(format!("{space}:{start:X}:{count:X} {status}"));
+    }
+    Ok(reports)
 }
 
 fn nibble_word(word: u32) -> [u8; 6] {
@@ -1254,6 +1351,7 @@ fn json_document(results: &[String]) -> String {
 impl Outcome {
     fn json(&self, step: &Step) -> String {
         let mut notes = self.notes.clone();
+        notes.extend(self.ranges.iter().cloned());
         let request_sha = sha256(&step.bytes);
         let reply_sha = sha256(&self.reply);
         let (frame, payload_note) = describe_reply(&step.bytes, &self.reply);
@@ -1450,6 +1548,8 @@ const CATALOG_PROBES: &[u8] = &[
 
 struct Periph {
     flash: Vec<u8>,
+    stop_before_persistent: bool,
+    persistent_blocked: bool,
     wel: bool,
     gpio98: u32,
     bd: u32,
@@ -1500,6 +1600,8 @@ impl Periph {
     fn new() -> Self {
         let mut peri = Self {
             flash: vec![0xFF; FLASH_BYTES],
+            stop_before_persistent: false,
+            persistent_blocked: false,
             wel: false,
             gpio98: 0x10,
             bd: 0x80,
@@ -1542,6 +1644,7 @@ impl Periph {
     }
 
     fn reset_log(&mut self) {
+        self.persistent_blocked = false;
         self.gpio98 = 0x10;
         self.bd = 0x80;
         self.hcsr = 0;
@@ -1668,6 +1771,10 @@ impl Periph {
             if self.wel {
                 let sector = (addr & !0xFFF) as usize;
                 if sector + 0x1000 <= self.flash.len() {
+                    if self.stop_before_persistent {
+                        self.persistent_blocked = true;
+                        return;
+                    }
                     self.flash[sector..sector + 0x1000].fill(0xFF);
                     if self.erase_addrs.len() < 8 {
                         self.erase_addrs.push(addr);
@@ -1808,6 +1915,10 @@ impl Periph {
         if index >= self.flash.len() {
             return;
         }
+        if self.stop_before_persistent {
+            self.persistent_blocked = true;
+            return;
+        }
         self.flash[index] = byte;
         self.prog_count += 1;
         if self.prog_head.len() < 24 {
@@ -1835,7 +1946,10 @@ unsafe extern "C" fn write_y(opaque: *mut std::ffi::c_void, addr: u32, value: u3
 
 #[cfg(test)]
 mod tests {
-    use super::{fresh_run_dir, publish_new};
+    use super::{
+        CmdState, Periph, RX_BASE, fresh_run_dir, publish_new, report_ranges, rx_fill,
+        synthetic_input,
+    };
     use std::fs;
 
     fn scratch() -> std::path::PathBuf {
@@ -1849,6 +1963,56 @@ mod tests {
         ));
         fs::create_dir(&dir).expect("scratch");
         dir
+    }
+
+    #[test]
+    fn synthetic_input_and_observation_are_bounded() {
+        assert_eq!(synthetic_input("01aB").unwrap(), [1, 171]);
+        assert!(synthetic_input("").is_err());
+        assert!(synthetic_input("0").is_err());
+        assert!(synthetic_input(&"00".repeat(4097)).is_err());
+        assert!(synthetic_input("zz").is_err());
+        let reports = report_ranges("P:0:2,X:1:2,Y:0:1", &[1, 2], &[3, 4], &[]).unwrap();
+        assert!(reports[0].contains("observed sha256="));
+        assert!(reports[1].ends_with("unavailable"));
+        assert!(reports[2].ends_with("unavailable"));
+        assert!(report_ranges("P:0:0", &[], &[], &[]).is_err());
+        assert!(report_ranges("Z:0:1", &[], &[], &[]).is_err());
+    }
+
+    #[test]
+    fn synthetic_input_fills_and_resumes_the_bounded_receive_ring() {
+        let bytes = synthetic_input(&"ab".repeat(1025)).unwrap();
+        let mut memory = vec![0u32; RX_BASE + 1024];
+        let mut cursor = 0;
+        rx_fill(&mut memory, &bytes, &mut cursor);
+        assert_eq!(cursor, 1023);
+        assert_eq!(memory[RX_BASE], 0xab);
+        assert_eq!(memory[RX_BASE + 1022], 0xab);
+        memory[0x14CB] = 2;
+        rx_fill(&mut memory, &bytes, &mut cursor);
+        assert_eq!(cursor, 1025);
+        assert_eq!(memory[RX_BASE + 1023], 0xab);
+        assert_eq!(memory[RX_BASE], 0xab);
+    }
+
+    #[test]
+    fn guard_blocks_program_and_erase_before_mutation() {
+        let mut peri = Periph::new();
+        peri.flash[..4096].fill(0x42);
+        peri.stop_before_persistent = true;
+        peri.wel = true;
+        peri.cmd = CmdState::PageData { addr: 3 };
+        peri.on_mosi(0x91);
+        assert!(peri.persistent_blocked);
+        assert_eq!(peri.flash[3], 0x42);
+        assert_eq!(peri.prog_count, 0);
+        peri.persistent_blocked = false;
+        peri.cmd = CmdState::EraseAddr { got: 3, addr: 3 };
+        peri.cs_release();
+        assert!(peri.persistent_blocked);
+        assert!(peri.flash[..4096].iter().all(|byte| *byte == 0x42));
+        assert!(peri.erase_addrs.is_empty());
     }
 
     #[test]
