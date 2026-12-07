@@ -48,9 +48,9 @@ const DESKTOP_METADATA: &[(&str, Coverage)] = &[
     ),
     (
         "PodxtAction::CancelLiveUndo · while a direct edit is in flight",
-        Coverage::Pending {
+        Coverage::Exempt {
             issue: 556,
-            split: Split::LiveEdits,
+            reason: "Temporary: the CLI processes one line at a time and cannot accept cancellation during a send.",
         },
     ),
     (
