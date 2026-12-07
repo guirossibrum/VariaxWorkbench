@@ -113,13 +113,15 @@ is synthetic. The current-settings fake checks that the shared identity
 stays unverified and that a wrong-family reply stops the read before its
 session starts. A missing metadata block exercises session cleanup and
 checked link release. A failed release suppresses a complete synthetic
-300/600 snapshot. A successful 500/700 read still needs a route-attributed,
-pinned request and reply. The PODxt Live and standalone VUI adapter evidence
-in the transport reference describes candidate host paths.
+300/600 snapshot. A synthetic 500/700 full-buffer read uses the
+contributor-reported 32-word 0x3C framing, retains only the 873-word factory
+prefix, and validates the complete editable image. The injected checked-release
+failure withholds the result. Luca's observations describe one 500 on macOS
+with a Variax USB Interface. Installed firmware and native checked release
+remain unverified.
 
-1. Qualify one bounded read and checked release in a fake from pinned local
-   evidence. Then add the read-only GUI and matching CLI action through
-   the shared family path, with unsupported routes identified explicitly.
+1. Add the read-only GUI and matching CLI action through the shared family
+   path, with unsupported routes identified explicitly.
 2. Qualify working-buffer behavior and coefficient parity before adding
    audition. Evaluate stored writes separately against the original store
    flow. Physical checks need separately approved owner or community test

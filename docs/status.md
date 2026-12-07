@@ -45,9 +45,10 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
   ([#420](https://github.com/guirossibrum/VariaxWorkbench/issues/420)).
 
 - [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) compares
-  two synthetic legacy electric preset target IDs and exercises unverified
-  identity, wrong-family refusal, failed read and checked release in fakes.
-  [Scope and evidence](reference/preset-files.md#electric-variax-500700-prerequisites).
+  two synthetic legacy electric preset target IDs and exercises a bounded
+  fake read with shared identity, factory and editable program selection,
+  partial factory data, checksum ranges, read failure and injected release
+  failure. [Scope and evidence](reference/preset-files.md#electric-variax-500700-prerequisites).
 
 - The [#509 X3 dispatcher fixture](research/firmware-x3-dispatch.md#synthetic-tone-isolation-and-host-control-flow)
   checks synthetic tone isolation on bean and Live emulations and models host
