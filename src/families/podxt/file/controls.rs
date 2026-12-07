@@ -1828,6 +1828,10 @@ impl StompHarmony1M335Selection {
             .into_iter()
             .find(|choice| choice.float_bits() == bits)
     }
+
+    pub fn display_for_bits(bits: u32) -> StompHarmonyDisplay<Self> {
+        harmony_display(bits, Self::ALL.map(|choice| (choice, choice.float_bits())))
+    }
 }
 
 /// Source-backed harmony interval choices for the Stomp HARMONY_1457 layout.
@@ -1890,6 +1894,10 @@ impl StompHarmony1457Selection {
             .into_iter()
             .find(|choice| choice.float_bits() == bits)
     }
+
+    pub fn display_for_bits(bits: u32) -> StompHarmonyDisplay<Self> {
+        harmony_display(bits, Self::ALL.map(|choice| (choice, choice.float_bits())))
+    }
 }
 
 const HARMONY_FLOAT_BITS: [u32; 9] = [
@@ -1908,6 +1916,24 @@ const HARMONY_FLOAT_BITS: [u32; 9] = [
 pub enum StompHarmonyValue<T> {
     Known(T),
     Unknown { raw_bits: u32 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StompHarmonyDisplay<T> {
+    NoMatch,
+    Unique(T),
+    Ambiguous,
+}
+
+fn harmony_display<T: Copy>(
+    bits: u32,
+    choices: impl IntoIterator<Item = (T, u32)>,
+) -> StompHarmonyDisplay<T> {
+    match association_display(bits, choices) {
+        AssociationDisplay::NoMatch => StompHarmonyDisplay::NoMatch,
+        AssociationDisplay::Unique(choice) => StompHarmonyDisplay::Unique(choice),
+        AssociationDisplay::Ambiguous => StompHarmonyDisplay::Ambiguous,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

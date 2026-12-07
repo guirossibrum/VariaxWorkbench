@@ -1209,6 +1209,91 @@ fn stomp_wave_accepts_eight_models_and_preserves_percent_and_harmony_dispatch() 
 }
 
 #[test]
+fn stomp_harmony_cli_displays_fuzzy_values_and_preserves_cancelled_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut original = include_bytes!("fixtures/podxt-stomp-harmony-synthetic.l6t").to_vec();
+    let model = original
+        .windows(8)
+        .position(|w| w == [2, 10, 0, 9, 0, 2, 0, 3])
+        .unwrap();
+    let mut offsets = Vec::new();
+    for id in [1u8, 2] {
+        let marker = [0x3f, 0x10, 0, id, 0, 0, 0, 1];
+        let offset = model
+            + original[model..]
+                .windows(marker.len())
+                .position(|w| w == marker)
+                .unwrap()
+            + marker.len();
+        original[offset..offset + 4].copy_from_slice(&0.7f32.to_bits().to_be_bytes());
+        offsets.push(offset);
+    }
+    let source = dir.path().join("source.l6t");
+    fs::write(&source, &original).unwrap();
+    let listing = success(cli([
+        "controls",
+        source.to_str().unwrap(),
+        "--block",
+        "stomp",
+    ]));
+    for (key, label) in [("STOMP_PARAM2", "MIN3RD"), ("STOMP_PARAM3", "4TH")] {
+        assert!(
+            listing
+                .lines()
+                .any(|line| line.starts_with(&format!("{key}\t"))
+                    && line.contains(&format!("0x3f333333 ({label})"))),
+            "{listing}"
+        );
+        refusal(
+            cli([
+                "edit",
+                source.to_str().unwrap(),
+                "--cancel",
+                "--choice",
+                key,
+                "0x3f204081",
+            ]),
+            "Cancelled",
+        );
+        let output = dir.path().join(format!("{key}.l6t"));
+        success(cli([
+            "edit",
+            source.to_str().unwrap(),
+            output.to_str().unwrap(),
+            "--choice",
+            key,
+            "0x3f204081",
+        ]));
+        assert_ne!(fs::read(output).unwrap(), original);
+        assert_eq!(fs::read(&source).unwrap(), original);
+    }
+    for raw in [f32::INFINITY.to_bits(), f32::MAX.to_bits()] {
+        let mut tied = original.clone();
+        for &offset in &offsets {
+            tied[offset..offset + 4].copy_from_slice(&raw.to_be_bytes());
+        }
+        let input = dir.path().join(format!("{raw:x}.l6t"));
+        fs::write(&input, &tied).unwrap();
+        let listing = success(cli([
+            "controls",
+            input.to_str().unwrap(),
+            "--block",
+            "stomp",
+        ]));
+        for key in ["STOMP_PARAM2", "STOMP_PARAM3"] {
+            assert!(
+                listing
+                    .lines()
+                    .any(|line| line.starts_with(&format!("{key}\t"))
+                        && line.contains("ambiguous HARMONY")),
+                "{listing}"
+            );
+        }
+        assert_eq!(fs::read(input).unwrap(), tied);
+    }
+}
+
+#[test]
 fn stomp_harmony_all_cli_choices_match_gui_setters() {
     use variax_workbench::pod_preset::{StompHarmony1M335Selection, StompHarmony1457Selection};
     let original = include_bytes!("fixtures/podxt-stomp-harmony-synthetic.l6t");

@@ -5975,6 +5975,55 @@ fn delay_association_choices_encode_exact_float32_controller_keys() {
 }
 
 #[test]
+fn stomp_harmony_displays_share_nine_source_keys_and_distinct_labels() {
+    macro_rules! check {
+        ($kind:ty) => {{
+            let choices = <$kind>::ALL;
+            for (index, choice) in choices.into_iter().enumerate() {
+                let key = f32::from_bits(choice.float_bits());
+                assert_eq!(
+                    <$kind>::display_for_bits(key.to_bits()),
+                    StompHarmonyDisplay::Unique(choice)
+                );
+                assert_eq!(
+                    <$kind>::display_for_bits(key.next_up().to_bits()),
+                    StompHarmonyDisplay::Unique(choice)
+                );
+                assert_eq!(
+                    <$kind>::display_for_bits(key.next_down().to_bits()),
+                    index
+                        .checked_sub(1)
+                        .map(|i| StompHarmonyDisplay::Unique(choices[i]))
+                        .unwrap_or(StompHarmonyDisplay::NoMatch)
+                );
+            }
+            for value in [f32::NAN, f32::NEG_INFINITY, -1.0] {
+                assert_eq!(
+                    <$kind>::display_for_bits(value.to_bits()),
+                    StompHarmonyDisplay::NoMatch
+                );
+            }
+            for value in [f32::INFINITY, f32::MAX] {
+                assert_eq!(
+                    <$kind>::display_for_bits(value.to_bits()),
+                    StompHarmonyDisplay::Ambiguous
+                );
+            }
+        }};
+    }
+    check!(StompHarmony1M335Selection);
+    check!(StompHarmony1457Selection);
+    assert_eq!(
+        StompHarmony1M335Selection::display_for_bits(0.7f32.to_bits()),
+        StompHarmonyDisplay::Unique(StompHarmony1M335Selection::MinorThird)
+    );
+    assert_eq!(
+        StompHarmony1457Selection::display_for_bits(0.7f32.to_bits()),
+        StompHarmonyDisplay::Unique(StompHarmony1457Selection::Fourth)
+    );
+}
+
+#[test]
 fn delay_heads_display_uses_fuzzy_low_without_changing_exact_choices() {
     let choices = DelayHeadsSelection::ALL;
     for (index, choice) in choices.into_iter().enumerate() {

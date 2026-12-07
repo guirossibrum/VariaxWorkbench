@@ -107,6 +107,10 @@ not the nine HEADS/BITS keys. Its GUI and CLI disclose ties and preserve raw
 words until an explicit checked edit; model `0x020a0009` uses a separate
 percent-valued WAVE control.
 
+The two Stomp Harmony associations on `0x020a0009` use the same nine-key
+display lookup with their own interval labels. GUI staging and CLI inspection
+preserve raw words until an explicit checked edit.
+
 | PODxt Live delay model | `SetupDelayLayouts` definition | Selector / definition position | Semantic PARM id | Source value representation |
 | --- | --- | --- | --- | --- |
 | `0x02020005` | `HEADS` | `DELAY_PARAM3` (`0x00050004`) / array position 2 | `0x00100002` | `L6ParamDefinition.IsFloat`; `L6ModelParam` float bits, type 1 |
