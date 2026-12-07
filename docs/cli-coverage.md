@@ -73,6 +73,9 @@ the session file writer and report each file outcome.
 The Device Info dialog maps to `workbench-hd device-info`; its Rescan maps to
 the shared `device list` detection command. HD identity fields remain
 unavailable until an HD detection source is connected (#537).
+The typed Download all and Cancel actions map to `workbench-hd download-all`.
+Fake-backed tests exercise progress, cancellation and checked release. Native
+download remains unavailable while the reply contract is under #540.
 Broader Workbench HD CLI and session-log coverage is tracked in
 [#535](https://github.com/guirossibrum/VariaxWorkbench/issues/535).
 

@@ -317,6 +317,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
             (W::RecordingSession, _) => recording::run(values),
             (W::Wb2Quit, _) => workbench_hd::quit(values),
             (W::Wb2Factory, _) => workbench_hd::factory(values),
+            (W::Wb2DownloadAll, []) => workbench_hd::download_all(),
             (W::Wb2DeviceInfo, _) => workbench_hd::device_info(values),
             (W::Wb2DialogView, _) => workbench_hd::dialog_view(values),
             (W::Wb2LevelSimulation, _) => workbench_hd::simulate_levels(values),
@@ -329,6 +330,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
             (
                 W::PresetInspect
                 | W::WorkbenchHdEdit
+                | W::Wb2DownloadAll
                 | W::PresetRename
                 | W::DeviceCapabilities
                 | W::RigCheckRun

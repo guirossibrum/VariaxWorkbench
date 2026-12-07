@@ -96,6 +96,10 @@ impl DownloadWorker {
         self.receiver.try_recv()
     }
 
+    pub fn is_finished(&self) -> bool {
+        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
     /// Join after receiving the final message, or when the caller can wait.
     pub fn join(mut self) -> thread::Result<()> {
         self.thread.take().expect("worker thread exists").join()

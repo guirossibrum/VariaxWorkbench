@@ -11,6 +11,164 @@ use variax_workbench::{
 #[path = "../../../../tests/common/workbench_hd_link.rs"]
 mod workbench_hd_link;
 
+#[path = "../../../../tests/common/workbench_hd_download.rs"]
+#[allow(clippy::duplicate_mod)] // Shared fake is also used by the controller tests.
+mod workbench_hd_download_fake;
+
+#[test]
+fn download_action_shows_progress_and_cancels_with_checked_release() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use std::time::{Duration, Instant};
+    let reads = Arc::new(AtomicUsize::new(0));
+    let releases = Arc::new(AtomicUsize::new(0));
+    let worker_reads = Arc::clone(&reads);
+    let worker_releases = Arc::clone(&releases);
+    let mut editor = WorkbenchHdTab {
+        drafts: Drafts::default(),
+        file: None,
+        factory_names: Vec::new(),
+        gesture: None,
+        error: None,
+        device_info: Observation::default(),
+        device_info_open: false,
+        rescan_requested: false,
+        strings_visible: false,
+        dialog: None,
+        fake_levels: None,
+        fake_level_link: None,
+        close_release: None,
+        fake_tuning_link: None,
+        fake_tunings: None,
+        tuning_rename: None,
+        tuning_error: None,
+        download: None,
+        download_factory: Some(Box::new(move || {
+            workbench_hd_download_fake::worker_with_state(
+                worker_reads,
+                worker_releases,
+                Some(5),
+                false,
+            )
+        })),
+        volume_rect: None,
+        level_rects: Default::default(),
+        tuning_rects: Default::default(),
+    };
+    let ctx = egui::Context::default();
+    let draw = |editor: &mut WorkbenchHdTab, events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200.0, 900.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| layout::show(ui, editor, None));
+            },
+        )
+        .shapes
+    };
+    let click = |editor: &mut WorkbenchHdTab, text: &str| {
+        let shapes = draw(editor, vec![]);
+        let pos = shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text_shape) if text_shape.galley.text() == text => {
+                    let pos = text_shape.galley.rect.center() + text_shape.pos.to_vec2();
+                    shape.clip_rect.contains(pos).then_some(pos)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {text}"));
+        let pointer = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        draw(editor, vec![egui::Event::PointerMoved(pos), pointer(true)]);
+        draw(editor, vec![pointer(false)]);
+    };
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+    click(&mut editor, "Download all");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while reads.load(Ordering::SeqCst) < 5 {
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert!(editor.download.as_ref().unwrap().running());
+    let shapes = draw(&mut editor, vec![]);
+    assert!(shapes.iter().any(
+        |shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == "1 of 60")
+    ));
+    click(&mut editor, "Cancel download");
+    while editor.download.as_ref().unwrap().running() {
+        assert!(Instant::now() < deadline);
+        draw(&mut editor, vec![]);
+        std::thread::yield_now();
+    }
+    assert!(
+        editor
+            .download
+            .as_ref()
+            .unwrap()
+            .outcome()
+            .unwrap()
+            .is_err()
+    );
+    assert_eq!(releases.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn download_gui_retains_checked_release_failure() {
+    use std::time::{Duration, Instant};
+    let (worker, _, _) = workbench_hd_download_fake::worker_after(None, true);
+    let mut editor = WorkbenchHdTab {
+        drafts: Drafts::default(),
+        file: None,
+        factory_names: Vec::new(),
+        gesture: None,
+        error: None,
+        device_info: Observation::default(),
+        device_info_open: false,
+        rescan_requested: false,
+        strings_visible: false,
+        dialog: None,
+        fake_levels: None,
+        fake_level_link: None,
+        close_release: None,
+        fake_tuning_link: None,
+        fake_tunings: None,
+        tuning_rename: None,
+        tuning_error: None,
+        download: Some(variax_workbench::workbench_hd_download::Download::start(
+            worker,
+            Operation::begin(Endpoint::WorkbenchHd),
+            WidgetInput::Other,
+        )),
+        download_factory: None,
+        volume_rect: None,
+        level_rects: Default::default(),
+        tuning_rects: Default::default(),
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while editor.download.as_ref().unwrap().running() {
+        assert!(Instant::now() < deadline);
+        editor.download.as_mut().unwrap().poll();
+        std::thread::yield_now();
+    }
+    assert!(matches!(
+        editor.poll_close(),
+        std::task::Poll::Ready(CloseRelease::Checked(Err(_)))
+    ));
+}
+
 #[test]
 fn device_info_renders_fake_verified_fields_and_exact_interface_art() {
     use variax_workbench::{workbench_hd_device_info::Interface, workbench_hd_model::Wb2ModelByte};
@@ -82,6 +240,8 @@ fn offline_strings_and_dialogs_render_without_a_guitar() {
         fake_levels: None,
         fake_level_link: None,
         close_release: None,
+        download: None,
+        download_factory: None,
         fake_tuning_link: None,
         fake_tunings: None,
         tuning_rename: None,
@@ -170,6 +330,8 @@ fn synthetic_level_dialog_drives_preview_cancel_store_and_checked_release() {
             fake_levels: None,
             fake_level_link: Some(FakeLevelLink::new(reply, None, fail_release)),
             close_release: None,
+            download: None,
+            download_factory: None,
             fake_tuning_link: None,
             fake_tunings: None,
             tuning_rename: None,
@@ -245,6 +407,8 @@ fn synthetic_level_read_failure_releases_and_keeps_controls_unavailable() {
         fake_levels: None,
         fake_level_link: Some(FakeLevelLink::new(vec![], None, true)),
         close_release: None,
+        download: None,
+        download_factory: None,
         fake_tuning_link: None,
         fake_tunings: None,
         tuning_rename: None,
@@ -296,6 +460,8 @@ fn closing_editor_restores_and_reports_fake_release() {
             fake_levels: None,
             fake_level_link: Some(FakeLevelLink::new(reply, None, fail_release)),
             close_release: None,
+            download: None,
+            download_factory: None,
             fake_tuning_link: None,
             fake_tunings: None,
             tuning_rename: None,
@@ -503,6 +669,8 @@ fn librarian_row_uses_the_verified_guitar_before_painting_selection() {
         fake_levels: None,
         fake_level_link: None,
         close_release: None,
+        download: None,
+        download_factory: None,
         fake_tuning_link: None,
         fake_tunings: None,
         tuning_rename: None,
@@ -855,6 +1023,8 @@ fn librarian_buttons_copy_a_retained_draft_and_paint_the_shared_status() {
         fake_levels: None,
         fake_level_link: None,
         close_release: None,
+        download: None,
+        download_factory: None,
         fake_tuning_link: None,
         fake_tunings: None,
         tuning_rename: None,

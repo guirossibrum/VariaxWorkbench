@@ -112,7 +112,44 @@ fn library(
             for label in ["Download selected", "Upload selected", "Upload all"] {
                 disabled_button(ui, label);
             }
+            let ready = editor.download_factory.is_some() && editor.download.is_none();
+            let response = chrome::toolbar_button(ui, "Download all", ready, UNAVAILABLE);
+            if let Some(input) = button_input(&response)
+                && let Some(factory) = editor.download_factory.take()
+            {
+                editor.download = Some(variax_workbench::workbench_hd_download::Download::start(
+                    factory(),
+                    Operation::begin(Endpoint::WorkbenchHd),
+                    input,
+                ));
+            }
         });
+        if let Some(download) = &mut editor.download {
+            download.poll();
+            if download.running() {
+                ui.label(format!("{} of 60", download.completed()));
+                let response = chrome::toolbar_button(
+                    ui,
+                    "Cancel download",
+                    !download.cancelling(),
+                    "Cancellation requested.",
+                );
+                if let Some(input) = button_input(&response) {
+                    download.cancel(input);
+                }
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(50));
+            } else if let Some(outcome) = download.outcome() {
+                let status = match outcome {
+                    Ok(_) => "Synthetic download complete.",
+                    Err(error) if error.starts_with("Checked release failed") => {
+                        "Download stopped; checked release failed and guitar state is unverified."
+                    }
+                    Err(_) => "Download stopped; guitar state is unverified.",
+                };
+                ui.label(status);
+            }
+        }
         let actions_top = ui.cursor().top();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().button_padding.x = 6.0;
