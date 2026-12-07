@@ -187,6 +187,7 @@ impl Workbench {
                     Instant::now(),
                     reason,
                     &trace,
+                    ConnectionStage::Follow,
                 )
             } else {
                 service.report_guitar_disconnect(&key, registry::DEVICE_PROFILES)
