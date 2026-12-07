@@ -209,7 +209,7 @@ III, HD147, Vetta II, POD 2.0, or POD Pro. That is the coverage difference.
 | Model | Java id | USB PID | Editor |
 | --- | --- | --- | --- |
 | PODxt Live | `0x0003000A` | `0x4650` | Line 6 Edit 3.06 and GearBox 3.72. `partial`. Firmware held: `vendor/installers/PODxtLive_3_01.xtf`. |
-| PODxt | `0x00030002` | `0x5044` | Both editors. The Downloads scan found no standalone desktop image for product `0x00030002`. |
+| PODxt | `0x00030002` | `0x5044` | Both editors. Owner-supplied `PODxt_3_01.xtf` verified offline. |
 | PODxt Pro | `0x00030005` | `0x5050` | Both editors. Owner-supplied firmware `PODxtPro_3_02.xtf` verified offline. |
 | Bass PODxt | `0x00030006` | `0x4250` | Line 6 Edit 3.06. Not in the GearBox hardware list that was read. |
 | Bass PODxt Pro | `0x00030007` | `0x4252` | Line 6 Edit 3.06. |
@@ -232,6 +232,19 @@ owner-supplied `PODxtPro_3_02.xtf` verified embedded integrity, product
 `0x00030005`, and version 3.02. SHA-256 is
 `4e9cfb9be7c0c5e9a49182111c1d261ee969a0e899f55e02fd45d4f2a51e8005`.
 The file remains local. [Owner scope and evidence](https://github.com/guirossibrum/VariaxWorkbench/issues/499#issuecomment-7414058923)
+
+**PODxt bean inventory (2026-12-07).** The owner-supplied local Downloads
+file `PODxt_3_01.xtf` is a `FORM/L6FF` container declaring product
+`0x00030002` and version 3.01. Its SHA-256 is
+`6412f282fb852812b74889e23473c40e33767361f80e975df84c7c9c82aaa6c5`;
+its embedded MD5 matches the decompressed image. This checks file integrity,
+not publisher authentication or a connected device's firmware. It is distinct
+from the 3.01 Live archive. The image stays local. The [Windows driver
+audit](../research/driver-windows-podxt.md) identifies bean and Pro USB IDs
+and their shared initialization branch; [macOS declarations](../research/driver-macos-podxt.md)
+name configuration 1 and interface 0 for both. Actual endpoint, alternate
+setting, MIDI port and checked-release behavior remain unverified. See the
+[#487 scope](https://github.com/guirossibrum/VariaxWorkbench/issues/487#issuecomment-7472003236).
 
 No Flextone, HD147, Vetta, POD 2.0, or Bass PODxt firmware image was found.
 
@@ -418,7 +431,7 @@ Already local, and not proposed for fetch:
 - Line 6 Edit 3.06.0 Mac and Windows installers, in Downloads
 - GearBox 3.72 Mac and Windows installers, in Downloads
 - POD HD500X Edit 2.27 Mac and Windows installers, and `P25-2.62.00.phf`
-- PODxt Live `PODxtLive_3_01.xtf` and PODxt Pro `PODxtPro_3_02.xtf`
+- PODxt `PODxt_3_01.xtf`, PODxt Live `PODxtLive_3_01.xtf` and PODxt Pro `PODxtPro_3_02.xtf`
 - Spider V Remote 2.01 installers, and `SpiderV_30_60_2.05.0.svu`
 - Central 1.06 (and the older 1.00 Windows installer), Monkey 1.78, Updater
   1.28, POD Farm 1.12 and 2.58, Helix Stadium Native 1.4.1
