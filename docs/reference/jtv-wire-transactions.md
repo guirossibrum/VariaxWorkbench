@@ -99,7 +99,7 @@ Recorded differences:
 - Busy-retry edges. Windows decrements the remaining time only when the buffer pointer is non-null, so a null buffer that kept returning `0x9000` would not run down. Mac's loop condition treats an original timeout of 0 as "keep going". Real guitar sends pass a buffer and a positive timeout, so the 10 ms cadence matches on those calls.
 - Checksum store. Windows copies a dword from `+0x164`. Mac stores a 24-bit little-endian word at `+0x248`. The request bytes match. The stored result's endianness was not compared as bytes.
 - Object layout. Windows flags `+0x38` / `+0x39`, detect result `+0x140`, device-id byte `+0x3A`, abort flag `+0x120`. Mac flags `+0x60` / `+0x61`, detect result `+0x218`, device-id byte `+0x62`, abort flag `+0x1D8`. The transfer object is `0x4C` bytes on Windows and `0x70` bytes on macOS. These offsets are not wire differences.
-- Detect registration. Windows registers `JTVDetectCallback` (`FUN_0040df70`) as `(uVar7 | 0x7F, 0xFFFFFFFF, callback)`. The `0x7007F` filter is inferred unless `uVar7` is shown to be `0x70000`.
+- Detect registration. Windows `FUN_0040b240` derives `0x7007F` by ORing the matched product ID `0x70005` with `0x7F` for both detect and steady SysEx callbacks. Mac `SetCurrentGuitar` (`0x10001326c`) stores `0x7007F` directly for those registrations. Both use `0xFFFFFFFF` for any opcode. This is static host evidence.
 - PIFX preload size. Windows `SendParam` calls `FUN_00418100` into a 516-byte local buffer. That function was not measured, so the Mac 78-word / 488-byte preload is not restated as a Windows byte count.
 - Default preset name after a type 2 failure `-0x7FFFFFF7`. Mac names it `?` and loads `DAT_10014bfa8`. Windows calls `FUN_004176a0` and uses `DAT_004eee9c`. Those characters were not read.
 - Incoming program change. The Windows machine applies byte `+0x168` after the queue as `bank = byte / 5`, `slot = byte % 5`, then clears it. The Mac rule that applies the byte immediately when no transfer is queued was not re-derived on Windows.
@@ -313,6 +313,13 @@ PE at `0x469A15`–`0x469A2E`, after a match, pushes six cdecl arguments
 and calls the callback. The push that becomes `param_4` is the opcode
 the filter compared with the record, which is parser argument 2, which
 is SysEx byte 6.
+
+Both host filters accept the registered ID `0x7007F` for any device ID
+with matching family bits and the registered opcode `0xFFFFFFFF` for any
+opcode. They also support exact ID and opcode matches and a fully
+wildcarded ID. The registration boundary applies to both the detect and
+steady callbacks. This matching behavior is static; it does not prove
+that a physical device produced a matching response.
 
 The 2.23 listing says selector 0 of opcode `18` returns the `Y:0757`
 configuration as that first payload byte, with no echoed `18`. Device
