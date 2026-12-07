@@ -17,7 +17,7 @@ use std::{
     collections::VecDeque,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, SyncSender},
     },
     thread,
@@ -46,8 +46,15 @@ enum InputMode {
 }
 
 struct Work {
+    channel_guard: Option<ChannelGeneration>,
     input: InputMode,
     run: Run,
+}
+
+#[derive(Clone, Debug)]
+pub(in crate::editor) struct ChannelGeneration {
+    attachment: AttachmentKey,
+    generation: u64,
 }
 
 type Offer = (AttachmentKey, SyncSender<Work>);
@@ -83,6 +90,7 @@ pub(in crate::editor) enum AfterExchange<T> {
 #[derive(Debug, Default)]
 pub(in crate::editor) struct Dispatch {
     offer: Mutex<Option<Offer>>,
+    channel_generation: AtomicU64,
     connection: Mutex<Option<(AttachmentKey, Arc<ReceiverClose>)>>,
     program: Mutex<Option<PodxtProgram>>,
     presence: Mutex<Option<PresenceMailbox>>,
@@ -210,6 +218,45 @@ impl Dispatch {
             cancelled,
             log.as_ref(),
         )
+    }
+
+    /// Capture the current receiver epoch while its matching attachment is offered.
+    #[allow(dead_code)] // The editor queue is activated in a later phase.
+    pub(in crate::editor) fn channel_generation(
+        &self,
+        attachment: &AttachmentKey,
+    ) -> Option<ChannelGeneration> {
+        let offer = self.offer.lock().expect("ordered PODxt offer");
+        offer.as_ref().filter(|(key, _)| key == attachment)?;
+        Some(ChannelGeneration {
+            attachment: attachment.clone(),
+            generation: self.channel_generation.load(Ordering::Acquire),
+        })
+    }
+
+    /// Queue work bound to a specific observed playing-channel epoch.
+    #[allow(dead_code)] // The editor queue is activated in a later phase.
+    pub(in crate::editor) fn submit_guarded_retained<T: Send + 'static>(
+        &self,
+        guard: ChannelGeneration,
+        policy: impl GatePolicy + Send + 'static,
+        log: Option<TraceOperation>,
+        run: impl FnOnce(&mut MidiSession<'_, '_>, &SaveListener) -> Result<AfterExchange<T>, String>
+        + Send
+        + 'static,
+    ) -> Option<RetainedCompletion<T>> {
+        let (mut work, receive) = Self::work(InputMode::Retained, policy, log, None, run);
+        let mut offer = self.offer.lock().expect("ordered PODxt offer");
+        if !offer
+            .as_ref()
+            .is_some_and(|(key, _)| *key == guard.attachment)
+        {
+            return None;
+        }
+        work.channel_guard = Some(guard);
+        let (_, send) = offer.take().expect("matching PODxt offer");
+        send.try_send(work).ok()?;
+        Some(RetainedCompletion(receive))
     }
 
     /// Submit only to the currently offered matching receiver; completion is
@@ -379,7 +426,14 @@ impl Dispatch {
                 (complete, retention, echo)
             },
         );
-        (Work { input, run }, receive)
+        (
+            Work {
+                channel_guard: None,
+                input,
+                run,
+            },
+            receive,
+        )
     }
 
     fn send_and_receive<T>(
@@ -440,6 +494,7 @@ impl Dispatch {
     }
 
     pub(super) fn clear(&self) {
+        self.channel_generation.fetch_add(1, Ordering::AcqRel);
         self.withdraw();
         self.take_program();
         self.presence.lock().expect("ordered VDI presence").take();
@@ -681,12 +736,24 @@ impl Observe<'_> {
 impl ReceiveObserver for Observe<'_> {
     fn event(&self, event: &Event) {
         self.saves.event(event);
+        // A channel change seen during an exchange also invalidates any
+        // intents captured before it, even when follow updates are suppressed.
+        if !self.passive.get()
+            && matches!(follow_notification(event), Some(FollowNotice::Channel(_)))
+        {
+            self.dispatch
+                .channel_generation
+                .fetch_add(1, Ordering::AcqRel);
+        }
         if let Some(notice) = follow_notification(event)
             && (self.passive.get() || matches!(notice, FollowNotice::Save(_)))
         {
             let now = Instant::now();
             match notice {
                 FollowNotice::Channel(slot) if !self.program_echo(slot.index() as u8) => {
+                    self.dispatch
+                        .channel_generation
+                        .fetch_add(1, Ordering::AcqRel);
                     self.dispatch.publish_program(
                         PodxtProgram {
                             channel: slot.index() as u8,
@@ -919,6 +986,9 @@ impl Receiver<'_> {
             .with_receive_observer(&observe);
         session.log_packets = false;
         let (send, receive) = mpsc::sync_channel(1);
+        self.dispatch
+            .channel_generation
+            .fetch_add(1, Ordering::AcqRel);
         if !stopping() && self.saves.covers_stream() && !self.pending_reply.load(Ordering::Acquire)
         {
             self.dispatch.advertise(self.attachment, &send);
@@ -947,6 +1017,22 @@ impl Receiver<'_> {
                 {
                     session.receive_gap();
                     break (Some((work.run)(None).0), Err(error));
+                }
+                if let Some(guard) = &work.channel_guard {
+                    let checked = self.drain_before_guarded_send(&mut session).and_then(|()| {
+                        if guard.attachment != *self.attachment
+                            || guard.generation
+                                != self.dispatch.channel_generation.load(Ordering::Acquire)
+                        {
+                            Err("The PODxt channel changed before the queued edit was sent.".into())
+                        } else {
+                            Ok(())
+                        }
+                    });
+                    if let Err(error) = checked {
+                        session.receive_gap();
+                        break (Some((work.run)(None).0), Err(error));
+                    }
                 }
                 observe.passive.set(false);
                 let (complete, retention, echo) = (work.run)(Some((&mut session, self.saves)));
@@ -1025,6 +1111,9 @@ impl Receiver<'_> {
                 }
             }
         };
+        self.dispatch
+            .channel_generation
+            .fetch_add(1, Ordering::AcqRel);
         self.dispatch.withdraw();
         // A submission can race the last passive read. Reject it only after
         // releasing the rig descriptor, so fallback cannot overtake cleanup.
@@ -1036,6 +1125,21 @@ impl Receiver<'_> {
             continuity,
             observe.presence.into_inner(),
         )
+    }
+
+    fn drain_before_guarded_send(&self, session: &mut MidiSession<'_, '_>) -> Result<(), String> {
+        // A bounded drain prevents a continuously busy stream from allowing a stale send.
+        for _ in 0..64 {
+            match session.poll(Duration::ZERO)? {
+                None if !session.has_partial_sysex() => return Ok(()),
+                Some(events) if events.iter().any(unsolicited_tone) => {
+                    self.pending_reply.store(true, Ordering::Release);
+                    return Err("An unsolicited PODxt tone reply arrived.".into());
+                }
+                _ => {}
+            }
+        }
+        Err("PODxt receive stream could not be drained before the queued edit.".into())
     }
 
     fn check_pending_interrupts(
@@ -1335,6 +1439,134 @@ mod tests {
                 "receive_gap" => assert!(result.is_some_and(|value| value.is_err())),
                 _ => unreachable!(),
             }
+            worker.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn guarded_retained_drains_channel_changes_before_sending() {
+        use line6_devices::family::podxt::{Control, PodxtRequest, Value};
+        struct AllowEditor;
+        impl GatePolicy for AllowEditor {
+            fn allows(&self, _: Operation) -> bool {
+                true
+            }
+        }
+        struct Wire {
+            ready: Option<mpsc::Sender<()>>,
+            resume: mpsc::Receiver<()>,
+            packets: Arc<Mutex<VecDeque<Vec<u8>>>>,
+            writes: Arc<Mutex<Vec<Vec<u8>>>>,
+        }
+        impl Link for Wire {
+            fn path(&self) -> line6_devices::session::Path {
+                line6_devices::session::Path::PodxtMidi
+            }
+            fn check_receive_continuity(&mut self) -> Result<(), String> {
+                Ok(())
+            }
+            fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+                self.writes.lock().unwrap().push(bytes.to_vec());
+                Ok(())
+            }
+            fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+                if let Some(ready) = self.ready.take() {
+                    ready.send(()).unwrap();
+                    self.resume.recv_timeout(Duration::from_secs(5)).unwrap();
+                    return Ok(None);
+                }
+                if let Some(packet) = self.packets.lock().unwrap().pop_front() {
+                    return Ok(Some(packet));
+                }
+                if !wait.is_zero() {
+                    thread::sleep(wait);
+                }
+                Ok(None)
+            }
+            fn elapsed(&self) -> Duration {
+                Duration::ZERO
+            }
+            fn pause(&mut self, _: Duration) {}
+        }
+        for (packets_to_deliver, expected_error) in [
+            (vec![], None),
+            (vec![vec![0xc0, 1]], Some("channel changed")),
+            (vec![vec![0xc0, 1], vec![0xc0, 0]], Some("channel changed")),
+            (vec![vec![0xb0, 7, 20]; 65], Some("could not be drained")),
+        ] {
+            let key = AttachmentKey {
+                path: "fake".into(),
+                address: Some(2),
+                generation: 1,
+                standalone_variax: false,
+                registry_id: None,
+            };
+            let ingress = Arc::new(PodxtSaveIngress::default());
+            let writes = Arc::new(Mutex::new(Vec::new()));
+            let packets = Arc::new(Mutex::new(VecDeque::new()));
+            let stopping = Arc::new(AtomicBool::new(false));
+            let (ready, wait_ready) = mpsc::channel();
+            let (resume, wait_resume) = mpsc::channel();
+            let worker = thread::spawn({
+                let key = key.clone();
+                let ingress = Arc::clone(&ingress);
+                let packets = Arc::clone(&packets);
+                let writes = Arc::clone(&writes);
+                let stopping = Arc::clone(&stopping);
+                move || {
+                    let saves = ingress.begin();
+                    Receiver {
+                        attachment: &key,
+                        dispatch: &ingress.ordered,
+                        saves: &saves,
+                        pending_reply: &AtomicBool::new(false),
+                    }
+                    .run(
+                        Wire {
+                            ready: Some(ready),
+                            resume: wait_resume,
+                            packets,
+                            writes,
+                        },
+                        || stopping.load(Ordering::Acquire),
+                        || false,
+                        || Ok(()),
+                        |_| Ok(()),
+                    );
+                }
+            });
+            wait_ready.recv_timeout(Duration::from_secs(5)).unwrap();
+            let guard = ingress.ordered.channel_generation(&key).unwrap();
+            let ticket = ingress
+                .ordered
+                .submit_guarded_retained(guard, AllowEditor, None, |session, _| {
+                    session.send(PodxtRequest::Set(Control::Drive, Value::new(64).unwrap()))?;
+                    Ok(AfterExchange::Retain(17))
+                })
+                .unwrap();
+            packets.lock().unwrap().extend(packets_to_deliver);
+            resume.send(()).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let result = loop {
+                match ticket.try_result() {
+                    Err(mpsc::TryRecvError::Empty) => {
+                        assert!(Instant::now() < deadline);
+                        thread::yield_now();
+                    }
+                    result => break result.unwrap(),
+                }
+            };
+            if let Some(expected_error) = expected_error {
+                assert!(
+                    matches!(result, Some(Err(ref error)) if error.contains(expected_error)),
+                    "{result:?}"
+                );
+                assert!(writes.lock().unwrap().is_empty());
+            } else {
+                assert_eq!(result, Some(Ok(17)));
+                assert_eq!(*writes.lock().unwrap(), [vec![0xb0, 13, 64]]);
+            }
+            stopping.store(true, Ordering::Release);
             worker.join().unwrap();
         }
     }
