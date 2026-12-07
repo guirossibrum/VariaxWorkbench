@@ -3,6 +3,8 @@
 
 use std::time::Duration;
 
+pub mod dialog_frames;
+
 use crate::{
     gate::Operation,
     identity::{self, Identity},
