@@ -79,6 +79,8 @@ impl ProductFamily for Family {
             fake_levels: None,
             fake_level_link: None,
             close_release: None,
+            download: None,
+            download_factory: None,
             fake_tuning_link: None,
             fake_tunings: None,
             tuning_rename: None,
@@ -110,6 +112,10 @@ pub(super) struct WorkbenchHdTab {
     fake_levels: Option<variax_workbench::workbench_hd_dialogs::FakeLevelDialog>,
     fake_level_link: Option<variax_workbench::workbench_hd_dialogs::FakeLevelLink>,
     close_release: Option<Result<(), String>>,
+    download: Option<variax_workbench::workbench_hd_download::Download>,
+    download_factory: Option<
+        Box<dyn FnOnce() -> line6_devices::family::workbench_hd::worker::DownloadWorker + Send>,
+    >,
     fake_tuning_link: Option<(
         variax_workbench::workbench_hd_tuning::FakeTuningLink,
         Vec<variax_workbench::workbench_hd_tuning::OwnedTuning>,
@@ -372,6 +378,9 @@ impl WorkbenchHdTab {
 impl FamilyTab for WorkbenchHdTab {
     fn begin_close(&mut self) {
         use variax_workbench::workbench_hd_dialogs::LevelAction;
+        if let Some(download) = &mut self.download {
+            download.cancel(WidgetInput::Other);
+        }
         self.close_release = self.fake_levels.as_mut().and_then(|levels| {
             if levels.values().is_some() {
                 Some(levels.apply(
@@ -413,6 +422,17 @@ impl FamilyTab for WorkbenchHdTab {
     }
 
     fn poll_close(&mut self) -> std::task::Poll<CloseRelease> {
+        if let Some(download) = &mut self.download {
+            download.poll();
+            if download.running() {
+                return std::task::Poll::Pending;
+            }
+            if let Some(Err(error)) = download.outcome()
+                && !error.starts_with("Download cancelled;")
+            {
+                return std::task::Poll::Ready(CloseRelease::Checked(Err(error.clone())));
+            }
+        }
         std::task::Poll::Ready(match self.close_release.take() {
             Some(result) => CloseRelease::Checked(result),
             None => CloseRelease::Idle,
