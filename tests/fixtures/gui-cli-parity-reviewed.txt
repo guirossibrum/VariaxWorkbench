@@ -59,7 +59,7 @@ src/families/podxt/editor/live_panel.rs LivePanel::refresh_button Button::new bu
 src/families/podxt/editor/live_panel.rs LivePanel::show_advanced Button::new*2 click_input*2 collapsing
 src/families/podxt/editor/live_panel.rs LivePanel::show_current_store Button::new
 src/families/podxt/editor/live_panel.rs LivePanel::show_locker Button::new
-src/families/podxt/editor/live_panel.rs LivePanel::stage_status button clicked
+src/families/podxt/editor/live_panel.rs LivePanel::stage_status button*2 clicked
 src/families/podxt/editor/live_panel.rs LivePanel::toolbar Button::new*3 button click_input*2
 src/families/podxt/editor/live_panel.rs LivePanel::tuner_command Button::new click_input
 src/families/podxt/editor/live_panel.rs LivePanel::tuner_shortcut consume_shortcut

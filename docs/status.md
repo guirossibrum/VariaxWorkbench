@@ -182,6 +182,11 @@ Editors and CLI:
   since the last save. Synthetic desktop and CLI tests cover clipboard edits
   and lossless Save As ([#528](https://github.com/guirossibrum/VariaxWorkbench/issues/528),
   [#411](https://github.com/guirossibrum/VariaxWorkbench/issues/411)).
+- The PODxt Live editor can queue one Undo behind an in-flight direct edit when
+  the retained receiver proves the snapshot and attachment. Fake transport
+  tests cover completion, cancellation, stale state and prior history; this
+  completion is not device readback. Owner desktop acceptance remains open
+  ([#317](https://github.com/guirossibrum/VariaxWorkbench/issues/317)).
 - Three Guitar XT profiles record file and identity targets, tone members,
   static USB IDs, Java firmware floors, banks and capabilities. Five offline
   tests cover profile data, refusal of deferred IDs and fake admission.

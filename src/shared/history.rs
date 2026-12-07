@@ -41,6 +41,16 @@ impl<T: Clone> History<T> {
         &self.original
     }
 
+    /// The uncommitted start of an ongoing grouped gesture, if any.
+    pub fn gesture_start(&self) -> Option<&T> {
+        self.gesture.as_ref()
+    }
+
+    /// The most recent completed Undo step, excluding an ongoing gesture.
+    pub fn previous_undo(&self) -> Option<&T> {
+        self.undo.last()
+    }
+
     pub fn clear_redo(&mut self) {
         self.redo.clear();
     }

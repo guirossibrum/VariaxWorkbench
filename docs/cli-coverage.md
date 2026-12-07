@@ -23,7 +23,8 @@ row counts. Each row names its CLI command, tracking issue or reason.
 The parent
 [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316) tracks the
 splits that still need a child issue. The owner approved 50 exemptions on
-2026-11-29, covering 13 desktop gestures and 37 catalogue capabilities.
+2026-11-29, covering 13 desktop gestures and 37 catalogue capabilities, plus
+two temporary PODxt in-flight Undo exemptions on 2026-12-07.
 [Owner decision summary](https://github.com/guirossibrum/VariaxWorkbench/issues/316#issuecomment-7258731876)
 
 The inventory uses the typed Shell, Device Check, Variax, PODxt, HD500X,
@@ -1137,6 +1138,15 @@ For the ordinary PODxt live stage, use `history undo --yes --confirm`,
 `history revert-to-original --yes --confirm` in the device edit session.
 The session restores changed controls through the direct encoder. Model
 changes use their ordinary merge and keep amp defaults off during restoration.
+The session processes commands synchronously: its `--cancel` declines an Undo
+before it starts and cannot cancel a queued Undo during an in-flight direct
+send. The CLI does not currently cancel an in-flight Undo.
+
+| Action | Temporary exemption | Tracking |
+| --- | --- | --- |
+| Request PODxt Undo during an in-flight direct send | The CLI processes one line at a time; `history undo` typed during a send runs after it completes and restores the same value. [Owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/317#issuecomment-7497600573). | [#556](https://github.com/guirossibrum/VariaxWorkbench/issues/556) tracks in-flight Undo and removal of this exemption. |
+| Cancel pending PODxt Undo during an in-flight direct send | The CLI processes one line at a time and cannot accept cancellation during a send. [Owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/556#issuecomment-7493724285). | [#556](https://github.com/guirossibrum/VariaxWorkbench/issues/556) tracks in-flight Undo and cancellation and removal of this exemption. |
+
 Enter Live or Recover reads a new baseline. The GUI also resets the addressed
 channel’s history after a fresh read or verified store. The staged Locker has
 local `locker-history undo`, `locker-history redo` and

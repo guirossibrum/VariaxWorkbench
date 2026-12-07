@@ -40,6 +40,20 @@ macro_rules! gui_inventory {
 // Desktop metadata and family-specific coverage for shared actions.
 const DESKTOP_METADATA: &[(&str, Coverage)] = &[
     (
+        "PodxtAction::UndoStageEdit · while a direct edit is in flight",
+        Coverage::Exempt {
+            issue: 556,
+            reason: "Temporary: the CLI processes one line at a time, so Undo runs after the send completes.",
+        },
+    ),
+    (
+        "PodxtAction::CancelLiveUndo · while a direct edit is in flight",
+        Coverage::Exempt {
+            issue: 556,
+            reason: "Temporary: the CLI processes one line at a time and cannot accept cancellation during a send.",
+        },
+    ),
+    (
         "Workbench HD Save As · edited drafts",
         workbench(W::WorkbenchHdEdit),
     ),

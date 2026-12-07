@@ -137,15 +137,30 @@ enum QueuedDirect {
         log: CommandLog,
     },
     FinishGesture,
+    Undo(Box<PendingDirectUndo>),
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 struct ActiveDirect {
     binding: DirectBinding,
     completion: detection::ordered::RetainedCompletion<podxt::EditorBuffer>,
-    grouped: bool,
-    affects_sync: bool,
+    kind: DirectCompletion,
     stale: bool,
+    log: CommandLog,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+enum DirectCompletion {
+    Edit { grouped: bool, affects_sync: bool },
+    Undo,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+struct PendingDirectUndo {
+    binding: DirectBinding,
+    target: podxt::EditorBuffer,
+    previous_target: Option<podxt::EditorBuffer>,
+    history_revision: u64,
     log: CommandLog,
 }
 
@@ -604,6 +619,7 @@ impl LivePanel {
     pub(super) fn cancel(&mut self) {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
+            self.cancel_direct_undo("The pending Undo was cancelled.");
             self.cancel_direct_queue();
             if let Some(active) = &mut self.direct_active {
                 active.stale = true;
@@ -1857,10 +1873,18 @@ impl LivePanel {
     }
 
     pub(super) fn can_edit_directly(&self) -> bool {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if self.pending_direct_undo().is_some() || self.direct_restoring() {
+            return false;
+        }
         self.direct_editor_ready() && podxt::controls::direct_edit::admission().is_ok()
     }
 
     pub(super) fn can_edit_linked_variax(&self) -> bool {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if self.pending_direct_undo().is_some() || self.direct_restoring() {
+            return false;
+        }
         self.direct_editor_ready() && podxt::linked_variax::admission().is_ok()
     }
 
@@ -2019,12 +2043,91 @@ impl LivePanel {
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn cancel_direct_queue(&mut self) {
+        self.discard_direct_queue();
+        self.editor.finish_history_gesture();
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn discard_direct_queue(&mut self) {
         for queued in self.direct_queue.drain(..) {
-            if let QueuedDirect::Edit { log, .. } = queued {
-                log.finish(Disposition::Cancelled);
+            match queued {
+                QueuedDirect::Edit { log, .. } => log.finish(Disposition::Cancelled),
+                QueuedDirect::Undo(pending) => pending.log.finish(Disposition::Cancelled),
+                QueuedDirect::FinishGesture => {}
             }
         }
-        self.editor.finish_history_gesture();
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn pending_direct_undo(&self) -> Option<&PendingDirectUndo> {
+        self.direct_queue.iter().find_map(|item| match item {
+            QueuedDirect::Undo(pending) => Some(pending.as_ref()),
+            _ => None,
+        })
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn take_pending_direct_undo(&mut self) -> Option<PendingDirectUndo> {
+        let index = self
+            .direct_queue
+            .iter()
+            .position(|item| matches!(item, QueuedDirect::Undo(_)))?;
+        match self.direct_queue.remove(index)? {
+            QueuedDirect::Undo(pending) => Some(*pending),
+            _ => unreachable!("Undo queue position changed"),
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn direct_restoring(&self) -> bool {
+        self.direct_active
+            .as_ref()
+            .is_some_and(|active| matches!(active.kind, DirectCompletion::Undo))
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn cancel_direct_undo(&mut self, reason: &str) {
+        if let Some(pending) = self.take_pending_direct_undo() {
+            pending.log.finish(Disposition::Cancelled);
+            self.message = Some(format!("Undo cancelled. {reason}"));
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn request_direct_undo(&mut self, log: &CommandLog) {
+        if self.pending_direct_undo().is_some() || self.direct_restoring() {
+            log.record(Disposition::Blocked);
+            return;
+        }
+        let active = self.direct_active.as_ref().map(|active| {
+            let grouped = matches!(active.kind, DirectCompletion::Edit { grouped: true, .. });
+            (active.binding.clone(), grouped)
+        });
+        if let Some((binding, grouped)) = active {
+            let Some((target, previous_target)) = self.editor.direct_undo_targets(grouped) else {
+                log.record(Disposition::Blocked);
+                return;
+            };
+            self.discard_direct_queue();
+            self.direct_gesture_ended = true;
+            log.record(Disposition::Queued);
+            self.direct_queue
+                .push_back(QueuedDirect::Undo(Box::new(PendingDirectUndo {
+                    binding,
+                    target,
+                    previous_target,
+                    history_revision: self.editor.history_revision(),
+                    log: log.clone(),
+                })));
+            if let Some(ctx) = &self.direct_context {
+                ctx.request_repaint();
+            }
+        } else {
+            self.cancel_direct_queue();
+            self.direct_binding = None;
+            self.message = Some("Pending live edits discarded.".into());
+            log.result(true);
+        }
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -2058,6 +2161,22 @@ impl LivePanel {
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn poll_direct(&mut self, ctx: &egui::Context) {
+        let history_changed = self
+            .pending_direct_undo()
+            .is_some_and(|undo| undo.history_revision != self.editor.history_revision());
+        if history_changed {
+            self.cancel_direct_undo("The edit history changed.");
+        }
+        if self.direct_active.is_some()
+            && self.pending_direct_undo().is_some_and(|undo| {
+                self.device.as_ref() != Some(&undo.binding.device)
+                    || !self.editor.direct_current().is_some_and(|current| {
+                        Self::same_direct_buffer(current, &undo.binding.buffer)
+                    })
+            })
+        {
+            self.cancel_direct_undo("The playing tone or attachment changed.");
+        }
         if let Some(active) = &mut self.direct_active {
             if self.device.as_ref() != Some(&active.binding.device)
                 || !self.editor.direct_current().is_some_and(|current| {
@@ -2082,19 +2201,36 @@ impl LivePanel {
                         Ok(Some(Ok(buffer)))
                             if valid && buffer.channel == active.binding.buffer.channel =>
                         {
-                            self.editor.record_direct_history(&buffer, active.grouped);
-                            self.editor.accept_retained_direct_edit(
-                                &active.binding.device,
-                                buffer.clone(),
-                                active.affects_sync,
-                                active.binding.generation.clone(),
-                            );
+                            match active.kind {
+                                DirectCompletion::Edit {
+                                    grouped,
+                                    affects_sync,
+                                } => {
+                                    self.editor.record_direct_history(&buffer, grouped);
+                                    self.editor.accept_retained_direct_edit(
+                                        &active.binding.device,
+                                        buffer.clone(),
+                                        affects_sync,
+                                        active.binding.generation.clone(),
+                                    );
+                                }
+                                DirectCompletion::Undo => {
+                                    self.editor.accept_retained_history(
+                                        &active.binding.device,
+                                        buffer.clone(),
+                                        HistoryAction::Undo,
+                                        active.binding.generation.clone(),
+                                    );
+                                }
+                            }
                             self.update_playing(buffer.clone());
                             self.direct_binding = Some(DirectBinding {
                                 buffer,
                                 ..active.binding
                             });
-                            self.message = None;
+                            if !history_changed {
+                                self.message = None;
+                            }
                             active.log.result(true);
                         }
                         result => {
@@ -2102,7 +2238,11 @@ impl LivePanel {
                                 Ok(Some(Err(error))) => error,
                                 _ => "The PODxt channel or attachment changed before the edit completed.".into(),
                             };
+                            if matches!(active.kind, DirectCompletion::Undo) {
+                                self.message = Some(format!("Undo cancelled. {error}"));
+                            }
                             self.editor.direct_failed(error);
+                            self.cancel_direct_undo("The control change did not complete safely.");
                             if valid {
                                 active.log.result(false);
                             } else {
@@ -2116,9 +2256,99 @@ impl LivePanel {
                 }
             }
         }
+        if let Some(pending) = self.take_pending_direct_undo() {
+            let Some(binding) = self.direct_binding.clone() else {
+                pending.log.finish(Disposition::Cancelled);
+                self.message =
+                    Some("Undo cancelled. The retained edit is no longer available.".into());
+                return;
+            };
+            let valid = self.device.as_ref() == Some(&pending.binding.device)
+                && pending.binding.device == binding.device
+                && pending.binding.buffer.channel == binding.buffer.channel
+                && pending.binding.generation == binding.generation
+                && self.current_direct_generation().as_ref() == Some(&binding.generation)
+                && !self.editor.reply_pending.load(Ordering::Acquire)
+                && self
+                    .editor
+                    .direct_current()
+                    .is_some_and(|current| Self::same_direct_buffer(current, &binding.buffer));
+            if !valid {
+                pending.log.finish(Disposition::Cancelled);
+                self.editor
+                    .direct_failed("The playing tone or receiver could not be verified.".into());
+                self.direct_binding = None;
+                self.message =
+                    Some("Undo cancelled. The playing tone or attachment changed.".into());
+                return;
+            }
+            self.editor.finish_history_gesture();
+            let changed_gesture = binding.buffer.packs != pending.target.packs
+                || !variax_workbench::podxt_live_actions::restore::same_tone(
+                    &binding.buffer,
+                    &pending.target,
+                );
+            let target = if changed_gesture {
+                Some(&pending.target)
+            } else {
+                pending.previous_target.as_ref()
+            };
+            let Some(target) = target else {
+                pending.log.finish(Disposition::NoOp);
+                self.message = Some("Nothing to undo after the control change.".into());
+                return;
+            };
+            if !self.editor.undo_target_matches(target) {
+                pending.log.finish(Disposition::Cancelled);
+                self.message = Some("Undo cancelled. The edit history changed.".into());
+                return;
+            }
+            let restore = match self.editor.prepare_history(HistoryAction::Undo) {
+                Ok(Some(restore)) => restore,
+                Ok(None) => {
+                    pending.log.finish(Disposition::NoOp);
+                    self.message = Some("Nothing to undo after the control change.".into());
+                    return;
+                }
+                Err(error) => {
+                    pending.log.result(false);
+                    self.message = Some(format!("Undo cancelled. {error}"));
+                    return;
+                }
+            };
+            match self.start_queued_direct(
+                &binding,
+                Transaction::Restore(restore),
+                false,
+                &pending.log,
+            ) {
+                Ok(completion) => {
+                    self.direct_active = Some(ActiveDirect {
+                        binding,
+                        completion,
+                        kind: DirectCompletion::Undo,
+                        stale: false,
+                        log: pending.log,
+                    });
+                    ctx.request_repaint_after(REPAINT_WHILE_READING);
+                }
+                Err(error) => {
+                    self.message = Some(format!("Undo cancelled. {error}"));
+                    self.editor.direct_failed(error);
+                    pending.log.result(false);
+                    self.direct_binding = None;
+                }
+            }
+            return;
+        }
         while let Some(queued) = self.direct_queue.pop_front() {
             match queued {
                 QueuedDirect::FinishGesture => self.editor.finish_history_gesture(),
+                QueuedDirect::Undo(pending) => {
+                    pending.log.finish(Disposition::Cancelled);
+                    self.message = Some("Undo cancelled. Its queue position changed.".into());
+                    return;
+                }
                 QueuedDirect::Edit {
                     intent,
                     amp_defaults,
@@ -2166,8 +2396,10 @@ impl LivePanel {
                             self.direct_active = Some(ActiveDirect {
                                 binding,
                                 completion,
-                                grouped,
-                                affects_sync,
+                                kind: DirectCompletion::Edit {
+                                    grouped,
+                                    affects_sync,
+                                },
                                 stale: false,
                                 log,
                             });
@@ -2216,11 +2448,43 @@ impl LivePanel {
         self.editor.finish_history_gesture();
     }
 
+    pub(super) fn pending_direct_undo_available(&self, action: HistoryAction) -> bool {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            action == HistoryAction::Undo
+                && !self.direct_restoring()
+                && (self.direct_active.is_some()
+                    || self
+                        .direct_queue
+                        .iter()
+                        .any(|item| matches!(item, QueuedDirect::Edit { .. })))
+                && self.pending_direct_undo().is_none()
+                && self.live_editing
+                && self.device.is_some()
+                && !self.other_foreground_busy()
+                && !self.editor.background_send()
+                && self.no_follow_read()
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        {
+            let _ = action;
+            false
+        }
+    }
+
     pub(super) fn history_available(&self, action: HistoryAction) -> bool {
-        !self.direct_busy() && self.can_edit_directly() && self.editor.history_available(action)
+        if self.direct_busy() {
+            return self.pending_direct_undo_available(action);
+        }
+        self.can_edit_directly() && self.editor.history_available(action)
     }
 
     pub(super) fn restore_history(&mut self, action: HistoryAction, log: &CommandLog) {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if self.direct_busy() && action == HistoryAction::Undo {
+            self.request_direct_undo(log);
+            return;
+        }
         if self.direct_busy() || !self.can_edit_directly() {
             log.record(Disposition::Blocked);
             return;
@@ -2501,7 +2765,7 @@ impl LivePanel {
         );
     }
 
-    pub(super) fn stage_status(&self, ui: &mut egui::Ui) {
+    pub(super) fn stage_status(&mut self, ui: &mut egui::Ui) {
         if !self.visible() {
             return;
         }
@@ -2519,6 +2783,16 @@ impl LivePanel {
             }
         }
         self.editor.status(ui);
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if self.pending_direct_undo().is_some() {
+            ui.weak("Undo pending while the live control change finishes…");
+            if ui
+                .button("Cancel pending Undo")
+                .podxt_cancelled(PodxtAction::CancelLiveUndo)
+            {
+                self.cancel_direct_undo("The pending restore was cancelled.");
+            }
+        }
         if let Some(message) = self.pending_reply_message() {
             ui.weak(message);
         }

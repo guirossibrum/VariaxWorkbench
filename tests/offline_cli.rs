@@ -745,10 +745,11 @@ fn coverage_reports_the_approved_exemptions_and_tracked_capabilities() {
     };
     assert_eq!(count("Exempt · [#366]"), 13);
     assert_eq!(count("Exempt · [#372]"), 37);
-    assert_eq!(count("Exempt · "), 50);
+    assert_eq!(count("Exempt · [#556]"), 2);
+    assert_eq!(count("Exempt · "), 52);
     assert_eq!(count("Pending · [#372]"), 42);
     assert!(coverage.contains(&format!(
-        "{} rows · {} implemented · {} pending · 50 exempt · {} catalogue only",
+        "{} rows · {} implemented · {} pending · 52 exempt · {} catalogue only",
         rows.len(),
         count("Implemented · "),
         count("Pending · "),

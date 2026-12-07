@@ -203,6 +203,19 @@ mod tests {
     }
 
     #[test]
+    fn inflight_podxt_undo_actions_have_temporary_exemptions() {
+        let rows = inventory_rows();
+        for name in [
+            "PodxtAction::UndoStageEdit · while a direct edit is in flight",
+            "PodxtAction::CancelLiveUndo · while a direct edit is in flight",
+        ] {
+            assert!(rows.iter().any(|(row, coverage)|
+                row == &format!("`{name}`")
+                    && matches!(coverage, Coverage::Exempt { issue: 556, reason } if reason.contains("one line at a time"))));
+        }
+    }
+
+    #[test]
     fn action_and_capability_inventory_rows_have_documented_coverage() {
         fn validate(coverage: Coverage) {
             match coverage {

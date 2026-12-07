@@ -264,6 +264,10 @@ pub(super) trait FamilyTab: std::any::Any {
     fn history_available(&self, action: HistoryAction) -> bool {
         action != HistoryAction::RevertToOriginal
     }
+    /// Only editors with an explicitly queued history action may opt in.
+    fn history_while_busy(&self, _action: HistoryAction) -> bool {
+        false
+    }
     fn run_history(&mut self, action: HistoryAction, _trace: &Operation) {
         match action {
             HistoryAction::Undo => self.undo(),

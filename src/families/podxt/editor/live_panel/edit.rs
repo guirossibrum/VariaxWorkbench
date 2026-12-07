@@ -965,6 +965,7 @@ impl LiveEditor {
     }
 
     pub(super) fn accept_follow(&mut self, buffer: EditorBuffer) {
+        self.drafts.observe_playing_snapshot();
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             self.snapshot_provenance = None;
@@ -2250,6 +2251,27 @@ impl LiveEditor {
         });
     }
 
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(super) fn accept_retained_history(
+        &mut self,
+        device: &detection::DeviceKey,
+        buffer: EditorBuffer,
+        action: HistoryAction,
+        generation: detection::ordered::ChannelGeneration,
+    ) {
+        self.accept_history(buffer.clone(), action);
+        self.snapshot_provenance = Some(SnapshotProvenance {
+            device: device.clone(),
+            snapshot: buffer,
+            generation: Some(generation),
+        });
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(super) fn history_revision(&self) -> u64 {
+        self.drafts.history_revision()
+    }
+
     pub(super) fn record_direct_history(&mut self, after: &EditorBuffer, grouped: bool) {
         if let Some(active) = &self.session {
             self.drafts
@@ -2261,6 +2283,35 @@ impl LiveEditor {
         if let Some(active) = &self.session {
             self.drafts.end_gesture(&active.current);
         }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(super) fn direct_undo_targets(
+        &self,
+        grouped: bool,
+    ) -> Option<(EditorBuffer, Option<EditorBuffer>)> {
+        let current = self.direct_current()?;
+        let gesture = grouped
+            .then(|| self.drafts.gesture_start(current))
+            .flatten();
+        let target = gesture.unwrap_or(current).clone();
+        let previous = if gesture.is_some() {
+            self.drafts.previous_undo(current)
+        } else {
+            self.drafts.history_target(current, HistoryAction::Undo)
+        }
+        .cloned();
+        Some((target, previous))
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(super) fn undo_target_matches(&self, target: &EditorBuffer) -> bool {
+        self.direct_current()
+            .and_then(|current| self.drafts.history_target(current, HistoryAction::Undo))
+            .is_some_and(|actual| {
+                actual.packs == target.packs
+                    && variax_workbench::podxt_live_actions::restore::same_tone(actual, target)
+            })
     }
 
     pub(super) fn history_available(&self, action: HistoryAction) -> bool {

@@ -50,6 +50,7 @@ pub struct Drafts {
     pub previous_attachments: Vec<BTreeMap<u16, SessionDraft>>,
     history: HashMap<u16, History<EditorBuffer>>,
     gesture: Option<u16>,
+    history_revision: u64,
 }
 
 pub struct SessionDraft {
@@ -66,6 +67,16 @@ impl<Patch> SessionCopies<Location> for BTreeMap<u16, Patch> {
 }
 
 impl Drafts {
+    /// Changes whenever an Undo/Redo state or its playing snapshot can change.
+    pub fn history_revision(&self) -> u64 {
+        self.history_revision
+    }
+
+    /// Invalidate history decisions bound to an earlier playing observation.
+    pub fn observe_playing_snapshot(&mut self) {
+        self.history_revision = self.history_revision.wrapping_add(1);
+    }
+
     pub fn end_attachment(&mut self) {
         self.clear_history();
         if !self.attached.is_empty() {
@@ -88,11 +99,13 @@ impl Drafts {
     }
 
     pub fn clear_history(&mut self) {
+        self.history_revision = self.history_revision.wrapping_add(1);
         self.history.clear();
         self.gesture = None;
     }
 
     pub fn reset_history(&mut self, slot: Location) {
+        self.history_revision = self.history_revision.wrapping_add(1);
         self.history.remove(&slot.address());
         if self.gesture == Some(slot.address()) {
             self.gesture = None;
@@ -108,6 +121,7 @@ impl Drafts {
     pub fn end_gesture(&mut self, current: &EditorBuffer) {
         let address = current.channel.address();
         if self.gesture == Some(address) {
+            self.history_revision = self.history_revision.wrapping_add(1);
             self.gesture = None;
             if let Some(history) = self.history.get_mut(&address) {
                 history.end_gesture(current, same_tone);
@@ -122,6 +136,7 @@ impl Drafts {
         after: &EditorBuffer,
         grouped: bool,
     ) {
+        self.history_revision = self.history_revision.wrapping_add(1);
         if !grouped {
             self.end_gesture(before);
         }
@@ -138,6 +153,21 @@ impl Drafts {
             history.begin_gesture(before);
         }
         history.record(before.clone());
+    }
+
+    /// The start of this slot's still-active grouped gesture.
+    pub fn gesture_start(&self, current: &EditorBuffer) -> Option<&EditorBuffer> {
+        let address = current.channel.address();
+        (self.gesture == Some(address))
+            .then(|| self.history.get(&address)?.gesture_start())
+            .flatten()
+    }
+
+    /// The latest completed Undo step, excluding an ongoing gesture.
+    pub fn previous_undo(&self, current: &EditorBuffer) -> Option<&EditorBuffer> {
+        self.history
+            .get(&current.channel.address())?
+            .previous_undo()
     }
 
     pub fn history_target(
@@ -157,6 +187,7 @@ impl Drafts {
         restored: &EditorBuffer,
         action: HistoryAction,
     ) {
+        self.history_revision = self.history_revision.wrapping_add(1);
         let mut current = before.clone();
         if let Some(history) = self.history.get_mut(&before.channel.address()) {
             history.apply(action, &mut current, same_tone);
