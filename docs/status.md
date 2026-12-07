@@ -210,6 +210,10 @@ Editors and CLI:
 - Workbench HD 2.15 WB2P file reader extracts PINF, grouped PARM records and
   the optional INAM name. Five offline tests cover field decoding, malformed
   lengths, and all 60 presets in a synthetic 12-by-5 bundle ([#520](https://github.com/guirossibrum/VariaxWorkbench/issues/520)).
+- Workbench HD dialog frame builders encode global level and knob tuning
+  messages and decode level replies in offline fixtures (#534, stage 1).
+  They do not open a device or connect dialog actions to a transport;
+  conversion from slider values and dialog workflows remain pending.
 - Workbench HD 2.15 tuning streams read and write LIST/TUNE, preserving the
   six stored ALTT float bit patterns. Six synthetic offline tests cover
   round-trip, slot mapping and malformed streams ([#522](https://github.com/guirossibrum/VariaxWorkbench/issues/522)).
