@@ -1,7 +1,8 @@
 # Workbench session log
 
 Passive USB presence records use the bounded reasons `line6_admitted`,
-`line6_known_unsupported`, `line6_ambiguous`, and `line6_unknown`. These
+`line6_supported_pending_route`, `line6_known_unsupported`, `line6_ambiguous`,
+and `line6_unknown`. These
 contain no product names, serial numbers or attachment paths and do not mean
 a device was opened or identified.
 

@@ -983,6 +983,40 @@ fn passive_device_listing_shares_ambiguous_and_unknown_labels() {
     assert!(passive_unit("other".into(), 0x1234, 0x4152).is_none());
 }
 
+#[cfg(test)]
+#[test]
+fn fake_passive_listing_labels_x3_models_without_device_operations() {
+    use crate::device_probe::{OsMetadataSource, SyntheticSysfs};
+
+    let mut source = SyntheticSysfs::new();
+    source.add_device("8-1", 0x0e41, 0x414a, "fixture", &[]);
+    source.add_device("8-2", 0x0e41, 0x414b, "fixture", &[]);
+    let units: Vec<_> = source
+        .usb_devices()
+        .unwrap()
+        .into_iter()
+        .map(|device| passive_unit(device.sysfs_name, device.vendor_id, device.product_id).unwrap())
+        .collect();
+    assert!(
+        units
+            .iter()
+            .all(|unit| unit.operations.is_empty() && unit.state == State::Observed)
+    );
+    let report = Report { units, error: None };
+    let text = report.render(false).unwrap();
+    assert!(text.contains("POD X3 — supported, connection pending"));
+    assert!(text.contains("POD X3 Live — supported, connection pending"));
+    let json: serde_json::Value = serde_json::from_str(&report.render(true).unwrap()).unwrap();
+    for (row, expected) in json["units"].as_array().unwrap().iter().zip([
+        "POD X3 — supported, connection pending",
+        "POD X3 Live — supported, connection pending",
+    ]) {
+        assert_eq!(row["detail"], expected);
+        assert_eq!(row["state"], "observed");
+        assert!(row["operations"].as_array().unwrap().is_empty());
+    }
+}
+
 #[cfg(not(any(test, feature = "test-support")))]
 fn passive_line6_inventory() -> Result<Vec<(String, u16)>, String> {
     #[cfg(any(target_os = "windows", all(target_os = "macos", feature = "usb")))]
@@ -1430,6 +1464,9 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
                             };
                             let reason = match classify_line6_usb(0x0e41, product) {
                                 Some(Line6Product::Admitted) => ConnectionReason::Line6Admitted,
+                                Some(Line6Product::SupportedPendingRoute(_)) => {
+                                    ConnectionReason::Line6SupportedPendingRoute
+                                }
                                 Some(Line6Product::Known(names)) if names.len() > 1 => {
                                     ConnectionReason::Line6Ambiguous
                                 }
