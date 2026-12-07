@@ -199,7 +199,7 @@ fn read_program<L: Link>(
     Ok(program)
 }
 
-fn check_program_checksum(program: &[u8; PROGRAM_BYTES]) -> Result<(), String> {
+pub(super) fn check_program_checksum(program: &[u8; PROGRAM_BYTES]) -> Result<(), String> {
     let word = |&[a, b, c]: &[u8; 3]| u32::from_be_bytes([0, a, b, c]);
     let (checksum, words) = program
         .as_chunks::<3>()

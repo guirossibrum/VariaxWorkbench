@@ -97,3 +97,24 @@ pub use procedure::{
     TaskPlayback, decode_model, prepare_candidates, prepare_editor_stores, prepare_stores,
     read_restore_images, sync_connected, sync_on, sync_with_playback,
 };
+
+/// Execute the synthetic 500/700 read through the same typed read action.
+/// Test-support builds cannot open native device transports.
+#[cfg(feature = "test-support")]
+pub fn read_electric_fake<L: line6_devices::session::Link>(
+    action: Action,
+    session: line6_devices::session::Session<'_, L>,
+    identity: &line6_devices::identity::Identity,
+    preset: Preset,
+    source: line6_devices::family::variax::electric_read::Source,
+    release: impl FnOnce(L) -> Result<(), String>,
+) -> Result<line6_devices::family::variax::electric_read::ReadResult, String> {
+    if action != Action::ReadUnmodified {
+        let closed = release(session.link);
+        return match closed {
+            Ok(()) => Err("This action does not read an electric Variax.".into()),
+            Err(error) => Err(format!("Action refused; checked release failed: {error}")),
+        };
+    }
+    line6_devices::family::variax::electric_read::read(session, identity, preset, source, release)
+}
