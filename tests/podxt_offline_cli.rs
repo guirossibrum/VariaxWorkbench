@@ -63,6 +63,47 @@ fn mod_note_cli_synchronizes_active_delay() {
         "6",
     ]));
     assert_eq!(fs::read(&result).unwrap(), expected.as_bytes());
+    for (index, choice) in [
+        variax_workbench::pod_preset::DelayNoteChoice::Quarter,
+        variax_workbench::pod_preset::DelayNoteChoice::Off,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let output = dir.path().join(format!("delay-choice-{index}.l6t"));
+        let mut expected = PodTone::parse(fs::read(&result).unwrap()).unwrap();
+        expected.set_delay_note_choice(choice).unwrap();
+        success(cli([
+            "edit",
+            result.to_str().unwrap(),
+            output.to_str().unwrap(),
+            "--choice",
+            "DELAY_NOTE",
+            if index == 0 { "6" } else { "0" },
+        ]));
+        assert_eq!(fs::read(output).unwrap(), expected.as_bytes());
+    }
+    let off_input = dir.path().join("delay-choice-1.l6t");
+    for (index, choice) in [
+        variax_workbench::pod_preset::DelayNoteChoice::Quarter,
+        variax_workbench::pod_preset::DelayNoteChoice::Off,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let output = dir.path().join(format!("delay-from-off-{index}.l6t"));
+        let mut expected = PodTone::parse(fs::read(&off_input).unwrap()).unwrap();
+        expected.set_delay_note_choice(choice).unwrap();
+        success(cli([
+            "edit",
+            off_input.to_str().unwrap(),
+            output.to_str().unwrap(),
+            "--choice",
+            "DELAY_NOTE",
+            if index == 0 { "6" } else { "0" },
+        ]));
+        assert_eq!(fs::read(output).unwrap(), expected.as_bytes());
+    }
     for (index, input) in [&result, &delay].into_iter().enumerate() {
         let output = dir.path().join(format!("off-{index}.l6t"));
         let mut expected = PodTone::parse(fs::read(input).unwrap()).unwrap();

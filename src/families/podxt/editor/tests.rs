@@ -6300,35 +6300,63 @@ fn delay_note_gui_stages_per_tone_applies_offline_and_keeps_unsaved_guards() {
 }
 
 #[test]
-fn delay_note_gui_rejects_coupled_mod_state_without_mutating() {
+fn delay_note_gui_applies_changed_repeated_and_off_with_active_mod() {
+    for (old_note, choice) in [
+        (0, pod_preset::DelayNoteChoice::Quarter),
+        (6, pod_preset::DelayNoteChoice::Quarter),
+        (6, pod_preset::DelayNoteChoice::Off),
+        (0, pod_preset::DelayNoteChoice::Off),
+    ] {
+        let (context, mut app) = app();
+        app.select_test_editor::<PodxtEditor>();
+        let original = sample_delay_note_tone(old_note, 6);
+        app.podxt_mut()
+            .pod_library
+            .import_bytes(original.clone())
+            .unwrap();
+        app.podxt_mut().pod_selected = Some(0);
+        recording_frame_tall(&context, &mut app, vec![]);
+        stage_delay_note_choice(&context, &mut app, choice);
+        assert_eq!(
+            app.podxt().pod_library.tone(0).unwrap().as_bytes(),
+            original
+        );
+        click_pod(&context, &mut app, "pod-delay-apply");
+        let mut expected = pod_preset::PodTone::parse(original).unwrap();
+        expected.set_delay_note_choice(choice).unwrap();
+        assert_eq!(
+            app.podxt().pod_library.tone(0).unwrap().as_bytes(),
+            expected.as_bytes()
+        );
+        assert!(app.podxt().pod_library.is_dirty(0));
+        assert!(app.podxt().pod_delay_pending.is_none());
+    }
+}
+
+#[test]
+fn delay_note_gui_preserves_input_when_tempo_is_invalid() {
     let (context, mut app) = app();
     app.select_test_editor::<PodxtEditor>();
-    let original = sample_delay_note_tone(0, 6);
-    app.podxt_mut()
-        .pod_library
-        .import_bytes(original.clone())
+    let mut original = sample_delay_note_tone(0, 6);
+    let at = original
+        .windows(4)
+        .position(|word| word == 120.0_f32.to_bits().to_be_bytes())
         .unwrap();
-    app.podxt_mut().pod_selected = Some(0);
+    original[at..at + 4].copy_from_slice(&f32::NAN.to_bits().to_be_bytes());
+    app.podxt_mut().pod_selected = Some(
+        app.podxt_mut()
+            .pod_library
+            .import_bytes(original.clone())
+            .unwrap(),
+    );
     recording_frame_tall(&context, &mut app, vec![]);
     stage_delay_note_choice(&context, &mut app, pod_preset::DelayNoteChoice::Quarter);
-    assert_eq!(
-        app.podxt().pod_library.tone(0).unwrap().as_bytes(),
-        original
-    );
     click_pod(&context, &mut app, "pod-delay-apply");
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
         original
     );
     assert!(!app.podxt().pod_library.is_dirty(0));
-    assert!(app.podxt().pod_message.contains("Mod NOTE Off"));
-    assert_eq!(
-        app.podxt().pod_delay_pending,
-        Some((
-            0,
-            PendingDelayEdit::Note(pod_preset::DelayNoteChoice::Quarter)
-        ))
-    );
 }
 
 #[test]
