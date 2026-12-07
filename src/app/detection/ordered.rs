@@ -53,6 +53,19 @@ struct Work {
 type Offer = (AttachmentKey, SyncSender<Work>);
 type WorkResult<T> = mpsc::Receiver<Option<Result<T, String>>>;
 
+/// A submitted retained exchange. Dropping this handle does not cancel work.
+#[allow(dead_code)] // Used by the next editor integration phase.
+pub(in crate::editor) struct RetainedCompletion<T>(WorkResult<T>);
+
+#[allow(dead_code)] // Used by the next editor integration phase.
+impl<T> RetainedCompletion<T> {
+    pub(in crate::editor) fn try_result(
+        &self,
+    ) -> Result<Option<Result<T, String>>, mpsc::TryRecvError> {
+        self.0.try_recv()
+    }
+}
+
 #[derive(PartialEq, Eq)]
 enum Retention {
     Release,
@@ -197,6 +210,51 @@ impl Dispatch {
             cancelled,
             log.as_ref(),
         )
+    }
+
+    /// Submit only to the currently offered matching receiver; completion is
+    /// delivered after the same retention or checked-release boundary.
+    #[allow(dead_code)] // No editor caller until the next integration phase.
+    pub(in crate::editor) fn submit_retained_nonblocking<T: Send + 'static>(
+        &self,
+        attachment: &AttachmentKey,
+        policy: impl GatePolicy + Send + 'static,
+        log: Option<TraceOperation>,
+        run: impl FnOnce(&mut MidiSession<'_, '_>, &SaveListener) -> Result<AfterExchange<T>, String>
+        + Send
+        + 'static,
+    ) -> Option<RetainedCompletion<T>> {
+        let (work, receive) = Self::work(InputMode::Retained, policy, log.clone(), None, run);
+        let route = if attachment.usb_registry_id().is_some() {
+            ConnectionRoute::MacPodxtInterrupt
+        } else {
+            ConnectionRoute::LinuxPodxtRawMidi
+        };
+        let mut offer = self.offer.lock().expect("ordered PODxt offer");
+        if !offer.as_ref().is_some_and(|(key, _)| key == attachment) {
+            if let Some(log) = &log {
+                log.connection_reason(
+                    route,
+                    ConnectionStage::Follow,
+                    ConnectionOutcome::Unavailable,
+                    ConnectionReason::NoOffer,
+                );
+            }
+            return None;
+        }
+        let (_, send) = offer.take().expect("matching PODxt offer");
+        if send.try_send(work).is_err() {
+            if let Some(log) = &log {
+                log.connection_reason(
+                    route,
+                    ConnectionStage::Follow,
+                    ConnectionOutcome::Unavailable,
+                    ConnectionReason::LeaseLost,
+                );
+            }
+            return None;
+        }
+        Some(RetainedCompletion(receive))
     }
 
     pub(in crate::editor) fn submit_retained_for_download<T: Send + 'static>(
@@ -1109,6 +1167,218 @@ mod tests {
     use super::*;
     use crate::editor::detection::PodxtSaveIngress;
     use std::sync::Arc;
+
+    #[test]
+    fn nonblocking_retained_completion_uses_receiver_boundary() {
+        use line6_devices::family::podxt::{Control, PodxtRequest, Value};
+        struct AllowEditor;
+        impl GatePolicy for AllowEditor {
+            fn allows(&self, _: Operation) -> bool {
+                true
+            }
+        }
+        struct Wire {
+            ready: Option<mpsc::Sender<()>>,
+            writes: Arc<Mutex<Vec<Vec<u8>>>>,
+            lost: Arc<AtomicBool>,
+        }
+        impl Link for Wire {
+            fn path(&self) -> line6_devices::session::Path {
+                line6_devices::session::Path::PodxtMidi
+            }
+            fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+                self.writes.lock().unwrap().push(bytes.to_vec());
+                Ok(())
+            }
+            fn check_receive_continuity(&mut self) -> Result<(), String> {
+                if self.lost.load(Ordering::Acquire) {
+                    Err("fake receive gap".into())
+                } else {
+                    Ok(())
+                }
+            }
+            fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+                if let Some(ready) = self.ready.take() {
+                    ready.send(()).unwrap();
+                }
+                std::thread::sleep(wait);
+                Ok(None)
+            }
+            fn elapsed(&self) -> Duration {
+                Duration::ZERO
+            }
+            fn pause(&mut self, _: Duration) {}
+        }
+        for mode in [
+            "success",
+            "failed",
+            "revoked",
+            "release_failed",
+            "receive_gap",
+        ] {
+            let key = AttachmentKey {
+                path: "fake-1".into(),
+                address: Some(2),
+                generation: 3,
+                standalone_variax: false,
+                registry_id: None,
+            };
+            let ingress = Arc::new(PodxtSaveIngress::default());
+            let revoked = Arc::new(AtomicBool::new(false));
+            let lost = Arc::new(AtomicBool::new(false));
+            let stopping = Arc::new(AtomicBool::new(false));
+            let writes = Arc::new(Mutex::new(Vec::new()));
+            let (ready, wait_ready) = mpsc::channel();
+            let worker = std::thread::spawn({
+                let ingress = Arc::clone(&ingress);
+                let key = key.clone();
+                let revoked = Arc::clone(&revoked);
+                let stopping = Arc::clone(&stopping);
+                let writes = Arc::clone(&writes);
+                let lost = Arc::clone(&lost);
+                move || {
+                    let saves = ingress.begin();
+                    Receiver {
+                        attachment: &key,
+                        dispatch: &ingress.ordered,
+                        saves: &saves,
+                        pending_reply: &AtomicBool::new(false),
+                    }
+                    .run(
+                        Wire {
+                            ready: Some(ready),
+                            writes,
+                            lost,
+                        },
+                        || stopping.load(Ordering::Acquire),
+                        || false,
+                        || {
+                            if revoked.load(Ordering::Acquire) {
+                                Err("attachment revoked".into())
+                            } else {
+                                Ok(())
+                            }
+                        },
+                        move |_| {
+                            if mode == "release_failed" {
+                                Err("release failed".into())
+                            } else {
+                                Ok(())
+                            }
+                        },
+                    )
+                }
+            });
+            wait_ready.recv_timeout(Duration::from_secs(5)).unwrap();
+            let replacement = AttachmentKey {
+                generation: 4,
+                ..key.clone()
+            };
+            assert!(
+                ingress
+                    .ordered
+                    .submit_retained_nonblocking::<()>(&replacement, Passive, None, |_, _| panic!(
+                        "wrong attachment"
+                    ))
+                    .is_none()
+            );
+            let (started, wait_started) = mpsc::channel();
+            let (release, wait_release) = mpsc::channel();
+            let ticket = ingress
+                .ordered
+                .submit_retained_nonblocking(&key, AllowEditor, None, move |session, _| {
+                    session.send(PodxtRequest::Set(Control::Drive, Value::new(64).unwrap()))?;
+                    started.send(()).unwrap();
+                    wait_release.recv_timeout(Duration::from_secs(5)).unwrap();
+                    if mode == "failed" {
+                        Err("send failed".into())
+                    } else if mode == "release_failed" {
+                        Ok(AfterExchange::Release(17))
+                    } else {
+                        Ok(AfterExchange::Retain(17))
+                    }
+                })
+                .expect("offered receiver");
+            if wait_started.recv_timeout(Duration::from_secs(5)).is_err() {
+                panic!("send did not start: {:?}", ticket.try_result());
+            }
+            assert!(matches!(
+                ticket.try_result(),
+                Err(mpsc::TryRecvError::Empty)
+            ));
+            assert_eq!(*writes.lock().unwrap(), [vec![0xb0, 13, 64]]);
+            if mode == "revoked" {
+                revoked.store(true, Ordering::Release);
+            }
+            if mode == "receive_gap" {
+                lost.store(true, Ordering::Release);
+            }
+            release.send(()).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let result = loop {
+                match ticket.try_result() {
+                    Err(mpsc::TryRecvError::Empty) => {
+                        assert!(Instant::now() < deadline);
+                        std::thread::yield_now();
+                    }
+                    result => break result.unwrap(),
+                }
+            };
+            match mode {
+                "success" => {
+                    assert_eq!(result, Some(Ok(17)));
+                    stopping.store(true, Ordering::Release);
+                }
+                "failed" => assert_eq!(result, Some(Err("send failed".into()))),
+                "revoked" => assert_eq!(result, Some(Err("attachment revoked".into()))),
+                "release_failed" => assert_eq!(result, Some(Err("release failed".into()))),
+                "receive_gap" => assert!(result.is_some_and(|value| value.is_err())),
+                _ => unreachable!(),
+            }
+            worker.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn nonblocking_retained_no_offer_and_lost_receiver_do_not_start() {
+        let dispatch = Dispatch::default();
+        let key = AttachmentKey {
+            path: "fake-1".into(),
+            address: Some(2),
+            generation: 3,
+            standalone_variax: false,
+            registry_id: None,
+        };
+        assert!(
+            dispatch
+                .submit_retained_nonblocking::<()>(&key, Passive, None, |_, _| panic!("no offer"))
+                .is_none()
+        );
+        let (sender, receiver) = mpsc::sync_channel(1);
+        dispatch.advertise(&key, &sender);
+        drop(receiver);
+        assert!(
+            dispatch
+                .submit_retained_nonblocking::<()>(&key, Passive, None, |_, _| panic!(
+                    "lost receiver"
+                ))
+                .is_none()
+        );
+        assert!(!dispatch.ready(&key));
+
+        let (sender, receiver) = mpsc::sync_channel(1);
+        dispatch.advertise(&key, &sender);
+        let ticket = dispatch
+            .submit_retained_nonblocking::<()>(&key, Passive, None, |_, _| {
+                panic!("work was dropped")
+            })
+            .unwrap();
+        drop(receiver.recv().unwrap());
+        assert!(matches!(
+            ticket.try_result(),
+            Err(mpsc::TryRecvError::Disconnected)
+        ));
+    }
 
     #[test]
     fn managed_completion_records_checked_release_failure_separately() {
