@@ -119,6 +119,67 @@ pub(super) fn simulate_levels(mut args: &[OsString]) -> Result<(), CommandError>
     Ok(())
 }
 
+pub(super) fn download_all() -> Result<(), CommandError> {
+    let _log = session_log::start(variax_workbench::output_paths::log());
+    let operation = Operation::begin(Endpoint::WorkbenchHd);
+    run_download(None, operation, || false)
+}
+
+fn run_download(
+    worker: Option<line6_devices::family::workbench_hd::worker::DownloadWorker>,
+    operation: Operation,
+    mut stop: impl FnMut() -> bool,
+) -> Result<(), CommandError> {
+    let Some(worker) = worker else {
+        variax_workbench::workbench_hd_download::unavailable(&operation, WidgetInput::Other);
+        return Err(CommandError::refused(
+            "Workbench HD library download is unavailable on native routes.",
+        ));
+    };
+    let mut download = variax_workbench::workbench_hd_download::Download::start(
+        worker,
+        operation,
+        WidgetInput::Other,
+    );
+    let mut displayed = 0;
+    let mut output_error = None;
+    loop {
+        if stop() {
+            download.cancel(WidgetInput::Other);
+        }
+        download.poll();
+        if download.completed() != displayed {
+            displayed = download.completed();
+            if output_error.is_none()
+                && let Err(error) = outputln!("{displayed} of 60")
+            {
+                output_error = Some(error);
+                download.cancel(WidgetInput::Other);
+            }
+        }
+        if let Some(outcome) = download.outcome() {
+            if let Some(error) = output_error {
+                return Err(error);
+            }
+            return match outcome {
+                Ok(_) => {
+                    outputln!("Synthetic download complete.")?;
+                    Ok(())
+                }
+                Err(error) if error.starts_with("Checked release failed") => {
+                    Err(CommandError::refused(
+                        "Download stopped; checked release failed and guitar state is unverified.",
+                    ))
+                }
+                Err(_) => Err(CommandError::refused(
+                    "Download stopped; guitar state is unverified.",
+                )),
+            };
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 pub(super) fn factory(args: &[OsString]) -> Result<(), CommandError> {
     let [data_root] = args else {
         return Err(CommandError::usage(format!(
@@ -428,6 +489,10 @@ fn parameter_value(kind: Option<&str>, value: Option<&str>) -> Result<ParameterV
 mod workbench_hd_link;
 
 #[cfg(test)]
+#[path = "../../tests/common/workbench_hd_download.rs"]
+mod workbench_hd_download_fake;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use line6_devices::{
@@ -437,6 +502,35 @@ mod tests {
     use std::time::Duration;
     use variax_workbench::workbench_hd_bank_bundle::{Wb2Bank, Wb2PresetRecord};
     use workbench_hd_link::{Fake, FakePolicy, IDENTITY, MODEL, SETUP, Step};
+
+    #[test]
+    fn download_cli_runs_fake_worker_and_waits_for_checked_release() {
+        use std::sync::atomic::Ordering;
+        let (worker, _, releases) = workbench_hd_download_fake::worker_after(None, false);
+        let operation = Operation::begin(Endpoint::WorkbenchHd);
+        assert!(run_download(Some(worker), operation, || false).is_ok());
+        assert_eq!(releases.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn download_cli_cancel_stops_the_fake_worker_and_checks_release() {
+        use std::sync::atomic::Ordering;
+        let (worker, reads, releases) = workbench_hd_download_fake::worker_after(Some(1), false);
+        let operation = Operation::begin(Endpoint::WorkbenchHd);
+        assert!(
+            run_download(Some(worker), operation, || reads.load(Ordering::SeqCst) > 0).is_err()
+        );
+        assert_eq!(releases.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn download_cli_release_failure_does_not_report_success() {
+        use std::sync::atomic::Ordering;
+        let (worker, _, releases) = workbench_hd_download_fake::worker_after(None, true);
+        let operation = Operation::begin(Endpoint::WorkbenchHd);
+        assert!(run_download(Some(worker), operation, || false).is_err());
+        assert_eq!(releases.load(Ordering::SeqCst), 1);
+    }
 
     #[test]
     fn slot_flag_uses_verified_send_and_keeps_prior_selection_on_error() {

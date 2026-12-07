@@ -1,6 +1,7 @@
 pub mod bank_bundle;
 pub mod device_info;
 pub mod dialogs;
+pub mod download;
 pub mod factory;
 pub mod file_document;
 pub mod model;

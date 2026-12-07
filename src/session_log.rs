@@ -126,6 +126,8 @@ pub enum WorkbenchHdIntent {
     },
     StoreHdStringLevels,
     CancelHdStringLevels,
+    DownloadHdLibrary,
+    CancelHdDownload,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
