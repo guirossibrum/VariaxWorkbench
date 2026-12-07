@@ -5,6 +5,108 @@ type Requests = Vec<(PodxtRequest, Vec<u8>)>;
 const ROW_A: &str = "2A  Saved 2A";
 const ROW_B: &str = "2B  Saved 2B";
 
+#[test]
+fn save_trace_distinguishes_completed_outstanding_and_no_notice_at_selection() {
+    for state in ["completed", "outstanding", "none"] {
+        let ctx = egui::Context::default();
+        let (_, target) = recall_pair();
+        let saved = valid_dump("private saved tone");
+        let (mut app, _, steps, _) = recall_fixture_with_observer(&ctx, &saved, &saved, true);
+        let log = EditorLog::attach(&ctx, &mut app);
+        let listener = Arc::clone(&app.podxt().live.recall_observer.as_ref().unwrap().listener);
+        let mut pending = None;
+        if state == "completed" {
+            listener.observe(target);
+        } else if state == "outstanding" {
+            let (arrived, started) = std::sync::mpsc::channel();
+            let (release, wait) = std::sync::mpsc::channel();
+            let worker = std::thread::spawn(move || {
+                listener.observe_with_test_hook(target, || {
+                    arrived.send(()).unwrap();
+                    wait.recv_timeout(Duration::from_secs(5)).unwrap();
+                });
+            });
+            started.recv_timeout(Duration::from_secs(5)).unwrap();
+            pending = Some((release, worker));
+        }
+        expect_action(&steps, Some(target), fast_requests(target), || Ok(()));
+        click_text(&ctx, &mut app, ROW_B);
+        finish_action(&ctx, &mut app, &steps);
+        if let Some((release, worker)) = pending {
+            release.send(()).unwrap();
+            worker.join().unwrap();
+        }
+        let rows = log.read(&["private saved tone", "Saved 2B"]);
+        let selection = position(&rows, |row| row["category"] == "podxt_save_selection");
+        let baseline = position(&rows, |row| row["category"] == "podxt_recall_baseline");
+        let observer = rows[selection]["observer_operation"].clone();
+        assert!(observer.is_u64());
+        assert_eq!(rows[selection]["coverage"], "active");
+        assert_eq!(rows[selection]["operation"], rows[baseline]["operation"]);
+        assert_eq!(rows[selection]["target"], target.index());
+        assert!(selection < baseline);
+        let notices: Vec<_> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row["category"] == "podxt_save_notification")
+            .collect();
+        if state == "none" {
+            assert!(notices.is_empty());
+        } else {
+            assert_eq!(notices.len(), 2);
+            let (arrived, arrival) = notices[0];
+            let (completed, completion) = notices[1];
+            assert_eq!(arrival["phase"], "arrived");
+            assert_eq!(completion["phase"], "completed");
+            assert_eq!(arrival["boundary"], "observer_bookkeeping");
+            assert_eq!(completion["boundary"], "observer_bookkeeping");
+            assert_eq!(arrival["operation"], completion["operation"]);
+            assert_eq!(arrival["parent_operation"], observer);
+            assert_eq!(completion["parent_operation"], observer);
+            assert_eq!(arrival["slot_index"], target.index());
+            assert_eq!(arrival["severity"], "TRACE");
+            assert!(arrived < selection);
+            assert_eq!(completed < selection, state == "completed");
+            if state == "outstanding" {
+                assert!(selection < completed);
+            }
+        }
+    }
+}
+
+#[test]
+fn partial_save_frame_at_selection_is_only_logged_when_complete() {
+    let ctx = egui::Context::default();
+    let (_, target) = recall_pair();
+    let saved = valid_dump("private saved tone");
+    let (mut app, _, steps, _) = recall_fixture_with_observer(&ctx, &saved, &saved, true);
+    let log = EditorLog::attach(&ctx, &mut app);
+    let listener = Arc::clone(&app.podxt().live.recall_observer.as_ref().unwrap().listener);
+    let mut assembler = line6_devices::midi::Assembler::default();
+    assembler
+        .feed_observed(&[0xf0, 0, 1, 0x0c, 3, 0x24, 1], Some(&*listener))
+        .unwrap();
+    expect_action(&steps, Some(target), fast_requests(target), || Ok(()));
+    click_text(&ctx, &mut app, ROW_B);
+    finish_action(&ctx, &mut app, &steps);
+    assembler
+        .feed_observed(&[target.index() as u8, 0xf7], Some(&*listener))
+        .unwrap();
+    let rows = log.read(&["private saved tone", "Saved 2B"]);
+    let selection = position(&rows, |row| row["category"] == "podxt_save_selection");
+    let arrival = position(&rows, |row| {
+        row["category"] == "podxt_save_notification" && row["phase"] == "arrived"
+    });
+    let completion = position(&rows, |row| {
+        row["category"] == "podxt_save_notification" && row["phase"] == "completed"
+    });
+    assert!(selection < arrival && arrival < completion);
+    assert_eq!(
+        rows[selection]["observer_operation"],
+        rows[arrival]["parent_operation"]
+    );
+}
+
 pub(super) fn fast_requests(target: Location) -> Requests {
     vec![(PodxtRequest::Program(target), vec![])]
 }

@@ -42,11 +42,36 @@ pub(in crate::editor) enum Notice {
 /// Save evidence is shared by the listener and the editor for one USB
 /// attachment. A replacement attachment always gets a new instance.
 #[cfg(feature = "usb")]
-#[derive(Debug, Default)]
 pub(in crate::editor) struct PodxtSaveIngress {
     state: Mutex<SaveState>,
+    trace: variax_workbench::session_log::Operation,
+    #[cfg(test)]
+    trace_override: Mutex<Option<variax_workbench::session_log::Operation>>,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub ordered: super::ordered::Dispatch,
+}
+
+#[cfg(feature = "usb")]
+impl Default for PodxtSaveIngress {
+    fn default() -> Self {
+        Self {
+            state: Mutex::default(),
+            trace: variax_workbench::session_log::Operation::begin(
+                variax_workbench::session_log::Endpoint::Podxt,
+            ),
+            #[cfg(test)]
+            trace_override: Mutex::default(),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            ordered: super::ordered::Dispatch::default(),
+        }
+    }
+}
+
+#[cfg(feature = "usb")]
+impl std::fmt::Debug for PodxtSaveIngress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PodxtSaveIngress").finish_non_exhaustive()
+    }
 }
 
 #[cfg(feature = "usb")]
@@ -100,6 +125,48 @@ impl SavedSlotRefresh {
 
 #[cfg(feature = "usb")]
 impl PodxtSaveIngress {
+    fn trace(&self) -> variax_workbench::session_log::Operation {
+        #[cfg(test)]
+        if let Some(trace) = self
+            .trace_override
+            .lock()
+            .expect("PODxt save trace")
+            .as_ref()
+        {
+            return trace.clone();
+        }
+        self.trace.clone()
+    }
+
+    #[cfg(test)]
+    pub fn use_session_log(&self, log: &variax_workbench::session_log::SessionLog) {
+        *self.trace_override.lock().expect("PODxt save trace") =
+            Some(variax_workbench::session_log::Operation::with_log(
+                log,
+                variax_workbench::session_log::Endpoint::Podxt,
+            ));
+    }
+
+    pub fn trace_selection(
+        &self,
+        selection: &variax_workbench::session_log::Operation,
+        slot: Location,
+    ) {
+        if slot.kind() == line6_devices::family::podxt::BankKind::Tones
+            && let Ok(index) = u8::try_from(slot.index())
+            && let Some(channel) = variax_workbench::session_log::PodxtChannel::new(index)
+        {
+            use variax_workbench::session_log::PodxtSaveCoverage;
+            let coverage = match self.state.try_lock() {
+                Ok(state) if state.listener.is_some_and(|window| state.observes(window)) => {
+                    PodxtSaveCoverage::Active
+                }
+                Ok(_) => PodxtSaveCoverage::Unavailable,
+                Err(_) => PodxtSaveCoverage::Busy,
+            };
+            selection.podxt_save_selection(channel, &self.trace(), coverage);
+        }
+    }
     pub fn begin(self: &Arc<Self>) -> SaveListener {
         let mut state = self.state.lock().expect("PODxt save ingress");
         state.revision += 1;
@@ -206,11 +273,27 @@ pub(in crate::editor) struct SaveListener {
 #[cfg(feature = "usb")]
 impl SaveListener {
     pub fn observe(&self, slot: Location) {
+        self.observe_with(slot, || {});
+    }
+
+    #[cfg(test)]
+    pub fn observe_with_test_hook(&self, slot: Location, after_arrival: impl FnOnce()) {
+        self.observe_with(slot, after_arrival);
+    }
+
+    fn observe_with(&self, slot: Location, after_arrival: impl FnOnce()) {
+        use variax_workbench::session_log::{Endpoint, PodxtSaveNotificationPhase as Phase};
+        let trace = self.ingress.trace().child(Endpoint::Podxt);
+        trace.podxt_save_notification(slot, Phase::Arrived);
+        after_arrival();
         let mut state = self.ingress.state.lock().expect("PODxt save ingress");
         if state.observes(self.window) {
             state.revision += 1;
             let revision = state.revision;
             state.slots.insert(slot.address(), revision);
+            trace.podxt_save_notification(slot, Phase::Completed);
+        } else {
+            trace.podxt_save_notification(slot, Phase::Discarded);
         }
     }
 
@@ -437,6 +520,38 @@ pub(super) fn read_notices(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "usb")]
+    #[test]
+    fn selection_trace_samples_observer_coverage_without_waiting() {
+        use variax_workbench::session_log::{Endpoint, Operation, SessionLog, Severity};
+        let root = tempfile::tempdir().unwrap();
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(root.path().into()), Severity::Trace);
+        let ingress = Arc::new(PodxtSaveIngress::default());
+        ingress.use_session_log(&log);
+        let selection = Operation::with_log(&log, Endpoint::Podxt);
+        let slot = Location::tone_from_label("2B").unwrap();
+        ingress.trace_selection(&selection, slot);
+        let _listener = ingress.begin();
+        ingress.trace_selection(&selection, slot);
+        {
+            let _held = ingress.state.lock().unwrap();
+            ingress.trace_selection(&selection, slot);
+        }
+        drop(guard);
+        let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let values: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let coverage: Vec<_> = values
+            .iter()
+            .filter(|row| row["category"] == "podxt_save_selection")
+            .map(|row| row["coverage"].as_str().unwrap())
+            .collect();
+        assert_eq!(coverage, ["unavailable", "active", "busy"]);
+    }
 
     #[cfg(feature = "usb")]
     fn simulated_stored(slot: Location) -> StoredTone {

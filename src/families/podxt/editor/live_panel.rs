@@ -2251,6 +2251,9 @@ impl LivePanel {
             self.device_requests += 1;
         }
         let log = self.editor.recall_requested(slot);
+        if let Some(log) = &log {
+            self.save_ingress.trace_selection(log.operation(), slot);
+        }
         if !self.live_editing || !self.device_ready() {
             self.editor.recall_blocked(log.as_ref());
             return;

@@ -1939,6 +1939,7 @@ impl EditorLog {
         let (sink, guard) =
             SessionLog::open_lossless_for_test(Some(folder.path().join("logs")), level);
         app.podxt_mut().live.editor.use_session_log(sink.clone());
+        app.podxt().live.save_ingress.use_session_log(&sink);
         crate::editor::podxt_panel::diagnostics::use_log(ctx, sink.clone());
         Self {
             _folder: folder,

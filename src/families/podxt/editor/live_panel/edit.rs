@@ -1325,7 +1325,7 @@ impl LiveEditor {
                 self.completed(action, Ok(buffer))
             }
             Ok(EditOutcome::Selection { buffer, fetched }) if !stopped => {
-                if let Some(log) = recall_log {
+                if let Some(log) = &recall_log {
                     log.sync(
                         self.session.as_ref().map(|active| active.current.channel),
                         Reason::Sent,
@@ -1336,8 +1336,8 @@ impl LiveEditor {
                         },
                     );
                     log.button(Disposition::Applied);
-                    log.operation().finished(true);
                 }
+                let selected = buffer.channel;
                 let stored = fetched.then(|| podxt::StoredTone {
                     location: buffer.channel,
                     tone: buffer.tone.clone(),
@@ -1346,6 +1346,15 @@ impl LiveEditor {
                     self.drafts.set_history_baseline(&buffer);
                 }
                 self.completed(action, Ok(buffer));
+                if let Some(log) = recall_log {
+                    if let Ok(index) = u8::try_from(selected.index())
+                        && let Some(channel) =
+                            variax_workbench::session_log::PodxtChannel::new(index)
+                    {
+                        log.operation().podxt_recall_baseline(channel, fetched);
+                    }
+                    log.operation().finished(true);
+                }
                 self.selected_tone_read = stored;
                 self.session.as_ref().map(|active| &active.current)
             }
