@@ -3,9 +3,8 @@
 use super::{REGION_MAX_BYTES, nibble_word};
 
 const CHUNK: usize = 0x4000;
-// Assumption pending #506 source confirmation. Change this one value when
-// the original writer's run-pair boundary behavior is established.
-const KEEP_RUN_PAIR_IN_CHUNK: bool = true;
+// The original splits a run pair at the cap (#558).
+const KEEP_RUN_PAIR_IN_CHUNK: bool = false;
 
 /// Upper bound for one region: every byte can expand to two RLE bytes.
 /// Reserve a byte per chunk for a run pair that cannot straddle the boundary.
@@ -41,7 +40,16 @@ fn build_with_boundary(region: &[u8], keep_run_pair: bool) -> Result<Vec<Vec<u8>
         };
         let size = if value == 0 || value == 0xff { 2 } else { 1 };
         let token = [value, run as u8];
-        emit_token(&mut chunk, &mut frames, &token[..size], keep_run_pair);
+        // The original opens another chunk only if raw input remains. If the
+        // final run overflows the cap, its held count is consequently lost.
+        let final_overflow =
+            !keep_run_pair && size == 2 && chunk.len() == CHUNK - 1 && cursor + run == region.len();
+        emit_token(
+            &mut chunk,
+            &mut frames,
+            &token[..if final_overflow { 1 } else { size }],
+            keep_run_pair,
+        );
         cursor += run;
     }
     if !chunk.is_empty() {
@@ -138,19 +146,33 @@ mod tests {
     }
 
     #[test]
-    fn runs_split_at_254_and_tokens_never_cross_a_chunk() {
+    fn runs_split_at_254_and_original_splits_tokens_at_chunk_boundary() {
         let mut region = vec![0x55; CHUNK - 1];
         region.extend(vec![0; 255]);
         region.push(0xff);
         let frames = build(&region).unwrap();
         assert_eq!(frames.len(), 4);
-        assert_eq!(unpack(&frames[1]), vec![0x55; CHUNK - 1]);
-        assert_eq!(unpack(&frames[2]), [0, 254, 0, 1, 0xff, 1]);
-        let split = build_with_boundary(&region, false).unwrap();
         let mut expected_first = vec![0x55; CHUNK - 1];
         expected_first.push(0);
-        assert_eq!(unpack(&split[1]), expected_first);
-        assert_eq!(unpack(&split[2]), [254, 0, 1, 0xff, 1]);
+        assert_eq!(unpack(&frames[1]), expected_first);
+        assert_eq!(unpack(&frames[2]), [254, 0, 1, 0xff, 1]);
+        // Rejected alternative: the original does not keep run pairs together.
+        let indivisible = build_with_boundary(&region, true).unwrap();
+        assert_eq!(unpack(&indivisible[1]), vec![0x55; CHUNK - 1]);
+        assert_eq!(unpack(&indivisible[2]), [0, 254, 0, 1, 0xff, 1]);
+    }
+
+    #[test]
+    fn final_run_count_held_past_cap_is_not_sent() {
+        for value in [0, 0xff] {
+            let mut region = vec![0x55; CHUNK - 1];
+            region.push(value);
+            let frames = build(&region).unwrap();
+            assert_eq!(frames.len(), 3);
+            let mut expected = vec![0x55; CHUNK - 1];
+            expected.push(value);
+            assert_eq!(unpack(&frames[1]), expected);
+        }
     }
 
     #[test]
