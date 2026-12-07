@@ -33,6 +33,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 - PODxt Mod NOTE edits synchronize an active Delay NOTE's TIME in synthetic
   offline fixtures, including selecting Off again; see the [control matrix](reference/podxt-live-control-matrix.md#mod-notespeed-offline-behavior) (#29).
+- PODxt Delay NOTE edits synchronize active Mod SPEED in synthetic offline
+  fixtures, including repeat selections and Off (#29).
 - PODxt tuner note and deviation waits pass channel and wrapped-controller
   notices to Follow while the requested reading completes. A fake verifies
   delivery order and physical tuner-off without an off echo ([#419](https://github.com/guirossibrum/VariaxWorkbench/issues/419)).

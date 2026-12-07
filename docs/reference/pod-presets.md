@@ -279,11 +279,10 @@ normal tone save-copy operation. The operation edits existing canonical PARM
 records only, preserves all other bytes, and rejects missing, duplicate,
 opaque, wrong-type, noncanonical, out-of-range, or ambiguous controls without
 partially changing the tone. NOTE choices require the source-matched Delay and
-Mod model context; positive synchronized values also require the canonical
-System/Tempo context. NOTE Off writes only the existing Delay NOTE selector.
-It still requires the existing Mod NOTE selector to be zero, rejects positive
-Mod NOTE, and preserves the Mod record unchanged; it does not require Delay
-TIME or Tempo. The TIME operation validates its displayed 20–2000 ms range and
+Mod model context; active synchronized values also require the canonical
+System/Tempo context. A Delay NOTE selection refreshes active Mod SPEED;
+positive Delay NOTE also refreshes Delay TIME. Off preserves Delay TIME without
+reading it. The TIME operation validates its displayed 20–2000 ms range and
 does not depend on or change Mod/System state. Neither operation creates
 model/parameter records.
 
@@ -431,13 +430,11 @@ implements every one of those models.
 ## Bounded Mod NOTE/SPEED editing
 
 The offline tone, library, bundle, session and GUI now expose existing-record
-Mod NOTE choices and explicit Mod SPEED input in Hz. Mod NOTE Off changes only
-NOTE and does not inspect SPEED or Tempo. Positive NOTE requires a unique
-source-listed Mod model and primary/fallback slot, canonical NOTE/SPEED
-records, a valid stored SPEED, one Delay model with canonical NOTE Off, and
-one System model at slot `0x00010000` with id `0x3e700000` and Tempo in
-30–240 BPM. This Delay NOTE guard prevents the original callback's cross-effect
-Delay TIME write. Manual SPEED requires valid existing Mod NOTE/SPEED values,
+Mod NOTE choices and explicit Mod SPEED input in Hz. Mod NOTE Off preserves
+SPEED without reading it. A Mod NOTE selection refreshes active Delay TIME;
+positive Mod NOTE also refreshes SPEED. Active values require canonical
+existing records and a System model at slot `0x00010000` with id `0x3e700000`
+and Tempo in 30–240 BPM. Manual SPEED requires valid existing Mod NOTE/SPEED values,
 converts 0.1–15 Hz through the recovered range conversion and clears a positive
 NOTE; it does not require Delay or Tempo context. All operations reject
 ambiguous or unsupported context before mutation and preserve every untouched

@@ -3118,6 +3118,46 @@ fn pod_delay_note_session_is_role_gated_and_uses_the_shared_offline_backend() {
         Some(120.0),
     );
     let session = Session::initial_rig();
+    for (old_note, choice) in [
+        (0, DelayNoteChoice::Quarter),
+        (6, DelayNoteChoice::Quarter),
+        (6, DelayNoteChoice::Off),
+        (0, DelayNoteChoice::Off),
+    ] {
+        let input = pod_preset::tests::delay_note_fixture(
+            DELAY_SLOT,
+            pod_preset::DELAY_CONTROL_MODEL_IDS[0],
+            old_note,
+            0x3e80_0000,
+            Some(MOD_SLOT),
+            pod_preset::MOD_CONTROL_MODEL_IDS[0],
+            6,
+            Some(120.0),
+        );
+        let mut expected = pod_preset::PodTone::parse(input.clone()).unwrap();
+        expected.set_delay_note_choice(choice).unwrap();
+        assert_eq!(
+            session
+                .set_pod_delay_note_choice(RoleKind::Pod, &input, choice)
+                .unwrap(),
+            expected.as_bytes()
+        );
+    }
+    let invalid = pod_preset::tests::delay_note_fixture(
+        DELAY_SLOT,
+        pod_preset::DELAY_CONTROL_MODEL_IDS[0],
+        0,
+        0x3e80_0000,
+        Some(MOD_SLOT),
+        pod_preset::MOD_CONTROL_MODEL_IDS[0],
+        6,
+        None,
+    );
+    assert!(
+        session
+            .set_pod_delay_note_choice(RoleKind::Pod, &invalid, DelayNoteChoice::Quarter)
+            .is_err()
+    );
     let applied = session
         .set_pod_delay_note_choice(RoleKind::Pod, &bytes, DelayNoteChoice::Quarter)
         .unwrap();

@@ -1419,7 +1419,7 @@ impl PodTone {
 
     /// Apply a typed Delay NOTE choice to an existing target. Positive choices
     /// also update TIME using the original f32 NOTE formula and source range
-    /// conversion. Off changes NOTE only. This operation never edits Mod.
+    /// conversion. Active Mod NOTE also recalculates Mod SPEED.
     pub fn set_delay_note_choice(&mut self, choice: DelayNoteChoice) -> Result<(), ToneError> {
         self.require_control_edit_profile("Delay NOTE")?;
         let delay_model = self.unique_control_model(
@@ -1458,24 +1458,36 @@ impl PodTone {
             } => bits,
             _ => return Err(ToneError::format("Mod NOTE context is not an integer PARM")),
         };
-        if mod_note != 0 {
-            return Err(ToneError::format(
-                "Delay NOTE edit requires Mod NOTE Off to avoid the coupled Mod SPEED write",
-            ));
-        }
+        let mod_choice = ModNoteChoice::from_value(mod_note)
+            .ok_or_else(|| ToneError::format("stored Mod NOTE is outside 0..=13"))?;
 
         let delay_time_target = if choice != DelayNoteChoice::Off {
             Some(self.unique_control_parameter(delay_model, 0x0010_0000, true, "Delay TIME")?)
         } else {
             None
         };
-        let derived_bits = if let Some((time_index, _)) = delay_time_target {
+        if let Some((time_index, _)) = delay_time_target {
             let old_time = self.float_parameter_bits(delay_model, time_index, "Delay TIME")?;
             if !old_time.is_finite() || !(0.0..=1.0).contains(&old_time) {
                 return Err(ToneError::format(
                     "stored Delay TIME is outside finite raw range 0..=1",
                 ));
             }
+        }
+        let speed_target = if mod_note != 0 {
+            let target =
+                self.unique_control_parameter(mod_model, 0x0010_0000, true, "Mod SPEED")?;
+            let current = self.float_parameter_bits(mod_model, target.0, "Mod SPEED")?;
+            if !current.is_finite() || !(0.0..=1.0).contains(&current) {
+                return Err(ToneError::format(
+                    "stored Mod SPEED is outside finite raw range 0..=1",
+                ));
+            }
+            Some((target, current.to_bits()))
+        } else {
+            None
+        };
+        let tempo = if delay_time_target.is_some() || speed_target.is_some() {
             let system_model =
                 self.unique_control_model(&[0x0001_0000], &[0x3e70_0000], "System Tempo context")?;
             let (tempo_index, _) = self.unique_control_parameter(
@@ -1491,22 +1503,32 @@ impl PodTone {
                     "stored Tempo is outside finite BPM range 30..=240",
                 ));
             }
-            Some(delay_note_time_raw(choice, tempo))
+            Some(tempo)
         } else {
             None
         };
+        let derived_bits = delay_time_target.map(|_| delay_note_time_raw(choice, tempo.unwrap()));
+        let speed_bits = speed_target.map(|_| {
+            let q = mod_choice.multiplier().expect("positive Mod NOTE choice") * 4.0_f32;
+            let hz = (tempo.unwrap() / (q * 60.0_f32)).clamp(0.1, 15.0);
+            source_range_raw(hz, 0.1_f32, 15.0_f32).to_bits()
+        });
 
         if old_note == choice.value()
             && derived_bits.is_none_or(|bits| {
                 self.float_parameter_bits(delay_model, delay_time_target.unwrap().0, "Delay TIME")
                     .is_ok_and(|old| old.to_bits() == bits)
             })
+            && speed_bits == speed_target.map(|(_, current)| current)
         {
             return Ok(());
         }
         self.write_parameter_bits(delay_model, note_index, note_offset, choice.value());
         if let (Some(bits), Some((time_index, offset))) = (derived_bits, delay_time_target) {
             self.write_parameter_bits(delay_model, time_index, offset, bits);
+        }
+        if let (Some(bits), Some(((speed_index, offset), _))) = (speed_bits, speed_target) {
+            self.write_parameter_bits(mod_model, speed_index, offset, bits);
         }
         Ok(())
     }

@@ -221,6 +221,11 @@ and requires no Delay or System context. Positive Mod NOTE validates unique
 canonical Mod SPEED and Tempo. All touched values and required contexts are
 validated before writing; unsupported, ambiguous, opaque, wrong-type,
 noncanonical or unknown consumed values reject without changing bytes.
+An explicit Delay NOTE selection likewise recalculates active Mod SPEED and,
+if Delay NOTE is positive, Delay TIME. Selecting the same choice again follows
+the same path. Delay Off preserves TIME without reading it; Mod Off preserves
+SPEED without reading it. Required existing records and Tempo are validated
+before either derived word is written.
 The general table editor used by the CLI has a broader existing contract: it
 can create missing records and uses 120 BPM when Tempo is absent. In the
 synthetic missing-Tempo fixture, that path synchronizes both rates at 120 BPM,
