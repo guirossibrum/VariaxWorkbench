@@ -276,3 +276,103 @@ pub fn print_help() -> Result<(), CommandError> {
     )?;
     Ok(())
 }
+
+#[cfg(all(test, feature = "test-support"))]
+fn read_electric_fake_json<L: line6_devices::session::Link>(
+    request: &Request,
+    source: line6_devices::family::variax::electric_read::Source,
+    session: line6_devices::session::Session<'_, L>,
+    identity: &line6_devices::identity::Identity,
+    release: impl FnOnce(L) -> Result<(), String>,
+) -> Result<serde_json::Value, String> {
+    use line6_devices::family::variax::electric_read::ReadResult;
+
+    if request.cancel
+        || request.refusal().is_some()
+        || request.slots.len() != 1
+        || !request.banks.is_empty()
+    {
+        let close = release(session.link);
+        return match close {
+            Ok(()) => Err("A confirmed single Variax slot is required.".into()),
+            Err(error) => Err(format!("Read refused; checked release failed: {error}")),
+        };
+    }
+    let result = crate::variax_device_sync::read_electric_fake(
+        request.action,
+        session,
+        identity,
+        request.slots[0],
+        source,
+        release,
+    )?;
+    Ok(match result {
+        ReadResult::Factory(words) => serde_json::json!({
+            "kind": "factory_partial",
+            "valid_span": { "start_word": 0, "word_count": words.len() },
+            "words": words,
+        }),
+        ReadResult::Editable(bytes) => serde_json::json!({
+            "kind": "editable_complete",
+            "valid_span": { "start_word": 0, "word_count": 1092 },
+            "program": bytes.as_slice(),
+        }),
+    })
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod electric_read_tests {
+    use super::*;
+    use crate::variax_device_sync::electric_fixture::{Fake, identity};
+    use line6_devices::{
+        family::variax::electric_read::Source,
+        session::{Quiet, Session},
+    };
+
+    #[test]
+    fn cli_typed_read_reports_kind_and_span_only_after_checked_release() {
+        let args = [
+            "draft.vwb",
+            "new.vwb",
+            "--slot",
+            "1",
+            "0",
+            "--yes",
+            "--confirm",
+            "--json",
+        ]
+        .map(OsString::from);
+        let request = parse(WorkbenchCommand::DeviceVariaxReadUnmodified, &args).unwrap();
+        assert_eq!(request.action, Action::ReadUnmodified);
+        for source in [Source::Factory, Source::Editable] {
+            let (link, closed) = Fake::new(source == Source::Factory, false);
+            let mut log = Quiet;
+            let session = Session::new(link, &request.action, &mut log);
+            let json =
+                read_electric_fake_json(&request, source, session, &identity(), Fake::finish)
+                    .unwrap();
+            assert!(closed.get());
+            match source {
+                Source::Factory => {
+                    assert_eq!(json["kind"], "factory_partial");
+                    assert_eq!(json["valid_span"]["word_count"], 873);
+                    assert_eq!(json["words"].as_array().unwrap().len(), 873);
+                    assert!(json.get("program").is_none());
+                }
+                Source::Editable => {
+                    assert_eq!(json["kind"], "editable_complete");
+                    assert_eq!(json["valid_span"]["word_count"], 1092);
+                    assert_eq!(json["program"].as_array().unwrap().len(), 3276);
+                    assert!(json.get("words").is_none());
+                }
+            }
+            let (link, closed) = Fake::new(source == Source::Factory, true);
+            let session = Session::new(link, &request.action, &mut log);
+            assert!(
+                read_electric_fake_json(&request, source, session, &identity(), Fake::finish)
+                    .is_err()
+            );
+            assert!(closed.get());
+        }
+    }
+}

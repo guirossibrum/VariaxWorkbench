@@ -115,10 +115,12 @@ session starts. A missing metadata block exercises session cleanup and
 checked link release. A failed release suppresses a complete synthetic
 300/600 snapshot. A synthetic 500/700 full-buffer read uses the
 contributor-reported 32-word 0x3C framing, retains only the 873-word factory
-prefix, and validates the complete editable image. The injected checked-release
-failure withholds the result. Luca's observations describe one 500 on macOS
-with a Variax USB Interface. Installed firmware and native checked release
-remain unverified.
+prefix, and validates the complete editable image. Test-only GUI and CLI seams
+label the partial preview and identify the result kind and valid word span in
+JSON. Both fake paths withhold their results after a checked-release failure;
+they do not enable the normal GUI or CLI device actions for this family.
+Luca's observations describe one 500 on macOS with a Variax USB Interface.
+Installed firmware and native checked release remain unverified.
 
 1. Add the read-only GUI and matching CLI action through the shared family
    path, with unsupported routes identified explicitly.

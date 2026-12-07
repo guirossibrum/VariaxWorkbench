@@ -64,6 +64,55 @@ pub(super) struct DeviceSync {
     unsafe_store: bool,
     #[cfg(test)]
     fixture: Option<SyncFixture>,
+    #[cfg(feature = "test-support")]
+    electric_preview: Option<line6_devices::family::variax::electric_read::ReadResult>,
+}
+
+#[cfg(feature = "test-support")]
+impl DeviceSync {
+    #[cfg(test)]
+    fn read_electric_fake<L: line6_devices::session::Link>(
+        &mut self,
+        session: line6_devices::session::Session<'_, L>,
+        identity: &line6_devices::identity::Identity,
+        preset: Preset,
+        source: line6_devices::family::variax::electric_read::Source,
+        release: impl FnOnce(L) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.electric_preview = None;
+        let result = variax_workbench::variax_device_sync::read_electric_fake(
+            Action::ReadUnmodified,
+            session,
+            identity,
+            preset,
+            source,
+            release,
+        )?;
+        self.electric_preview = Some(result);
+        Ok(())
+    }
+
+    fn show_electric_preview(&self, ctx: &egui::Context) {
+        use line6_devices::family::variax::electric_read::ReadResult;
+        let Some(result) = &self.electric_preview else {
+            return;
+        };
+        egui::Window::new("Electric Variax read").show(ctx, |ui| match result {
+            ReadResult::Factory(words) => {
+                ui.label("Partial factory preview · words 0–872");
+                egui::ScrollArea::vertical()
+                    .max_height(300.0)
+                    .show(ui, |ui| {
+                        for (index, word) in words.iter().enumerate() {
+                            ui.monospace(format!("{index:04}  {word:06X}"));
+                        }
+                    });
+            }
+            ReadResult::Editable(_) => {
+                ui.label("Complete editable read · checksum verified");
+            }
+        });
+    }
 }
 
 impl DeviceSync {
@@ -440,6 +489,8 @@ impl VariaxEditor {
     }
 
     pub(super) fn sync_dialog(&mut self, ctx: &egui::Context) {
+        #[cfg(feature = "test-support")]
+        self.device_sync.show_electric_preview(ctx);
         if self.device_sync.busy() {
             egui::Modal::new(egui::Id::new("variax-sync-progress")).show(ctx, |ui| {
                 ui.heading("Guitar library");
@@ -865,6 +916,70 @@ mod tests {
     use crate::editor::tests::app;
     use std::time::SystemTime;
     use variax_workbench::{bundle::BundleFile, document::SlotBuffer};
+
+    #[test]
+    #[cfg(feature = "test-support")]
+    fn synthetic_electric_preview_waits_for_release_and_keeps_partial_distinct() {
+        use line6_devices::{
+            family::variax::electric_read::{ReadResult, Source},
+            session::{Quiet, Session},
+        };
+        use variax_workbench::variax_device_sync::electric_fixture::{Fake, identity};
+
+        for source in [Source::Factory, Source::Editable] {
+            let (ctx, mut app) = app();
+            let editor = app.variax_mut();
+            let had_document = editor.document.is_some();
+            let (link, closed) = Fake::new(source == Source::Factory, false);
+            let mut log = Quiet;
+            let action = Action::ReadUnmodified;
+            let session = Session::new(link, &action, &mut log);
+            editor
+                .device_sync
+                .read_electric_fake(
+                    session,
+                    &identity(),
+                    Preset::new(1, 0).unwrap(),
+                    source,
+                    Fake::finish,
+                )
+                .unwrap();
+            assert!(closed.get());
+            assert_eq!(editor.document.is_some(), had_document);
+            assert!(matches!(
+                (&editor.device_sync.electric_preview, source),
+                (Some(ReadResult::Factory(_)), Source::Factory)
+                    | (Some(ReadResult::Editable(_)), Source::Editable)
+            ));
+            let _ = ctx.run(Default::default(), |ctx| editor.sync_dialog(ctx));
+            let output = ctx.run(Default::default(), |ctx| editor.sync_dialog(ctx));
+            let expected = if source == Source::Factory {
+                "Partial factory preview · words 0–872"
+            } else {
+                "Complete editable read · checksum verified"
+            };
+            assert!(output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == expected)
+            }));
+            let (link, closed) = Fake::new(source == Source::Factory, true);
+            let session = Session::new(link, &action, &mut log);
+            assert!(
+                editor
+                    .device_sync
+                    .read_electric_fake(
+                        session,
+                        &identity(),
+                        Preset::new(1, 0).unwrap(),
+                        source,
+                        Fake::finish,
+                    )
+                    .is_err()
+            );
+            assert!(closed.get());
+            assert!(editor.device_sync.electric_preview.is_none());
+            assert_eq!(editor.document.is_some(), had_document);
+        }
+    }
 
     #[test]
     #[cfg(target_os = "linux")]

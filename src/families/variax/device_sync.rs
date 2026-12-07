@@ -178,3 +178,124 @@ mod electric_read_tests {
         assert!(released.get());
     }
 }
+
+#[cfg(all(test, feature = "test-support"))]
+pub(crate) mod electric_fixture {
+    use line6_devices::{
+        family::variax::procedures::{self, PROGRAM_BYTES},
+        identity::Identity,
+        session::{Link, Path, Request},
+    };
+    use std::{cell::Cell, collections::VecDeque, rc::Rc, time::Duration};
+
+    pub struct Fake {
+        words: [u32; 1092],
+        replies: VecDeque<Vec<u8>>,
+        clock: Duration,
+        closed: Rc<Cell<bool>>,
+        fail_release: bool,
+        expected_program: u8,
+        next_page: usize,
+        stage: u8,
+    }
+
+    impl Fake {
+        pub fn new(factory: bool, fail_release: bool) -> (Self, Rc<Cell<bool>>) {
+            let mut words = [0; 1092];
+            words[0] = 0x123456;
+            if factory {
+                words[873] = 0x654321;
+            } else {
+                let mut packed: [u8; PROGRAM_BYTES] = procedures::pack(&words);
+                procedures::set_firmware_checksum(&mut packed);
+                words[1091] = u32::from_be_bytes([0, packed[3273], packed[3274], packed[3275]]);
+            }
+            let closed = Rc::new(Cell::new(false));
+            (
+                Self {
+                    words,
+                    replies: VecDeque::new(),
+                    clock: Duration::ZERO,
+                    closed: Rc::clone(&closed),
+                    fail_release,
+                    expected_program: if factory { 9 } else { 64 },
+                    next_page: 0,
+                    stage: 0,
+                },
+                closed,
+            )
+        }
+
+        pub fn finish(self) -> Result<(), String> {
+            assert_eq!(self.stage, 3, "session was not closed");
+            assert_eq!(self.next_page, 35, "the complete buffer was not read");
+            self.closed.set(true);
+            if self.fail_release {
+                Err("synthetic checked release failed".into())
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    pub fn identity() -> Identity {
+        Identity {
+            manufacturer: [0, 1, 12],
+            family: 7,
+            member: 0,
+            version: [0; 4],
+        }
+    }
+
+    impl Link for Fake {
+        fn path(&self) -> Path {
+            Path::VariaxViaPodxt
+        }
+
+        fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+            use line6_devices::family::variax::{VariaxRequest, span_read::PresetSpan};
+            match self.stage {
+                0 => {
+                    assert_eq!(bytes, VariaxRequest::SessionOn.bytes());
+                    self.stage = 1;
+                }
+                1 => {
+                    assert_eq!(bytes, [0xc0, self.expected_program]);
+                    self.stage = 2;
+                }
+                2 if self.next_page < 35 => {
+                    let start = self.next_page * 32;
+                    let count = (1092 - start).min(32);
+                    let span = PresetSpan::new(start as u16, count as u16).unwrap();
+                    assert_eq!(bytes, span.bytes());
+                    let mut reply = vec![0xf0, 0, 1, 12, 7, 0, 0x3c];
+                    for &value in &self.words[start..start + count] {
+                        reply.extend((0..6).map(|i| ((value >> (4 * i)) & 15) as u8));
+                    }
+                    reply.push(0xf7);
+                    self.replies.push_back(reply);
+                    self.next_page += 1;
+                }
+                2 => {
+                    assert_eq!(bytes, VariaxRequest::SessionOff.bytes());
+                    self.stage = 3;
+                }
+                _ => panic!("unexpected write after session close"),
+            }
+            Ok(())
+        }
+
+        fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+            self.clock += wait;
+            Ok(self.replies.pop_front())
+        }
+
+        fn elapsed(&self) -> Duration {
+            self.clock
+        }
+
+        fn pause(&mut self, duration: Duration) {
+            self.clock += duration;
+        }
+    }
+}
