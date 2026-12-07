@@ -50,6 +50,9 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
   partial factory data, checksum ranges, read failure and injected release
   failure. Synthetic GUI and CLI seams distinguish a partial factory preview
   from a checksum-verified editable read after checked release.
+  Twelve 500/700-targeted archive proxies match the initialized original host
+  offline; the 300/600 factory prefixes differ and 500/700 factory inputs remain
+  unavailable.
   [Scope and evidence](reference/preset-files.md#electric-variax-500700-prerequisites).
 
 - The [#509 X3 dispatcher fixture](research/firmware-x3-dispatch.md#synthetic-tone-isolation-and-host-control-flow)
