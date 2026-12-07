@@ -43,6 +43,7 @@ fn read_interfaces(
 /// Read-only metadata for a device service. Published interfaces are not a
 /// claim or proof of availability to a client.
 pub struct Record {
+    pub product_id: u16,
     pub registry_id: u64,
     pub location_id: Option<u32>,
     pub address: Option<u8>,
@@ -285,7 +286,17 @@ pub fn records(_: u16, _: u16) -> Result<Vec<Record>, String> {
 
 #[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
 pub fn records(vendor: u16, product: u16) -> Result<Vec<Record>, String> {
-    retry_registry_query(|| read_records(vendor, product))
+    retry_registry_query(|| read_records(vendor, Some(product)))
+}
+
+#[cfg(all(target_os = "macos", any(test, feature = "test-support")))]
+pub fn vendor_records(_: u16) -> Result<Vec<Record>, String> {
+    Err("Test builds disable native device access.".into())
+}
+
+#[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
+pub fn vendor_records(vendor: u16) -> Result<Vec<Record>, String> {
+    retry_registry_query(|| read_records(vendor, None))
 }
 
 #[cfg(any(test, all(target_os = "macos", not(feature = "test-support"))))]
@@ -294,7 +305,7 @@ fn retry_registry_query<T>(mut read: impl FnMut() -> Result<T, String>) -> Resul
 }
 
 #[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
-fn read_records(vendor: u16, product: u16) -> Result<Vec<Record>, String> {
+fn read_records(vendor: u16, product: Option<u16>) -> Result<Vec<Record>, String> {
     let mut raw = 0;
     // IOServiceGetMatchingServices consumes the matching dictionary.
     let status = unsafe {
@@ -306,12 +317,14 @@ fn read_records(vendor: u16, product: u16) -> Result<Vec<Record>, String> {
     };
     let iterator = IoObject::new(raw).map(|iterator| std::iter::from_fn(move || iterator.next()));
     scan_matching_services(status, iterator, |device| {
+        let product_id = u16::try_from(device.number(c"idProduct")?).ok()?;
         if device.number(c"idVendor") != Some(vendor.into())
-            || device.number(c"idProduct") != Some(product.into())
+            || product.is_some_and(|expected| expected != product_id)
         {
             return None;
         }
         Some(Record {
+            product_id,
             registry_id: device.id()?,
             location_id: device.number(c"locationID").and_then(|value| {
                 u32::try_from(value)

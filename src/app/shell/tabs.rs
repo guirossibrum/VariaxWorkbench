@@ -65,6 +65,7 @@ pub(super) struct DeferredDiscard {
 }
 
 pub(super) struct EditorServices<'a> {
+    pub log: Option<&'a variax_workbench::session_log::SessionLog>,
     pub dialogs: &'a mut dyn FileDialogs,
     pub picker: &'a mut Picker<PickerAction>,
     #[allow(dead_code)] // Editor-lane migration, see docs/reference/non-blocking-pickers.md.

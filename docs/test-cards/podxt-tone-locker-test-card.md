@@ -7,7 +7,8 @@ channel switching and the two #222 stages have separate procedures.
 
 1. In the PODxt tab, use **New tone**, **New bundle**, and **New collection**.
    Save each as a new file. The new tone uses the supported PODxt Live fields
-   of Line 6 Edit's starter tone, with Variax linking explicitly off.
+   of Line 6 Edit's starter tone, with the legacy Variax family selected and
+   its model set to **Don't Control**.
 2. Open a copied PODxt library, export its HTML tone list, and check escaping
    with a tone name containing an ampersand. Keep all original files.
 3. A backup bundle uses the Line 6 Edit `L6BA` structure with `HEAD`,

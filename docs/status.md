@@ -31,6 +31,11 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- Passive Line 6 USB classification preserves shared-ID aliases and logs
+  redacted classifications; Linux and macOS fake inventory tests cover the
+  admitted and unsupported split. Windows and display coverage remain in
+  [#553](https://github.com/guirossibrum/VariaxWorkbench/issues/553).
+
 - PODxt Mod NOTE edits synchronize an active Delay NOTE's TIME in synthetic
   offline fixtures, including selecting Off again; see the [control matrix](reference/podxt-live-control-matrix.md#mod-notespeed-offline-behavior) (#29).
 - PODxt Delay NOTE edits synchronize active Mod SPEED in synthetic offline
@@ -127,6 +132,10 @@ Editors and CLI:
 - The Workbench HD desktop tab and `preset inspect FILE` share the read-only
   WB2P, WB2K and WB2B name preview. The adaptive layout replaces the HD500X
   desktop tab and its discovery entry. The HD500X CLI remains available ([#524](https://github.com/guirossibrum/VariaxWorkbench/issues/524)).
+- Workbench HD Device Info and `workbench-hd device-info` show unavailable
+  identity fields until an HD detection source is connected. The dialog's
+  Rescan uses shared detection; synthetic fixtures cover model labels and
+  interface artwork selection ([#537](https://github.com/guirossibrum/VariaxWorkbench/issues/537)).
 - Workbench HD loads a local factory bundle for read-only GUI and CLI preview.
   Tests cover CLI dispatch and a synthetic 12-bank, 60-slot desktop preview
   alongside an explicit editable opening of the same bundle
@@ -189,6 +198,10 @@ Editors and CLI:
 - Mixed PODxt Live and PODxt/PODxt Pro collections have a metadata-only GUI and CLI browser; synthetic checks retain the editable parser rejection and block writes and preview ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
 - PODxt Live collection folder naming accepts nonempty space-only names in the GUI and CLI; synthetic save and reopen checks cover preserved UTF-16 bytes and original ASCII-space decoding ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
 - PODxt editor New collection opens an unsaved empty Tone Locker collection; the distinct starter action retains its one-tone document. Offline GUI and CLI tests cover both routes and first-save cancellation ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
+- PODxt New Tone matches the original starter's 128 encoded controller bytes:
+  the legacy Variax family uses Don't Control, and hidden reverb pre-delay is
+  preserved without adding a knob. Offline tests cover GUI and CLI creation and
+  file round trips ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
 - PODxt library delete refuses locked-only selections before publishing; mixed and unlocked folder deletions retain their prior behavior ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
 - PODxt fixed-bank same-bank single-tone librarian moves share the checked file-editor reorder, with synthetic byte-preservation and rejection coverage ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
 - Offline PODxt Delay Heads, Bits, Stomp SYNWAVE both Stomp Harmony controls and Whammy Heel/Toe emit typed outcomes and share checked edits with the CLI; synthetic tests cover byte preservation and non-finite refusal ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).

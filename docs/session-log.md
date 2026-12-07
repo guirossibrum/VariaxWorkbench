@@ -1,5 +1,10 @@
 # Workbench session log
 
+Passive USB presence records use the bounded reasons `line6_admitted`,
+`line6_known_unsupported`, `line6_ambiguous`, and `line6_unknown`. These
+contain no product names, serial numbers or attachment paths and do not mean
+a device was opened or identified.
+
 Workbench writes a local JSON Lines log for each desktop session under `Documents/Rig Check/log/`. Each line carries the schema version, Unix timestamp in milliseconds, application version, build, revision, severity, platform, endpoint and event category. Every line also carries an opaque session ID. Related events share a process-local operation ID. A distinct child phase names its immediate parent operation. When a connection outcome has typed causal evidence from a different operation, it names that operation separately. A Variax reuse outcome can reference a completed live fetch only within the same log session. Package builds use the pinned source revision. Local builds record the Git checkout's commit when available.
 
 ## Format and locations
@@ -99,6 +104,7 @@ and preset names.
 | --- | --- | --- |
 | Shell and shared controls `ui` | Typed command, input and outcome. Operation and parent IDs correlate a click with dispatch, confirmation and affected tabs. | A background state can change without a click. The rendered connection card now has its own record. Other rendered surfaces have their existing action and result evidence. |
 | Workbench HD factory preview `ui`, `operation_finished` | `load_wb2_factory` records whether the local bundle loaded, was absent, or could not be opened or parsed. Failed operations are visible at ERROR. | The desktop and CLI show file errors. Paths and preset names stay out of the session log. |
+| Workbench HD Device Info `ui` | `open_wb2_device_info`, `close_wb2_device_info`, and `rescan_wb2_device_info` record dialog actions. Rescan uses the shared detection workflow. | No device name, serial number, or firmware value is logged. |
 | Workbench HD quit files `ui`, `operation_finished` | `save_wb2_quit_files` or `decline_wb2_quit_files` records the decision and aggregate save disposition. | The desktop and CLI show each result. Paths and source contents stay out of the log. |
 | Connection cards `connection_card` | The status branch actually painted for a logical card and generation, optional upstream card, and counts for visible sync progress. The same status produces one record across repaints. An update replaced before rendering produces zero records. | The shell can bind the read operation with `Connections::observe_sync_status`. Before binding, the card uses its own Workbench operation. Detail strings stay private. The sync attempt supplies the typed cause. [#384](https://github.com/guirossibrum/VariaxWorkbench/issues/384) |
 | Discovery and scheduling `connection`, `route_use`, `timed_check` | Production records identify route class, verification, retry delay and publication, contention and known holder, wait duration, timed-check purpose, interruption cause, and a verified recovery's earlier attempt. | Continue validating correlated startup scenarios and native evidence. [#384](https://github.com/guirossibrum/VariaxWorkbench/issues/384) |

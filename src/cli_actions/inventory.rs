@@ -153,6 +153,8 @@ gui_inventory! {
       ];
     }
     ShellAction {
+      workbench(W::Wb2DeviceInfo) => [OpenWb2DeviceInfo, CloseWb2DeviceInfo,];
+      workbench(W::DeviceList) => [RescanWb2DeviceInfo,];
       workbench(W::Wb2Quit) => [SaveWb2QuitFiles, DeclineWb2QuitFiles,];
       workbench(W::Wb2Factory) => [LoadWb2Factory,];
       workbench(W::Wb2OpenPreset) => [OpenWb2Preset,];

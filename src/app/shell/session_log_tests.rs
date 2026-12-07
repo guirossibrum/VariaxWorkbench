@@ -819,6 +819,37 @@ fn deferred_variax_open_keeps_the_shell_operation_when_its_picker_is_discarded()
 }
 
 #[test]
+fn workbench_hd_device_info_actions_are_logged_without_identity_data() {
+    let ctx = egui::Context::default();
+    let mut app = empty_shell(&ctx);
+    let root = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(root.path().join("logs")), Severity::Trace);
+    app.session_log_panel.use_log(log.clone());
+    app.new_tab(&workbench_hd_panel::FAMILY);
+    click(&mut app, &ctx, "Device Info…");
+    click(&mut app, &ctx, "Rescan");
+    frame(&mut app, &ctx, vec![]);
+    click(&mut app, &ctx, "Close");
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let records = shell_records(&text);
+    for id in [
+        "open_wb2_device_info",
+        "rescan_wb2_device_info",
+        "close_wb2_device_info",
+    ] {
+        assert!(
+            records.iter().any(|record| record["action"]["id"] == id),
+            "missing {id}: {text}"
+        );
+    }
+    assert!(!text.contains("2.23"));
+    assert!(!text.contains("JTV-69"));
+    assert!(!text.contains("\"category\":\"transport\""));
+}
+
+#[test]
 fn workbench_hd_open_and_save_as_use_the_shared_picker_and_log_redacted_results() {
     let ctx = egui::Context::default();
     let mut app = empty_shell(&ctx);

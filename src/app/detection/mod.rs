@@ -46,7 +46,8 @@ use std::sync::atomic::AtomicBool;
 use variax_workbench::device_probe::{MetadataError, UsbDevice};
 use variax_workbench::firmware_notice::FirmwareNotice;
 use variax_workbench::session_log::{
-    ConnectionOutcome, ConnectionReason, ConnectionStage, Endpoint, Operation as TraceOperation,
+    ConnectionOutcome, ConnectionReason, ConnectionRoute, ConnectionStage, Endpoint,
+    Operation as TraceOperation,
 };
 
 #[cfg(all(test, feature = "usb"))]
@@ -249,7 +250,7 @@ impl PresenceSource for CachedUsbPresence {
 #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
 use line6_devices::transport::usb::{
     macos::{passive_readiness_message, single_podxt},
-    macos_inventory::{ObservedPodxt, assess_candidate, connection_candidate, inventory},
+    macos_inventory::{ObservedPodxt, assess_candidate, connection_candidate},
 };
 
 #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
@@ -273,11 +274,9 @@ struct MacUsbObservation {
 impl PresenceSource for MacUsbPresence {
     fn usb_devices(&self) -> Result<Vec<UsbDevice>, MetadataError> {
         use variax_workbench::hardware_gates::{Gate, run_if_unlocked};
-        let records =
-            run_if_unlocked(Gate::OsDiscovery, inventory).map_err(MetadataError::Unreadable)?;
-        let direct = run_if_unlocked(
+        let (records, direct, other) = run_if_unlocked(
             Gate::OsDiscovery,
-            line6_devices::transport::usb::variax_interface::attachments,
+            line6_devices::transport::usb::macos_inventory::vendor_inventory,
         )
         .map_err(MetadataError::Unreadable)?;
         let mut variax = self.variax.borrow_mut();
@@ -354,6 +353,16 @@ impl PresenceSource for MacUsbPresence {
                 vendor_id: 0x0e41,
                 product_id: 0x534d,
                 product: Some("Variax USB Interface".into()),
+                bcd_device: None,
+                interfaces: Vec::new(),
+            });
+        }
+        for (registry_id, product_id) in other {
+            devices.push(UsbDevice {
+                sysfs_name: format!("macOS USB entry {registry_id}"),
+                vendor_id: 0x0e41,
+                product_id,
+                product: None,
                 bcd_device: None,
                 interfaces: Vec::new(),
             });
@@ -1406,6 +1415,29 @@ impl DetectionService {
                     }
                 }
                 replaced => {
+                    use variax_workbench::device_probe::{Line6Product, classify_line6_usb};
+                    if let Some(classification) = classify_line6_usb(id.0, id.1) {
+                        let reason = match classification {
+                            Line6Product::Admitted => ConnectionReason::Line6Admitted,
+                            Line6Product::Known(names) if names.len() > 1 => {
+                                ConnectionReason::Line6Ambiguous
+                            }
+                            Line6Product::Known(_) => ConnectionReason::Line6KnownUnsupported,
+                            Line6Product::Unknown => ConnectionReason::Line6Unknown,
+                        };
+                        trace_root
+                            .as_ref()
+                            .map_or_else(
+                                || TraceOperation::begin(Endpoint::Workbench),
+                                |root| root.child(Endpoint::Workbench),
+                            )
+                            .connection_reason(
+                                ConnectionRoute::Unspecified,
+                                ConnectionStage::Presence,
+                                ConnectionOutcome::Observed,
+                                reason,
+                            );
+                    }
                     #[cfg(feature = "usb")]
                     if let Some(replaced) = &replaced {
                         replaced.podxt_saves.interrupt();

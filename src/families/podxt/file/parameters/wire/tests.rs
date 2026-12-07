@@ -75,7 +75,7 @@ fn new_documents_have_local_defaults_and_html_is_escaped() {
     assert_eq!(collection.entry_count(), 1);
     assert!(collection.membership_editable(0));
     let tone = collection.tone(0, 0).unwrap().to_podxt_payload().unwrap();
-    assert_eq!(tone[32 + 101], 127);
+    assert_eq!(tone[32 + 101], 0);
     assert_eq!(
         (u16::from(tone[32 + 89]) << 7) | u16::from(tone[32 + 90]),
         1200
@@ -88,4 +88,42 @@ fn new_documents_have_local_defaults_and_html_is_escaped() {
     let html = std::fs::read_to_string(&path).unwrap();
     assert!(html.contains("&lt;Tone &amp; Co.&gt;"));
     assert!(save_podxt_html(&path, [("1A", "Other")]).is_err());
+}
+
+#[test]
+fn starter_controllers_match_original_default_tone_projection() {
+    // Line 6 Edit 3.06 Default Tone / EncodePatch, independently checked in
+    // #29 issuecomment-7494134578. These are synthetic controller values only.
+    let original: [u8; 128] = [
+        0, 0, 0, 0, 63, 0, 0, 127, 0, 127, 0, 0, 0, 62, 62, 63, 63, 61, 25, 0, 10, 64, 0, 0, 0, 0,
+        0, 0, 0, 4, 31, 6, 0, 64, 63, 64, 127, 0, 0, 64, 64, 127, 28, 0, 0, 0, 0, 127, 0, 0, 0, 0,
+        63, 63, 63, 0, 63, 127, 0, 0, 36, 37, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 65, 0,
+        127, 64, 64, 0, 0, 0, 64, 0, 127, 0, 9, 48, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 99,
+        0, 0, 0, 0, 0, 127, 0, 0, 64, 0, 64, 64, 0, 64, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    let tone = PodTone::new_podxt_tone("Default Tone").unwrap();
+    let payload = tone.to_podxt_payload().unwrap();
+    assert_eq!(&payload[32..], original);
+    assert_eq!(pod_variax_link(&payload).family, 0);
+    assert_eq!(pod_variax_link(&payload).model, 0);
+}
+
+#[test]
+fn hidden_reverb_predelay_survives_payload_and_file_roundtrip_without_a_control() {
+    let mut source = PodTone::new_podxt_tone("Default Tone")
+        .unwrap()
+        .to_podxt_payload()
+        .unwrap();
+    for value in 0..=127 {
+        source[32 + 40] = value;
+        let tone = PodTone::from_podxt_payload(&source, ContainerKind::L6pa).unwrap();
+        let reopened = PodTone::parse(tone.as_bytes().to_vec()).unwrap();
+        assert_eq!(reopened.to_podxt_payload().unwrap()[32 + 40], value);
+        assert!(
+            reopened
+                .table_controls(0)
+                .iter()
+                .all(|row| row.parameter.key != "REVERB_PREDELAY")
+        );
+    }
 }

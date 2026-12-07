@@ -21,7 +21,7 @@ fn variax_new_model_matches_original_settings() {
 
 #[test]
 #[ignore = "requires the local Line 6 Edit Java encoder output"]
-fn podxt_new_tone_controller_projection_records_remaining_differences() {
+fn podxt_new_tone_controller_projection_matches_original() {
     let java_defaults =
         fs::read_to_string(std::env::var_os("PODXT_DEFAULT_JAVA_CONTROLLERS").unwrap()).unwrap();
     let mut expected = [0; 128];
@@ -41,8 +41,7 @@ fn podxt_new_tone_controller_projection_records_remaining_differences() {
         .enumerate()
         .filter_map(|(cc, (&original, &rust))| (original != rust).then_some((cc, original, rust)))
         .collect();
-    // Track the two observed default differences until the PODxt path is aligned.
-    assert_eq!(differences, [(40, 64, 0), (101, 0, 127)]);
+    assert!(differences.is_empty(), "{differences:?}");
 }
 
 #[test]

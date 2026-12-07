@@ -79,6 +79,39 @@ pub(super) fn factory(args: &[OsString]) -> Result<(), CommandError> {
     Ok(())
 }
 
+pub(super) fn device_info(args: &[OsString]) -> Result<(), CommandError> {
+    if !args.is_empty() {
+        return Err(CommandError::usage(format!(
+            "Usage: variax-workbench {}",
+            WorkbenchCommand::Wb2DeviceInfo.spec().usage()
+        )));
+    }
+    let _log = session_log::start(variax_workbench::output_paths::log());
+    Operation::begin(Endpoint::WorkbenchHd).ui(
+        Control::ShellCommand,
+        UiAction::ShellCommand {
+            id: session_log::ShellAction::OpenWb2DeviceInfo,
+            input: ShellInput::Cli,
+        },
+        Disposition::Applied,
+    );
+    let info = variax_workbench::workbench_hd_device_info::Observation::default();
+    outputln!(
+        "Device: {}",
+        info.device_label().as_deref().unwrap_or("Unavailable")
+    )?;
+    outputln!(
+        "Version: {}",
+        info.firmware.as_deref().unwrap_or("Unavailable")
+    )?;
+    outputln!(
+        "Interface: {}",
+        info.interface
+            .map_or("Unavailable", |interface| interface.label())
+    )?;
+    Ok(())
+}
+
 pub(super) fn quit(args: &[OsString]) -> Result<(), CommandError> {
     use variax_workbench::workbench_hd_quit::{Decision, FileOutcome, SessionFiles};
 
