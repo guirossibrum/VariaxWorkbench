@@ -176,6 +176,7 @@ Editors and CLI:
 - Offline PODxt Delay Heads, Bits, Stomp SYNWAVE both Stomp Harmony controls and Whammy Heel/Toe emit typed outcomes and share checked edits with the CLI; synthetic tests cover byte preservation and non-finite refusal ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
 - Delay Heads on both admitted models uses the source fuzzy-low choice for GUI and CLI display while preserving the raw word until an explicit edit; offline tests cover boundaries and byte preservation ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
 - Delay Bits on model `0x0202000d` shares that display lookup, including ambiguous ties; offline GUI and CLI tests cover cancellation and explicit choice without implicit writes ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
+- Stomp SYNWAVE uses the shared fuzzy-low display over its eight source keys, with ties identified and raw bytes preserved until explicit edits; offline tests cover GUI and CLI paths ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
 - PODxt, PODxt Pro and PODxt Live individual IFF files retain their target,
   version and opaque bytes through offline saves. Five synthetic offline
   tests cover tone and setup round trips, GuitarPort compatibility, invalid

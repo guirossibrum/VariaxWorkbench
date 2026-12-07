@@ -5049,6 +5049,49 @@ fn stomp_harmony_library_and_bundle_paths_round_trip_offline_edits() {
 }
 
 #[test]
+fn stomp_wave_display_uses_eight_source_keys_and_fuzzy_low() {
+    let choices = StompWaveSelection::ALL;
+    for (index, choice) in choices.into_iter().enumerate() {
+        let key = f32::from_bits(choice.float_bits());
+        assert_eq!(
+            StompWaveSelection::display_for_bits(key.to_bits()),
+            StompWaveDisplay::Unique(choice)
+        );
+        assert_eq!(
+            StompWaveSelection::display_for_bits(key.next_down().to_bits()),
+            index
+                .checked_sub(1)
+                .map(|i| StompWaveDisplay::Unique(choices[i]))
+                .unwrap_or(StompWaveDisplay::NoMatch)
+        );
+        assert_eq!(
+            StompWaveSelection::display_for_bits(key.next_up().to_bits()),
+            StompWaveDisplay::Unique(choice)
+        );
+    }
+    assert_eq!(
+        StompWaveSelection::display_for_bits(0.6f32.to_bits()),
+        StompWaveDisplay::Unique(StompWaveSelection::Wave5)
+    );
+    assert_eq!(
+        StompWaveSelection::display_for_bits(1.0f32.to_bits()),
+        StompWaveDisplay::Unique(StompWaveSelection::Wave8)
+    );
+    for value in [f32::NAN, f32::NEG_INFINITY, -1.0] {
+        assert_eq!(
+            StompWaveSelection::display_for_bits(value.to_bits()),
+            StompWaveDisplay::NoMatch
+        );
+    }
+    for value in [f32::INFINITY, f32::MAX] {
+        assert_eq!(
+            StompWaveSelection::display_for_bits(value.to_bits()),
+            StompWaveDisplay::Ambiguous
+        );
+    }
+}
+
+#[test]
 fn stomp_wave_choices_match_exact_source_bits_and_all_eight_layouts() {
     let expected = [
         0xbb81_0204,

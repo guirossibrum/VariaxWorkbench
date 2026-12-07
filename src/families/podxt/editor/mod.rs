@@ -1672,12 +1672,17 @@ impl PodxtEditor {
                         pod_preset::StompWaveValue::Known(choice) => Some(choice),
                         pod_preset::StompWaveValue::Unknown { .. } => None,
                     };
-                    let mut selected = previous;
+                    let display = match current {
+                        pod_preset::StompWaveValue::Known(choice) => pod_preset::StompWaveDisplay::Unique(choice),
+                        pod_preset::StompWaveValue::Unknown { raw_bits } => pod_preset::StompWaveSelection::display_for_bits(raw_bits),
+                    };
+                    let mut selected = None;
                     let mut selected_input = None;
                     let selected_text = match current {
                         pod_preset::StompWaveValue::Known(choice) => choice.label().to_owned(),
                         pod_preset::StompWaveValue::Unknown { raw_bits } => {
-                            format!("Unknown float 0x{raw_bits:08x}")
+                            let prefix = if display == pod_preset::StompWaveDisplay::Ambiguous { "Ambiguous SYNWAVE" } else { "Unknown float" };
+                            format!("{prefix} 0x{raw_bits:08x}")
                         }
                     };
                     ui.horizontal_wrapped(|ui| {
@@ -1686,17 +1691,17 @@ impl PodxtEditor {
                             ui.small(selected_text);
                         }
                         for choice in pod_preset::StompWaveSelection::ALL {
-                            let _response =
-                                ui.selectable_value(&mut selected, Some(choice), choice.label());
-                            if _response.changed() {
-                                selected_input = Some(diagnostics::click_input(&_response).unwrap_or(diagnostics::PodxtInput::Other));
+                            let _response = ui.selectable_label(display == pod_preset::StompWaveDisplay::Unique(choice), choice.label());
+                            if let Some(input) = diagnostics::click_input(&_response) {
+                                selected = Some(choice);
+                                selected_input = Some(input);
                             }
                             #[cfg(test)]
                             self.pod_stomp_wave_choices.insert(choice, _response.rect);
                         }
                     });
-                    if selected != previous
-                        && let (Some(index), Some(choice)) = (self.pod_selected, selected)
+                    if let (Some(index), Some(choice)) = (self.pod_selected, selected)
+                        && Some(choice) != previous
                     {
                         let result = self.edit_pod_tone(index, |tone| {
                             tone.set_stomp_wave_selection(choice)
