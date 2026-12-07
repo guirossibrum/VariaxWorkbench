@@ -179,6 +179,7 @@ Editors and CLI:
 - Stomp SYNWAVE uses the shared fuzzy-low display over its eight source keys, with ties identified and raw bytes preserved until explicit edits; offline tests cover GUI and CLI paths ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
 - Both Stomp Harmony selectors display their distinct source fuzzy-low labels or ambiguity while retaining raw bytes through GUI staging and CLI inspection ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
 - Offline PODxt Whammy Heel/Toe inspection shows the source-derived integer labels alongside existing normalized controls and mapped CLI values; formatting does not change the stored words ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
+- PODxt file-edit help identifies both amp-default flags as compatibility no-ops; a synthetic CLI comparison checks that each preserves all bytes outside the selected amp model ID ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
 - PODxt, PODxt Pro and PODxt Live individual IFF files retain their target,
   version and opaque bytes through offline saves. Five synthetic offline
   tests cover tone and setup round trips, GuitarPort compatibility, invalid

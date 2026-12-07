@@ -138,7 +138,8 @@ pub(super) fn print_help() -> Result<(), CommandError> {
          Edit options may be repeated and run in order. --set accepts the displayed numeric value.\n\
          --choice accepts a choice ID from controls (decimal or 0x hexadecimal).\n\
          --whammy-heel and --whammy-toe accept normalized positions from 0 to 1.\n\
-         Amp model changes use the editor's defaults policy. --keep-amp-settings disables it.\n\
+         Offline amp model changes preserve stored controls. --load-amp-defaults and\n\
+         --keep-amp-settings are accepted for compatibility and have no effect on file edits.\n\
          --packs is a bit mask: 1 Metal Shop, 2 Collector Classics, 4 FX Junkie, 8 Bass Expansion.\n\
          Metadata fields: song, guitarist, band, author, pickup-type, pickup-position, style, notes.\n\
          Writes create new files. Removal and EQ reset require --confirm."

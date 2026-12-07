@@ -92,7 +92,8 @@ rows. The existing pre-open cancellation with a missing source, library and
 bundle operations, interactive editor sessions and in-memory unit tests remain
 outside this inventory. The comparison key uses the exact source bytes,
 ordered edit options and output occupancy. Temporary paths and the
-compatibility-only `--keep-amp-settings` flag add no cases.
+compatibility-only `--keep-amp-settings` and `--load-amp-defaults` flags add no
+cases; neither changes offline file edits.
 
 | Saved-tone CLI cases | Accepted | Refused |
 | --- | ---: | ---: |

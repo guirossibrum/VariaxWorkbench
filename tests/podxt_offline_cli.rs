@@ -46,6 +46,45 @@ fn podxt_help_matches_registry_and_describes_file_safety() {
     }
     assert!(help.contains("--cancel"));
     assert!(help.contains("require --confirm"));
+    for args in [&["--help"][..], &["edit", "--help"][..]] {
+        let help = success(cli(args));
+        assert!(help.contains("Offline amp model changes preserve stored controls"));
+        assert!(help.contains("--load-amp-defaults"));
+        assert!(help.contains("--keep-amp-settings"));
+        assert!(help.contains("no effect on file edits"));
+    }
+}
+
+#[test]
+fn offline_amp_default_flags_preserve_the_same_model_change_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.l6t");
+    let original = include_bytes!("fixtures/podxt-whammy-synthetic.l6t");
+    fs::write(&source, original).unwrap();
+    let model = original
+        .windows(8)
+        .position(|w| w == [0, 2, 0, 0x1a, 0, 3, 0, 0])
+        .unwrap();
+    let mut expected = original.to_vec();
+    expected[model..model + 4].copy_from_slice(&0x0002_0001u32.to_be_bytes());
+    let mut outputs = Vec::new();
+    for flag in ["--load-amp-defaults", "--keep-amp-settings"] {
+        let output = dir.path().join(format!("{}.l6t", &flag[2..]));
+        success(cli([
+            "edit",
+            source.to_str().unwrap(),
+            output.to_str().unwrap(),
+            flag,
+            "--choice",
+            "AMP_MODEL",
+            "0x20001",
+        ]));
+        let bytes = fs::read(output).unwrap();
+        assert_eq!(bytes, expected);
+        outputs.push(bytes);
+    }
+    assert_eq!(outputs[0], outputs[1]);
+    assert_eq!(fs::read(source).unwrap(), original);
 }
 
 #[test]
