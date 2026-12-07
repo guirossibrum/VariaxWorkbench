@@ -70,28 +70,6 @@ pub(super) struct DeviceSync {
 
 #[cfg(feature = "test-support")]
 impl DeviceSync {
-    #[cfg(test)]
-    fn read_electric_fake<L: line6_devices::session::Link>(
-        &mut self,
-        session: line6_devices::session::Session<'_, L>,
-        identity: &line6_devices::identity::Identity,
-        preset: Preset,
-        source: line6_devices::family::variax::electric_read::Source,
-        release: impl FnOnce(L) -> Result<(), String>,
-    ) -> Result<(), String> {
-        self.electric_preview = None;
-        let result = variax_workbench::variax_device_sync::read_electric_fake(
-            Action::ReadUnmodified,
-            session,
-            identity,
-            preset,
-            source,
-            release,
-        )?;
-        self.electric_preview = Some(result);
-        Ok(())
-    }
-
     fn show_electric_preview(&self, ctx: &egui::Context) {
         use line6_devices::family::variax::electric_read::ReadResult;
         let Some(result) = &self.electric_preview else {
@@ -684,6 +662,10 @@ impl VariaxEditor {
         rows: &[Row],
         trace: Operation,
     ) -> Result<(), String> {
+        #[cfg(feature = "test-support")]
+        {
+            self.device_sync.electric_preview = None;
+        }
         if !self.sync_rows_ready(action, rows) {
             return Err("The guitar library action is unavailable.".into());
         }
@@ -881,6 +863,10 @@ impl VariaxEditor {
     }
 
     fn finish_device_sync(&mut self, action: Action, report: Report) {
+        #[cfg(feature = "test-support")]
+        {
+            self.device_sync.electric_preview = report.electric_read;
+        }
         self.device_sync.unsafe_store |= report.store_unknown || report.bank_store_unknown;
         let count = report.verified.len();
         let names = report.bank_names.len();
@@ -918,66 +904,129 @@ mod tests {
     use variax_workbench::{bundle::BundleFile, document::SlotBuffer};
 
     #[test]
-    #[cfg(feature = "test-support")]
-    fn synthetic_electric_preview_waits_for_release_and_keeps_partial_distinct() {
+    #[cfg(all(feature = "test-support", target_os = "linux"))]
+    fn synthetic_electric_read_follows_confirmed_gui_action_and_checked_release() {
+        use egui::{Event, PointerButton, Pos2, Rect};
         use line6_devices::{
             family::variax::electric_read::{ReadResult, Source},
             session::{Quiet, Session},
         };
         use variax_workbench::variax_device_sync::electric_fixture::{Fake, identity};
 
-        for source in [Source::Factory, Source::Editable] {
-            let (ctx, mut app) = app();
-            let editor = app.variax_mut();
-            let had_document = editor.document.is_some();
-            let (link, closed) = Fake::new(source == Source::Factory, false);
+        fn fixture<const FACTORY: bool, const FAIL: bool>(
+            action: Action,
+            batch: Batch<'_>,
+            _: &AtomicBool,
+        ) -> Report {
+            assert_eq!(action, Action::ReadUnmodified);
+            assert_eq!(batch.models.len(), 1);
+            assert!(batch.banks.is_empty());
+            let (link, closed) = Fake::new(FACTORY, FAIL);
             let mut log = Quiet;
-            let action = Action::ReadUnmodified;
             let session = Session::new(link, &action, &mut log);
-            editor
-                .device_sync
-                .read_electric_fake(
-                    session,
-                    &identity(),
-                    Preset::new(1, 0).unwrap(),
-                    source,
-                    Fake::finish,
-                )
-                .unwrap();
-            assert!(closed.get());
-            assert_eq!(editor.document.is_some(), had_document);
-            assert!(matches!(
-                (&editor.device_sync.electric_preview, source),
-                (Some(ReadResult::Factory(_)), Source::Factory)
-                    | (Some(ReadResult::Editable(_)), Source::Editable)
-            ));
-            let _ = ctx.run(Default::default(), |ctx| editor.sync_dialog(ctx));
-            let output = ctx.run(Default::default(), |ctx| editor.sync_dialog(ctx));
-            let expected = if source == Source::Factory {
-                "Partial factory preview · words 0–872"
+            let source = if FACTORY {
+                Source::Factory
             } else {
-                "Complete editable read · checksum verified"
+                Source::Editable
             };
-            assert!(output.shapes.iter().any(|shape| {
-                matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == expected)
-            }));
-            let (link, closed) = Fake::new(source == Source::Factory, true);
-            let session = Session::new(link, &action, &mut log);
-            assert!(
-                editor
-                    .device_sync
-                    .read_electric_fake(
-                        session,
-                        &identity(),
-                        Preset::new(1, 0).unwrap(),
-                        source,
-                        Fake::finish,
-                    )
-                    .is_err()
+            let result = variax_workbench::variax_device_sync::read_electric_fake(
+                action,
+                session,
+                &identity(),
+                batch.models[0].position,
+                source,
+                Fake::finish,
             );
             assert!(closed.get());
-            assert!(editor.device_sync.electric_preview.is_none());
-            assert_eq!(editor.document.is_some(), had_document);
+            match result {
+                Ok(result) => Report {
+                    electric_read: Some(result),
+                    ..Default::default()
+                },
+                Err(error) => Report {
+                    error: Some(error),
+                    ..Default::default()
+                },
+            }
+        }
+
+        for (factory, fail, fixture) in [
+            (true, false, fixture::<true, false> as SyncFixture),
+            (false, false, fixture::<false, false> as SyncFixture),
+            (true, true, fixture::<true, true> as SyncFixture),
+            (false, true, fixture::<false, true> as SyncFixture),
+        ] {
+            let (ctx, mut app) = app();
+            ctx.style_mut(|style| style.animation_time = 0.);
+            let editor = app.variax_mut();
+            let preferences = tempfile::tempdir().unwrap();
+            editor.preferences_path = Some(preferences.path().join("editor-preferences.txt"));
+            let tab = verified_tab();
+            editor.observe_device(Some(&tab));
+            editor
+                .adopt_startup_library(
+                    BundleFile::new_default_bundle().unwrap(),
+                    LibraryOrigin::AttachedDownload(SystemTime::UNIX_EPOCH, tab.device.key),
+                )
+                .unwrap();
+            editor.document.as_mut().unwrap().select(1, 0).unwrap();
+            editor.change(|model| model.rename("Preserve this edit"));
+            let before = editor.document.as_ref().unwrap().as_bytes().to_vec();
+            editor.device_sync.fixture = Some(fixture);
+            editor.confirm_position_action(Action::ReadUnmodified, (1, 0), diagnostics::begin());
+            assert!(editor.device_sync.prompting());
+            let frame = |editor: &mut VariaxEditor, events| {
+                let _ = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800., 600.))),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| editor.sync_dialog(ctx),
+                );
+            };
+            frame(editor, vec![]);
+            frame(editor, vec![]);
+            let pos = editor.slot_file_buttons["sync-confirm"].center();
+            let pointer = |pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            frame(editor, vec![Event::PointerMoved(pos), pointer(true)]);
+            frame(editor, vec![pointer(false)]);
+            assert!(
+                editor.device_sync.busy(),
+                "prompt={} error={:?} ready={}",
+                editor.device_sync.prompting(),
+                editor.error,
+                editor.sync_rows_ready(Action::ReadUnmodified, &[Row::Model((1, 0))])
+            );
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            while editor.device_sync.busy() {
+                assert!(std::time::Instant::now() < deadline);
+                editor.poll_device_sync(&ctx);
+                std::thread::yield_now();
+            }
+            assert_eq!(editor.document.as_ref().unwrap().as_bytes(), before);
+            if fail {
+                assert!(editor.device_sync.electric_preview.is_none());
+                assert!(editor.error.as_ref().unwrap().contains("release"));
+            } else {
+                assert!(matches!(
+                    (&editor.device_sync.electric_preview, factory),
+                    (Some(ReadResult::Factory(_)), true) | (Some(ReadResult::Editable(_)), false)
+                ));
+                let _ = ctx.run(Default::default(), |ctx| editor.sync_dialog(ctx));
+                let output = ctx.run(Default::default(), |ctx| editor.sync_dialog(ctx));
+                let expected = if factory {
+                    "Partial factory preview · words 0–872"
+                } else {
+                    "Complete editable read · checksum verified"
+                };
+                assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == expected)));
+            }
         }
     }
 

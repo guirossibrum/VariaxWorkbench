@@ -68,6 +68,8 @@ pub struct Target {
 
 #[derive(Default)]
 pub struct Report {
+    #[cfg(feature = "test-support")]
+    pub electric_read: Option<line6_devices::family::variax::electric_read::ReadResult>,
     pub verified: Vec<ModelUpdate>,
     pub bank_names: Vec<(usize, String)>,
     pub sent_banks: Vec<u8>,

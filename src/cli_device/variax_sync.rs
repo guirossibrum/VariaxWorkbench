@@ -150,13 +150,49 @@ impl Request {
 }
 
 pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), CommandError> {
+    let _guard = crate::session_log::start(crate::output_paths::log());
+    let (report, json) = dispatch(
+        command,
+        args,
+        super::require_native_devices,
+        |request, trace| {
+            #[cfg(all(not(test), feature = "usb", target_os = "linux"))]
+            {
+                let data_root = crate::session_log::default_data_root();
+                workflow::variax_sync::run(
+                    request,
+                    trace,
+                    system_inventory,
+                    &native::Native,
+                    data_root.as_deref(),
+                )
+            }
+            #[cfg(not(all(not(test), feature = "usb", target_os = "linux")))]
+            {
+                let _ = (request, trace);
+                Report::failed(CommandError::refused(
+                    "Variax library device actions are unavailable in this build.",
+                ))
+            }
+        },
+    )?;
+    if report.units.is_empty() && report.error.is_none() && !json {
+        outputln!("No selected draft models need to be written.")?;
+        return Ok(());
+    }
+    output(report, json)
+}
+
+fn dispatch(
+    command: WorkbenchCommand,
+    args: &[OsString],
+    admit: impl FnOnce() -> Result<(), CommandError>,
+    execute: impl FnOnce(&Request, &Operation) -> Report,
+) -> Result<(Report, bool), CommandError> {
     let request = parse(command, args).map_err(CommandError::usage)?;
     if request.yes && request.confirm {
-        super::require_native_devices()?;
+        admit()?;
     }
-    #[cfg(all(not(test), feature = "usb", target_os = "linux"))]
-    let data_root = crate::session_log::default_data_root();
-    let _guard = crate::session_log::start(crate::output_paths::log());
     let trace = Operation::begin(Endpoint::Variax);
     let record_command = |disposition| {
         let command = match command {
@@ -217,24 +253,19 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
             Disposition::Accepted,
         );
         decision(Decision::Confirm, Disposition::Accepted);
-        #[cfg(all(not(test), feature = "usb", target_os = "linux"))]
-        let report = workflow::variax_sync::run(
-            &request,
-            &trace,
-            system_inventory,
-            &native::Native,
-            data_root.as_deref(),
-        );
-        #[cfg(not(all(not(test), feature = "usb", target_os = "linux")))]
-        let report = Report::failed(CommandError::refused(
-            "Variax library device actions are unavailable in this build.",
-        ));
-        #[cfg(all(not(test), feature = "usb", target_os = "linux"))]
+        let report = execute(&request, &trace);
+        #[cfg(any(
+            test,
+            all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+        ))]
         let cancelled = report
             .units
             .iter()
             .any(|unit| unit.state == State::Cancelled);
-        #[cfg(not(all(not(test), feature = "usb", target_os = "linux")))]
+        #[cfg(not(any(
+            test,
+            all(feature = "usb", any(target_os = "linux", target_os = "macos"))
+        )))]
         let cancelled = false;
         if cancelled {
             decision(Decision::Cancel, Disposition::Cancelled);
@@ -249,15 +280,14 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
         report
     };
     trace.finished(report.error.is_none());
-    if report.units.is_empty() && report.error.is_none() && !request.json {
-        outputln!("No selected draft models need to be written.")?;
-        return Ok(());
-    }
-    output(report, request.json)
+    Ok((report, request.json))
 }
 
 #[derive(Debug, Serialize)]
 pub(super) struct ResultRow {
+    #[cfg(all(test, feature = "test-support"))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub electric: Option<serde_json::Value>,
     pub verified: Vec<(u8, u8)>,
     pub pending: Vec<(u8, u8)>,
     pub store_unknown: bool,
@@ -342,37 +372,87 @@ mod electric_read_tests {
             "--json",
         ]
         .map(OsString::from);
-        let request = parse(WorkbenchCommand::DeviceVariaxReadUnmodified, &args).unwrap();
-        assert_eq!(request.action, Action::ReadUnmodified);
         for source in [Source::Factory, Source::Editable] {
-            let (link, closed) = Fake::new(source == Source::Factory, false);
-            let mut log = Quiet;
-            let session = Session::new(link, &request.action, &mut log);
-            let json =
-                read_electric_fake_json(&request, source, session, &identity(), Fake::finish)
-                    .unwrap();
-            assert!(closed.get());
-            match source {
-                Source::Factory => {
-                    assert_eq!(json["kind"], "factory_partial");
-                    assert_eq!(json["valid_span"]["word_count"], 873);
-                    assert_eq!(json["words"].as_array().unwrap().len(), 873);
-                    assert!(json.get("program").is_none());
-                }
-                Source::Editable => {
-                    assert_eq!(json["kind"], "editable_complete");
-                    assert_eq!(json["valid_span"]["word_count"], 1092);
-                    assert_eq!(json["program"].as_array().unwrap().len(), 3276);
-                    assert!(json.get("words").is_none());
+            for fail in [false, true] {
+                let (report, json) = dispatch(
+                    WorkbenchCommand::DeviceVariaxReadUnmodified,
+                    &args,
+                    || Ok(()),
+                    |request, _trace| {
+                        assert_eq!(request.action, Action::ReadUnmodified);
+                        let (link, closed) = Fake::new(source == Source::Factory, fail);
+                        let mut log = Quiet;
+                        let session = Session::new(link, &request.action, &mut log);
+                        let result = read_electric_fake_json(
+                            request,
+                            source,
+                            session,
+                            &identity(),
+                            Fake::finish,
+                        );
+                        assert!(closed.get());
+                        match result {
+                            Err(error) => Report::failed(error),
+                            Ok(electric) => Report {
+                                units: vec![UnitReport {
+                                    id: "synthetic".into(),
+                                    family: "variax",
+                                    model: "synthetic 500/700",
+                                    firmware: None,
+                                    route: "fake",
+                                    state: State::Verified,
+                                    operations: vec!["read"],
+                                    detail: None,
+                                    settings: None,
+                                    recall: None,
+                                    tone: None,
+                                    diagnostic: None,
+                                    backup: None,
+                                    edit: None,
+                                    stored_slot: None,
+                                    variax_recall: None,
+                                    variax_sync: Some(ResultRow {
+                                        electric: Some(electric),
+                                        verified: vec![],
+                                        pending: vec![],
+                                        store_unknown: false,
+                                        reloaded_banks: vec![],
+                                        sent_banks: vec![],
+                                        bank_store_unknown: false,
+                                        output: None,
+                                    }),
+                                }],
+                                error: None,
+                            },
+                        }
+                    },
+                )
+                .unwrap();
+                assert!(json);
+                let rendered: serde_json::Value =
+                    serde_json::from_str(&report.render(json).unwrap()).unwrap();
+                if fail {
+                    assert!(report.error.is_some());
+                    assert!(rendered["units"].as_array().unwrap().is_empty());
+                } else {
+                    assert!(report.error.is_none());
+                    let electric = &rendered["units"][0]["variax_sync"]["electric"];
+                    match source {
+                        Source::Factory => {
+                            assert_eq!(electric["kind"], "factory_partial");
+                            assert_eq!(electric["valid_span"]["word_count"], 873);
+                            assert_eq!(electric["words"].as_array().unwrap().len(), 873);
+                            assert!(electric.get("program").is_none());
+                        }
+                        Source::Editable => {
+                            assert_eq!(electric["kind"], "editable_complete");
+                            assert_eq!(electric["valid_span"]["word_count"], 1092);
+                            assert_eq!(electric["program"].as_array().unwrap().len(), 3276);
+                            assert!(electric.get("words").is_none());
+                        }
+                    }
                 }
             }
-            let (link, closed) = Fake::new(source == Source::Factory, true);
-            let session = Session::new(link, &request.action, &mut log);
-            assert!(
-                read_electric_fake_json(&request, source, session, &identity(), Fake::finish)
-                    .is_err()
-            );
-            assert!(closed.get());
         }
     }
 }
