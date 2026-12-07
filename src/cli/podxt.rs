@@ -571,6 +571,36 @@ pub(super) fn describe_controls(
         let value = control
             .bits
             .map(|bits| {
+                if control.parameter.key == "STOMP_PARAM2"
+                    && tone.stomp_harmony_1m335_selection().is_ok()
+                {
+                    return match StompHarmony1M335Selection::display_for_bits(bits) {
+                        variax_workbench::pod_preset::StompHarmonyDisplay::Unique(choice) => {
+                            format!("{bits:#x} ({})", choice.label())
+                        }
+                        variax_workbench::pod_preset::StompHarmonyDisplay::Ambiguous => {
+                            format!("{bits:#x} (ambiguous HARMONY_1M335)")
+                        }
+                        variax_workbench::pod_preset::StompHarmonyDisplay::NoMatch => {
+                            format!("{bits:#x}")
+                        }
+                    };
+                }
+                if control.parameter.key == "STOMP_PARAM3"
+                    && tone.stomp_harmony_1457_selection().is_ok()
+                {
+                    return match StompHarmony1457Selection::display_for_bits(bits) {
+                        variax_workbench::pod_preset::StompHarmonyDisplay::Unique(choice) => {
+                            format!("{bits:#x} ({})", choice.label())
+                        }
+                        variax_workbench::pod_preset::StompHarmonyDisplay::Ambiguous => {
+                            format!("{bits:#x} (ambiguous HARMONY_1457)")
+                        }
+                        variax_workbench::pod_preset::StompHarmonyDisplay::NoMatch => {
+                            format!("{bits:#x}")
+                        }
+                    };
+                }
                 if control.parameter.key == "STOMP_PARAM2" && tone.stomp_wave_selection().is_ok() {
                     return match StompWaveSelection::display_for_bits(bits) {
                         variax_workbench::pod_preset::StompWaveDisplay::Unique(choice) => {

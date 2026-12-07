@@ -1728,18 +1728,19 @@ impl PodxtEditor {
                 let harmony1 = self.pod_selected.and_then(|index| self.pod_library.tone(index))
                     .and_then(|tone| tone.stomp_harmony_1m335_selection().ok());
                 if let Some(current) = harmony1 {
+                    let display = match current { pod_preset::StompHarmonyValue::Known(choice) => pod_preset::StompHarmonyDisplay::Unique(choice), pod_preset::StompHarmonyValue::Unknown { raw_bits } => pod_preset::StompHarmony1M335Selection::display_for_bits(raw_bits) };
                     ui.horizontal_wrapped(|ui| {
                         ui.label("Stomp Harmony (-1/Maj3/5)");
-                        match current { pod_preset::StompHarmonyValue::Known(choice) => { ui.small(choice.label()); }, pod_preset::StompHarmonyValue::Unknown { raw_bits } => { ui.small(format!("Unknown float 0x{raw_bits:08x}")); } }
+                        match current { pod_preset::StompHarmonyValue::Known(choice) => { ui.small(choice.label()); }, pod_preset::StompHarmonyValue::Unknown { raw_bits } => { let prefix = if display == pod_preset::StompHarmonyDisplay::Ambiguous { "Ambiguous harmony" } else { "Unknown float" }; ui.small(format!("{prefix} 0x{raw_bits:08x}")); } }
                         for choice in pod_preset::StompHarmony1M335Selection::ALL {
                             let previous = match self.pod_harmony_pending { Some((index, pod_preset::StompHarmonyControl::Harmony1M335, PendingStompHarmony::Harmony1M335(choice))) if Some(index) == self.pod_selected => Some(choice), _ => match current { pod_preset::StompHarmonyValue::Known(choice) => Some(choice), _ => None } };
-                            let mut selected = previous;
-                            let _response = ui.selectable_value(&mut selected, Some(choice), choice.label());
+                            let shown = previous.map(pod_preset::StompHarmonyDisplay::Unique).unwrap_or(display);
+                            let _response = ui.selectable_label(shown == pod_preset::StompHarmonyDisplay::Unique(choice), choice.label());
                             #[cfg(test)] self.pod_harmony1_choices.insert(choice, _response.rect);
-                            if selected != previous && let Some(index) = self.pod_selected {
+                            if let Some(input) = diagnostics::click_input(&_response) && Some(choice) != previous && let Some(index) = self.pod_selected {
                                 self.pod_harmony_pending = Some((index, pod_preset::StompHarmonyControl::Harmony1M335, PendingStompHarmony::Harmony1M335(choice)));
                                 use variax_workbench::session_log::{Disposition, PodxtEditScope, PodxtEditValue};
-                                diagnostics::operation(ui.ctx()).podxt_extended_control(diagnostics::PodxtFileControl::StompHarmony1M335, PodxtEditScope::File, diagnostics::PodxtGesture::Choice(diagnostics::click_input(&_response).unwrap_or(diagnostics::PodxtInput::Other)), previous.map(|value| PodxtEditValue::Float32(f32::from_bits(value.float_bits()))), PodxtEditValue::Float32(f32::from_bits(choice.float_bits())), Disposition::Accepted);
+                                diagnostics::operation(ui.ctx()).podxt_extended_control(diagnostics::PodxtFileControl::StompHarmony1M335, PodxtEditScope::File, diagnostics::PodxtGesture::Choice(input), previous.map(|value| PodxtEditValue::Float32(f32::from_bits(value.float_bits()))), PodxtEditValue::Float32(f32::from_bits(choice.float_bits())), Disposition::Accepted);
                             }
                         }
                     });
@@ -1761,18 +1762,19 @@ impl PodxtEditor {
                 let harmony2 = self.pod_selected.and_then(|index| self.pod_library.tone(index))
                     .and_then(|tone| tone.stomp_harmony_1457_selection().ok());
                 if let Some(current) = harmony2 {
+                    let display = match current { pod_preset::StompHarmonyValue::Known(choice) => pod_preset::StompHarmonyDisplay::Unique(choice), pod_preset::StompHarmonyValue::Unknown { raw_bits } => pod_preset::StompHarmony1457Selection::display_for_bits(raw_bits) };
                     ui.horizontal_wrapped(|ui| {
                         ui.label("Stomp Harmony (-1/2/4/7)");
-                        match current { pod_preset::StompHarmonyValue::Known(choice) => { ui.small(choice.label()); }, pod_preset::StompHarmonyValue::Unknown { raw_bits } => { ui.small(format!("Unknown float 0x{raw_bits:08x}")); } }
+                        match current { pod_preset::StompHarmonyValue::Known(choice) => { ui.small(choice.label()); }, pod_preset::StompHarmonyValue::Unknown { raw_bits } => { let prefix = if display == pod_preset::StompHarmonyDisplay::Ambiguous { "Ambiguous harmony" } else { "Unknown float" }; ui.small(format!("{prefix} 0x{raw_bits:08x}")); } }
                         for choice in pod_preset::StompHarmony1457Selection::ALL {
                             let previous = match self.pod_harmony_pending { Some((index, pod_preset::StompHarmonyControl::Harmony1457, PendingStompHarmony::Harmony1457(choice))) if Some(index) == self.pod_selected => Some(choice), _ => match current { pod_preset::StompHarmonyValue::Known(choice) => Some(choice), _ => None } };
-                            let mut selected = previous;
-                            let _response = ui.selectable_value(&mut selected, Some(choice), choice.label());
+                            let shown = previous.map(pod_preset::StompHarmonyDisplay::Unique).unwrap_or(display);
+                            let _response = ui.selectable_label(shown == pod_preset::StompHarmonyDisplay::Unique(choice), choice.label());
                             #[cfg(test)] self.pod_harmony2_choices.insert(choice, _response.rect);
-                            if selected != previous && let Some(index) = self.pod_selected {
+                            if let Some(input) = diagnostics::click_input(&_response) && Some(choice) != previous && let Some(index) = self.pod_selected {
                                 self.pod_harmony_pending = Some((index, pod_preset::StompHarmonyControl::Harmony1457, PendingStompHarmony::Harmony1457(choice)));
                                 use variax_workbench::session_log::{Disposition, PodxtEditScope, PodxtEditValue};
-                                diagnostics::operation(ui.ctx()).podxt_extended_control(diagnostics::PodxtFileControl::StompHarmony1457, PodxtEditScope::File, diagnostics::PodxtGesture::Choice(diagnostics::click_input(&_response).unwrap_or(diagnostics::PodxtInput::Other)), previous.map(|value| PodxtEditValue::Float32(f32::from_bits(value.float_bits()))), PodxtEditValue::Float32(f32::from_bits(choice.float_bits())), Disposition::Accepted);
+                                diagnostics::operation(ui.ctx()).podxt_extended_control(diagnostics::PodxtFileControl::StompHarmony1457, PodxtEditScope::File, diagnostics::PodxtGesture::Choice(input), previous.map(|value| PodxtEditValue::Float32(f32::from_bits(value.float_bits()))), PodxtEditValue::Float32(f32::from_bits(choice.float_bits())), Disposition::Accepted);
                             }
                         }
                     });

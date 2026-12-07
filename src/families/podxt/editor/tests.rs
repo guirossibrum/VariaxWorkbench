@@ -4552,6 +4552,106 @@ fn amp_stomp_mod_delay_and_reverb_sliders_edit_selected_tone_and_quit_guard_keep
 }
 
 #[test]
+fn stomp_harmony_gui_discloses_ambiguous_raw_value_without_writing() {
+    let (context, mut app) = app();
+    let mut original = sample_stomp_harmony_pod_tone();
+    let marker = [0x3f, 0x10, 0, 1, 0, 0, 0, 1];
+    let offset = original
+        .windows(marker.len())
+        .position(|w| w == marker)
+        .unwrap()
+        + marker.len();
+    original[offset..offset + 4].copy_from_slice(&f32::INFINITY.to_bits().to_be_bytes());
+    app.select_test_editor::<PodxtEditor>();
+    app.podxt_mut().pod_selected = Some(
+        app.podxt_mut()
+            .pod_library
+            .import_bytes(original.clone())
+            .unwrap(),
+    );
+    let frame = context.run(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 8000.0),
+            )),
+            ..Default::default()
+        },
+        |ctx| app.render(ctx),
+    );
+    locker::tests::label_position(&frame, "Ambiguous harmony 0x7f800000");
+    assert_eq!(
+        app.podxt().pod_library.tone(0).unwrap().as_bytes(),
+        original
+    );
+    assert!(!app.podxt().pod_library.is_dirty(0));
+}
+
+#[test]
+fn stomp_harmony_gui_fuzzy_choice_stages_then_applies_without_implicit_writes() {
+    let (context, mut app) = app();
+    let mut original = sample_stomp_harmony_pod_tone();
+    for id in [1u8, 2] {
+        let marker = [0x3f, 0x10, 0, id, 0, 0, 0, 1];
+        let offset = original
+            .windows(marker.len())
+            .position(|w| w == marker)
+            .unwrap()
+            + marker.len();
+        original[offset..offset + 4].copy_from_slice(&0.7f32.to_bits().to_be_bytes());
+    }
+    app.select_test_editor::<PodxtEditor>();
+    app.podxt_mut().pod_selected = Some(
+        app.podxt_mut()
+            .pod_library
+            .import_bytes(original.clone())
+            .unwrap(),
+    );
+    recording_frame_tall(&context, &mut app, vec![]);
+    assert_eq!(
+        app.podxt().pod_library.tone(0).unwrap().as_bytes(),
+        original
+    );
+    stage_stomp_harmony1_choice(
+        &context,
+        &mut app,
+        pod_preset::StompHarmony1M335Selection::MinorThird,
+    );
+    assert_eq!(
+        app.podxt().pod_library.tone(0).unwrap().as_bytes(),
+        original
+    );
+    assert!(app.podxt().pod_harmony_pending.is_some());
+    click_pod(&context, &mut app, "pod-harmony1-apply");
+    assert_eq!(
+        app.podxt()
+            .pod_library
+            .tone(0)
+            .unwrap()
+            .stomp_harmony_1m335_selection()
+            .unwrap(),
+        pod_preset::StompHarmonyValue::Known(pod_preset::StompHarmony1M335Selection::MinorThird)
+    );
+    let after = app.podxt().pod_library.tone(0).unwrap().as_bytes().to_vec();
+    stage_stomp_harmony2_choice(
+        &context,
+        &mut app,
+        pod_preset::StompHarmony1457Selection::Fourth,
+    );
+    assert_eq!(app.podxt().pod_library.tone(0).unwrap().as_bytes(), after);
+    click_pod(&context, &mut app, "pod-harmony2-apply");
+    assert_eq!(
+        app.podxt()
+            .pod_library
+            .tone(0)
+            .unwrap()
+            .stomp_harmony_1457_selection()
+            .unwrap(),
+        pod_preset::StompHarmonyValue::Known(pod_preset::StompHarmony1457Selection::Fourth)
+    );
+}
+
+#[test]
 fn stomp_harmony_gui_stages_until_apply_and_keeps_the_other_selector_independent() {
     let (context, mut app) = app();
     let directory = tempfile::tempdir().unwrap();
