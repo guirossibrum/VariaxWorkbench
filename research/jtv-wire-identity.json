@@ -96,6 +96,14 @@
     "windows_parser": "FUN_00469460 uses the same four arguments on vtable +0x6c. FUN_00469990 is the filter. PE 0x469a15-0x469a2e pushes the compared opcode, which is parser argument 2, which is SysEx byte 6, as callback param_4.",
     "label": "static. Slot numbers 0xe0 and 0x6c are not claimed to be the same pointer."
   },
+  "callback_registration": {
+    "filter_id": "0007007f",
+    "opcode": "ffffffff",
+    "windows": "Static PE: FUN_0040b240 ORs the matched 00070005 product ID with 7f for both detect and steady callbacks, at 0040b5b0-0040b5cc and 0040b6b2-0040b6c8.",
+    "macos": "Static Mach-O: SetCurrentGuitar 0x10001326c stores 0007007f directly after matching 00070005, then uses it for detect and steady callbacks.",
+    "matching": "The registered 0007007f matches IDs with equal family bits and any device ID; ffffffff matches any opcode. Both filters also allow exact ID and opcode matches and an all-ID wildcard.",
+    "label": "static host behavior; physical model coverage is unverified"
+  },
   "cancel_wait": {
     "message": "0x3EA",
     "wait_ms": 10000,
@@ -106,7 +114,7 @@
   "windows_host": {
     "image_sha256": "be268d1a7e22ce792e9055152a81bb013edd8047fb87c2236dd4bce057f8a3cd",
     "set_current_guitar": "FUN_0040b240",
-    "on_detect_guitars": "FUN_0040cdc0. Sleeps and the status-word table match the Mac function. Scan callback FUN_0040d4a0 was not read through the version compares.",
+    "on_detect_guitars": "FUN_0040cdc0. Sleeps and the status-word table match the Mac function. FUN_0040d4a0 checks the family, product and version floors as documented above.",
     "change_preset": "FUN_0040b7a0",
     "flags": "POD HD +0x38, Helix +0x39. Mac flags are +0x60 and +0x61. Layout only."
   },
