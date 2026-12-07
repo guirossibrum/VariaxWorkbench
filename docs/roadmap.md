@@ -12,6 +12,9 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 - [ ] [#487](https://github.com/guirossibrum/VariaxWorkbench/issues/487)
   tracks native routes for desktop PODxt and PODxt Pro. Member-specific firmware
   admission and physical installed-pack replies still need evidence.
+  [Bean](test-cards/podxt-bean-read-only-test-card.md) and
+  [Pro](test-cards/podxt-pro-read-only-test-card.md) passive cards are pending;
+  neither provides a device-message route.
   [Guitar XT offline read scope](research/line6-edit-model-coverage.md#sharc-tone).
 
 
