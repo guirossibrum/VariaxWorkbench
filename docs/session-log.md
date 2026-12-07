@@ -1,5 +1,10 @@
 # Workbench session log
 
+Passive USB presence records use the bounded reasons `line6_admitted`,
+`line6_known_unsupported`, `line6_ambiguous`, and `line6_unknown`. These
+contain no product names, serial numbers or attachment paths and do not mean
+a device was opened or identified.
+
 Workbench writes a local JSON Lines log for each desktop session under `Documents/Rig Check/log/`. Each line carries the schema version, Unix timestamp in milliseconds, application version, build, revision, severity, platform, endpoint and event category. Every line also carries an opaque session ID. Related events share a process-local operation ID. A distinct child phase names its immediate parent operation. When a connection outcome has typed causal evidence from a different operation, it names that operation separately. A Variax reuse outcome can reference a completed live fetch only within the same log session. Package builds use the pinned source revision. Local builds record the Git checkout's commit when available.
 
 ## Format and locations

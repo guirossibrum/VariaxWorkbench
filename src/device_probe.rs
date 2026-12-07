@@ -32,6 +32,69 @@ use std::sync::atomic::AtomicBool;
 pub const VARIAX_USB_INTERFACE: (u16, u16) = (0x0e41, 0x534d);
 
 pub const PODXT_LIVE_USB: (u16, u16) = (0x0e41, 0x4650);
+
+/// Passive product classification; a matching ID never authorizes an open.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Line6Product {
+    Admitted,
+    Known(Vec<&'static str>),
+    Unknown,
+}
+
+/// Use the project's device catalogue without choosing between USB aliases.
+pub fn classify_line6_usb(vendor: u16, product: u16) -> Option<Line6Product> {
+    if vendor != 0x0e41 {
+        return None;
+    }
+    if matches!((vendor, product), PODXT_LIVE_USB | VARIAX_USB_INTERFACE) {
+        return Some(Line6Product::Admitted);
+    }
+    let mut names = Vec::new();
+    for line in include_str!("../supported-devices.txt").lines() {
+        let Some((name, rest)) = line.split_once(" | USB=") else {
+            continue;
+        };
+        let ids = rest.split(" | ").next().unwrap_or_default();
+        let matched = ids.split(',').any(|id| {
+            let Some((vendor_id, product_id)) = id.trim().split_once(':') else {
+                return false;
+            };
+            vendor_id.eq_ignore_ascii_case("0x0e41")
+                && u16::from_str_radix(product_id.trim_start_matches("0x"), 16) == Ok(product)
+        });
+        if matched && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    Some(if names.is_empty() {
+        Line6Product::Unknown
+    } else {
+        Line6Product::Known(names)
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn passive_line6_product_catalogue_keeps_aliases_and_unknowns() {
+    assert_eq!(classify_line6_usb(0x1234, 0x4650), None);
+    assert_eq!(
+        classify_line6_usb(0x0e41, 0x4650),
+        Some(Line6Product::Admitted)
+    );
+    assert_eq!(
+        classify_line6_usb(0x0e41, 0x534d),
+        Some(Line6Product::Admitted)
+    );
+    assert_eq!(
+        classify_line6_usb(0x0e41, 0xffff),
+        Some(Line6Product::Unknown)
+    );
+    let Some(Line6Product::Known(names)) = classify_line6_usb(0x0e41, 0x4152) else {
+        panic!("expected known aliases");
+    };
+    assert!(names.contains(&"KB37"));
+    assert!(names.contains(&"POD Studio KB37"));
+}
 /// The setting stage 4 asks the person to change (Workbench's internal string 1).
 pub const WATCHED_SETTING: &str = "string1_tuning";
 /// Stages with a prepared live backend. Step 2 is listed so a build that opens
