@@ -141,6 +141,36 @@ remain private and are never placed in the output. This is **emulated** and
 the original DMA address generation, transfer encoding and hardware timing
 remain **unverified**.
 
+`JTV_STREAM_INPUT=1` selects a single guarded type-0 stream built from
+`JTV_REGION_FILE`; it cannot be combined with `JTV_SYNTHETIC_HEX`. The builder
+uses the source-qualified prelude, bounded run encoding, 7-to-8 packing,
+per-chunk sum and segment-sum trailer from [#506](https://github.com/guirossibrum/VariaxWorkbench/issues/506#issuecomment-7496395633).
+Whether a two-byte run token may cross the `0x4000` chunk boundary is an
+**assumption** pending source confirmation: the current builder keeps the pair
+together. Synthetic tests exercise both possible boundary policies; the pinned
+region encounters this boundary once. The policy is isolated in one constant.
+The logical sends are fed in byte order through the bounded receive ring. This
+does not simulate host send timing, retries or waits. The synthetic-frame
+4,096-byte cap and simulated persistent-write guard are unchanged. The
+high-window callback counts reads and distinct written words without recording
+their values; CPU and modeled-DMA writes are counted separately. Raw replies
+and effects remain in the ignored private run directory, while the JSON keeps
+hashes and bounded reply-class counts. All results are **emulated**, not
+device evidence.
+
+With the pinned 81,904-byte type-0 region and a 200,000,000-cycle cap, the
+stream run consumed all input and stopped at `P:0x3161` on budget; it did not
+reach `P:0x28B5`. It emitted three eight-byte `0x7F` and three `0x6E` replies;
+their meaning is **unverified**, and there was no `0x71`, `0x66` or `0x73`.
+There were no simulated flash program bytes. The low four-word hash was
+`15ec7bf0b50732b49f8228e07d24365338f9e3ab994b00af08e5a3bffe55fd8b`;
+the high-window hash was
+`9451ad20bfba80a51092af6f57fb5e7480858513fc7b5ada148faded2f4a0b37`.
+The callback observed CPU writes to all 27,302 mapped words and no modeled DMA
+writes; the resulting high hash differs from the seed. The later check never
+ran, so neither its input nor a correct firmware copy is established. These
+counts and hashes describe the emulator only, not hardware or route acceptance.
+
 Each run creates `analysis/jtv-506/runs/<nanoseconds>-<pid>/` on the main
 checkout and writes one `{id}.txt` there. The directory create and each
 effect file are exclusive, so a second run gets a new directory and leaves
