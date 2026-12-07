@@ -1702,6 +1702,7 @@ impl DetectionService {
         now: Instant,
         reason: line6_devices::family::variax::FollowIdentityMiss,
         trace: &TraceOperation,
+        stage: ConnectionStage,
     ) -> Option<Vec<DetectedDevice>> {
         if !self.known.contains_key(key) {
             return None;
@@ -1733,20 +1734,20 @@ impl DetectionService {
                 ConnectionReason::IdentityIncomplete,
             ),
         };
-        trace.connection_reason(route, ConnectionStage::Follow, outcome, reason_for_log);
+        trace.connection_reason(route, stage, outcome, reason_for_log);
         trace.connection_retry(
             route,
-            ConnectionStage::Follow,
+            stage,
             reason_for_log,
             std::num::NonZeroU32::MIN,
             LINUX_GUITAR_ABSENT_INTERVAL,
         );
         bridge.status = match reason {
             line6_devices::family::variax::FollowIdentityMiss::Silent => {
-                "Follow identity did not answer; checking again.".into()
+                "Guitar identity did not answer; checking again.".into()
             }
             line6_devices::family::variax::FollowIdentityMiss::Partial => {
-                "Follow identity was incomplete; checking again.".into()
+                "Guitar identity was incomplete; checking again.".into()
             }
         };
         bridge

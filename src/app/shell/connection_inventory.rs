@@ -226,6 +226,7 @@ impl Workbench {
             .collect();
         let log = self.session_log_panel.log();
         let trace_root = self.inventory_refresh.startup(log).clone();
+        let mut identity_misses = Vec::new();
         for row in self.connection_inventory.rows.values_mut() {
             let Some(key) = &row.current else {
                 continue;
@@ -272,6 +273,13 @@ impl Workbench {
                 };
                 if verified && matches!(update, SyncUpdate::Finished(Ok(()))) {
                     entry.remember_connection_library();
+                }
+                if verified
+                    && key.family_id == "variax"
+                    && matches!(update, SyncUpdate::Retry(SyncRetry::IdentitySilent))
+                    && let Some(trace) = row.trace.clone()
+                {
+                    identity_misses.push((key.clone(), trace));
                 }
                 row.apply_update(&mut self.connections, read, update, verified, ctx);
                 continue;
@@ -427,6 +435,25 @@ impl Workbench {
                         }
                     }
                 }
+            }
+        }
+        for (key, trace) in identity_misses {
+            if let Some(devices) = self.detection.as_mut().and_then(|service| {
+                service.report_guitar_identity_miss(
+                    &key,
+                    registry::DEVICE_PROFILES,
+                    Instant::now(),
+                    line6_devices::family::variax::FollowIdentityMiss::Silent,
+                    &trace,
+                    ConnectionStage::Sweep,
+                )
+            }) {
+                self.inventory_refresh.invalidate();
+                self.reconcile_connection_inventory(&devices);
+                self.detection_status = self
+                    .tabs
+                    .reconcile_devices(devices, registry::FAMILIES, &self.defaults)
+                    .err();
             }
         }
     }

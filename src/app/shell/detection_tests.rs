@@ -3610,6 +3610,50 @@ fn startup_completion_leaves_keyboard_focus_on_cancel_and_opens_via_tab_and_ente
     assert_eq!(guitar.borrow().cancellations, 0);
 }
 
+#[cfg(feature = "usb")]
+#[test]
+fn startup_silent_guitar_preflight_withdraws_proof_and_recovers_after_return() {
+    use tabs::{SyncRetry, SyncUpdate};
+    let StartupRig {
+        ctx,
+        mut app,
+        source,
+        pod,
+        guitar,
+    } = startup_rig_with_fake_downloads();
+    let relay = app.detection.as_ref().unwrap().attachment_key("8-2.1");
+    let pod_tab = entries(&app)[0].1;
+    assert_eq!(guitar.borrow().starts, 0);
+    pod.borrow_mut().update = Some(SyncUpdate::Finished(Ok(())));
+    frame(&ctx, &mut app, vec![]);
+    frame(&ctx, &mut app, vec![]);
+    assert_eq!(guitar.borrow().starts, 1);
+    guitar.borrow_mut().update = Some(SyncUpdate::Retry(SyncRetry::IdentitySilent));
+    frame(&ctx, &mut app, vec![]);
+    assert_eq!(
+        entries(&app)[1].2.device.support,
+        DeviceSupport::PresenceUncertain
+    );
+    click_sync_label(&ctx, &mut app, "PODxt Live Connected");
+    assert_eq!(app.tabs.active, Some(pod_tab));
+    std::thread::sleep(Duration::from_millis(800));
+    frame(&ctx, &mut app, vec![]);
+    assert_eq!(guitar.borrow().starts, 1);
+    source.guitar(relay.clone());
+    app.detection
+        .as_mut()
+        .unwrap()
+        .make_linux_guitar_poll_due(&relay);
+    tick(&ctx, &mut app);
+    assert!(entries(&app)[1].2.verified_attachment().is_some());
+    std::thread::sleep(Duration::from_millis(800));
+    frame(&ctx, &mut app, vec![]);
+    assert_eq!(guitar.borrow().starts, 2);
+    guitar.borrow_mut().update = Some(SyncUpdate::Finished(Ok(())));
+    frame(&ctx, &mut app, vec![]);
+    assert!(guitar.borrow().complete_library);
+}
+
 #[test]
 fn cancelling_startup_guitar_identity_retry_stops_the_automatic_queue() {
     use tabs::{SyncRetry, SyncUpdate};
