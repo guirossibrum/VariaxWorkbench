@@ -6189,11 +6189,12 @@ fn delay_bits_display_shares_source_keys_boundaries_and_ambiguity() {
 fn delay_association_edits_are_typed_exact_last_match_value_word_patches() {
     let families = [
         (0x0202_0005, 0x0010_0002, 0x0005_0004),
+        (0x0202_000c, 0x0010_0002, 0x0005_0004),
         (0x0202_000d, 0x0010_0003, 0x0005_0005),
     ];
     for (model_id, association_id, selector_id) in families {
         assert_eq!(DELAY_SLOT, 0x0002_0005);
-        let unrelated_id = if model_id == 0x0202_0005 {
+        let unrelated_id = if matches!(model_id, 0x0202_0005 | 0x0202_000c) {
             0x0010_0003
         } else {
             0x0010_0002
@@ -6221,7 +6222,7 @@ fn delay_association_edits_are_typed_exact_last_match_value_word_patches() {
 
         for index in 0..9 {
             let mut tone = PodTone::parse(original.clone()).unwrap();
-            if model_id == 0x0202_0005 {
+            if matches!(model_id, 0x0202_0005 | 0x0202_000c) {
                 assert_eq!(selector_id, 0x0005_0004);
                 assert_eq!(
                     tone.delay_heads_selection().unwrap(),
@@ -6252,11 +6253,19 @@ fn delay_association_edits_are_typed_exact_last_match_value_word_patches() {
                 .enumerate()
                 .filter_map(|(offset, (before, after))| (before != after).then_some(offset))
                 .collect();
-            let expected_bits = if model_id == 0x0202_0005 {
+            let expected_bits = if matches!(model_id, 0x0202_0005 | 0x0202_000c) {
                 DelayHeadsSelection::ALL[index].float_bits()
             } else {
                 DelayBitsSelection::ALL[index].float_bits()
             };
+            if model_id == 0x0202_000c {
+                match index {
+                    0 => assert_eq!(expected_bits, 0xbb81_0204),
+                    4 => assert_eq!(expected_bits, 0x3f00_0000),
+                    8 => assert_eq!(expected_bits, 0x3f7e_fdfc),
+                    _ => {}
+                }
+            }
             assert!(
                 changed
                     .iter()
@@ -6275,7 +6284,7 @@ fn delay_association_edits_are_typed_exact_last_match_value_word_patches() {
                 &original[unrelated_offset..unrelated_offset + 12]
             );
             let reopened = PodTone::parse(tone.as_bytes().to_vec()).unwrap();
-            if model_id == 0x0202_0005 {
+            if matches!(model_id, 0x0202_0005 | 0x0202_000c) {
                 assert_eq!(
                     reopened.delay_heads_selection().unwrap(),
                     DelayAssociationValue::Known(DelayHeadsSelection::ALL[index])
@@ -6294,6 +6303,7 @@ fn delay_association_edits_are_typed_exact_last_match_value_word_patches() {
 fn delay_associations_preserve_unknown_values_until_an_explicit_choice() {
     for (model_id, parameter_id, is_heads) in [
         (0x0202_0005, 0x0010_0002, true),
+        (0x0202_000c, 0x0010_0002, true),
         (0x0202_000d, 0x0010_0003, false),
     ] {
         for raw_bits in [0x3f12_3456, 0x7fc0_0001, 0xbb81_0203] {
@@ -6320,6 +6330,7 @@ fn delay_associations_preserve_unknown_values_until_an_explicit_choice() {
 fn finite_unknown_delay_association_values_can_be_explicitly_replaced() {
     for (model_id, parameter_id, is_heads) in [
         (0x0202_0005, 0x0010_0002, true),
+        (0x0202_000c, 0x0010_0002, true),
         (0x0202_000d, 0x0010_0003, false),
     ] {
         for raw_bits in [0x3f12_3456, 0xbb81_0203] {
@@ -6356,9 +6367,10 @@ fn finite_unknown_delay_association_values_can_be_explicitly_replaced() {
 fn delay_association_setters_and_bundle_edits_reject_nonfinite_existing_values_transactionally() {
     for (model_id, parameter_id, is_heads) in [
         (0x0202_0005, 0x0010_0002, true),
+        (0x0202_000c, 0x0010_0002, true),
         (0x0202_000d, 0x0010_0003, false),
     ] {
-        for raw_bits in [0x7fc0_0001, 0x7f80_0000, 0xff80_0000] {
+        for raw_bits in [0x7fc0_0000, 0x7fc0_0001, 0x7f80_0000, 0xff80_0000] {
             let record = drive_record(0x3f, parameter_id, 1, raw_bits);
             let original_tone = delay_tone(PODXT_LIVE_HOST_MIN_VERSION, model_id, &[&record]);
             let mut tone = PodTone::parse(original_tone.clone()).unwrap();
@@ -6420,8 +6432,41 @@ fn delay_association_admission_rejects_wrong_target_layout_and_record_before_mut
         }],
     );
     let opaque = [1, 2, 3, 4];
+    let duplicate_platter_slot = custom_tone(
+        ContainerKind::L6as,
+        &[
+            BuiltModel {
+                slot: DELAY_SLOT,
+                model_id: 0x0202_000c,
+                tail: &[0, 0, 0, 1],
+                parameters: &[&heads_record],
+            },
+            BuiltModel {
+                slot: DELAY_SLOT,
+                model_id: 0x0202_000c,
+                tail: &[0, 0, 0, 1],
+                parameters: &[&heads_record],
+            },
+        ],
+    );
     let heads_bad_cases = [
         delay_tone(PODXT_LIVE_HOST_MIN_VERSION, 0x0202_0006, &[&heads_record]),
+        delay_tone(
+            PODXT_LIVE_HOST_MIN_VERSION - 1,
+            0x0202_000c,
+            &[&heads_record],
+        ),
+        delay_tone(PODXT_LIVE_HOST_MIN_VERSION, 0x0202_000c, &[]),
+        delay_tone(
+            PODXT_LIVE_HOST_MIN_VERSION,
+            0x0202_000c,
+            &[&drive_record(0x7e, 0x0010_0002, 1, 0x3f00_0000)],
+        ),
+        delay_tone(
+            PODXT_LIVE_HOST_MIN_VERSION,
+            0x0202_000c,
+            &[&drive_record(0x3f, 0x0010_0002, 0, 0x3f00_0000)],
+        ),
         delay_tone(
             PODXT_LIVE_HOST_MIN_VERSION - 1,
             0x0202_0005,
@@ -6449,6 +6494,7 @@ fn delay_association_admission_rejects_wrong_target_layout_and_record_before_mut
         PodTone::parse(wrong_product),
         Err(ToneError::WrongTarget { .. })
     ));
+    assert!(PodTone::parse(duplicate_platter_slot).is_err());
     for bytes in heads_bad_cases {
         let mut tone = PodTone::parse(bytes.clone()).unwrap();
         assert!(tone.delay_heads_selection().is_err());
