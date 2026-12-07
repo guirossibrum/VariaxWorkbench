@@ -38,6 +38,11 @@ impl WorkbenchHdCaps {
         if self.helix { 0xcf } else { 0xc0 }
     }
 
+    /// The original scan applies the later firmware floor to POD HD routes.
+    pub const fn accepts_firmware(self, version: u32) -> bool {
+        version >= 0x0199_0070 && (!self.pod_hd || version >= 0x0200_006a)
+    }
+
     pub const fn accepts_voice_status(self, status: u8) -> bool {
         if self.helix {
             matches!(status, 0xbf | 0xcf)
