@@ -4438,6 +4438,86 @@ fn linux_watcher_downloads_once_then_reuses_the_library_on_vdi_and_usb_return() 
 
 #[cfg(all(feature = "usb", target_os = "linux"))]
 #[test]
+fn usb_replug_preserves_follow_and_selects_the_first_delivered_guitar_notice() {
+    use line6_devices::family::variax::Preset;
+    use variax_workbench::session_patch::SessionCopies;
+    let (ctx, mut app, source, pod) = startup_with_pod_and_no_guitar(None);
+    let old_relay = app.detection.as_ref().unwrap().attachment_key("8-2.1");
+    enable_frame_guitar_reader(&ctx);
+    source.guitar(old_relay.clone());
+    app.detection
+        .as_mut()
+        .unwrap()
+        .make_linux_guitar_poll_due(&old_relay);
+    tick(&ctx, &mut app);
+    finish_frame_guitar_download(&ctx, &mut app);
+    let guitar_tab = app.test_editor_id::<VariaxEditor>();
+    app.tabs.active = Some(guitar_tab);
+    app.connections.dismiss();
+    app.variax_mut().test_open_download_and_enable_follow();
+    let original = app.variax().document.as_ref().unwrap().selection().unwrap();
+    app.variax_mut()
+        .change(|preset| preset.rename("Local edit"));
+    assert_eq!(
+        app.variax().document.as_ref().unwrap().preset().name(),
+        "Local edit"
+    );
+    source.usb(false, false);
+    tick(&ctx, &mut app);
+    assert_eq!(entries(&app)[0].2.connection, Connection::Disconnected);
+    assert_eq!(entries(&app)[1].2.connection, Connection::Disconnected);
+    assert!(app.variax().test_follow_is_enabled());
+    source.usb(true, false);
+    tick(&ctx, &mut app);
+    let new_relay = app.detection.as_ref().unwrap().attachment_key("8-2.1");
+    assert_ne!(new_relay, old_relay);
+    source.guitar(new_relay);
+    tick(&ctx, &mut app);
+    assert!(entries(&app)[1].2.verified_attachment().is_some());
+    assert!(app.variax().test_follow_is_enabled());
+    assert_eq!(
+        app.variax().document.as_ref().unwrap().selection(),
+        Some(original),
+        "verification is not a selector notice"
+    );
+    assert_eq!(pod.borrow().starts, 1);
+    assert!(!app.variax().is_reading());
+    app.tabs.active = None;
+    let reused = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(
+        &reused.shapes,
+        "Earlier session library · source guitar unverified"
+    ));
+    app.tabs.active = Some(guitar_tab);
+    app.connections.dismiss();
+    let destination = Preset::new(4, 2).unwrap();
+    assert_ne!(Some((4, 2)), Some(original));
+    assert!(
+        app.variax_mut()
+            .test_deliver_follow_midi(vec![0xc0, destination.program_number()])
+    );
+    frame(&ctx, &mut app, vec![]);
+    let document = app.variax().document.as_ref().unwrap();
+    assert_eq!(
+        document.selection(),
+        Some((4, 2)),
+        "the delivered physical selector notice selects its slot"
+    );
+    assert_eq!(
+        document.modified_copy(original).unwrap().name(),
+        "Local edit"
+    );
+    assert!(!app.variax().is_reading());
+    app.tabs.active = None;
+    let after = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(
+        &after.shapes,
+        "Earlier session library · source guitar unverified"
+    ));
+}
+
+#[cfg(all(feature = "usb", target_os = "linux"))]
+#[test]
 fn cold_processes_each_fetch_a_checked_library_with_the_same_saved_data() {
     const CHILD: &str = "VARIAX_TEST_COLD_START_DATA";
     let Some(data) = std::env::var_os(CHILD).map(PathBuf::from) else {

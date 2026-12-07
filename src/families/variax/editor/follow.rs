@@ -1131,6 +1131,33 @@ fn control_position(label: &str, value: Option<u8>) -> String {
 }
 
 impl VariaxEditor {
+    #[cfg(test)]
+    pub(in crate::editor) fn test_open_download_and_enable_follow(&mut self) {
+        self.open_download();
+        self.follow.use_held_fixture(true);
+    }
+
+    #[cfg(test)]
+    pub(in crate::editor) fn test_follow_is_enabled(&self) -> bool {
+        !self.follow.opted_out
+    }
+
+    #[cfg(test)]
+    pub(in crate::editor) fn test_deliver_follow_midi(&mut self, bytes: Vec<u8>) -> bool {
+        if self.follow.attachment.is_none() {
+            return false;
+        }
+        let Some(update) = line6_devices::family::variax::decode_follow_event(
+            &line6_devices::midi::Event::Short(bytes),
+        ) else {
+            return false;
+        };
+        self.follow
+            .snapshot
+            .receive(update, Instant::now() - Duration::from_secs(2));
+        true
+    }
+
     pub(super) fn follow_panel(&mut self, ui: &mut egui::Ui) {
         #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
         if self.follow.attachment.is_some()
@@ -1178,10 +1205,6 @@ impl VariaxEditor {
         if available {
             self.follow.start_if_ready(ctx, Instant::now());
         }
-        if self.has_historical_guitar_library() {
-            self.follow.consumed_tone = self.follow.snapshot.tone;
-            return;
-        }
         if self.is_reading()
             || self.live_edit.busy()
             || self.live_edit.selecting()
@@ -1190,6 +1213,27 @@ impl VariaxEditor {
             || self.author_draft.is_some()
             || ctx.input(|input| input.pointer.any_down())
         {
+            return;
+        }
+        if self.has_historical_guitar_library() {
+            // A retained in-process download can track the selected slot locally.
+            // Its contents remain unverified and controller values are not applied.
+            if matches!(
+                self.library_origin,
+                Some(super::LibraryOrigin::AttachedDownload(..))
+            ) && self.connected_library_attachment().is_some()
+                && !self.has_current_download()
+                && self.follow.attachment.is_some()
+                && !self.follow.opted_out
+                && let Some(document) = self.document.as_ref()
+                && let Some(position) =
+                    self.follow
+                        .take_settled_slot(document, false, Instant::now(), ctx)
+                && let Err(error) = self.follow_retained_selection(position)
+            {
+                self.follow.error = Some(error);
+            }
+            self.follow.consumed_tone = self.follow.snapshot.tone;
             return;
         }
         self.follow_settled_slot(ctx, Instant::now());

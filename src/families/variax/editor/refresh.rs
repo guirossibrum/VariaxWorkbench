@@ -826,15 +826,17 @@ impl VariaxEditor {
         self.refresh.latest_download.is_some()
     }
 
-    pub(super) fn connection_sync_admission(&self, consent: bool) -> SyncAdmission {
-        if self
-            .refresh
+    pub(super) fn has_current_download(&self) -> bool {
+        self.refresh
             .latest_download
             .as_ref()
             .is_some_and(|download| {
                 self.connected_library_attachment() == Some(&download.attachment)
             })
-        {
+    }
+
+    pub(super) fn connection_sync_admission(&self, consent: bool) -> SyncAdmission {
+        if self.has_current_download() {
             return SyncAdmission::Complete;
         }
         if self
