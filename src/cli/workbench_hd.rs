@@ -119,6 +119,139 @@ pub(super) fn simulate_levels(mut args: &[OsString]) -> Result<(), CommandError>
     Ok(())
 }
 
+pub(super) fn simulate_tunings(mut args: &[OsString]) -> Result<(), CommandError> {
+    use line6_devices::family::workbench_hd::dialog_frames;
+    use variax_workbench::workbench_hd_tuning::{
+        FakeTuningLink, FakeTuningSession, SelectionMode, TuningAction, valid_dialog_name,
+    };
+    let usage = || {
+        CommandError::usage(
+            "Use simulate-tunings [--guitar INDEX | --user INDEX | --toggle-guitar INDEX | --toggle-user INDEX | --range-guitar INDEX | --range-user INDEX | --copy | --begin-rename | --rename NAME | --cancel-rename | --delete --confirm]... --close. Simulation only.",
+        )
+    };
+    let mut actions = Vec::new();
+    let mut closed = false;
+    while let Some((first, tail)) = args.split_first() {
+        match first.to_str() {
+            Some(
+                "--guitar" | "--user" | "--toggle-guitar" | "--toggle-user" | "--range-guitar"
+                | "--range-user",
+            ) => {
+                let [index, rest @ ..] = tail else {
+                    return Err(usage());
+                };
+                let index = index
+                    .to_str()
+                    .and_then(|value| value.parse::<usize>().ok())
+                    .ok_or_else(usage)?;
+                let toggle = first.to_string_lossy().starts_with("--toggle-");
+                let mode = if first.to_string_lossy().starts_with("--range-") {
+                    SelectionMode::Range
+                } else if toggle {
+                    SelectionMode::Toggle
+                } else {
+                    SelectionMode::Replace
+                };
+                let action = if first.to_string_lossy().ends_with("guitar") {
+                    TuningAction::SelectGuitar { index, mode }
+                } else {
+                    TuningAction::SelectUser { index, mode }
+                };
+                actions.push(action);
+                args = rest;
+            }
+            Some("--copy") => {
+                actions.push(TuningAction::CopyToUser);
+                args = tail;
+            }
+            Some("--begin-rename") => {
+                actions.push(TuningAction::BeginRename);
+                args = tail;
+            }
+            Some("--cancel-rename") => {
+                actions.push(TuningAction::CancelRename);
+                args = tail;
+            }
+            Some("--rename") => {
+                let [name, rest @ ..] = tail else {
+                    return Err(usage());
+                };
+                let name = name.to_str().ok_or_else(usage)?;
+                if !valid_dialog_name(name) {
+                    return Err(usage());
+                }
+                actions.push(TuningAction::RenameUser(name.as_bytes().to_vec()));
+                args = rest;
+            }
+            Some("--delete") => {
+                let [confirm, rest @ ..] = tail else {
+                    return Err(usage());
+                };
+                if confirm != "--confirm" {
+                    return Err(usage());
+                }
+                actions.push(TuningAction::DeleteUsers);
+                args = rest;
+            }
+            Some("--close") if tail.is_empty() => {
+                actions.push(TuningAction::Close);
+                closed = true;
+                args = tail;
+            }
+            _ => return Err(usage()),
+        }
+    }
+    if !closed {
+        return Err(usage());
+    }
+    let mut replies = Vec::new();
+    for (index, name) in [b"Fixture A".as_slice(), b"Fixture B"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut reply =
+            dialog_frames::write_tuning(index as u8, [0; 6], name).expect("synthetic fixture");
+        reply[6] = 0x1b;
+        replies.push(Some(reply));
+    }
+    let _log = session_log::start(variax_workbench::output_paths::log());
+    let operation = Operation::begin(Endpoint::WorkbenchHd);
+    let mut session = FakeTuningSession::open(FakeTuningLink::new(replies, None, false), vec![]);
+    for action in actions {
+        if let Err(error) = session.apply(action, WidgetInput::Other, &operation) {
+            let release = if session.active() {
+                session
+                    .apply(TuningAction::Close, WidgetInput::Other, &operation)
+                    .err()
+            } else {
+                None
+            };
+            return Err(format!(
+                "{error}{}",
+                release.map_or_else(String::new, |release| format!("; {release}"))
+            )
+            .into());
+        }
+    }
+    outputln!("Synthetic only; checked fake release completed.")?;
+    outputln!(
+        "Synthetic fixture: {} of 11 guitar tunings.",
+        session.link().fixture_count()
+    )?;
+    for (index, tuning) in session.lists().user().iter().enumerate() {
+        outputln!("user\t{index}\t{}", String::from_utf8_lossy(&tuning.name))?;
+    }
+    for frame in session.link().writes() {
+        let bytes = frame
+            .iter()
+            .map(|byte| format!("{byte:02X}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        outputln!("{bytes}")?;
+    }
+    Ok(())
+}
+
 pub(super) fn factory(args: &[OsString]) -> Result<(), CommandError> {
     let [data_root] = args else {
         return Err(CommandError::usage(format!(
