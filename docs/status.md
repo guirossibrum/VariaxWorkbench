@@ -31,6 +31,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- The #506 research harness maps a bounded private region into a separate Y window and can stop before its later check; synthetic tests and an emulated run verify the bounds, hashes and stop. DMA transfer behavior and hardware timing remain unverified ([details](research/jtv-handler-emulation.md)).
+
 - Passive Line 6 USB classification preserves shared-ID aliases and logs
   redacted classifications; Linux and macOS fake inventory tests cover the
   admitted and unsupported split. Windows and display coverage remain in
