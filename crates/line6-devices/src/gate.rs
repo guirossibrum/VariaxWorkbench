@@ -34,6 +34,8 @@ pub enum Operation {
     WorkbenchHdIdentity,
     /// Workbench HD program change.
     WorkbenchHdPresetSwitch,
+    /// Workbench HD library read, currently exercised only by offline fakes.
+    WorkbenchHdLibraryRead,
     /// Variax edit-buffer transfer and live edits (G6).
     VariaxEditBufferWrite,
     /// Variax slot store and bank rename (G7).

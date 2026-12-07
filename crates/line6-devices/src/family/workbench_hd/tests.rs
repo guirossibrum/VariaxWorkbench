@@ -31,6 +31,49 @@ fn fake(route: RouteClass, script: Vec<(Vec<u8>, Vec<Vec<u8>>)>) -> Fake {
     link
 }
 
+fn synthetic_reply(request: &[u8]) -> Vec<u8> {
+    let length = if request[6] == 0x21 { 963 } else { 0x19a1 };
+    let mut reply = vec![0; length];
+    reply[..request.len() - 1].copy_from_slice(&request[..request.len() - 1]);
+    *reply.last_mut().unwrap() = 0xf7;
+    reply
+}
+
+fn test_guitar<'session, 'policy, L: Link>(
+    session: &'session mut Session<'policy, L>,
+) -> Guitar<'session, 'policy, L> {
+    let caps = session.link.route_caps().workbench_hd.unwrap();
+    Guitar {
+        session,
+        caps,
+        identity: Identity::parse(&HD_IDENTITY).unwrap(),
+        model_byte: 6,
+        selected: None,
+        verified: true,
+    }
+}
+
+#[test]
+fn synthetic_reply_requires_exact_slot_range_and_frame_length() {
+    for firmware in [0x0200_0069, 0x0200_006a] {
+        let request = preset_requests(firmware, PresetSlot::new(1, 2).unwrap()).remove(0);
+        let reply = synthetic_reply(&request);
+        assert!(synthetic_reply_matches(&reply, &request));
+        let mut wrong_slot = reply.clone();
+        wrong_slot[7] += 1;
+        assert!(!synthetic_reply_matches(&wrong_slot, &request));
+        assert!(!synthetic_reply_matches(
+            &reply[..reply.len() - 1],
+            &request
+        ));
+        if firmware >= 0x0200_006a {
+            let mut wrong_range = reply.clone();
+            wrong_range[8] ^= 1;
+            assert!(!synthetic_reply_matches(&wrong_range, &request));
+        }
+    }
+}
+
 #[test]
 fn edit_buffer_request_plan_matches_original_firmware_boundary() {
     assert_eq!(
@@ -54,6 +97,201 @@ fn edit_buffer_request_plan_matches_original_firmware_boundary() {
             ],
         ]
     );
+}
+
+#[test]
+fn addressed_request_plans_cover_all_sixty_slots() {
+    for bank in 0..BANKS_PER_BUNDLE {
+        for slot in 0..PRESETS_PER_BANK {
+            let program = (bank * PRESETS_PER_BANK + slot) as u8;
+            let slot = PresetSlot::new(bank, slot).unwrap();
+            for firmware in [0x0200_0069, 0x0200_006a] {
+                let actual = preset_requests(firmware, slot);
+                let mut expected = edit_buffer_requests(firmware);
+                for request in &mut expected {
+                    request[7] = program;
+                }
+                assert_eq!(actual, expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn fake_download_runs_sixty_slots_and_requires_release() {
+    let mut script = identified_script();
+    script.extend((0..BANKS_PER_BUNDLE).flat_map(|bank| {
+        (0..PRESETS_PER_BANK).flat_map(move |slot| {
+            preset_requests(0x0200_006a, PresetSlot::new(bank, slot).unwrap())
+                .into_iter()
+                .map(|request| {
+                    let reply = synthetic_reply(&request);
+                    (request, packets(&reply))
+                })
+        })
+    }));
+    let mut link = fake(RouteClass::PodHdVdi, script);
+    let mut log = Quiet;
+    let mut session = Session::new(&mut link, &AllowAll, &mut log);
+    let mut guitar = Guitar::identify(&mut session).unwrap();
+    let cancel = AtomicBool::new(false);
+    let mut counts = Vec::new();
+    let result = download_all(
+        &mut guitar,
+        0x0200_006a,
+        &cancel,
+        |n| counts.push(n),
+        |_| Ok(()),
+    );
+    assert_eq!(result.unwrap().len(), 60);
+    assert_eq!(counts, (1..=60).collect::<Vec<_>>());
+    link.assert_finished();
+}
+
+#[test]
+fn fake_download_cancellation_and_release_failure_do_not_publish() {
+    let requests = preset_requests(0x0200_006a, PresetSlot::new(0, 0).unwrap());
+    let script = requests
+        .into_iter()
+        .map(|request| {
+            let reply = synthetic_reply(&request);
+            (request, packets(&reply))
+        })
+        .collect();
+    let mut link = fake(RouteClass::PodHdVdi, script);
+    let mut log = Quiet;
+    let mut session = Session::new(&mut link, &AllowAll, &mut log);
+    let mut guitar = test_guitar(&mut session);
+    let cancel = AtomicBool::new(false);
+    let result = download_all(
+        &mut guitar,
+        0x0200_006a,
+        &cancel,
+        |_| cancel.store(true, Ordering::Relaxed),
+        |_| Ok(()),
+    );
+    assert!(result.unwrap_err().contains("cancelled"));
+    assert!(!guitar.is_verified());
+    assert!(guitar.select(PresetSlot::new(0, 0).unwrap()).is_err());
+    assert_eq!(link.writes.len(), 4);
+
+    let mut link = fake(RouteClass::PodHdVdi, vec![]);
+    let mut log = Quiet;
+    let mut session = Session::new(&mut link, &AllowAll, &mut log);
+    let mut guitar = test_guitar(&mut session);
+    let cancel = AtomicBool::new(true);
+    let result = download_all(
+        &mut guitar,
+        0x0200_006a,
+        &cancel,
+        |_| {},
+        |_| Err("release failure".into()),
+    );
+    assert!(result.unwrap_err().contains("Checked release failed"));
+    assert!(link.writes.is_empty());
+}
+
+#[test]
+fn download_policy_refusal_releases_without_sending() {
+    let mut link = fake(RouteClass::PodHdVdi, vec![]);
+    let mut log = Quiet;
+    let mut session = Session::new(&mut link, &AllClosed, &mut log);
+    let mut guitar = test_guitar(&mut session);
+    let mut released = false;
+    let result = download_all(
+        &mut guitar,
+        0x0200_006a,
+        &AtomicBool::new(false),
+        |_| {},
+        |_| {
+            released = true;
+            Ok(())
+        },
+    );
+    assert!(result.is_err());
+    assert!(released);
+    assert!(link.writes.is_empty());
+}
+
+#[test]
+fn completed_fake_download_is_discarded_when_release_fails() {
+    let script = (0..BANKS_PER_BUNDLE)
+        .flat_map(|bank| {
+            (0..PRESETS_PER_BANK).flat_map(move |slot| {
+                preset_requests(0x0200_0069, PresetSlot::new(bank, slot).unwrap())
+                    .into_iter()
+                    .map(|request| {
+                        let reply = synthetic_reply(&request);
+                        (request, packets(&reply))
+                    })
+            })
+        })
+        .collect();
+    let mut link = fake(RouteClass::LinuxVariaxUsbInterface, script);
+    let mut log = Quiet;
+    let mut session = Session::new(&mut link, &AllowAll, &mut log);
+    let mut guitar = test_guitar(&mut session);
+    let result = download_all(
+        &mut guitar,
+        0x0200_0069,
+        &AtomicBool::new(false),
+        |_| {},
+        |_| Err("release failed".into()),
+    );
+    assert!(result.unwrap_err().contains("Checked release failed"));
+    link.assert_finished();
+}
+
+#[test]
+fn fake_download_cancelled_during_reply_wait_still_releases() {
+    struct CancellingLink<'a> {
+        fake: Fake,
+        cancel: &'a AtomicBool,
+    }
+    impl Link for CancellingLink<'_> {
+        fn path(&self) -> Path {
+            PATH
+        }
+        fn route_class(&self) -> RouteClass {
+            RouteClass::PodHdVdi
+        }
+        fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+            self.fake.write(bytes)
+        }
+        fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+            self.cancel.store(true, Ordering::Relaxed);
+            self.fake.read(wait)
+        }
+        fn elapsed(&self) -> Duration {
+            self.fake.elapsed()
+        }
+        fn pause(&mut self, delay: Duration) {
+            self.fake.pause(delay);
+        }
+    }
+    let cancel = AtomicBool::new(false);
+    let request = preset_requests(0x0200_006a, PresetSlot::new(0, 0).unwrap()).remove(0);
+    let mut link = CancellingLink {
+        fake: fake(RouteClass::PodHdVdi, vec![(request, vec![])]),
+        cancel: &cancel,
+    };
+    let mut log = Quiet;
+    let mut session = Session::new(&mut link, &AllowAll, &mut log);
+    let mut guitar = test_guitar(&mut session);
+    let mut released = false;
+    let result = download_all(
+        &mut guitar,
+        0x0200_006a,
+        &cancel,
+        |_| {},
+        |_| {
+            released = true;
+            Ok(())
+        },
+    );
+    assert!(result.unwrap_err().contains("cancelled"));
+    assert!(released);
+    assert_eq!(link.fake.writes.len(), 1);
 }
 
 #[test]
