@@ -300,9 +300,10 @@ neither 1 nor 3, it calls vtable `+0xE0` with
 an exact id or a low-15-bits `0x7F` match with equal family bits, then
 calls the user callback as `(this, user, param_1, param_2, param_3,
 param_4)`. So `param_3` is `(byte4 << 16) | byte5` and `param_4` is
-SysEx index 6. The Mach-O was not searched for a pointer that places
-`HandleSysexPacket` in slot `0xE0`. The function is the filter with
-those arguments.
+SysEx index 6. Static Mach-O verification closes the slot: the
+`L6MIDIDeviceIO` constructor (`0x1000a5b90`) installs vtable address
+`0x1001444d0`, and its `+0xE0` entry at `0x1001445b0` points to
+`HandleSysexPacket` at `0x1000a5022`.
 
 Windows `FUN_00469460` copies `0x14` bytes the same way and calls
 vtable `+0x6C` with the same four values. `FUN_00469990` is the filter.
@@ -314,7 +315,9 @@ is SysEx byte 6.
 The 2.23 listing says selector 0 of opcode `18` returns the `Y:0757`
 configuration as that first payload byte, with no echoed `18`. Device
 Info's model names for values 1, 2, 4, 5, 6 and 7 are in the dispatch
-page. On success Windows copies `+0x140` into `connection+0x18` and
+page. The static host admission path is shared by JTV and Variax
+Standard; physical model coverage is unverified. On success Windows
+copies `+0x140` into `connection+0x18` and
 logs `guitar type %d`, then registers `FUN_0040d7b0` and
 `FUN_0040dd40` in place of the detect callback.
 
@@ -661,7 +664,6 @@ checkout, outside this worktree.
 | `44` / `45` on firmware 2.23 | Already absent in the dispatch. A capture can only confirm silence. |
 | Apple libSystem and Windows CRT float bits | #504, using the formulas and vectors in the math section |
 | Windows scan-callback version compares, Windows device-id store, PIFX preload length, `DAT_004eee9c` | Read `FUN_0040d4a0`, the detect success store in the PE, `FUN_00418100`, and that string |
-| Mac vtable slot `0xE0` pointer | A pointer search in the Mach-O. The argument chain already names SysEx byte 6. |
 | `FromSysEx` default image bytes | Decode `DAT_10014bfa8` / `FUN_004176a0` |
 | Windows `midiIn` reassembly, and immediate program-change apply | The Windows counterparts of `FeedSysExBytes` and of the Mac no-queue branch |
 | Rig timing, flash completion, and whether a `71` means the slot changed | An owner-run capture. This page does not authorize one. |
