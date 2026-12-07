@@ -871,6 +871,40 @@ fn queued_undo_runs_once_after_the_control_readback_and_checked_release() {
 }
 
 #[test]
+fn queued_snapshot_undo_after_direct_history_resets_that_history() {
+    let mut fixture = UndoFixture::new(ControlResult::Verified);
+    let prior = sample(30, 3);
+    fixture.editor.record_direct_history(&prior, false);
+    fixture.editor.accept_follow_edit(prior.clone(), true);
+    assert!(
+        fixture
+            .editor
+            .history_available(variax_workbench::HistoryAction::Undo)
+    );
+    assert_eq!(fixture.editor.draft_counts(), (1, 0));
+    fixture.queue_undo_while_controls_run();
+    fixture.release.send(()).unwrap();
+    fixture.poll_finished();
+    assert!(
+        !fixture
+            .editor
+            .history_available(variax_workbench::HistoryAction::Undo)
+    );
+    fixture.poll_finished();
+    assert_eq!(
+        fixture.editor.session.as_ref().unwrap().current.tone,
+        sample(20, 3).tone
+    );
+    assert_eq!(fixture.editor.draft_counts(), (0, 0));
+    assert!(
+        !fixture
+            .editor
+            .history_available(variax_workbench::HistoryAction::Undo)
+    );
+    fixture.assert_actions(&[Action::Controls, Action::Undo]);
+}
+
+#[test]
 fn queued_undo_drops_after_unverified_controls_or_ambiguous_reply() {
     for (outcome, reason) in [
         (ControlResult::BadReadback, "read back"),

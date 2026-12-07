@@ -628,6 +628,181 @@ fn ordinary_gui_tap_sends_only_tempo_and_updates_both_note_displays() {
 }
 
 #[test]
+fn ordinary_direct_send_processes_buffered_undo_after_send_returns() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    };
+    use variax_workbench::{
+        HistoryAction,
+        podxt_live_actions::direct::{Edit, Transaction},
+    };
+
+    struct RecordingLink(Rc<RefCell<Vec<Vec<u8>>>>);
+    impl Link for RecordingLink {
+        fn path(&self) -> MidiPath {
+            MidiPath::PodxtMidi
+        }
+        fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+            self.0.borrow_mut().push(bytes.to_vec());
+            Ok(())
+        }
+        fn read(&mut self, _: Duration) -> Result<Option<Vec<u8>>, String> {
+            Ok(None)
+        }
+        fn elapsed(&self) -> Duration {
+            Duration::ZERO
+        }
+        fn pause(&mut self, _: Duration) {}
+    }
+
+    let ctx = egui::Context::default();
+    let (mut app, _) = current_fixture(&ctx);
+    let writes = Rc::new(RefCell::new(Vec::new()));
+    let actions = Rc::new(RefCell::new(Vec::new()));
+    let completed = Arc::new(AtomicBool::new(false));
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let (gesture_tx, gesture_rx) = mpsc::channel();
+    let finished_for_input = Arc::clone(&completed);
+    let input = std::thread::spawn(move || {
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(!finished_for_input.load(Ordering::Acquire));
+        let modifiers = egui::Modifiers {
+            command: true,
+            ctrl: true,
+            ..Default::default()
+        };
+        gesture_tx
+            .send(egui::Event::Key {
+                key: egui::Key::Z,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            })
+            .unwrap();
+        release_tx.send(()).unwrap();
+    });
+    let panel = &mut app.podxt_mut().live;
+    panel.advanced_edits = false;
+    panel.live_editing = true;
+    let before = podxt::EditorBuffer {
+        channel: panel.snapshot.channel.unwrap(),
+        tone: panel.snapshot.tone.clone().unwrap(),
+        packs: Packs(4),
+    };
+    panel.editor.accept_follow(before.clone());
+    panel.update_playing(before.clone());
+    let output = Rc::clone(&writes);
+    let trace = Rc::clone(&actions);
+    panel.test_direct_transport = Some(Box::new(move |transaction, amp_defaults| {
+        let mut actions = trace.borrow_mut();
+        let kind = match &transaction {
+            Transaction::Gesture(_) => "control",
+            Transaction::Restore(_) => "restore",
+        };
+        actions.push(kind);
+        let hold = actions.len() == 2;
+        drop(actions);
+        if hold {
+            started_tx.send(()).unwrap();
+            release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+        let mut link = RecordingLink(Rc::clone(&output));
+        let mut quiet = Quiet;
+        let mut session =
+            MidiSession::new(&mut link, &hardware_gates::PodxtEditorWrite, &mut quiet);
+        transaction.send(&mut session, amp_defaults, &mut false)
+    }));
+    let log = diagnostics::CommandLog::begin(&ctx, PodxtAction::DirectEdit);
+    assert_eq!(
+        panel.direct_edit(
+            |b| Edit::parameters(b, &[("DRIVE", 0.25_f32.to_bits())]),
+            false,
+            false,
+            &log
+        ),
+        Disposition::Applied
+    );
+    let prior = panel.editor.direct_current().unwrap().clone();
+    assert!(panel.editor.history_available(HistoryAction::Undo));
+    assert_eq!(panel.editor.draft_counts(), (1, 0));
+    let device_requests = panel.device_requests;
+
+    let frame = render_stage(&ctx, &mut app, vec![]);
+    assert!(visible_text(&frame, "Restore playing snapshot").is_none());
+    assert!(visible_text(&frame, "Cancel pending Undo").is_none());
+    let start = app.podxt().pod_buttons["pod-block-amp"].left_top() + egui::vec2(11.0, 15.0);
+    click_position(&ctx, &mut app, start);
+    completed.store(true, Ordering::Release);
+    input.join().unwrap();
+    // The harness buffers the key while the synchronous frame is held; it does
+    // not claim that a native window system dispatches input in the same way.
+    let undo_event = gesture_rx
+        .try_recv()
+        .expect("Undo gesture arrived while direct send was held");
+    assert_eq!(&*actions.borrow(), &["control", "control"]);
+    assert_ne!(
+        app.podxt().live.editor.direct_current().unwrap().tone,
+        prior.tone
+    );
+    assert!(
+        app.podxt()
+            .live
+            .editor
+            .history_available(HistoryAction::Undo)
+    );
+    assert_eq!(app.podxt().live.editor.draft_counts(), (1, 0));
+    assert!(
+        !app.podxt()
+            .live
+            .editor
+            .status_text()
+            .is_some_and(|status| status.contains("Undo pending"))
+    );
+    let modifiers = egui::Modifiers {
+        command: true,
+        ctrl: true,
+        ..Default::default()
+    };
+    let _ = ctx.run(
+        egui::RawInput {
+            modifiers,
+            events: vec![undo_event],
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 820.0))),
+            ..Default::default()
+        },
+        |ctx| app.render(ctx),
+    );
+    assert_eq!(&*actions.borrow(), &["control", "control", "restore"]);
+    assert_eq!(
+        app.podxt().live.editor.direct_current().unwrap().tone,
+        prior.tone
+    );
+    assert_eq!(app.podxt().live.editor.draft_counts(), (1, 0));
+    assert!(
+        app.podxt()
+            .live
+            .editor
+            .history_available(HistoryAction::Undo)
+    );
+    assert!(
+        app.podxt()
+            .live
+            .editor
+            .history_available(HistoryAction::Redo)
+    );
+    assert!(!app.podxt().live.editor.busy());
+    assert_eq!(app.podxt().live.device_requests, device_requests);
+    assert_eq!(writes.borrow().len(), 3);
+    assert!(writes.borrow().iter().all(|bytes| bytes.len() == 3
+        && bytes[0] == 0xb0
+        && [Control::Drive.cc(), Control::AmpEnable.cc()].contains(&bytes[1])));
+}
+
+#[test]
 fn direct_drive_edit_marks_playing_channel_until_save_readback() {
     use variax_workbench::podxt_live_actions::direct::Edit;
 
