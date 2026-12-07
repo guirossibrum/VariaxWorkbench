@@ -118,3 +118,63 @@ pub fn read_electric_fake<L: line6_devices::session::Link>(
     }
     line6_devices::family::variax::electric_read::read(session, identity, preset, source, release)
 }
+
+#[cfg(all(test, feature = "test-support"))]
+mod electric_read_tests {
+    use super::*;
+    use line6_devices::{
+        family::variax::electric_read::Source,
+        gate::AllClosed,
+        identity::Identity,
+        session::{Link, Path, Quiet, Session},
+    };
+    use std::{cell::Cell, time::Duration};
+
+    struct NoTraffic;
+
+    impl Link for NoTraffic {
+        fn path(&self) -> Path {
+            Path::VariaxViaPodxt
+        }
+
+        fn write(&mut self, _: &[u8]) -> Result<(), String> {
+            panic!("refused action must not send")
+        }
+
+        fn read(&mut self, _: Duration) -> Result<Option<Vec<u8>>, String> {
+            panic!("refused action must not receive")
+        }
+
+        fn elapsed(&self) -> Duration {
+            Duration::ZERO
+        }
+
+        fn pause(&mut self, _: Duration) {}
+    }
+
+    #[test]
+    fn typed_read_seam_refuses_write_and_reports_release_failure() {
+        let identity = Identity {
+            manufacturer: [0, 1, 12],
+            family: 7,
+            member: 0,
+            version: [0; 4],
+        };
+        let released = Cell::new(false);
+        let mut log = Quiet;
+        let session = Session::new(NoTraffic, &AllClosed, &mut log);
+        let result = read_electric_fake(
+            Action::Sync,
+            session,
+            &identity,
+            Preset::new(1, 0).unwrap(),
+            Source::Editable,
+            |_| {
+                released.set(true);
+                Err("simulated close failure".into())
+            },
+        );
+        assert!(result.unwrap_err().contains("checked release failed"));
+        assert!(released.get());
+    }
+}
