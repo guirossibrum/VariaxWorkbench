@@ -3365,3 +3365,213 @@ fn mixed_live_and_offline_quit_defers_discard_until_the_file_choice_succeeds() {
     }
     assert!(!records.iter().any(|r| r["category"] == "transport"));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn queued_direct_edits_wait_for_completion_and_cancel_stale_work() {
+    use variax_workbench::podxt_live_actions::direct::{Intent, Transaction};
+
+    struct RecordingLink(Rc<RefCell<Vec<Vec<u8>>>>);
+    impl Link for RecordingLink {
+        fn path(&self) -> MidiPath {
+            MidiPath::PodxtMidi
+        }
+        fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+            self.0.borrow_mut().push(bytes.to_vec());
+            Ok(())
+        }
+        fn read(&mut self, _: Duration) -> Result<Option<Vec<u8>>, String> {
+            Ok(None)
+        }
+        fn elapsed(&self) -> Duration {
+            Duration::ZERO
+        }
+        fn pause(&mut self, _: Duration) {}
+    }
+
+    for mode in [
+        "success",
+        "failure",
+        "generation",
+        "route",
+        "cancel",
+        "before_dispatch",
+        "unproven",
+        "disconnected",
+    ] {
+        let ctx = egui::Context::default();
+        let (mut app, _) = current_fixture(&ctx);
+        let panel = &mut app.podxt_mut().live;
+        panel.advanced_edits = false;
+        panel.live_editing = true;
+        let before = podxt::EditorBuffer {
+            channel: panel.snapshot.channel.unwrap(),
+            tone: panel.snapshot.tone.clone().unwrap(),
+            packs: Packs(4),
+        };
+        panel.editor.accept_follow(before.clone());
+        panel.update_playing(before.clone());
+        let device = panel.device.clone().unwrap();
+        let generation =
+            detection::ordered::ChannelGeneration::for_test(device.attachment.clone(), 1);
+        panel.test_direct_generation = Some(generation.clone());
+        panel.direct_binding = Some(DirectBinding {
+            device: device.clone(),
+            buffer: before.clone(),
+            generation,
+        });
+        panel.test_direct_transport = Some(Box::new(|_, _| panic!("synchronous direct path")));
+        let writes = Rc::new(RefCell::new(Vec::new()));
+        let waiting = Rc::new(RefCell::new(VecDeque::new()));
+        let sent = Rc::clone(&writes);
+        let completions = Rc::clone(&waiting);
+        panel.test_async_direct = Some(Box::new(move |transaction: Transaction, amp_defaults| {
+            let mut link = RecordingLink(Rc::clone(&sent));
+            let mut quiet = Quiet;
+            let mut session =
+                MidiSession::new(&mut link, &hardware_gates::PodxtEditorWrite, &mut quiet);
+            let result = transaction.send(&mut session, amp_defaults, &mut false);
+            let (ticket, complete) = detection::ordered::RetainedCompletion::for_test();
+            completions.borrow_mut().push_back((complete, result));
+            Ok(ticket)
+        }));
+        let log = CommandLog::begin(&ctx, PodxtAction::DirectEdit);
+        if mode == "unproven" {
+            panel.test_direct_generation = None;
+            let sync_writes = Rc::clone(&writes);
+            panel.test_direct_transport = Some(Box::new(move |transaction, amp_defaults| {
+                let mut link = RecordingLink(Rc::clone(&sync_writes));
+                let mut quiet = Quiet;
+                let mut session =
+                    MidiSession::new(&mut link, &hardware_gates::PodxtEditorWrite, &mut quiet);
+                transaction.send(&mut session, amp_defaults, &mut false)
+            }));
+            assert_eq!(
+                panel.direct_edit(
+                    Intent::Parameters(vec![("DRIVE".into(), 0.25_f32.to_bits())]),
+                    false,
+                    false,
+                    &log
+                ),
+                Disposition::Applied
+            );
+            assert_eq!(
+                writes.borrow().len(),
+                1,
+                "unproven snapshot uses synchronous send"
+            );
+            assert!(waiting.borrow().is_empty());
+            continue;
+        }
+        assert_eq!(
+            panel.direct_edit(
+                Intent::Parameters(vec![("DRIVE".into(), 0.25_f32.to_bits())]),
+                false,
+                true,
+                &log
+            ),
+            Disposition::Queued
+        );
+        if mode == "before_dispatch" {
+            panel.test_direct_generation = Some(detection::ordered::ChannelGeneration::for_test(
+                device.attachment.clone(),
+                2,
+            ));
+            panel.poll_direct(&ctx);
+            assert!(
+                writes.borrow().is_empty(),
+                "stale pending edit must not be sent"
+            );
+            assert!(!panel.direct_busy());
+            continue;
+        }
+        panel.poll(&ctx);
+        assert_eq!(waiting.borrow().len(), 1, "{mode}");
+        assert_eq!(writes.borrow().len(), 1, "{mode}");
+        assert!(panel.busy_for_close(), "close waits for the held send");
+        assert!(
+            panel.wait_for_live_send(),
+            "other operations wait for the held send"
+        );
+        for (key, value) in [("BASS", 0.5_f32), ("TREBLE", 0.75_f32)] {
+            assert_eq!(
+                panel.direct_edit(
+                    Intent::Parameters(vec![(key.into(), value.to_bits())]),
+                    false,
+                    true,
+                    &log
+                ),
+                Disposition::Queued
+            );
+        }
+        panel.finish_history_gesture();
+        panel.poll_direct(&ctx);
+        assert_eq!(writes.borrow().len(), 1, "held send must not be overtaken");
+        let (finish, result) = waiting.borrow_mut().pop_front().unwrap();
+        match mode {
+            "failure" => finish.send(Some(Err("fake send failed".into()))).unwrap(),
+            "disconnected" => {
+                drop(finish);
+                drop(result);
+            }
+            "generation" => {
+                panel.test_direct_generation = Some(
+                    detection::ordered::ChannelGeneration::for_test(device.attachment.clone(), 2),
+                );
+                finish.send(Some(result)).unwrap();
+            }
+            "route" => {
+                panel.device = None;
+                finish.send(Some(result)).unwrap();
+            }
+            "cancel" => {
+                panel.cancel();
+                finish.send(Some(result)).unwrap();
+            }
+            _ => finish.send(Some(result)).unwrap(),
+        }
+        panel.poll_direct(&ctx);
+        if mode == "success" {
+            for expected in [2, 3] {
+                assert_eq!(writes.borrow().len(), expected);
+                let (finish, result) = waiting.borrow_mut().pop_front().unwrap();
+                finish.send(Some(result)).unwrap();
+                panel.poll_direct(&ctx);
+            }
+            assert!(!panel.direct_busy());
+            assert_eq!(
+                panel.editor.draft_counts().0,
+                1,
+                "one grouped history gesture"
+            );
+            assert_eq!(
+                writes
+                    .borrow()
+                    .iter()
+                    .map(|packet| packet[1])
+                    .collect::<Vec<_>>(),
+                [13, 14, 16],
+                "wire order follows the queued intents"
+            );
+            let tone = &panel.editor.direct_current().unwrap().tone;
+            assert_ne!(
+                tone.cc(13),
+                before.tone.cc(13),
+                "first projection is retained"
+            );
+            assert_ne!(
+                tone.cc(14),
+                before.tone.cc(14),
+                "second projection is retained"
+            );
+            assert_ne!(
+                tone.cc(16),
+                before.tone.cc(16),
+                "last projection is applied"
+            );
+        } else {
+            assert_eq!(writes.borrow().len(), 1, "{mode} sent stale work");
+            assert!(!panel.direct_busy());
+        }
+    }
+}

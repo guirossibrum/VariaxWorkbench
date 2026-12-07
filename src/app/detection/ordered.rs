@@ -67,15 +67,30 @@ impl PartialEq for ChannelGeneration {
 }
 impl Eq for ChannelGeneration {}
 
+#[cfg(test)]
+impl ChannelGeneration {
+    pub(in crate::editor) fn for_test(attachment: AttachmentKey, generation: u64) -> Self {
+        let dispatch = Dispatch::default();
+        dispatch
+            .channel_generation
+            .store(generation, Ordering::Release);
+        dispatch.capture_owner_generation(&attachment)
+    }
+}
+
 type Offer = (AttachmentKey, SyncSender<Work>);
 type WorkResult<T> = mpsc::Receiver<Option<Result<T, String>>>;
 
 /// A submitted retained exchange. Dropping this handle does not cancel work.
-#[allow(dead_code)] // Used by the next editor integration phase.
 pub(in crate::editor) struct RetainedCompletion<T>(WorkResult<T>);
 
-#[allow(dead_code)] // Used by the next editor integration phase.
 impl<T> RetainedCompletion<T> {
+    #[cfg(test)]
+    pub(in crate::editor) fn for_test() -> (Self, mpsc::Sender<Option<Result<T, String>>>) {
+        let (send, receive) = mpsc::channel();
+        (Self(receive), send)
+    }
+
     pub(in crate::editor) fn try_result(
         &self,
     ) -> Result<Option<Result<T, String>>, mpsc::TryRecvError> {
@@ -245,7 +260,6 @@ impl Dispatch {
     }
 
     /// Capture the current receiver epoch while its matching attachment is offered.
-    #[allow(dead_code)] // The editor queue is activated in a later phase.
     pub(in crate::editor) fn channel_generation(
         &self,
         attachment: &AttachmentKey,
@@ -260,7 +274,6 @@ impl Dispatch {
     }
 
     /// Queue work bound to a specific observed playing-channel epoch.
-    #[allow(dead_code)] // The editor queue is activated in a later phase.
     pub(in crate::editor) fn submit_guarded_retained<T: Send + 'static>(
         &self,
         guard: ChannelGeneration,
@@ -761,10 +774,17 @@ impl Observe<'_> {
 impl ReceiveObserver for Observe<'_> {
     fn event(&self, event: &Event) {
         self.saves.event(event);
-        // A channel change seen during an exchange also invalidates any
-        // intents captured before it, even when follow updates are suppressed.
+        // A playing-channel or control change invalidates the snapshot even
+        // while the foreground exchange suppresses ordinary follow updates.
         if !self.passive.get()
-            && matches!(follow_notification(event), Some(FollowNotice::Channel(_)))
+            && matches!(
+                follow_notification(event),
+                Some(
+                    FollowNotice::Channel(_)
+                        | FollowNotice::Controller(..)
+                        | FollowNotice::WrappedController(..)
+                )
+            )
         {
             self.dispatch
                 .channel_generation
@@ -789,7 +809,17 @@ impl ReceiveObserver for Observe<'_> {
                     self.saves.observe_follow(notice, now);
                 }
                 FollowNotice::Channel(_) => {}
-                _ if !self.controller_echo(event) => self.saves.observe_follow(notice, now),
+                _ if !self.controller_echo(event) => {
+                    if matches!(
+                        notice,
+                        FollowNotice::Controller(..) | FollowNotice::WrappedController(..)
+                    ) {
+                        self.dispatch
+                            .channel_generation
+                            .fetch_add(1, Ordering::AcqRel);
+                    }
+                    self.saves.observe_follow(notice, now);
+                }
                 _ => {}
             }
         }
@@ -1050,7 +1080,7 @@ impl Receiver<'_> {
                             || guard.generation
                                 != self.dispatch.channel_generation.load(Ordering::Acquire)
                         {
-                            Err("The PODxt channel changed before the queued edit was sent.".into())
+                            Err("The PODxt channel or controls changed before the queued edit was sent.".into())
                         } else {
                             Ok(())
                         }
@@ -1516,8 +1546,9 @@ mod tests {
         }
         for (packets_to_deliver, expected_error) in [
             (vec![], None),
-            (vec![vec![0xc0, 1]], Some("channel changed")),
-            (vec![vec![0xc0, 1], vec![0xc0, 0]], Some("channel changed")),
+            (vec![vec![0xc0, 1]], Some("changed before")),
+            (vec![vec![0xc0, 1], vec![0xc0, 0]], Some("changed before")),
+            (vec![vec![0xb0, 7, 20]], Some("changed before")),
             (vec![vec![0xb0, 7, 20]; 65], Some("could not be drained")),
         ] {
             let key = AttachmentKey {
