@@ -9,12 +9,15 @@ use crate::editor::{
 use std::path::{Path, PathBuf};
 use variax_workbench::{
     HistoryAction,
-    session_log::{Disposition, Endpoint, Operation, ShellAction, WidgetInput},
+    session_log::{
+        Control, Disposition, Endpoint, Operation, ShellAction, ShellInput, UiAction, WidgetInput,
+    },
     ui::{
         chrome,
         interaction::{ValueOutput, button_input},
     },
     workbench_hd_bank_bundle::PRESETS_PER_BANK,
+    workbench_hd_device_info::Observation,
     workbench_hd_editor::{
         Action, Drafts, LibrarianAction, ParameterKey, ParameterValue, VerifiedGuitar,
     },
@@ -65,6 +68,9 @@ impl ProductFamily for Family {
             factory_names: Vec::new(),
             gesture: None,
             error: None,
+            device_info: Observation::default(),
+            device_info_open: false,
+            rescan_requested: false,
             strings_visible: false,
             dialog: None,
             #[cfg(test)]
@@ -79,6 +85,9 @@ pub(super) struct WorkbenchHdTab {
     factory_names: Vec<String>,
     gesture: Option<ParameterKey>,
     error: Option<String>,
+    device_info: Observation,
+    device_info_open: bool,
+    rescan_requested: bool,
     strings_visible: bool,
     dialog: Option<dialogs::Dialog>,
     #[cfg(test)]
@@ -86,6 +95,84 @@ pub(super) struct WorkbenchHdTab {
 }
 
 impl WorkbenchHdTab {
+    fn log_device_info(
+        log: Option<&variax_workbench::session_log::SessionLog>,
+        action: ShellAction,
+    ) {
+        let operation = log.map_or_else(
+            || Operation::begin(Endpoint::WorkbenchHd),
+            |log| Operation::with_log(log, Endpoint::WorkbenchHd),
+        );
+        operation.ui(
+            Control::ShellCommand,
+            UiAction::ShellCommand {
+                id: action,
+                input: ShellInput::Button,
+            },
+            Disposition::Applied,
+        );
+    }
+
+    fn show_device_info(
+        &mut self,
+        ctx: &egui::Context,
+        log: Option<&variax_workbench::session_log::SessionLog>,
+    ) {
+        if !self.device_info_open {
+            return;
+        }
+        let mut close = false;
+        egui::Window::new("Device Info")
+            .collapsible(false)
+            .resizable(false)
+            .default_size(egui::vec2(400.0, 150.0))
+            .show(ctx, |ui| {
+                let info = &self.device_info;
+                ui.horizontal(|ui| {
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(80.0, 90.0), egui::Sense::hover());
+                    if let Some(art) = info.interface.and_then(|interface| interface.artwork()) {
+                        let image = crate::editor::shell::shell_image(ctx, art);
+                        variax_workbench::ui::assets::paint(ui, &image, rect);
+                    } else {
+                        ui.painter().text(
+                            rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "Unavailable",
+                            egui::FontId::default(),
+                            ui.visuals().text_color(),
+                        );
+                    }
+                    ui.vertical(|ui| {
+                        ui.label(format!(
+                            "Device: {}",
+                            info.device_label().as_deref().unwrap_or("Unavailable")
+                        ));
+                        ui.label(format!(
+                            "Version: {}",
+                            info.firmware.as_deref().unwrap_or("Unavailable")
+                        ));
+                        ui.label(format!(
+                            "Interface: {}",
+                            info.interface
+                                .map_or("Unavailable", |interface| interface.label())
+                        ));
+                    });
+                });
+                ui.horizontal(|ui| {
+                    if button_input(&toolbar_command(ui, "Rescan", true)).is_some() {
+                        self.rescan_requested = true;
+                    }
+                    if button_input(&toolbar_command(ui, "Close", true)).is_some() {
+                        close = true;
+                    }
+                });
+            });
+        if close {
+            self.device_info_open = false;
+            Self::log_device_info(log, ShellAction::CloseWb2DeviceInfo);
+        }
+    }
     pub(super) fn preview_factory(&mut self, names: &[String]) {
         self.factory_names = names.to_vec();
     }
@@ -252,8 +339,9 @@ impl WorkbenchHdTab {
 }
 
 impl FamilyTab for WorkbenchHdTab {
-    fn show(&mut self, ui: &mut egui::Ui, _services: &mut EditorServices<'_>) {
+    fn show(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>) {
         layout::show(ui, self, None);
+        self.show_device_info(ui.ctx(), services.log);
         dialogs::show(ui.ctx(), self);
         if self.gesture.is_some()
             && !ui.input(|input| input.focused && input.pointer.primary_down())
@@ -321,8 +409,15 @@ impl FamilyTab for WorkbenchHdTab {
     fn actions(
         &mut self,
         ui: &mut egui::Ui,
-        _services: &mut EditorServices<'_>,
+        services: &mut EditorServices<'_>,
     ) -> Option<ShellAction> {
+        if std::mem::take(&mut self.rescan_requested) {
+            return Some(ShellAction::RescanWb2DeviceInfo);
+        }
+        if button_input(&toolbar_command(ui, "Device Info…", true)).is_some() {
+            self.device_info_open = true;
+            Self::log_device_info(services.log, ShellAction::OpenWb2DeviceInfo);
+        }
         for (kind, label) in [
             (FileKind::Preset, "Open Preset…"),
             (FileKind::Bank, "Open Bank…"),
