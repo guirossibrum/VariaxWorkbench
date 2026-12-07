@@ -62,7 +62,13 @@ impl ProductFamily for Family {
                 (Some(file), drafts)
             }
         };
-        Ok(Box::new(WorkbenchHdTab {
+        Ok(Box::new(WorkbenchHdTab::new(file, drafts)))
+    }
+}
+
+impl WorkbenchHdTab {
+    fn new(file: Option<Document>, drafts: Drafts) -> Self {
+        Self {
             drafts,
             file,
             factory_names: Vec::new(),
@@ -91,7 +97,7 @@ impl ProductFamily for Family {
             level_rects: Default::default(),
             #[cfg(test)]
             tuning_rects: Default::default(),
-        }))
+        }
     }
 }
 

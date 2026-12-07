@@ -26,37 +26,10 @@ fn download_action_shows_progress_and_cancels_with_checked_release() {
     let releases = Arc::new(AtomicUsize::new(0));
     let worker_reads = Arc::clone(&reads);
     let worker_releases = Arc::clone(&releases);
-    let mut editor = WorkbenchHdTab {
-        drafts: Drafts::default(),
-        file: None,
-        factory_names: Vec::new(),
-        gesture: None,
-        error: None,
-        device_info: Observation::default(),
-        device_info_open: false,
-        rescan_requested: false,
-        strings_visible: false,
-        dialog: None,
-        fake_levels: None,
-        fake_level_link: None,
-        close_release: None,
-        fake_tuning_link: None,
-        fake_tunings: None,
-        tuning_rename: None,
-        tuning_error: None,
-        download: None,
-        download_factory: Some(Box::new(move || {
-            workbench_hd_download_fake::worker_with_state(
-                worker_reads,
-                worker_releases,
-                Some(5),
-                false,
-            )
-        })),
-        volume_rect: None,
-        level_rects: Default::default(),
-        tuning_rects: Default::default(),
-    };
+    let mut editor = WorkbenchHdTab::new(None, Drafts::default());
+    editor.download_factory = Some(Box::new(move || {
+        workbench_hd_download_fake::worker_with_state(worker_reads, worker_releases, Some(5), false)
+    }));
     let ctx = egui::Context::default();
     let draw = |editor: &mut WorkbenchHdTab, events| {
         ctx.run(
@@ -129,34 +102,12 @@ fn download_action_shows_progress_and_cancels_with_checked_release() {
 fn download_gui_retains_checked_release_failure() {
     use std::time::{Duration, Instant};
     let (worker, _, _) = workbench_hd_download_fake::worker_after(None, true);
-    let mut editor = WorkbenchHdTab {
-        drafts: Drafts::default(),
-        file: None,
-        factory_names: Vec::new(),
-        gesture: None,
-        error: None,
-        device_info: Observation::default(),
-        device_info_open: false,
-        rescan_requested: false,
-        strings_visible: false,
-        dialog: None,
-        fake_levels: None,
-        fake_level_link: None,
-        close_release: None,
-        fake_tuning_link: None,
-        fake_tunings: None,
-        tuning_rename: None,
-        tuning_error: None,
-        download: Some(variax_workbench::workbench_hd_download::Download::start(
-            worker,
-            Operation::begin(Endpoint::WorkbenchHd),
-            WidgetInput::Other,
-        )),
-        download_factory: None,
-        volume_rect: None,
-        level_rects: Default::default(),
-        tuning_rects: Default::default(),
-    };
+    let mut editor = WorkbenchHdTab::new(None, Drafts::default());
+    editor.download = Some(variax_workbench::workbench_hd_download::Download::start(
+        worker,
+        Operation::begin(Endpoint::WorkbenchHd),
+        WidgetInput::Other,
+    ));
     let deadline = Instant::now() + Duration::from_secs(5);
     while editor.download.as_ref().unwrap().running() {
         assert!(Instant::now() < deadline);
