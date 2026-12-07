@@ -22,7 +22,7 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 - [ ] [#445](https://github.com/guirossibrum/VariaxWorkbench/issues/445) tracks native macOS checks and power-cycle and hot-plug verification. Verify automatic configuration, publication of USB interfaces 0 and 1, and ordinary PODxt Live identity with no extra interaction.
 - [ ] [#428](https://github.com/guirossibrum/VariaxWorkbench/issues/428) awaits a native Hyprland Wayland run. Switch workspaces for at least 30 seconds with the guitar connected and verify that Workbench stays responsive and shows current Follow and status on return. Repeat the workspace and minimize checks in Rig Check practice and correlate the window records with worker progress.
-- [ ] [#532](https://github.com/guirossibrum/VariaxWorkbench/issues/532) has an offline Workbench HD edit-buffer request plan and route firmware-floor checks. Fake download, progress, cancellation and guitar-state handling remain pending. Native read semantics and route limits remain with #540.
+- [ ] [#532](https://github.com/guirossibrum/VariaxWorkbench/issues/532) has offline Workbench HD request plans, route firmware-floor checks and a session-backed fake download with progress, cancellation and checked release. Typed GUI and CLI wiring and native acceptance remain pending. Native read semantics and route limits remain with #540.
 - [ ] [#537](https://github.com/guirossibrum/VariaxWorkbench/issues/537) Device Info needs a shared HD identity adapter after [#553](https://github.com/guirossibrum/VariaxWorkbench/issues/553) to populate verified model, firmware and interface observations. The offline dialog and CLI currently show these fields as unavailable.
 
 - [ ] [#424](https://github.com/guirossibrum/VariaxWorkbench/issues/424) awaits
@@ -177,6 +177,9 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
   model-specific labels and tables are available for subsequent integration.
   Original-app WBAT byte equivalence remains unverified. The owner accepted
   source-based synthetic verification for [#529 closure](https://github.com/guirossibrum/VariaxWorkbench/issues/529#issuecomment-7414734843).
+  [#534](https://github.com/guirossibrum/VariaxWorkbench/issues/534) retains
+  fake-exchange wiring to the dialogs, tuning-list editing and Pitch FX data
+  semantics; the disconnected shells do not send device messages.
   Live Workbench HD routes, guitar reply capacity and old-firmware `0x44`
   handling remain pending. The [route capability table](design/workbench-hd-design.md#route-capabilities)
   records the other VDI hosts as unsupported for Workbench HD pending

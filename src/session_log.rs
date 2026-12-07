@@ -116,6 +116,11 @@ pub enum WorkbenchHdIntent {
     Undo,
     Redo,
     RevertToOriginal,
+    ViewPickups,
+    ViewStrings,
+    OpenStringLevels,
+    OpenAltTunings,
+    CloseHdDialog,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]

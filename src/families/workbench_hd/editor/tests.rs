@@ -66,6 +66,56 @@ fn device_info_renders_fake_verified_fields_and_exact_interface_art() {
 }
 
 #[test]
+fn offline_strings_and_dialogs_render_without_a_guitar() {
+    use super::dialogs::{self, ViewAction};
+    let mut editor = WorkbenchHdTab {
+        drafts: Drafts::default(),
+        file: None,
+        factory_names: Vec::new(),
+        gesture: None,
+        error: None,
+        device_info: Observation::default(),
+        device_info_open: false,
+        rescan_requested: false,
+        strings_visible: false,
+        dialog: None,
+        volume_rect: None,
+    };
+    let ctx = egui::Context::default();
+    editor.device_info_open = true;
+    dialogs::navigate(&mut editor, ViewAction::Strings, WidgetInput::Other);
+    assert!(editor.strings_visible);
+    assert!(editor.device_info_open);
+    for (action, expected) in [
+        (ViewAction::Levels, "String Levels"),
+        (ViewAction::Tunings, "Alternate Tunings"),
+    ] {
+        dialogs::navigate(&mut editor, action, WidgetInput::Other);
+        let draw = |editor: &mut WorkbenchHdTab| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1024.0, 768.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| dialogs::show(ctx, editor),
+            )
+        };
+        let _ = draw(&mut editor);
+        let output = draw(&mut editor);
+        assert!(output.shapes.iter().any(|shape| match &shape.shape {
+            egui::Shape::Text(text) => text.galley.text().contains(expected),
+            _ => false,
+        }));
+        dialogs::navigate(&mut editor, ViewAction::Close, WidgetInput::Other);
+        assert!(editor.dialog.is_none());
+        assert!(editor.device_info_open);
+    }
+}
+
+#[test]
 fn device_info_interface_art_loads_from_approved_assets() {
     use variax_workbench::workbench_hd_device_info::Interface;
     let ctx = egui::Context::default();
@@ -108,6 +158,8 @@ fn librarian_row_uses_the_verified_guitar_before_painting_selection() {
         device_info: Observation::default(),
         device_info_open: false,
         rescan_requested: false,
+        strings_visible: false,
+        dialog: None,
         volume_rect: None,
     };
     let mut fake = Fake::new(RouteClass::HelixVdi);
@@ -449,6 +501,8 @@ fn librarian_buttons_copy_a_retained_draft_and_paint_the_shared_status() {
         device_info: Observation::default(),
         device_info_open: false,
         rescan_requested: false,
+        strings_visible: false,
+        dialog: None,
         volume_rect: None,
     };
     let ctx = egui::Context::default();

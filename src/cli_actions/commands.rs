@@ -84,6 +84,7 @@ command_specs! { WorkbenchCommand {
     VariaxExportHtml => ["variax", "export-html"], "INPUT (OUTPUT.html | --cancel)", "Export a Variax model, bank or collection as an HTML model list", Variax;
     Wb2OpenPreset => ["workbench-hd", "open-preset"], "FILE | --cancel", "Open a Workbench HD preset and list its model name", WorkbenchHd;
     Wb2DeviceInfo => ["workbench-hd", "device-info"], "", "Show available Workbench HD device information", WorkbenchHd;
+    Wb2DialogView => ["workbench-hd", "dialog-view"], "pickups|strings|levels|tunings|close", "Show an offline Workbench HD panel or dialog", WorkbenchHd;
     Wb2OpenBank => ["workbench-hd", "open-bank"], "FILE | --cancel", "Open a Workbench HD bank and list its model names", WorkbenchHd;
     Wb2OpenBundle => ["workbench-hd", "open-bundle"], "FILE | --cancel", "Open a Workbench HD bundle and list its model names", WorkbenchHd;
     Wb2SavePresetAs => ["workbench-hd", "save-preset-as"], "INPUT (OUTPUT | --cancel)", "Save a Workbench HD preset to a new file", WorkbenchHd;

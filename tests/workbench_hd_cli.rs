@@ -6,6 +6,25 @@ use common::workbench_command;
 use serde_json::Value;
 use variax_workbench::session_log::{DEFAULT_LEVEL, Severity};
 
+#[test]
+fn disconnected_dialog_views_have_cli_navigation() {
+    let temp = tempfile::tempdir().unwrap();
+    for (argument, expected) in [
+        ("pickups", "Pickup controls"),
+        ("strings", "Strings:"),
+        ("levels", "String Levels:"),
+        ("tunings", "Alternate Tunings:"),
+        ("close", "Dialog closed"),
+    ] {
+        assert!(success(cli(temp.path(), &["dialog-view", argument])).contains(expected));
+    }
+    assert!(
+        !cli(temp.path(), &["dialog-view", "unknown"])
+            .status
+            .success()
+    );
+}
+
 fn cli(dir: &Path, args: &[&str]) -> Output {
     workbench_command!("variax-workbench", dir.join("app-data"))
         .current_dir(dir)

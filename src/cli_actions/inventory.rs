@@ -100,6 +100,7 @@ const SHELL_LOG_WRAPPER: Coverage = Coverage::Exempt {
 gui_inventory! {
     WorkbenchHdIntent {
       workbench(W::WorkbenchHdEdit) => [SelectPreset, SelectAll, CopyPresets, PastePresets, SetParameter, Undo, Redo, RevertToOriginal,];
+      workbench(W::Wb2DialogView) => [ViewPickups, ViewStrings, OpenStringLevels, OpenAltTunings, CloseHdDialog,];
     }
     Control {
       workbench(W::WorkbenchHdEdit) => [WorkbenchHdEditor,];

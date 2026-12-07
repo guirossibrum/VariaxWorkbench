@@ -20,6 +20,7 @@ pub mod connections;
 pub mod controls;
 pub mod editor_layout;
 pub mod gallery;
+pub mod global_string_levels;
 pub mod interaction;
 pub mod knob;
 pub mod native;
