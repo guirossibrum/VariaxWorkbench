@@ -33,6 +33,27 @@ impl PresetSlot {
     }
 }
 
+/// Static host request plan. Native reads remain unavailable until #540.
+/// `WB2GuitarComm::RequestEditBuffer` selects the original firmware branch.
+pub fn edit_buffer_requests(firmware: u32) -> Vec<Vec<u8>> {
+    if firmware < 0x0200_006a {
+        return vec![vec![0xf0, 0, 1, 0x0c, 7, 5, 0x44, 0x7f, 0xf7]];
+    }
+    let mut requests = Vec::with_capacity(4);
+    for start in [0x000_u32, 0x333, 0x666, 0x999] {
+        let end = start + 0x332;
+        let mut frame = vec![0xf0, 0, 1, 0x0c, 7, 5, 0x21, 0x7f];
+        for value in [start, end] {
+            for shift in [0, 4, 8, 12, 16, 20] {
+                frame.push(((value >> shift) & 0xf) as u8);
+            }
+        }
+        frame.push(0xf7);
+        requests.push(frame);
+    }
+    requests
+}
+
 #[derive(Clone, Copy, Debug)]
 enum GuitarRequest {
     Identity,

@@ -32,6 +32,43 @@ fn fake(route: RouteClass, script: Vec<(Vec<u8>, Vec<Vec<u8>>)>) -> Fake {
 }
 
 #[test]
+fn edit_buffer_request_plan_matches_original_firmware_boundary() {
+    assert_eq!(
+        edit_buffer_requests(0x0200_0069),
+        [vec![0xf0, 0, 1, 0x0c, 7, 5, 0x44, 0x7f, 0xf7]]
+    );
+    assert_eq!(
+        edit_buffer_requests(0x0200_006a),
+        [
+            vec![
+                0xf0, 0, 1, 0x0c, 7, 5, 0x21, 0x7f, 0, 0, 0, 0, 0, 0, 2, 3, 3, 0, 0, 0, 0xf7
+            ],
+            vec![
+                0xf0, 0, 1, 0x0c, 7, 5, 0x21, 0x7f, 3, 3, 3, 0, 0, 0, 5, 6, 6, 0, 0, 0, 0xf7
+            ],
+            vec![
+                0xf0, 0, 1, 0x0c, 7, 5, 0x21, 0x7f, 6, 6, 6, 0, 0, 0, 8, 9, 9, 0, 0, 0, 0xf7
+            ],
+            vec![
+                0xf0, 0, 1, 0x0c, 7, 5, 0x21, 0x7f, 9, 9, 9, 0, 0, 0, 11, 12, 12, 0, 0, 0, 0xf7
+            ],
+        ]
+    );
+}
+
+#[test]
+fn only_pod_hd_route_adds_the_later_firmware_floor() {
+    for route in [RouteClass::LinuxVariaxUsbInterface, RouteClass::HelixVdi] {
+        let caps = route.capabilities().workbench_hd.unwrap();
+        assert!(!caps.accepts_firmware(0x0199_006f));
+        assert!(caps.accepts_firmware(0x0199_0070));
+    }
+    let pod = RouteClass::PodHdVdi.capabilities().workbench_hd.unwrap();
+    assert!(!pod.accepts_firmware(0x0200_0069));
+    assert!(pod.accepts_firmware(0x0200_006a));
+}
+
+#[test]
 fn only_the_exact_line6_hd_product_allows_setup_and_model_query() {
     let mut other_manufacturer = HD_IDENTITY;
     other_manufacturer[7] = 0x0d;
