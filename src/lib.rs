@@ -187,6 +187,7 @@ pub use families::workbench_hd::factory as workbench_hd_factory;
 pub use families::workbench_hd::file_document as workbench_hd_file;
 pub use families::workbench_hd::model as workbench_hd_model;
 pub use families::workbench_hd::offline_editor as workbench_hd_editor;
+pub use families::workbench_hd::pitch_fx as workbench_hd_pitch_fx;
 pub use families::workbench_hd::preset as workbench_hd_preset;
 pub use families::workbench_hd::preview as workbench_hd_preview;
 pub use families::workbench_hd::program as workbench_hd_program;

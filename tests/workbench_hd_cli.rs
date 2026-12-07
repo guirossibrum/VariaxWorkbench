@@ -831,3 +831,39 @@ fn librarian_save_refuses_a_copy_larger_than_the_open_limit() {
     assert!(!dir.join("too-large.bnk").exists());
     assert_eq!(fs::read(dir.join("fixture.bnk")).unwrap(), bank);
 }
+
+#[test]
+fn pitch_fx_simulation_uses_typed_controls_and_separate_sends() {
+    let temp = tempfile::tempdir().unwrap();
+    let output = cli(
+        temp.path(),
+        &[
+            "simulate-pitch-fx",
+            "--cents",
+            "0",
+            "-20",
+            "--octave",
+            "0",
+            "on",
+            "--mix-lock",
+            "on",
+            "--mix",
+            "1",
+            "50",
+            "--preset",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("synthetic Pitch"), "{text}");
+    assert!(text.contains("synthetic Mix"), "{text}");
+    assert!(
+        text.contains("string 0: +12=false cents=0 mix=0%"),
+        "{text}"
+    );
+    let bad = cli(
+        temp.path(),
+        &["simulate-pitch-fx", "--cents", "0", "2147483647"],
+    );
+    assert!(!bad.status.success());
+}

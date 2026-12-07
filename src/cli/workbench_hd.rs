@@ -556,6 +556,105 @@ fn parameter_value(kind: Option<&str>, value: Option<&str>) -> Result<ParameterV
     }
 }
 
+pub(super) fn simulate_pitch_fx(mut args: &[OsString]) -> Result<(), CommandError> {
+    use variax_workbench::workbench_hd_pitch_fx::{PitchFx, PitchFxAction, pitch_display};
+    let usage = || {
+        CommandError::usage(
+            "Use simulate-pitch-fx [--octave STRING on|off | --cents STRING VALUE | --mix STRING VALUE | --cents-lock on|off | --mix-lock on|off | --preset]...; STRING is 0 (Hi E) through 5 (Lo E). Simulation only.",
+        )
+    };
+    let parse_bool = |s: &OsString| match s.to_str() {
+        Some("on") => Some(true),
+        Some("off") => Some(false),
+        _ => None,
+    };
+    let mut actions = Vec::new();
+    while let Some((first, tail)) = args.split_first() {
+        let (action, rest) = match first.to_str() {
+            Some("--octave" | "--cents" | "--mix") => {
+                let [string, value, rest @ ..] = tail else {
+                    return Err(usage());
+                };
+                let string = string
+                    .to_str()
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .filter(|s| *s < 6)
+                    .ok_or_else(usage)?;
+                let action = match first.to_str() {
+                    Some("--octave") => PitchFxAction::Octave {
+                        string,
+                        enabled: parse_bool(value).ok_or_else(usage)?,
+                    },
+                    Some("--cents") => PitchFxAction::Cents {
+                        string,
+                        cents: value
+                            .to_str()
+                            .and_then(|s| s.parse().ok())
+                            .ok_or_else(usage)?,
+                    },
+                    _ => PitchFxAction::Mix {
+                        string,
+                        percent: value
+                            .to_str()
+                            .and_then(|s| s.parse().ok())
+                            .ok_or_else(usage)?,
+                    },
+                };
+                (action, rest)
+            }
+            Some("--cents-lock" | "--mix-lock") => {
+                let [value, rest @ ..] = tail else {
+                    return Err(usage());
+                };
+                let value = parse_bool(value).ok_or_else(usage)?;
+                (
+                    if first == "--cents-lock" {
+                        PitchFxAction::CentsLock(value)
+                    } else {
+                        PitchFxAction::MixLock(value)
+                    },
+                    rest,
+                )
+            }
+            Some("--preset") => (
+                PitchFxAction::Preset {
+                    pitch: [0.0; 6],
+                    mix: [0.0; 6],
+                },
+                tail,
+            ),
+            _ => return Err(usage()),
+        };
+        actions.push(action);
+        args = rest;
+    }
+    let _log = session_log::start(variax_workbench::output_paths::log());
+    PitchFx::record_start(WidgetInput::Other, &Operation::begin(Endpoint::WorkbenchHd));
+    let mut model = PitchFx::new([0.0; 6], [0.0; 6]).expect("finite fixtures");
+    for action in actions {
+        model
+            .apply(
+                action,
+                WidgetInput::Other,
+                &Operation::begin(Endpoint::WorkbenchHd),
+            )
+            .map_err(|e| CommandError::usage(e.to_owned()))?;
+    }
+    for (string, value) in model.pitch().iter().enumerate() {
+        let view = pitch_display(*value);
+        outputln!(
+            "string {string}: +12={} cents={} mix={}%",
+            view.octave,
+            view.cents,
+            model.mix_percent(string)
+        )?;
+    }
+    for send in model.sends() {
+        outputln!("synthetic {send:?}")?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "../../tests/common/workbench_hd_link.rs"]
 mod workbench_hd_link;

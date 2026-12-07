@@ -73,6 +73,9 @@ impl ProductFamily for Family {
             rescan_requested: false,
             strings_visible: false,
             dialog: None,
+            fake_pitch_fx: None,
+            #[cfg(test)]
+            pitch_rects: Default::default(),
             fake_levels: None,
             fake_level_link: None,
             close_release: None,
@@ -101,6 +104,9 @@ pub(super) struct WorkbenchHdTab {
     rescan_requested: bool,
     strings_visible: bool,
     dialog: Option<dialogs::Dialog>,
+    fake_pitch_fx: Option<variax_workbench::workbench_hd_pitch_fx::PitchFx>,
+    #[cfg(test)]
+    pitch_rects: std::collections::HashMap<String, egui::Rect>,
     fake_levels: Option<variax_workbench::workbench_hd_dialogs::FakeLevelDialog>,
     fake_level_link: Option<variax_workbench::workbench_hd_dialogs::FakeLevelLink>,
     close_release: Option<Result<(), String>>,

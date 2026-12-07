@@ -320,6 +320,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
             (W::Wb2DeviceInfo, _) => workbench_hd::device_info(values),
             (W::Wb2DialogView, _) => workbench_hd::dialog_view(values),
             (W::Wb2LevelSimulation, _) => workbench_hd::simulate_levels(values),
+            (W::Wb2PitchSimulation, _) => workbench_hd::simulate_pitch_fx(values),
             (W::Wb2TuningSimulation, _) => workbench_hd::simulate_tunings(values),
             (W::WorkbenchHdEdit, [file, edits @ ..]) => workbench_hd::edit(Path::new(file), edits),
             (W::Coverage, _) => Err(CommandError::usage(format!(
