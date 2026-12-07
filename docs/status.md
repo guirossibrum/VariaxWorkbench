@@ -75,7 +75,10 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
   listed in the [X3 wire reference](reference/x3-wire-transactions.md#what-remains-unverified).
   Pinned Linux source and reported historical descriptors now bound bean and
   Live bulk endpoint inventory; original-host pipe binding, Pro descriptors,
-  physical replies and persistence remain unverified.
+  physical replies and persistence remain unverified. Source-qualified X3 and
+  Live connection data and fake Linux startup checks do not admit a native
+  route, run startup on hardware or open audio. Passive classification marks
+  those two IDs supported pending a route; Pro remains a known unsupported ID.
 
 - The [#25 application receiver](research/receiver-simulation.md#workbench-application-write-transcript-replay)
   covers 17 synthetic session and edit-buffer cases and two existing terminal-run

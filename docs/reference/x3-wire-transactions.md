@@ -691,14 +691,17 @@ and the URB handle. No device was opened to obtain evidence.
 The [#509 connection research](https://github.com/guirossibrum/VariaxWorkbench/issues/509#issuecomment-7494192671)
 reports the pinned Linux kernel `13781efe819fdb9a5f5b786f7711214566dde6f0`
 [`podhd.c`](https://github.com/torvalds/linux/blob/13781efe819fdb9a5f5b786f7711214566dde6f0/sound/usb/line6/podhd.c)
-and two public historical configuration dumps. These are **source facts**
+lines 99–142, 175–237 and 441–509,
+[`driver.c`](https://github.com/torvalds/linux/blob/13781efe819fdb9a5f5b786f7711214566dde6f0/sound/usb/line6/driver.c)
+lines 340–402, 468–471 and 783–788, and two public historical configuration
+dumps. These are **source facts**
 about that driver and the reported dumps, not a local device observation or
 the Windows pipe binding above.
 
 | Source | X3 bean `0e41:414a` | X3 Live `0e41:414b` | Pro `0e41:414c` |
 | --- | --- | --- | --- |
 | Linux driver | Binds interface 0; sets alt 1; claims control interface 1. | Same property choices. | No row in this kernel table. |
-| [Public bean dump](https://svn.code.sf.net/p/line6linux/code/driver/branches/x3/x3_info/lsusb_x3) / [Live dump](https://svn.code.sf.net/p/line6linux/code/driver/branches/x3/x3_info/lsusb_x3live) | Interface 1 alt 0: bulk OUT `01`, IN `81`, 64-byte maximum; interface 0 alt 1: isochronous OUT `02` / IN `86`, 46 / 170 bytes. | Same reported configuration apart from product identity and string. | No dump identified. |
+| [Public bean dump](https://svn.code.sf.net/p/line6linux/code/driver/branches/x3/x3_info/lsusb_x3) lines 29–97 / [Live dump](https://svn.code.sf.net/p/line6linux/code/driver/branches/x3/x3_info/lsusb_x3live) lines 28–96 | Interface 1 alt 0: bulk OUT `01`, IN `81`, 64-byte maximum; interface 0 alt 1: isochronous OUT `02` / IN `86`, 46 / 170 bytes. | Same reported configuration apart from product identity and string. | No dump identified. |
 | Local Windows INF | Declares a bean binding. | Declares a Live binding. | Declares a Pro binding, with no endpoint map. |
 
 The Linux properties select bulk control `01/81`, matching the reported
@@ -722,8 +725,8 @@ lists an X3/X3 Live drawing; the research reports its preliminary X3 Live
 main-board sheet labels LPC2220, ADSP-21369 and CY7C68013A-56. This is
 **static board evidence** for that drawing, not proof of what executes any
 particular `.x3f` or of the bean or Pro board. No raw schematic or firmware
-is committed. The public descriptor URLs were inaccessible to this lane's web
-reader; their detailed interpretation is attributed to the linked research.
+is committed. The public descriptor fields were independently reread from the
+linked files without opening a device.
 
 **Static, PE32+.** The `0x90040` wrapper calls the nonzeroing allocator,
 then the framer without an intervening clear; the framer writes record

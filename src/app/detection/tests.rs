@@ -20,11 +20,14 @@ fn passive_inventory_keeps_line6_candidates_without_admitting_unknown_products()
     usb.add_device("1-3", 0x0e41, 0x4152, "Alias", &[]);
     usb.add_device("1-4", 0x0e41, 0xffff, "Unknown", &[]);
     usb.add_device("1-5", 0x1234, 0x4650, "Other vendor", &[]);
+    usb.add_device("1-6", 0x0e41, 0x414a, "POD X3", &[]);
+    usb.add_device("1-7", 0x0e41, 0x414b, "POD X3 Live", &[]);
+    usb.add_device("1-8", 0x0e41, 0x414c, "POD X3 Pro", &[]);
     let source = UsbFixture(usb, Rc::new(Cell::new(InventoryState::Ready)), None);
     let snapshot = inventory::capture(&source, super::super::registry::DEVICE_PROFILES).unwrap();
     assert!(snapshot["1-1"].automatic);
     assert!(snapshot["1-2"].automatic);
-    for path in ["1-3", "1-4", "1-5"] {
+    for path in ["1-3", "1-4", "1-5", "1-6", "1-7", "1-8"] {
         assert!(!snapshot[path].automatic);
     }
 }
@@ -38,6 +41,9 @@ fn passive_candidate_classification_is_logged_without_attachment_details() {
     let mut usb = SyntheticSysfs::new();
     usb.add_device("9-77", 0x0e41, 0x4152, "secret product", &[]);
     usb.add_device("9-78", 0x0e41, 0xffff, "secret product", &[]);
+    usb.add_device("9-79", 0x0e41, 0x414a, "POD X3", &[]);
+    usb.add_device("9-80", 0x0e41, 0x414b, "POD X3 Live", &[]);
+    usb.add_device("9-81", 0x0e41, 0x414c, "POD X3 Pro", &[]);
     let mut service = DetectionService::new(Box::new(UsbFixture(
         usb,
         Rc::new(Cell::new(InventoryState::Ready)),
@@ -61,6 +67,7 @@ fn passive_candidate_classification_is_logged_without_attachment_details() {
     let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
     assert!(text.contains("line6_ambiguous"));
     assert!(text.contains("line6_unknown"));
+    assert_eq!(text.matches("line6_supported_pending_route").count(), 2);
     assert!(!text.contains("9-77"));
     assert!(!text.contains("secret product"));
 }
