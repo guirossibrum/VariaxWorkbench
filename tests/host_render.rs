@@ -69,6 +69,34 @@ fn complete_file_render_matches_original_java_native_and_refuses_overwrite() {
     assert!(!run().status.success());
     assert_eq!(std::fs::read(&output).unwrap(), expected);
 }
+
+#[test]
+fn synthetic_500_700_target_matches_original_initialized_host_fixture() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = resources(dir.path());
+    let preset = dir.path().join("electric-500-700.vwm");
+    let mut bytes = include_bytes!("fixtures/synthetic-host-preset.vwm").to_vec();
+    assert_eq!(&bytes[24..28], &0x0007_0004_u32.to_be_bytes());
+    bytes[24..28].copy_from_slice(&0x0007_0000_u32.to_be_bytes());
+    std::fs::write(&preset, bytes).unwrap();
+    let output = dir.path().join("rendered.bin");
+    let result = workbench_command!("variax-workbench", dir.path().join("app-data"))
+        .arg("render-preset")
+        .arg(&preset)
+        .arg(&manifest)
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        std::fs::read(output).unwrap(),
+        include_bytes!("fixtures/synthetic-host-preset.packed")
+    );
+}
 #[test]
 fn invalid_preset_or_missing_resources_create_no_output() {
     let dir = tempfile::tempdir().unwrap();

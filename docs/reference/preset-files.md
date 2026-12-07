@@ -123,6 +123,32 @@ not enable native GUI or CLI device actions for this family.
 Luca's observations describe one 500 on macOS with a Variax USB Interface.
 Installed firmware and native checked release remain unverified.
 
+The offline [500/700 renderer proxy replay](../../scripts/verify_electric_500_700.py)
+retargets twelve settings files derived from the fingerprinted 300/600 3.10
+archive to product `0x00070000`. With fresh initialized Workbench 1.75 Java
+and emulated native state per input, Rust `host-std-v1` matches all 12 packed
+outputs byte for byte (39,312 bytes). This is initialized-host agreement,
+not proof of a 500/700 factory program or audio equivalence.
+
+Against the corresponding archived **300/600** factory prefixes (words 0–872),
+all 12 differ: 557 words in total, including three coil-gain words and eight
+mix-input words. Distances are 531 one-count, 16 two-count, seven three-to-six
+counts, and three larger coil-gain differences (two 31,066 and one 76,223).
+A selected 12-preset sequential host replay exactly matched the isolated host
+prefixes; that order is not the firmware generation order. Luca reported
+firmware-order state in unused coil gains and rounded mix inputs as leads, not
+established explanations for this sample's residuals. The source preset
+metadata omits the original authoring floats' fourth byte. See the
+[comparison summary](../../tests/fixtures/electric-500-700-proxy-parity.json)
+and [contributor report](https://github.com/guirossibrum/VariaxWorkbench/discussions/547#discussioncomment-20140384).
+
+Input gaps: no independently identified 500/700 factory archive or native
+500/700 preset set, no 700 device observations, no full 500 factory load
+(the tail can be stale), no original firmware authoring inputs or established
+factory generation order, and no authenticated historical Mac math runtime.
+Luca's observations cover one 500, not a physical 700. Native route, checked
+release, working-buffer audition and stores remain unverified on 500/700.
+
 1. Add the read-only GUI and matching CLI action through the shared family
    path, with unsupported routes identified explicitly.
 2. Qualify working-buffer behavior and coefficient parity before adding
