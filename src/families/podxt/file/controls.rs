@@ -1692,6 +1692,13 @@ pub enum StompWaveSelection {
     Wave8,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StompWaveDisplay {
+    NoMatch,
+    Unique(StompWaveSelection),
+    Ambiguous,
+}
+
 impl StompWaveSelection {
     pub const ALL: [Self; 8] = [
         Self::Wave1,
@@ -1743,6 +1750,14 @@ impl StompWaveSelection {
         Self::ALL
             .into_iter()
             .find(|choice| choice.float_bits() == bits)
+    }
+
+    pub fn display_for_bits(bits: u32) -> StompWaveDisplay {
+        match association_display(bits, Self::ALL.map(|choice| (choice, choice.float_bits()))) {
+            AssociationDisplay::NoMatch => StompWaveDisplay::NoMatch,
+            AssociationDisplay::Unique(choice) => StompWaveDisplay::Unique(choice),
+            AssociationDisplay::Ambiguous => StompWaveDisplay::Ambiguous,
+        }
     }
 }
 
@@ -2054,6 +2069,40 @@ pub enum DelayBitsDisplay {
     Ambiguous,
 }
 
+enum AssociationDisplay<T> {
+    NoMatch,
+    Unique(T),
+    Ambiguous,
+}
+
+fn association_display<T: Copy>(
+    bits: u32,
+    choices: impl IntoIterator<Item = (T, u32)>,
+) -> AssociationDisplay<T> {
+    let value = f32::from_bits(bits);
+    let mut best: Option<(f32, T)> = None;
+    let mut ambiguous = false;
+    for (choice, key) in choices {
+        let difference = value - f32::from_bits(key);
+        if difference >= 0.0 {
+            match best {
+                None => best = Some((difference, choice)),
+                Some((distance, _)) if difference < distance => {
+                    best = Some((difference, choice));
+                    ambiguous = false;
+                }
+                Some((distance, _)) if difference == distance => ambiguous = true,
+                _ => {}
+            }
+        }
+    }
+    match (best, ambiguous) {
+        (None, _) => AssociationDisplay::NoMatch,
+        (Some(_), true) => AssociationDisplay::Ambiguous,
+        (Some((_, choice)), false) => AssociationDisplay::Unique(choice),
+    }
+}
+
 impl DelayHeadsSelection {
     pub fn float_bits(self) -> u32 {
         association_float_bits(self.controller_value())
@@ -2061,27 +2110,10 @@ impl DelayHeadsSelection {
 
     /// Original fuzzy-low display lookup; never changes the stored value.
     pub fn display_for_bits(bits: u32) -> DelayHeadsDisplay {
-        let value = f32::from_bits(bits);
-        let mut best: Option<(f32, Self)> = None;
-        let mut ambiguous = false;
-        for choice in Self::ALL {
-            let difference = value - f32::from_bits(choice.float_bits());
-            if difference >= 0.0 {
-                match best {
-                    None => best = Some((difference, choice)),
-                    Some((distance, _)) if difference < distance => {
-                        best = Some((difference, choice));
-                        ambiguous = false;
-                    }
-                    Some((distance, _)) if difference == distance => ambiguous = true,
-                    _ => {}
-                }
-            }
-        }
-        match (best, ambiguous) {
-            (None, _) => DelayHeadsDisplay::NoMatch,
-            (Some(_), true) => DelayHeadsDisplay::Ambiguous,
-            (Some((_, choice)), false) => DelayHeadsDisplay::Unique(choice),
+        match association_display(bits, Self::ALL.map(|choice| (choice, choice.float_bits()))) {
+            AssociationDisplay::NoMatch => DelayHeadsDisplay::NoMatch,
+            AssociationDisplay::Unique(choice) => DelayHeadsDisplay::Unique(choice),
+            AssociationDisplay::Ambiguous => DelayHeadsDisplay::Ambiguous,
         }
     }
 

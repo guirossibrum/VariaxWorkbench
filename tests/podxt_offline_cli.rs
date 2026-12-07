@@ -952,6 +952,89 @@ fn delay_bits_dispatch_keeps_other_models_numeric_control() {
 }
 
 #[test]
+fn stomp_wave_cli_fuzzy_display_preserves_all_eight_models_and_cancel() {
+    use variax_workbench::pod_preset::{STOMP_SYNTH_WAVE_MODEL_IDS, StompWaveSelection};
+    let dir = tempfile::tempdir().unwrap();
+    for model in STOMP_SYNTH_WAVE_MODEL_IDS {
+        let mut bytes = include_bytes!("fixtures/podxt-stomp-wave-synthetic.l6t").to_vec();
+        let model_pos = bytes
+            .windows(8)
+            .position(|part| part == [0x02, 0x0a, 0, 1, 0, 2, 0, 3])
+            .unwrap();
+        bytes[model_pos..model_pos + 4].copy_from_slice(&model.to_be_bytes());
+        let marker = [0x3f, 0x10, 0, 1, 0, 0, 0, 1];
+        let offset = model_pos
+            + bytes[model_pos..]
+                .windows(marker.len())
+                .position(|part| part == marker)
+                .unwrap()
+            + marker.len();
+        bytes[offset..offset + 4].copy_from_slice(&0.6f32.to_bits().to_be_bytes());
+        let input = dir.path().join(format!("{model:x}.l6t"));
+        let output = dir.path().join(format!("{model:x}-out.l6t"));
+        fs::write(&input, &bytes).unwrap();
+        let listing = success(cli([
+            "controls",
+            input.to_str().unwrap(),
+            "--block",
+            "stomp",
+        ]));
+        assert!(
+            listing
+                .lines()
+                .any(|line| line.starts_with("STOMP_PARAM2\t")
+                    && line.contains("0x3f19999a (WAVE 5)")),
+            "{listing}"
+        );
+        refusal(
+            cli([
+                "edit",
+                input.to_str().unwrap(),
+                "--cancel",
+                "--choice",
+                "STOMP_PARAM2",
+                &format!("0x{:x}", StompWaveSelection::Wave5.float_bits()),
+            ]),
+            "Cancelled",
+        );
+        assert_eq!(fs::read(&input).unwrap(), bytes);
+        success(cli([
+            "edit",
+            input.to_str().unwrap(),
+            output.to_str().unwrap(),
+            "--choice",
+            "STOMP_PARAM2",
+            &format!("0x{:x}", StompWaveSelection::Wave5.float_bits()),
+        ]));
+        let edited = PodTone::parse(fs::read(output).unwrap()).unwrap();
+        assert_eq!(
+            edited.stomp_wave_selection().unwrap(),
+            variax_workbench::pod_preset::StompWaveValue::Known(StompWaveSelection::Wave5)
+        );
+        for raw in [f32::INFINITY.to_bits(), f32::MAX.to_bits()] {
+            let mut tied = bytes.clone();
+            tied[offset..offset + 4].copy_from_slice(&raw.to_be_bytes());
+            let tied_path = dir.path().join(format!("{model:x}-{raw:x}.l6t"));
+            fs::write(&tied_path, &tied).unwrap();
+            let listing = success(cli([
+                "controls",
+                tied_path.to_str().unwrap(),
+                "--block",
+                "stomp",
+            ]));
+            assert!(
+                listing
+                    .lines()
+                    .any(|line| line.starts_with("STOMP_PARAM2\t")
+                        && line.contains(&format!("{raw:#x} (ambiguous SYNWAVE)"))),
+                "{listing}"
+            );
+            assert_eq!(fs::read(tied_path).unwrap(), tied);
+        }
+    }
+}
+
+#[test]
 fn stomp_wave_all_cli_choices_match_gui_setter_and_preserve_files() {
     use variax_workbench::pod_preset::StompWaveSelection;
     let original = include_bytes!("fixtures/podxt-stomp-wave-synthetic.l6t");
@@ -1089,6 +1172,21 @@ fn stomp_wave_accepts_eight_models_and_preserves_percent_and_harmony_dispatch() 
     let edited = dir.path().join("harmony-edit.l6t");
     let percent = dir.path().join("percent-edit.l6t");
     fs::write(&source, &harmony).unwrap();
+    let listing = success(cli([
+        "controls",
+        source.to_str().unwrap(),
+        "--block",
+        "stomp",
+    ]));
+    let wave = listing
+        .lines()
+        .find(|line| line.starts_with("STOMP_PARAM4\t"))
+        .unwrap();
+    assert!(wave.contains("Wave"), "{wave}");
+    assert!(
+        !wave.contains("SYNWAVE") && !wave.contains("WAVE 5"),
+        "{wave}"
+    );
     success(cli([
         "edit",
         source.to_str().unwrap(),

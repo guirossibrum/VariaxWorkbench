@@ -102,6 +102,11 @@ uses the last tied entry visited in a Java HashMap, whose iteration order is
 not established by the pinned application. NaN, negative infinity and values
 below the first key have no matching association.
 
+Stomp SYNWAVE uses the same display algorithm with eight keys (through CC 112),
+not the nine HEADS/BITS keys. Its GUI and CLI disclose ties and preserve raw
+words until an explicit checked edit; model `0x020a0009` uses a separate
+percent-valued WAVE control.
+
 | PODxt Live delay model | `SetupDelayLayouts` definition | Selector / definition position | Semantic PARM id | Source value representation |
 | --- | --- | --- | --- | --- |
 | `0x02020005` | `HEADS` | `DELAY_PARAM3` (`0x00050004`) / array position 2 | `0x00100002` | `L6ParamDefinition.IsFloat`; `L6ModelParam` float bits, type 1 |

@@ -571,6 +571,19 @@ pub(super) fn describe_controls(
         let value = control
             .bits
             .map(|bits| {
+                if control.parameter.key == "STOMP_PARAM2" && tone.stomp_wave_selection().is_ok() {
+                    return match StompWaveSelection::display_for_bits(bits) {
+                        variax_workbench::pod_preset::StompWaveDisplay::Unique(choice) => {
+                            format!("{bits:#x} ({})", choice.label())
+                        }
+                        variax_workbench::pod_preset::StompWaveDisplay::Ambiguous => {
+                            format!("{bits:#x} (ambiguous SYNWAVE)")
+                        }
+                        variax_workbench::pod_preset::StompWaveDisplay::NoMatch => {
+                            format!("{bits:#x}")
+                        }
+                    };
+                }
                 if control.parameter.key == "DELAY_PARAM3" && tone.delay_heads_selection().is_ok() {
                     return match DelayHeadsSelection::display_for_bits(bits) {
                         variax_workbench::pod_preset::DelayHeadsDisplay::Unique(choice) => {

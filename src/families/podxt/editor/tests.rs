@@ -6296,6 +6296,35 @@ fn stomp_harmony_gui_hides_a_selector_with_duplicate_parameter_records() {
 }
 
 #[test]
+fn stomp_wave_gui_displays_fuzzy_choice_until_explicit_selection() {
+    let (context, mut app) = app();
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("wave.l6t");
+    let bytes = sample_stomp_wave_pod_tone_with_bits(0.6f32.to_bits());
+    std::fs::write(&source, &bytes).unwrap();
+    app.dialogs = Box::new(FakeDialogs {
+        pod_open: [Some(source)].into(),
+        ..Default::default()
+    });
+    click_pod(&context, &mut app, "open-pod");
+    click_pod(&context, &mut app, "load-pod");
+    recording_frame_tall(&context, &mut app, vec![]);
+    assert_eq!(app.podxt().pod_library.tone(0).unwrap().as_bytes(), bytes);
+    assert!(!app.podxt().pod_library.is_dirty(0));
+    select_stomp_wave_choice(&context, &mut app, pod_preset::StompWaveSelection::Wave5);
+    assert_eq!(
+        app.podxt()
+            .pod_library
+            .tone(0)
+            .unwrap()
+            .stomp_wave_selection()
+            .unwrap(),
+        pod_preset::StompWaveValue::Known(pod_preset::StompWaveSelection::Wave5)
+    );
+    assert!(app.podxt().pod_library.is_dirty(0));
+}
+
+#[test]
 fn stomp_wave_choices_edit_dirty_save_quit_and_reopen_in_gui() {
     let (context, mut app) = app();
     let directory = tempfile::tempdir().unwrap();
@@ -6395,6 +6424,19 @@ fn stomp_wave_gui_refuses_nonfinite_values_without_dirtying_the_library() {
         });
         click_pod(&context, &mut app, "open-pod");
         click_pod(&context, &mut app, "load-pod");
+        if raw_bits == f32::INFINITY.to_bits() {
+            let frame = context.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1200.0, 8000.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| app.render(ctx),
+            );
+            locker::tests::label_position(&frame, "Ambiguous SYNWAVE 0x7f800000");
+        }
         assert_eq!(
             app.podxt().pod_library.tone(0).unwrap().as_bytes(),
             original
