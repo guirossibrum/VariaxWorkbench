@@ -8614,9 +8614,6 @@ fn mod_note_off_isolated_and_positive_cross_effect_is_atomic() {
     );
     guarded.set_mod_note_choice(ModNoteChoice::Quarter).unwrap();
     assert_eq!(guarded.as_bytes(), expected);
-    let before = guarded.as_bytes().to_vec();
-    assert!(guarded.set_mod_note_choice(ModNoteChoice::Off).is_err());
-    assert_eq!(guarded.as_bytes(), before);
 
     let input = delay_note_fixture(
         DELAY_SLOT,
@@ -8642,6 +8639,87 @@ fn mod_note_off_isolated_and_positive_cross_effect_is_atomic() {
         .set_mod_note_choice(0, ModNoteChoice::Quarter)
         .unwrap();
     assert_eq!(bundle.tone(0, 0).unwrap().as_bytes(), expected);
+}
+
+#[test]
+fn mod_note_off_recalculates_active_delay_for_both_gestures() {
+    for old_note in [0, 6] {
+        let input = delay_note_fixture(
+            DELAY_SLOT,
+            DELAY_CONTROL_MODEL_IDS[0],
+            6,
+            0x3e80_0000,
+            Some(MOD_SLOT),
+            MOD_CONTROL_MODEL_IDS[0],
+            old_note,
+            Some(120.0),
+        );
+        let mut tone = PodTone::parse(input.clone()).unwrap();
+        let mut expected = input.clone();
+        patch_expected_parameter(&tone, &mut expected, MOD_SLOT, 0x0020_0000, 0);
+        patch_expected_parameter(&tone, &mut expected, DELAY_SLOT, 0x0010_0000, 0x3e78_3e11);
+        tone.set_mod_note_choice(ModNoteChoice::Off).unwrap();
+        assert_eq!(tone.as_bytes(), expected);
+        let mut table = PodTone::parse(input.clone()).unwrap();
+        table.set_table_parameter("MOD_NOTE", 0).unwrap();
+        assert_eq!(table.as_bytes(), expected);
+        let mut library = Library::default();
+        library.import_bytes(input.clone()).unwrap();
+        library.set_mod_note_choice(0, ModNoteChoice::Off).unwrap();
+        assert_eq!(library.tone(0).unwrap().as_bytes(), expected);
+        let mut bundle =
+            PodBundleLibrary::parse(membership_bundle(b"L6CO", &[input], &[])).unwrap();
+        bundle.set_mod_note_choice(0, ModNoteChoice::Off).unwrap();
+        assert_eq!(bundle.tone(0, 0).unwrap().as_bytes(), expected);
+    }
+}
+
+#[test]
+fn mod_note_off_active_delay_preflights_tempo_without_reading_speed() {
+    let delay = (
+        DELAY_SLOT,
+        DELAY_CONTROL_MODEL_IDS[0],
+        mod_test_delay_rows(6),
+    );
+    let bad_speed = drive_record(0x3f, 0x0010_0000, 0, 0xdead_beef).to_vec();
+    let mod_note = drive_record(0x3f, 0x0020_0000, 0, 6).to_vec();
+    let modulation = (
+        MOD_SLOT,
+        MOD_CONTROL_MODEL_IDS[0],
+        vec![bad_speed, mod_note],
+    );
+    let tempo = (
+        0x0001_0000,
+        0x3e70_0000,
+        vec![drive_record(0x3f, 0x0020_0001, 1, 120.0_f32.to_bits()).to_vec()],
+    );
+    let input = mod_operation_fixture(&[modulation.clone(), delay.clone(), tempo.clone()]);
+    let mut tone = PodTone::parse(input.clone()).unwrap();
+    let mut expected = input;
+    patch_expected_parameter(&tone, &mut expected, MOD_SLOT, 0x0020_0000, 0);
+    patch_expected_parameter(&tone, &mut expected, DELAY_SLOT, 0x0010_0000, 0x3e78_3e11);
+    tone.set_mod_note_choice(ModNoteChoice::Off).unwrap();
+    assert_eq!(tone.as_bytes(), expected);
+    for systems in [
+        vec![],
+        vec![(
+            0x0001_0000,
+            0x3e70_0000,
+            vec![tempo.2[0].clone(), tempo.2[0].clone()],
+        )],
+        vec![(
+            0x0001_0000,
+            0x3e70_0000,
+            vec![drive_record(0x3f, 0x0020_0001, 1, f32::NAN.to_bits()).to_vec()],
+        )],
+    ] {
+        let mut models = vec![modulation.clone(), delay.clone()];
+        models.extend(systems);
+        let bytes = mod_operation_fixture(&models);
+        let mut tone = PodTone::parse(bytes.clone()).unwrap();
+        assert!(tone.set_mod_note_choice(ModNoteChoice::Off).is_err());
+        assert_eq!(tone.as_bytes(), bytes);
+    }
 }
 
 #[test]

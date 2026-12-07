@@ -214,9 +214,9 @@ manual Mod SPEED event clears a positive Mod NOTE and otherwise writes SPEED;
 Mod NOTE Off does not recompute SPEED. System Tempo changes use the same
 `UpdateNoteValues()` path. The bounded implementation requires a unique existing
 Delay NOTE. Positive Mod NOTE updates NOTE, derived SPEED, and, when Delay NOTE
-is active, derived Delay TIME atomically. Off requires Delay NOTE Off and writes
-only NOTE without reading SPEED or Tempo; its active-Delay behavior remains
-outside this change. Manual SPEED is a separate Hz operation; it clears an active Mod NOTE
+is active, derived Delay TIME atomically. Off preserves SPEED without reading it;
+when Delay NOTE is active it also validates Tempo and recalculates Delay TIME,
+including when Off is explicitly selected again. Manual SPEED is a separate Hz operation; it clears an active Mod NOTE
 and requires no Delay or System context. Positive Mod NOTE validates unique
 canonical Mod SPEED and Tempo. All touched values and required contexts are
 validated before writing; unsupported, ambiguous, opaque, wrong-type,
@@ -233,12 +233,13 @@ is positive, the offline Mod NOTE operation writes those TIME bits along with
 Mod NOTE ordinal 6 and the SPEED bits. With Delay NOTE zero, it writes Mod NOTE ordinal 6
 and SPEED bits `0x3e0293c2`, preserving Delay TIME and all other bytes. Manual
 3.0 Hz SPEED converts to `0x3e474d51` and clears positive Mod NOTE. Mod NOTE
-Off preserves the prior SPEED word. These are synthetic expectations, not a
+Off preserves the prior SPEED word and recomputes active Delay TIME to
+`0x3e783e11` for either Off gesture. These are synthetic expectations, not a
 runtime or device oracle.
 
 `GetSystemModel` uses default id `0x3e700000`, and `GetSingleSlotModel` returns
 an existing slot model without enforcing that default id. The bounded
-application deliberately admits positive NOTE edits only when exactly one
+application deliberately admits NOTE edits that consume Tempo only when exactly one
 System model at slot `0x00010000` has the default id `0x3e700000`; existing
 `0x3e800000` and unknown ids remain lossless but reject as Tempo context.
 This conservative gate is an application policy, not a claim about legacy

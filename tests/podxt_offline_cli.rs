@@ -62,7 +62,23 @@ fn mod_note_cli_synchronizes_active_delay() {
         "MOD_NOTE",
         "6",
     ]));
-    assert_eq!(fs::read(result).unwrap(), expected.as_bytes());
+    assert_eq!(fs::read(&result).unwrap(), expected.as_bytes());
+    for (index, input) in [&result, &delay].into_iter().enumerate() {
+        let output = dir.path().join(format!("off-{index}.l6t"));
+        let mut expected = PodTone::parse(fs::read(input).unwrap()).unwrap();
+        expected
+            .set_mod_note_choice(variax_workbench::pod_preset::ModNoteChoice::Off)
+            .unwrap();
+        success(cli([
+            "edit",
+            input.to_str().unwrap(),
+            output.to_str().unwrap(),
+            "--choice",
+            "MOD_NOTE",
+            "0",
+        ]));
+        assert_eq!(fs::read(output).unwrap(), expected.as_bytes());
+    }
 }
 
 #[test]
