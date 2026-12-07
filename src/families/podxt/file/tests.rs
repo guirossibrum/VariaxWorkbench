@@ -5401,6 +5401,47 @@ fn stomp_wave_library_bundle_save_and_reopen_preserve_unrelated_bytes() {
 }
 
 #[test]
+fn whammy_interval_display_matches_source_mapping_and_rounding() {
+    for (position, expected) in [
+        (0.0, "-24"),
+        (0.12598425, "-24"),
+        (0.25, "-16"),
+        (0.5, "0"),
+        (0.75, "+16"),
+        (0.88188976, "+24"),
+        (1.0, "+24"),
+    ] {
+        assert_eq!(whammy_interval_display(position).as_deref(), Some(expected));
+    }
+    for position in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.01, 1.01] {
+        assert_eq!(whammy_interval_display(position), None);
+    }
+    let min = f32::from_bits(0x3e01_0204);
+    let max = f32::from_bits(0x3f61_c387);
+    for target in [-12.5, -0.5, 0.5, 12.5] {
+        let boundary = (f64::from(min) + (target + 24.0) * f64::from(max - min) / 48.0) as f32;
+        for position in [boundary.next_down(), boundary, boundary.next_up()] {
+            let mapped =
+                (f64::from(position) - f64::from(min)) / f64::from(max - min) * 48.0 - 24.0;
+            let rounded = if mapped < 0.0 {
+                -((-mapped + 0.5).floor() as i32)
+            } else {
+                (mapped + 0.5).floor() as i32
+            };
+            let expected = if rounded > 0 {
+                format!("+{rounded}")
+            } else {
+                rounded.to_string()
+            };
+            assert_eq!(
+                whammy_interval_display(position).as_deref(),
+                Some(expected.as_str())
+            );
+        }
+    }
+}
+
+#[test]
 fn whammy_knob_position_uses_source_float_quantizer_and_patches_only_selected_word() {
     let heel = drive_record(0x3f, STOMP_WHAMMY_HEEL_PARAM, 1, 0x3e80_0000);
     let toe = drive_record(0x3f, STOMP_WHAMMY_TOE_PARAM, 1, 0x3f00_0000);

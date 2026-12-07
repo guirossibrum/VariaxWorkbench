@@ -571,6 +571,19 @@ pub(super) fn describe_controls(
         let value = control
             .bits
             .map(|bits| {
+                let whammy = match control.parameter.key.as_str() {
+                    "STOMP_PARAM3" => Some(StompWhammyKnob::Heel),
+                    "STOMP_PARAM4" => Some(StompWhammyKnob::Toe),
+                    _ => None,
+                };
+                if let Some(knob) = whammy
+                    && let Ok(position) = tone.stomp_whammy_knob_position(knob)
+                    && let Some(label) =
+                        variax_workbench::pod_preset::whammy_interval_display(position)
+                    && let Some(mapped) = control.displayed(bits)
+                {
+                    return format!("{mapped} (Line6Edit: {label})");
+                }
                 if control.parameter.key == "STOMP_PARAM2"
                     && tone.stomp_harmony_1m335_selection().is_ok()
                 {

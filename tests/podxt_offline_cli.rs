@@ -1422,6 +1422,81 @@ fn stomp_harmony_cli_rejects_nonfinite_duplicate_and_invalid_admission() {
 }
 
 #[test]
+fn whammy_cli_inspects_source_labels_without_changing_tone() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut bytes = include_bytes!("fixtures/podxt-whammy-synthetic.l6t").to_vec();
+    let model = bytes
+        .windows(8)
+        .position(|w| w == [2, 10, 0, 14, 0, 2, 0, 3])
+        .unwrap();
+    let mut offsets = Vec::new();
+    for (id, value) in [(2u8, 0.75f32), (3, 0.25)] {
+        let marker = [0x3f, 0x10, 0, id, 0, 0, 0, 1];
+        let offset = model
+            + bytes[model..]
+                .windows(marker.len())
+                .position(|w| w == marker)
+                .unwrap()
+            + marker.len();
+        bytes[offset..offset + 4].copy_from_slice(&value.to_bits().to_be_bytes());
+        offsets.push(offset);
+    }
+    let input = dir.path().join("whammy.l6t");
+    fs::write(&input, &bytes).unwrap();
+    let listing = success(cli([
+        "controls",
+        input.to_str().unwrap(),
+        "--block",
+        "stomp",
+    ]));
+    for (key, label) in [("STOMP_PARAM3", "+16"), ("STOMP_PARAM4", "-16")] {
+        assert!(
+            listing
+                .lines()
+                .any(|line| line.starts_with(&format!("{key}\t"))
+                    && line.contains(&format!("Line6Edit: {label}"))),
+            "{listing}"
+        );
+        refusal(
+            cli([
+                "edit",
+                input.to_str().unwrap(),
+                "--cancel",
+                "--set",
+                key,
+                "0.5",
+            ]),
+            "Cancelled",
+        );
+        assert_eq!(fs::read(&input).unwrap(), bytes);
+    }
+    for raw in [
+        f32::NAN.to_bits(),
+        f32::INFINITY.to_bits(),
+        1.5f32.to_bits(),
+    ] {
+        let mut invalid = bytes.clone();
+        invalid[offsets[0]..offsets[0] + 4].copy_from_slice(&raw.to_be_bytes());
+        let path = dir.path().join(format!("{raw:x}.l6t"));
+        fs::write(&path, &invalid).unwrap();
+        let listing = success(cli([
+            "controls",
+            path.to_str().unwrap(),
+            "--block",
+            "stomp",
+        ]));
+        assert!(
+            !listing
+                .lines()
+                .filter(|line| line.starts_with("STOMP_PARAM3\t"))
+                .any(|line| line.contains("Line6Edit:")),
+            "{listing}"
+        );
+        assert_eq!(fs::read(path).unwrap(), invalid);
+    }
+}
+
+#[test]
 fn whammy_normalized_cli_uses_checked_knob_setter() {
     use variax_workbench::pod_preset::StompWhammyKnob;
     let original = include_bytes!("fixtures/podxt-whammy-synthetic.l6t");

@@ -186,6 +186,8 @@ separate formatted display text or assign semitone/physical units. The
 source-backed float32 operation multiplies by `63.75`, truncates toward zero,
 then multiplies by the float32 reciprocal `0x3c808081`, preserving each
 rounding stage. Imported finite values remain raw until an explicit edit.
+GUI and CLI inspection additionally show the source-derived clipped, rounded
+integer label with a positive sign, without changing either edit path.
 The distinct Stomp layout `0x020a0009` also exposes typed nine-choice
 `HARMONY_1M335` and `HARMONY_1457` associations at semantic PARMs
 `0x00100001` and `0x00100002`. Both use controller keys

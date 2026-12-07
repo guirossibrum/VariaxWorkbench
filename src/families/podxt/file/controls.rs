@@ -1247,6 +1247,28 @@ impl StompWhammyKnob {
     }
 }
 
+/// Line 6 Edit's formatted label for an admitted normalized stored word.
+pub fn whammy_interval_display(position: f32) -> Option<String> {
+    if !position.is_finite() || !(0.0..=1.0).contains(&position) {
+        return None;
+    }
+    let min = f32::from_bits(0x3e01_0204);
+    let max = f32::from_bits(0x3f61_c387);
+    let displayed = if position <= min {
+        -24.0
+    } else if position >= max {
+        24.0
+    } else {
+        (f64::from(position) - f64::from(min)) / f64::from(max - min) * 48.0 - 24.0
+    };
+    let rounded = displayed.round() as i32;
+    Some(if rounded > 0 {
+        format!("+{rounded}")
+    } else {
+        rounded.to_string()
+    })
+}
+
 /// Source-mapped finite percent controls from PODxt Mod layouts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ModControl {
