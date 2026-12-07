@@ -770,6 +770,21 @@ impl VariaxEditor {
         self.status = format!("Edited locally. {message}");
     }
 
+    // Local navigation does not establish the library as the attached guitar's
+    // current baseline and does not send a device operation.
+    pub(super) fn follow_retained_selection(
+        &mut self,
+        position: (usize, usize),
+    ) -> Result<(), String> {
+        let selection = Selection {
+            position,
+            input: WidgetInput::Other,
+            trace: diagnostics::begin(),
+            physical: true,
+        };
+        self.apply_selection(&selection)
+    }
+
     pub(super) fn follow_physical_selection(
         &mut self,
         position: (usize, usize),
