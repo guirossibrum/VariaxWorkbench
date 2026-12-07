@@ -1593,6 +1593,7 @@ fn device_check_auxiliary_actions_correlate_consent_picker_wire_and_release() {
                 let target = podxt_live::parse_channel(channel).unwrap();
                 podxt_live::switch_channel(&mut session, target, None, false, |_| {}).map(|_| ())
             }
+            Action::WorkbenchHdBackup => unreachable!("HD uses its own synthetic worker"),
         };
         assert!(read.is_err());
         let release = observe_boundary(route, WireStage::Release, || {
@@ -5747,6 +5748,181 @@ fn click_startup_backup(ctx: &egui::Context, app: &mut Workbench, id: &str) {
     };
     startup_backup_frame(ctx, app, vec![egui::Event::PointerMoved(pos), event(true)]);
     startup_backup_frame(ctx, app, vec![event(false)]);
+}
+
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+#[path = "../../../tests/common/workbench_hd_download.rs"]
+#[allow(clippy::duplicate_mod)] // Share the HD worker fixture with its existing controller tests.
+mod startup_hd_fake;
+
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+#[test]
+fn startup_hd_skip_remembers_without_starting_a_worker() {
+    let folder = tempfile::tempdir().unwrap();
+    let (ctx, mut app, source) = fixture();
+    source.usb(true, false);
+    tick(&ctx, &mut app);
+    let relay = app.detection.as_ref().unwrap().attachment_key("8-2.1");
+    source.finish(relay, SimulatedGuitar::Silent);
+    tick(&ctx, &mut app);
+    let mut hd = entries(&app)[0].2.device.clone();
+    hd.key.family_id = "workbench-hd";
+    hd.key.attachment.path = "synthetic-hd".into();
+    hd.model = "Workbench HD";
+    app.tabs
+        .open_device(hd, registry::FAMILIES, &app.defaults)
+        .unwrap();
+    app.defaults.preferences = Some(folder.path().join("editor-preferences.txt"));
+    app.backup_root = Some(folder.path().join("backup"));
+    app.startup_backup_enabled = true;
+    startup_backup_frame(&ctx, &mut app, vec![]);
+    startup_backup_frame(&ctx, &mut app, vec![]);
+    click_startup_backup(&ctx, &mut app, "startup-backup-skip");
+    assert!(variax_workbench::startup_backup_decided_in(
+        folder.path(),
+        None,
+        "workbench-hd"
+    ));
+    assert!(app.backup_rx.is_none());
+}
+
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+#[test]
+fn startup_hd_release_failure_cannot_report_success() {
+    let folder = tempfile::tempdir().unwrap();
+    let (ctx, mut app, source) = fixture();
+    source.usb(true, false);
+    tick(&ctx, &mut app);
+    let relay = app.detection.as_ref().unwrap().attachment_key("8-2.1");
+    source.finish(relay, SimulatedGuitar::Silent);
+    tick(&ctx, &mut app);
+    let mut hd = entries(&app)[0].2.device.clone();
+    hd.key.family_id = "workbench-hd";
+    hd.key.attachment.path = "synthetic-hd".into();
+    hd.model = "Workbench HD";
+    app.tabs
+        .open_device(hd, registry::FAMILIES, &app.defaults)
+        .unwrap();
+    app.defaults.preferences = Some(folder.path().join("editor-preferences.txt"));
+    app.backup_root = Some(folder.path().join("backup"));
+    app.startup_backup_enabled = true;
+    startup_backup_frame(&ctx, &mut app, vec![]);
+    startup_backup_frame(&ctx, &mut app, vec![]);
+    click_startup_backup(&ctx, &mut app, "podxt");
+    app.device_check_backup_fixture = Some(Box::new(|choice, _, _| {
+        assert_eq!(choice, BackupChoice::WorkbenchHd);
+        let (worker, _, released) = startup_hd_fake::worker_after(None, true);
+        let result = loop {
+            match worker.try_recv() {
+                Ok(line6_devices::family::workbench_hd::worker::Message::Finished(result)) => {
+                    break result;
+                }
+                Ok(_) | Err(std::sync::mpsc::TryRecvError::Empty) => std::thread::yield_now(),
+                Err(error) => return Err(error.to_string()),
+            }
+        };
+        worker.join().map_err(|_| "worker panicked")?;
+        assert_eq!(released.load(std::sync::atomic::Ordering::SeqCst), 1);
+        result?;
+        Err("fake release unexpectedly succeeded".into())
+    }));
+    click_startup_backup(&ctx, &mut app, "startup-backup-yes");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let output = startup_backup_frame(&ctx, &mut app, vec![]);
+        if has_label(&output.shapes, "Workbench HD backup failed.") {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert!(
+        app.backup_results
+            .iter()
+            .all(|result| result.folder.is_none())
+    );
+}
+
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+#[test]
+fn startup_hd_offer_uses_shared_consent_progress_and_checked_release() {
+    let folder = tempfile::tempdir().unwrap();
+    let (ctx, mut app, source) = fixture();
+    source.usb(true, false);
+    tick(&ctx, &mut app);
+    let parent = entries(&app)[0].2.device.key.attachment.clone();
+    source.guitar(parent);
+    tick(&ctx, &mut app);
+    let mut hd = entries(&app)
+        .iter()
+        .find(|row| row.0 == "podxt")
+        .unwrap()
+        .2
+        .device
+        .clone();
+    hd.key.family_id = "workbench-hd";
+    hd.key.attachment.path = "synthetic-hd".into();
+    hd.model = "Workbench HD";
+    app.tabs
+        .open_device(hd, registry::FAMILIES, &app.defaults)
+        .unwrap();
+    app.defaults.preferences = Some(folder.path().join("editor-preferences.txt"));
+    app.backup_root = Some(folder.path().join("backup"));
+    app.startup_backup_enabled = true;
+    startup_backup_frame(&ctx, &mut app, vec![]);
+    let output = startup_backup_frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&output.shapes, "Variax"));
+    assert!(has_label(&output.shapes, "PODxt Live"));
+    assert!(has_label(&output.shapes, "Workbench HD"));
+    click_startup_backup(&ctx, &mut app, "variax");
+    click_startup_backup(&ctx, &mut app, "podxt");
+    let (resume, wait) = std::sync::mpsc::channel();
+    let target = folder.path().join("backup/synthetic-hd");
+    let saved = target.clone();
+    app.device_check_backup_fixture = Some(Box::new(move |choice, _, tx| {
+        assert_eq!(choice, BackupChoice::WorkbenchHd);
+        tx.send(DeviceOperationEvent::Progress(
+            "Workbench HD 1 of 60".into(),
+        ))
+        .unwrap();
+        wait.recv().unwrap();
+        let (worker, _, released) = startup_hd_fake::worker_after(None, false);
+        let slots = loop {
+            match worker.try_recv() {
+                Ok(line6_devices::family::workbench_hd::worker::Message::Finished(result)) => {
+                    break result?;
+                }
+                Ok(_) | Err(std::sync::mpsc::TryRecvError::Empty) => std::thread::yield_now(),
+                Err(error) => return Err(error.to_string()),
+            }
+        };
+        worker.join().map_err(|_| "worker panicked")?;
+        assert_eq!(released.load(std::sync::atomic::Ordering::SeqCst), 1);
+        Ok(BackupResult::WorkbenchHd {
+            folder: saved,
+            notice: format!("Stored entries read: {} of 60.", slots.len()),
+        })
+    }));
+    click_startup_backup(&ctx, &mut app, "startup-backup-yes");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let output = startup_backup_frame(&ctx, &mut app, vec![]);
+        if has_label(&output.shapes, "Workbench HD 1 of 60") {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    resume.send(()).unwrap();
+    while app.backup_rx.is_some() {
+        assert!(Instant::now() < deadline);
+        startup_backup_frame(&ctx, &mut app, vec![]);
+        std::thread::yield_now();
+    }
+    let output = startup_backup_frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&output.shapes, "Workbench HD backup succeeded."));
+    assert!(has_label(&output.shapes, "Stored entries read: 60 of 60."));
+    assert!(has_label(&output.shapes, &target.display().to_string()));
 }
 
 #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]

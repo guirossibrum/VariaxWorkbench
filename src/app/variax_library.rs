@@ -172,6 +172,10 @@ pub enum BackupResult {
         backup: crate::podxt_library::CompletedPodxtBackup,
         notice: String,
     },
+    WorkbenchHd {
+        folder: PathBuf,
+        notice: String,
+    },
 }
 
 pub use crate::library_preferences::{LibraryPreferences, variax_cache};
