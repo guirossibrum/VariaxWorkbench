@@ -303,3 +303,81 @@ fn upload_all_shared_entry_point_publishes_and_reopens_a_host_dated_backup() {
     assert_eq!(result.release, Ok(()));
     assert_eq!(steps.get(), 2);
 }
+
+#[test]
+fn synthetic_upload_all_publishes_backup_before_sixty_traced_stores() {
+    use line6_devices::family::workbench_hd::upload::{
+        PROGRAM_WORDS, Reply, Transfer, TransferStatus, fake::Wire,
+    };
+    use std::{cell::RefCell, time::Duration};
+
+    struct Trace<'a> {
+        backup: &'a Path,
+        bytes: &'a [u8],
+        events: &'a RefCell<Vec<(u8, Duration)>>,
+        released: &'a Cell<bool>,
+    }
+    impl UploadTransport for Trace<'_> {
+        fn commit_presets(&mut self, presets: &[UploadPreset<'_>]) -> Result<(), String> {
+            // The actual file must already exist before the first synthetic send.
+            assert_eq!(fs::read(self.backup).unwrap(), self.bytes);
+            assert_eq!(presets.len(), 60);
+            for preset in presets {
+                // These are intentionally synthetic images, not rendered vendor data.
+                let words = [0; PROGRAM_WORDS];
+                let mut transfer = Transfer::store(&words, preset.slot, 0x0200_006a)?;
+                let mut wire = Wire {
+                    replies: [Reply::Ack, Reply::Ack, Reply::Ack].into(),
+                    ..Wire::default()
+                };
+                if wire.run(&mut transfer) != TransferStatus::Succeeded {
+                    return Err("synthetic store failed".into());
+                }
+                self.events.borrow_mut().extend(
+                    wire.sent
+                        .into_iter()
+                        .map(|event| (event.bytes[6], event.wait)),
+                );
+            }
+            Ok(())
+        }
+        fn checked_release(self) -> Result<(), String> {
+            self.released.set(true);
+            Ok(())
+        }
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join(BASENAME);
+    let bytes = bundle();
+    let library = Wb2Bundle::parse(&bytes).unwrap();
+    let events = RefCell::new(Vec::new());
+    let released = Cell::new(false);
+    let outcome = upload_presets_with_calendar(
+        Upload::All(&library),
+        temp.path(),
+        || Ok(LOCAL_NOON),
+        Trace {
+            backup: &path,
+            bytes: &bytes,
+            events: &events,
+            released: &released,
+        },
+    );
+    assert_eq!(outcome.backup, Some(Ok(path)));
+    assert_eq!(outcome.commit, Ok(()));
+    assert_eq!(outcome.release, Ok(()));
+    assert!(released.get());
+    let events = events.borrow();
+    assert_eq!(events.len(), 180);
+    for transfer in events.as_chunks::<3>().0 {
+        assert_eq!(
+            transfer,
+            &[
+                (0x43, Duration::from_secs(5)),
+                (0x61, Duration::from_secs(5)),
+                (0x21, Duration::from_secs(5))
+            ]
+        );
+    }
+}
