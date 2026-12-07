@@ -110,6 +110,19 @@ fixture was recorded with all three unset. The harness is a research tool.
 It is not a product command and it is not in the CLI registry. The stall
 mark includes LC and LA, so a delay loop is not treated as a stall.
 
+For a bounded synthetic probe, set `JTV_SYNTHETIC_HEX` to 1–4096 bytes in
+hexadecimal. This replaces the normal plan with one fresh run and suppresses
+raw reply details. The model rejects the first simulated flash program or
+erase and stops; it runs one CPU instruction at a time so the stop is
+reported at that boundary. This guards the modeled flash only, not other
+memory, and is not a hardware safeguard. Optionally set
+`JTV_OBSERVE_RANGES` to up to 16 comma-separated `P:start:count`,
+`X:start:count`, or `Y:start:count` ranges, with hexadecimal word addresses
+and counts of 1–4096. The notes report each mapped range's hash or mark it
+unavailable. A mapped range may contain synthetic initialization; observation
+does not prove its contents were accessed by the handler. Outputs remain
+subject to the private evidence and non-overwrite rules below.
+
 Each run creates `analysis/jtv-506/runs/<nanoseconds>-<pid>/` on the main
 checkout and writes one `{id}.txt` there. The directory create and each
 effect file are exclusive, so a second run gets a new directory and leaves
