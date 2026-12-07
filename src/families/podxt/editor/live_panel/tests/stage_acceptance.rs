@@ -636,7 +636,7 @@ fn ordinary_direct_send_processes_buffered_undo_after_send_returns() {
     };
     use variax_workbench::{
         HistoryAction,
-        podxt_live_actions::direct::{Edit, Transaction},
+        podxt_live_actions::direct::{Intent, Transaction},
     };
 
     struct RecordingLink(Rc<RefCell<Vec<Vec<u8>>>>);
@@ -719,7 +719,7 @@ fn ordinary_direct_send_processes_buffered_undo_after_send_returns() {
     let log = diagnostics::CommandLog::begin(&ctx, PodxtAction::DirectEdit);
     assert_eq!(
         panel.direct_edit(
-            |b| Edit::parameters(b, &[("DRIVE", 0.25_f32.to_bits())]),
+            Intent::Parameters(vec![("DRIVE".to_owned(), 0.25_f32.to_bits())]),
             false,
             false,
             &log

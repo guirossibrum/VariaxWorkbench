@@ -2280,7 +2280,7 @@ impl PodxtEditor {
             #[cfg(feature = "usb")]
             if index == CURRENT_STAGE {
                 self.live.direct_edit(
-                    variax_workbench::podxt_live_actions::direct::Edit::reset_eq,
+                    variax_workbench::podxt_live_actions::direct::Intent::ResetEq,
                     !self.parameter_panel.keep_amp_settings,
                     false,
                     &log,
@@ -2355,12 +2355,10 @@ impl PodxtEditor {
         log.record(Disposition::Accepted);
         let changes: Vec<_> = controls
             .iter()
-            .map(|(row, bits)| (row.parameter.key.as_str(), *bits))
+            .map(|(row, bits)| (row.parameter.key.clone(), *bits))
             .collect();
         let disposition = self.live.direct_edit(
-            |before| {
-                variax_workbench::podxt_live_actions::direct::Edit::parameters(before, &changes)
-            },
+            variax_workbench::podxt_live_actions::direct::Intent::Parameters(changes),
             !self.parameter_panel.keep_amp_settings,
             ui.ctx().dragged_id().is_some(),
             &log,
