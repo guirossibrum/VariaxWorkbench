@@ -2202,7 +2202,6 @@ impl LiveEditor {
     /// A queued edit may only reuse evidence from the actual read and the
     /// still-offered owner. Missing or stale proof keeps the synchronous path.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    #[allow(dead_code)] // Consumed by the later queue activation phase.
     pub(super) fn queued_snapshot_generation(
         &self,
         device: &detection::DeviceKey,
@@ -2224,6 +2223,22 @@ impl LiveEditor {
             .as_ref()
             .filter(|_| self.recall_ready())
             .map(|active| &active.current)
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(super) fn accept_retained_direct_edit(
+        &mut self,
+        device: &detection::DeviceKey,
+        buffer: EditorBuffer,
+        affects_sync: bool,
+        generation: detection::ordered::ChannelGeneration,
+    ) {
+        self.accept_follow_edit(buffer.clone(), affects_sync);
+        self.snapshot_provenance = Some(SnapshotProvenance {
+            device: device.clone(),
+            snapshot: buffer,
+            generation: Some(generation),
+        });
     }
 
     pub(super) fn record_direct_history(&mut self, after: &EditorBuffer, grouped: bool) {
@@ -2263,8 +2278,48 @@ impl LiveEditor {
     }
 
     pub(super) fn direct_failed(&mut self, error: String) {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            self.snapshot_provenance = None;
+        }
         self.needs_get = true;
         self.message = Some(Err(error));
+    }
+
+    #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+    pub(super) fn submit_direct_edit(
+        &self,
+        guard: detection::ordered::ChannelGeneration,
+        edit: variax_workbench::podxt_live_actions::direct::Transaction,
+        amp_defaults: bool,
+        operation: &SessionOperation,
+    ) -> Result<detection::ordered::RetainedCompletion<EditorBuffer>, String> {
+        use detection::ordered::AfterExchange;
+        use variax_workbench::hardware_gates::PodxtEditorWrite;
+        let pending = Arc::clone(&self.reply_pending);
+        PodxtEditorWrite::run(|| {
+            self.ordered_ingress
+                .as_ref()
+                .and_then(|ingress| {
+                    ingress.ordered.submit_guarded_retained(
+                        guard,
+                        PodxtEditorWrite,
+                        Some(operation.clone()),
+                        move |session, _| {
+                            hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
+                                hardware_gates::run_if_unlocked(Gate::CurrentSettingsRead, || {
+                                    check_session_admission(|| false, &pending)?;
+                                    track_reply(&pending, |outstanding| {
+                                        edit.send(session, amp_defaults, outstanding)
+                                    })
+                                    .map(AfterExchange::Retain)
+                                })
+                            })
+                        },
+                    )
+                })
+                .ok_or_else(|| super::RECONNECTING.into())
+        })
     }
 
     #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]

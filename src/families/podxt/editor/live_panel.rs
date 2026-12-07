@@ -60,6 +60,16 @@ pub(super) struct LivePanel {
     tuner: tuner::Tuner,
     editor: edit::LiveEditor,
     recall_queue: VecDeque<(Location, Option<edit::RecallLog>)>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    direct_queue: VecDeque<QueuedDirect>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    direct_active: Option<ActiveDirect>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    direct_binding: Option<DirectBinding>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    direct_context: Option<egui::Context>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    direct_gesture_ended: bool,
     follow: follow::Follow,
     save_ingress: Arc<detection::PodxtSaveIngress>,
     #[cfg(test)]
@@ -97,6 +107,46 @@ pub(super) struct LivePanel {
     test_tuner: Option<tests::TunerScript>,
     #[cfg(test)]
     test_direct_transport: Option<tests::DirectTransport>,
+    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+    test_direct_generation: Option<detection::ordered::ChannelGeneration>,
+    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+    test_async_direct: Option<Box<TestAsyncDirect>>,
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+type TestAsyncDirect =
+    dyn Fn(
+        Transaction,
+        bool,
+    ) -> Result<detection::ordered::RetainedCompletion<podxt::EditorBuffer>, String>;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[derive(Clone)]
+struct DirectBinding {
+    device: detection::DeviceKey,
+    buffer: podxt::EditorBuffer,
+    generation: detection::ordered::ChannelGeneration,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+enum QueuedDirect {
+    Edit {
+        intent: Intent,
+        amp_defaults: bool,
+        grouped: bool,
+        log: CommandLog,
+    },
+    FinishGesture,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+struct ActiveDirect {
+    binding: DirectBinding,
+    completion: detection::ordered::RetainedCompletion<podxt::EditorBuffer>,
+    grouped: bool,
+    affects_sync: bool,
+    stale: bool,
+    log: CommandLog,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -430,6 +480,10 @@ impl LivePanel {
     }
 
     fn foreground_menu_busy(&self) -> bool {
+        self.direct_busy() || self.other_foreground_busy()
+    }
+
+    fn other_foreground_busy(&self) -> bool {
         self.worker.is_some()
             || self.editor.menu_busy()
             || self.store.busy()
@@ -438,8 +492,19 @@ impl LivePanel {
             || self.locker.busy()
     }
 
+    fn direct_busy(&self) -> bool {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            self.direct_active.is_some() || !self.direct_queue.is_empty()
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        {
+            false
+        }
+    }
+
     pub(super) fn wait_for_live_send(&mut self) -> bool {
-        if self.editor.background_send() {
+        if self.editor.background_send() || self.direct_busy() {
             self.waiting_for_live_send = true;
             true
         } else {
@@ -448,7 +513,7 @@ impl LivePanel {
     }
 
     pub(super) fn waiting_status(&self) -> Option<&'static str> {
-        (self.waiting_for_live_send && self.editor.background_send())
+        (self.waiting_for_live_send && (self.editor.background_send() || self.direct_busy()))
             .then_some("Waiting for the PODxt Live…")
     }
 
@@ -537,6 +602,14 @@ impl LivePanel {
     }
 
     pub(super) fn cancel(&mut self) {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            self.cancel_direct_queue();
+            if let Some(active) = &mut self.direct_active {
+                active.stale = true;
+            }
+            self.direct_binding = None;
+        }
         self.stop_patch();
         self.patch_prompt = false;
         self.cancel_queued_recalls();
@@ -1248,14 +1321,21 @@ impl LivePanel {
     }
 
     pub(super) fn poll(&mut self, ctx: &egui::Context) {
-        if !self.editor.background_send() {
+        if !self.editor.background_send() && !self.direct_busy() {
             self.waiting_for_live_send = false;
         }
         self.poll_locker(ctx);
         if self.locker.busy() {
             return;
         }
-        self.poll_follow(ctx);
+        if !self.direct_busy() {
+            self.poll_follow(ctx);
+        }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            self.direct_context = Some(ctx.clone());
+            self.poll_direct(ctx);
+        }
         #[cfg(any(test, target_os = "linux", target_os = "macos"))]
         if self.follow_read.is_some() {
             return;
@@ -1278,9 +1358,11 @@ impl LivePanel {
             }
         }
         let ready = self.device_ready();
+        let direct_idle = !self.direct_busy();
         if let Some(buffer) = self.editor.poll(
             self.device.as_ref(),
-            self.worker.is_none()
+            direct_idle
+                && self.worker.is_none()
                 && !self.store.busy()
                 && self.patch_job.is_none()
                 && !self.patch_prompt
@@ -1782,9 +1864,20 @@ impl LivePanel {
         self.direct_editor_ready() && podxt::linked_variax::admission().is_ok()
     }
 
+    fn no_follow_read(&self) -> bool {
+        #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+        {
+            self.follow_read.is_none()
+        }
+        #[cfg(not(any(test, target_os = "linux", target_os = "macos")))]
+        {
+            true
+        }
+    }
+
     fn direct_editor_ready(&self) -> bool {
         #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
-        if !self.held_ready() {
+        if !self.direct_busy() && !self.held_ready() {
             return false;
         }
         #[cfg(not(test))]
@@ -1794,8 +1887,10 @@ impl LivePanel {
         self.live_editing
             && !self.advanced_editing()
             && transport_available
-            && self.device_ready()
-            && !self.busy()
+            && (self.device_ready() || self.direct_busy() && self.connected())
+            && !self.other_foreground_busy()
+            && !self.editor.background_send()
+            && self.no_follow_read()
             && self.editor.direct_current().is_some()
             && hardware_gates::PodxtEditorWrite::admitted()
     }
@@ -1826,6 +1921,24 @@ impl LivePanel {
         )
     }
 
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn direct_provenance(&self) -> Option<DirectBinding> {
+        let device = self.device.clone()?;
+        #[cfg(test)]
+        let generation = if self.test_async_direct.is_some() {
+            self.test_direct_generation.clone()?
+        } else {
+            self.editor.queued_snapshot_generation(&device)?
+        };
+        #[cfg(not(test))]
+        let generation = self.editor.queued_snapshot_generation(&device)?;
+        Some(DirectBinding {
+            device,
+            buffer: self.editor.direct_current()?.clone(),
+            generation,
+        })
+    }
+
     fn submit_direct_edit(
         &mut self,
         ready: bool,
@@ -1838,29 +1951,238 @@ impl LivePanel {
             log.record(Disposition::Blocked);
             return Disposition::Blocked;
         }
-        let before = self
-            .editor
-            .direct_current()
-            .expect("direct edit has a playing tone");
-        let edit = match intent.prepare(before) {
-            Ok(edit) => edit,
-            Err(error) => {
-                self.message = Some(error);
-                log.result(false);
-                return Disposition::Failed;
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if self.direct_busy() || self.direct_provenance().is_some() {
+            if !self.direct_busy() {
+                self.direct_binding = self.direct_provenance();
             }
-        };
-        let affects_sync = edit.affects_sync();
-        match self.send_direct(Transaction::Gesture(edit), amp_defaults, log) {
-            Ok(buffer) => {
-                self.editor.record_direct_history(&buffer, grouped);
-                self.editor.accept_follow_edit(buffer.clone(), affects_sync);
-                self.update_playing(buffer);
-                self.message = None;
-                log.result(true);
-                Disposition::Applied
+            if self.direct_binding.is_none() {
+                log.record(Disposition::Blocked);
+                return Disposition::Blocked;
             }
-            Err(disposition) => disposition,
+            if grouped {
+                self.direct_gesture_ended = false;
+            }
+            self.direct_queue.push_back(QueuedDirect::Edit {
+                intent,
+                amp_defaults,
+                grouped,
+                log: log.clone(),
+            });
+            log.record(Disposition::Queued);
+            if let Some(ctx) = &self.direct_context {
+                ctx.request_repaint();
+            }
+            return Disposition::Queued;
+        }
+        {
+            let before = self
+                .editor
+                .direct_current()
+                .expect("direct edit has a playing tone");
+            let edit = match intent.prepare(before) {
+                Ok(edit) => edit,
+                Err(error) => {
+                    self.message = Some(error);
+                    log.result(false);
+                    return Disposition::Failed;
+                }
+            };
+            let affects_sync = edit.affects_sync();
+            match self.send_direct(Transaction::Gesture(edit), amp_defaults, log) {
+                Ok(buffer) => {
+                    self.editor.record_direct_history(&buffer, grouped);
+                    self.editor.accept_follow_edit(buffer.clone(), affects_sync);
+                    self.update_playing(buffer);
+                    self.message = None;
+                    log.result(true);
+                    Disposition::Applied
+                }
+                Err(disposition) => disposition,
+            }
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn current_direct_generation(&self) -> Option<detection::ordered::ChannelGeneration> {
+        #[cfg(test)]
+        if self.test_async_direct.is_some() {
+            return self.test_direct_generation.clone();
+        }
+        let device = self.device.as_ref()?;
+        self.editor
+            .ordered_ingress
+            .as_ref()?
+            .ordered
+            .channel_generation(&device.attachment)
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn cancel_direct_queue(&mut self) {
+        for queued in self.direct_queue.drain(..) {
+            if let QueuedDirect::Edit { log, .. } = queued {
+                log.finish(Disposition::Cancelled);
+            }
+        }
+        self.editor.finish_history_gesture();
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn same_direct_buffer(a: &podxt::EditorBuffer, b: &podxt::EditorBuffer) -> bool {
+        a.channel == b.channel && a.packs == b.packs && a.tone == b.tone
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn start_queued_direct(
+        &self,
+        binding: &DirectBinding,
+        transaction: Transaction,
+        amp_defaults: bool,
+        log: &CommandLog,
+    ) -> Result<detection::ordered::RetainedCompletion<podxt::EditorBuffer>, String> {
+        #[cfg(test)]
+        {
+            let _ = (binding, log);
+            self.test_async_direct.as_ref().expect("test transport")(transaction, amp_defaults)
+        }
+        #[cfg(not(test))]
+        {
+            self.editor.submit_direct_edit(
+                binding.generation.clone(),
+                transaction,
+                amp_defaults,
+                &log.operation,
+            )
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn poll_direct(&mut self, ctx: &egui::Context) {
+        if let Some(active) = &mut self.direct_active {
+            if self.device.as_ref() != Some(&active.binding.device)
+                || !self.editor.direct_current().is_some_and(|current| {
+                    Self::same_direct_buffer(current, &active.binding.buffer)
+                })
+            {
+                active.stale = true;
+            }
+            let result = active.completion.try_result();
+            match result {
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(REPAINT_WHILE_READING);
+                    return;
+                }
+                result => {
+                    let active = self.direct_active.take().expect("active direct edit");
+                    let valid = !active.stale
+                        && self.device.as_ref() == Some(&active.binding.device)
+                        && self.current_direct_generation().as_ref()
+                            == Some(&active.binding.generation);
+                    match result {
+                        Ok(Some(Ok(buffer)))
+                            if valid && buffer.channel == active.binding.buffer.channel =>
+                        {
+                            self.editor.record_direct_history(&buffer, active.grouped);
+                            self.editor.accept_retained_direct_edit(
+                                &active.binding.device,
+                                buffer.clone(),
+                                active.affects_sync,
+                                active.binding.generation.clone(),
+                            );
+                            self.update_playing(buffer.clone());
+                            self.direct_binding = Some(DirectBinding {
+                                buffer,
+                                ..active.binding
+                            });
+                            self.message = None;
+                            active.log.result(true);
+                        }
+                        result => {
+                            let error = match result {
+                                Ok(Some(Err(error))) => error,
+                                _ => "The PODxt channel or attachment changed before the edit completed.".into(),
+                            };
+                            self.editor.direct_failed(error);
+                            if valid {
+                                active.log.result(false);
+                            } else {
+                                active.log.finish(Disposition::Cancelled);
+                            }
+                            self.direct_binding = None;
+                            self.cancel_direct_queue();
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        while let Some(queued) = self.direct_queue.pop_front() {
+            match queued {
+                QueuedDirect::FinishGesture => self.editor.finish_history_gesture(),
+                QueuedDirect::Edit {
+                    intent,
+                    amp_defaults,
+                    grouped,
+                    log,
+                } => {
+                    let Some(binding) = self.direct_binding.clone() else {
+                        log.finish(Disposition::Cancelled);
+                        self.cancel_direct_queue();
+                        return;
+                    };
+                    let current = self.editor.direct_current();
+                    if self.device.as_ref() != Some(&binding.device)
+                        || self.current_direct_generation().as_ref() != Some(&binding.generation)
+                        || !current.is_some_and(|current| {
+                            Self::same_direct_buffer(current, &binding.buffer)
+                        })
+                    {
+                        log.finish(Disposition::Cancelled);
+                        self.cancel_direct_queue();
+                        self.direct_binding = None;
+                        self.editor.direct_failed(
+                            "The PODxt channel or attachment changed before the queued edit."
+                                .into(),
+                        );
+                        return;
+                    }
+                    let edit = match intent.prepare(current.expect("checked current")) {
+                        Ok(edit) => edit,
+                        Err(error) => {
+                            self.message = Some(error);
+                            log.result(false);
+                            self.cancel_direct_queue();
+                            return;
+                        }
+                    };
+                    let affects_sync = edit.affects_sync();
+                    match self.start_queued_direct(
+                        &binding,
+                        Transaction::Gesture(edit),
+                        amp_defaults,
+                        &log,
+                    ) {
+                        Ok(completion) => {
+                            self.direct_active = Some(ActiveDirect {
+                                binding,
+                                completion,
+                                grouped,
+                                affects_sync,
+                                stale: false,
+                                log,
+                            });
+                            ctx.request_repaint_after(REPAINT_WHILE_READING);
+                        }
+                        Err(error) => {
+                            self.editor.direct_failed(error);
+                            log.result(false);
+                            self.direct_binding = None;
+                            self.cancel_direct_queue();
+                        }
+                    }
+                    return;
+                }
+            }
         }
     }
 
@@ -1883,15 +2205,23 @@ impl LivePanel {
     }
 
     pub(super) fn finish_history_gesture(&mut self) {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if self.direct_busy() {
+            if !self.direct_gesture_ended {
+                self.direct_queue.push_back(QueuedDirect::FinishGesture);
+                self.direct_gesture_ended = true;
+            }
+            return;
+        }
         self.editor.finish_history_gesture();
     }
 
     pub(super) fn history_available(&self, action: HistoryAction) -> bool {
-        self.can_edit_directly() && self.editor.history_available(action)
+        !self.direct_busy() && self.can_edit_directly() && self.editor.history_available(action)
     }
 
     pub(super) fn restore_history(&mut self, action: HistoryAction, log: &CommandLog) {
-        if !self.can_edit_directly() {
+        if self.direct_busy() || !self.can_edit_directly() {
             log.record(Disposition::Blocked);
             return;
         }
