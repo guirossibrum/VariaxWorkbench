@@ -77,25 +77,7 @@ pub(super) struct DiscoveryProfile {
     pub discovery: DeviceDiscovery,
 }
 
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub(crate) struct AttachmentKey {
-    pub path: String,
-    address: Option<u8>,
-    generation: u64,
-    registry_id: Option<u64>,
-    pub standalone_variax: bool,
-}
-
-impl AttachmentKey {
-    pub fn usb_location(&self) -> Option<(&str, u8)> {
-        Some((&self.path, self.address?))
-    }
-
-    /// Registry generation of this observed macOS USB attachment.
-    pub fn usb_registry_id(&self) -> Option<u64> {
-        self.registry_id
-    }
-}
+pub(crate) use variax_workbench::attachment_key::AttachmentKey;
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) struct DeviceKey {
