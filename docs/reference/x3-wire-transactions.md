@@ -686,6 +686,45 @@ endpoint inventory, not which endpoint the send uses: separately trace or
 correlate the selected entry through feature+`0x21e8`, dispatcher+`0x600`
 and the URB handle. No device was opened to obtain evidence.
 
+### Public Linux X3 and X3 Live connection evidence
+
+The [#509 connection research](https://github.com/guirossibrum/VariaxWorkbench/issues/509#issuecomment-7494192671)
+reports the pinned Linux kernel `13781efe819fdb9a5f5b786f7711214566dde6f0`
+[`podhd.c`](https://github.com/torvalds/linux/blob/13781efe819fdb9a5f5b786f7711214566dde6f0/sound/usb/line6/podhd.c)
+and two public historical configuration dumps. These are **source facts**
+about that driver and the reported dumps, not a local device observation or
+the Windows pipe binding above.
+
+| Source | X3 bean `0e41:414a` | X3 Live `0e41:414b` | Pro `0e41:414c` |
+| --- | --- | --- | --- |
+| Linux driver | Binds interface 0; sets alt 1; claims control interface 1. | Same property choices. | No row in this kernel table. |
+| [Public bean dump](https://svn.code.sf.net/p/line6linux/code/driver/branches/x3/x3_info/lsusb_x3) / [Live dump](https://svn.code.sf.net/p/line6linux/code/driver/branches/x3/x3_info/lsusb_x3live) | Interface 1 alt 0: bulk OUT `01`, IN `81`, 64-byte maximum; interface 0 alt 1: isochronous OUT `02` / IN `86`, 46 / 170 bytes. | Same reported configuration apart from product identity and string. | No dump identified. |
+| Local Windows INF | Declares a bean binding. | Declares a Live binding. | Declares a Pro binding, with no endpoint map. |
+
+The Linux properties select bulk control `01/81`, matching the reported
+descriptors. They describe 48 kHz, S24_3LE, two playback and eight capture
+channels; capture also starts a playback helper. They do not establish actual
+audio behavior, endpoint admission in this app, or the Windows/macOS pipe
+chosen for a GearBox send. The source-qualified Linux PCM description is
+distinct from the existing PODxt Live route and does not authorize a stream.
+
+The Linux driver's startup, **static in the pinned source**, waits 500 ms,
+issues vendor `0x67` version requests, reads seventeen eight-byte locations
+from `0xf000` through `0xf080`, enables remote wakeup, and reads the serial
+location `0x80d0`. Its read helper polls with a bounded two-millisecond
+interval. The driver comments that startup may not be needed for the bulk or
+audio interfaces; neither that comment nor the static sequence proves a
+device requirement. Requests that change configuration or enable a feature
+are not passive observations. No startup request was sent here.
+
+The [Line 6 schematic catalog](https://line6.com/technical-schematics/)
+lists an X3/X3 Live drawing; the research reports its preliminary X3 Live
+main-board sheet labels LPC2220, ADSP-21369 and CY7C68013A-56. This is
+**static board evidence** for that drawing, not proof of what executes any
+particular `.x3f` or of the bean or Pro board. No raw schematic or firmware
+is committed. The public descriptor URLs were inaccessible to this lane's web
+reader; their detailed interpretation is attributed to the linked research.
+
 **Static, PE32+.** The `0x90040` wrapper calls the nonzeroing allocator,
 then the framer without an intervening clear; the framer writes record
 lengths, markers and payloads, but does not write header bytes 1 or 3. It
@@ -748,7 +787,9 @@ opcodes, lengths, waits, and failure codes. It has no tone payload.
 - Bytes 1 and 3 of an MTF record. No builder stores them, and the
   64-bit allocator is `ExAllocatePool`. Receiver analysis or attributable
   independent traffic could establish their significance.
-- The bulk endpoint address and descriptor-to-pipe binding. The endpoint
+- Windows and macOS descriptor-to-pipe binding. The reported Linux X3 and
+  Live endpoint inventory above does not establish either original driver's
+  selected pipe, and the Pro descriptor remains unavailable. The endpoint
   descriptor is located separately from the interface fields copied by the
   64-bit driver; its address is not established by these images. Which
   feature object the dispatcher stores at

@@ -73,6 +73,9 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
   their GearBox action and VDI transaction are unverified. Resume the distinct
   endpoint, receiver and persistence gaps with the source-qualified evidence
   listed in the [X3 wire reference](reference/x3-wire-transactions.md#what-remains-unverified).
+  Pinned Linux source and reported historical descriptors now bound bean and
+  Live bulk endpoint inventory; original-host pipe binding, Pro descriptors,
+  physical replies and persistence remain unverified.
 
 - The [#25 application receiver](research/receiver-simulation.md#workbench-application-write-transcript-replay)
   covers 17 synthetic session and edit-buffer cases and two existing terminal-run
