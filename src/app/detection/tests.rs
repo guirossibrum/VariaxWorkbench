@@ -12,6 +12,59 @@ enum InventoryState {
 
 struct UsbFixture(SyntheticSysfs, Rc<Cell<InventoryState>>, Option<u64>);
 
+#[test]
+fn passive_inventory_keeps_line6_candidates_without_admitting_unknown_products() {
+    let mut usb = SyntheticSysfs::new();
+    usb.add_device("1-1", 0x0e41, 0x4650, "PODxt Live", &[]);
+    usb.add_device("1-2", 0x0e41, 0x534d, "Variax interface", &[]);
+    usb.add_device("1-3", 0x0e41, 0x4152, "Alias", &[]);
+    usb.add_device("1-4", 0x0e41, 0xffff, "Unknown", &[]);
+    usb.add_device("1-5", 0x1234, 0x4650, "Other vendor", &[]);
+    let source = UsbFixture(usb, Rc::new(Cell::new(InventoryState::Ready)), None);
+    let snapshot = inventory::capture(&source, super::super::registry::DEVICE_PROFILES).unwrap();
+    assert!(snapshot["1-1"].automatic);
+    assert!(snapshot["1-2"].automatic);
+    for path in ["1-3", "1-4", "1-5"] {
+        assert!(!snapshot[path].automatic);
+    }
+}
+
+#[test]
+fn passive_candidate_classification_is_logged_without_attachment_details() {
+    use variax_workbench::session_log::{SessionLog, Severity};
+    let folder = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open(Some(folder.path().to_owned()), Severity::Trace);
+    let trace = TraceOperation::with_log(&log, Endpoint::Workbench);
+    let mut usb = SyntheticSysfs::new();
+    usb.add_device("9-77", 0x0e41, 0x4152, "secret product", &[]);
+    usb.add_device("9-78", 0x0e41, 0xffff, "secret product", &[]);
+    let mut service = DetectionService::new(Box::new(UsbFixture(
+        usb,
+        Rc::new(Cell::new(InventoryState::Ready)),
+        None,
+    )));
+    service.set_trace_root(&trace);
+    service
+        .refresh_at(
+            Scan::Automatic,
+            super::super::registry::DEVICE_PROFILES,
+            Instant::now(),
+        )
+        .unwrap();
+    assert!(
+        service
+            .attachments
+            .values()
+            .all(|attachment| attachment.bridge.is_none())
+    );
+    drop(guard);
+    let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    assert!(text.contains("line6_ambiguous"));
+    assert!(text.contains("line6_unknown"));
+    assert!(!text.contains("9-77"));
+    assert!(!text.contains("secret product"));
+}
+
 impl PresenceSource for UsbFixture {
     fn metadata(&self) -> &dyn OsMetadataSource {
         &self.0

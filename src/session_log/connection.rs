@@ -104,6 +104,10 @@ impl ConnectionOutcome {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ConnectionReason {
+    Line6Admitted,
+    Line6KnownUnsupported,
+    Line6Ambiguous,
+    Line6Unknown,
     IdentitySilent,
     IdentityIncomplete,
     IdentityIncompleteSecondReply,

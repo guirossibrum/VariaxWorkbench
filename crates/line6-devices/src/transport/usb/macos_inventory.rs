@@ -194,6 +194,108 @@ pub fn inventory() -> Result<Vec<ObservedPodxt>, String> {
     }
 }
 
+/// Passive vendor-wide registry observations; never opens a device.
+#[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
+pub fn vendor_inventory() -> Result<
+    (
+        Vec<ObservedPodxt>,
+        Vec<super::variax_interface::Attachment>,
+        Vec<(u64, u16)>,
+    ),
+    String,
+> {
+    let records = macos_usb_inventory::vendor_records(0x0e41)?
+        .into_iter()
+        .map(|record| Record {
+            vendor: 0x0e41,
+            product: record.product_id,
+            registry_id: record.registry_id,
+            location_id: record.location_id,
+            address: record.address,
+            ports: record.ports,
+            configuration: record.configuration,
+            interfaces: record.interfaces,
+        });
+    Ok(split_vendor_records(records))
+}
+
+#[cfg(any(test, all(target_os = "macos", not(feature = "test-support"))))]
+fn split_vendor_records(
+    records: impl IntoIterator<Item = Record>,
+) -> (
+    Vec<ObservedPodxt>,
+    Vec<super::variax_interface::Attachment>,
+    Vec<(u64, u16)>,
+) {
+    let (mut pods, mut direct, mut other) = (Vec::new(), Vec::new(), Vec::new());
+    for record in records {
+        if record.vendor != 0x0e41 {
+            continue;
+        }
+        if record.product == 0x4650 {
+            if let Some(pod) = record.podxt() {
+                pods.push(pod);
+            }
+        } else if record.product == 0x534d {
+            if let (Some(location), Some(address)) = (record.location_id, record.address)
+                && !record.ports.is_empty()
+            {
+                direct.push(super::variax_interface::Attachment {
+                    path: attachment_path((location >> 24) as u8, &record.ports),
+                    address,
+                    registry_id: Some(record.registry_id),
+                });
+            } else {
+                other.push((record.registry_id, record.product));
+            }
+        } else {
+            other.push((record.registry_id, record.product));
+        }
+    }
+    (pods, direct, other)
+}
+
+#[cfg(test)]
+#[test]
+fn vendor_scan_keeps_unknowns_out_of_the_admitted_routes() {
+    let row = |vendor, product, registry_id| Record {
+        vendor,
+        product,
+        registry_id,
+        location_id: Some(0x01000000),
+        address: Some(2),
+        ports: vec![3],
+        configuration: Some(1),
+        interfaces: PublishedInterfaces::Read {
+            seen: [true, true],
+            unknown_number: false,
+        },
+    };
+    let (pods, direct, other) = split_vendor_records([
+        row(0x0e41, 0x4650, 1),
+        row(0x0e41, 0x534d, 2),
+        row(0x0e41, 0x4152, 3),
+        row(0x0e41, 0xffff, 4),
+        row(0x1234, 0x4650, 5),
+    ]);
+    assert_eq!(pods.len(), 1);
+    assert_eq!(direct.len(), 1);
+    assert_eq!(direct[0].path, "1-3");
+    assert_eq!(other, [(3, 0x4152), (4, 0xffff)]);
+}
+
+#[cfg(all(target_os = "macos", any(test, feature = "test-support")))]
+pub fn vendor_inventory() -> Result<
+    (
+        Vec<ObservedPodxt>,
+        Vec<super::variax_interface::Attachment>,
+        Vec<(u64, u16)>,
+    ),
+    String,
+> {
+    Err("Passive Mac USB inventory is unavailable in this build.".into())
+}
+
 /// Recheck the passive generation immediately before the existing exact
 /// libusb validation. The caller holds the rig lock through both checks.
 pub fn verify_candidate(

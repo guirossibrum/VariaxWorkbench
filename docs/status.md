@@ -31,6 +31,11 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- Passive Line 6 USB classification preserves shared-ID aliases and logs
+  redacted classifications; Linux and macOS fake inventory tests cover the
+  admitted and unsupported split. Windows and display coverage remain in
+  [#553](https://github.com/guirossibrum/VariaxWorkbench/issues/553).
+
 - PODxt Mod NOTE edits synchronize an active Delay NOTE's TIME in synthetic
   offline fixtures, including selecting Off again; see the [control matrix](reference/podxt-live-control-matrix.md#mod-notespeed-offline-behavior) (#29).
 - PODxt Delay NOTE edits synchronize active Mod SPEED in synthetic offline
