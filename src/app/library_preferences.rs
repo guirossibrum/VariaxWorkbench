@@ -28,6 +28,12 @@ pub fn startup_backup_decided(root: &Path, family: &str) -> bool {
 }
 
 pub fn startup_backup_decided_in(root: &Path, folder: Option<&Path>, family: &str) -> bool {
+    if !matches!(family, "variax" | "podxt" | "workbench-hd") {
+        return false;
+    }
+    if remembered_skip(root, family) {
+        return true;
+    }
     let verify_family: fn(&Path) -> bool = match family {
         "variax" => |path| CompletedVariaxBackup::import(path).is_ok(),
         "podxt" => |path| crate::podxt_library::verify_complete_manifest(path).is_ok(),
@@ -39,9 +45,6 @@ pub fn startup_backup_decided_in(root: &Path, folder: Option<&Path>, family: &st
             .is_some_and(|name| name.to_string_lossy().ends_with(".partial"))
             && verify_family(path)
     };
-    if remembered_skip(root, family) {
-        return true;
-    }
     folder
         .and_then(|folder| fs::read_dir(folder).ok())
         .into_iter()
@@ -66,12 +69,20 @@ fn remembered_skip(root: &Path, family: &str) -> bool {
     let line = format!("{family}=skip");
     fs::read_to_string(root.join(format!("first-backup-{family}.txt")))
         .is_ok_and(|contents| contents.trim() == "skip")
-        || ["variax", "podxt", "variax-podxt"]
-            .into_iter()
-            .any(|offer| {
-                fs::read_to_string(root.join(format!("first-backup-offer-{offer}.txt")))
-                    .is_ok_and(|contents| contents.lines().any(|choice| choice == line))
-            })
+        || [
+            "variax",
+            "podxt",
+            "workbench-hd",
+            "variax-podxt",
+            "variax-workbench-hd",
+            "podxt-workbench-hd",
+            "variax-podxt-workbench-hd",
+        ]
+        .into_iter()
+        .any(|offer| {
+            fs::read_to_string(root.join(format!("first-backup-offer-{offer}.txt")))
+                .is_ok_and(|contents| contents.lines().any(|choice| choice == line))
+        })
         || store
             .records::<String>("first-backup-choice-")
             .any(|contents| contents.lines().any(|choice| choice == line))
@@ -113,7 +124,7 @@ pub fn remember_startup_backup(root: &Path, family: &str, accepted: bool) -> Res
 pub fn remember_startup_backup_offer(root: &Path, choices: &[(&str, bool)]) -> Result<(), String> {
     let mut offered = Vec::new();
     let mut decisions = String::new();
-    for family in ["variax", "podxt"] {
+    for family in ["variax", "podxt", "workbench-hd"] {
         let Some((_, selected)) = choices.iter().copied().find(|(shown, _)| *shown == family)
         else {
             continue;
@@ -140,6 +151,52 @@ pub fn remember_startup_backup_offer(root: &Path, choices: &[(&str, bool)]) -> R
         }
         Ok(())
     })
+}
+
+#[cfg(test)]
+#[test]
+fn hd_skip_survives_three_family_offer_without_suppressing_accepted_families() {
+    let dir = tempfile::tempdir().unwrap();
+    remember_startup_backup_offer(
+        dir.path(),
+        &[("variax", true), ("podxt", true), ("workbench-hd", false)],
+    )
+    .unwrap();
+    assert!(startup_backup_decided_in(dir.path(), None, "workbench-hd"));
+    assert!(!startup_backup_decided_in(dir.path(), None, "variax"));
+    assert!(!startup_backup_decided_in(dir.path(), None, "podxt"));
+    assert!(!startup_backup_decided_in(dir.path(), None, "unknown"));
+    let text = fs::read_to_string(
+        dir.path()
+            .join("first-backup-offer-variax-podxt-workbench-hd.txt"),
+    )
+    .unwrap();
+    assert_eq!(text, "variax=yes\npodxt=yes\nworkbench-hd=skip\n");
+}
+
+#[cfg(test)]
+#[test]
+fn hd_acceptance_alone_does_not_claim_a_verified_backup_and_later_skip_is_recorded() {
+    let dir = tempfile::tempdir().unwrap();
+    remember_startup_backup_offer(dir.path(), &[("workbench-hd", true)]).unwrap();
+    assert!(!startup_backup_decided_in(dir.path(), None, "workbench-hd"));
+    remember_startup_backup_offer(dir.path(), &[("workbench-hd", false)]).unwrap();
+    assert!(startup_backup_decided_in(dir.path(), None, "workbench-hd"));
+}
+
+#[cfg(test)]
+#[test]
+fn hd_skip_is_found_in_each_supported_offer_combination() {
+    for choices in [
+        vec![("workbench-hd", false)],
+        vec![("variax", true), ("workbench-hd", false)],
+        vec![("podxt", true), ("workbench-hd", false)],
+        vec![("variax", true), ("podxt", true), ("workbench-hd", false)],
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        remember_startup_backup_offer(dir.path(), &choices).unwrap();
+        assert!(startup_backup_decided_in(dir.path(), None, "workbench-hd"));
+    }
 }
 
 impl LibraryPreferences {

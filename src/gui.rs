@@ -228,6 +228,7 @@ enum BackupChoice {
     Variax,
     VariaxFull,
     Podxt,
+    WorkbenchHd,
 }
 
 impl BackupChoice {
@@ -235,6 +236,7 @@ impl BackupChoice {
         match self {
             Self::Variax | Self::VariaxFull => "variax",
             Self::Podxt => "podxt",
+            Self::WorkbenchHd => "workbench-hd",
         }
     }
 
@@ -243,6 +245,7 @@ impl BackupChoice {
             Self::Variax => "Variax",
             Self::VariaxFull => "Variax full program",
             Self::Podxt => "PODxt Live",
+            Self::WorkbenchHd => "Workbench HD",
         }
     }
 }
@@ -278,6 +281,7 @@ impl From<BackupChoice> for DeviceCheckAuxAction {
             BackupChoice::Variax => Self::VariaxBackup,
             BackupChoice::VariaxFull => Self::VariaxFullBackup,
             BackupChoice::Podxt => Self::PodxtBackup,
+            BackupChoice::WorkbenchHd => Self::WorkbenchHdBackup,
         }
     }
 }
@@ -370,6 +374,7 @@ fn backup_offered(choice: BackupChoice) -> bool {
             BackupChoice::Podxt => offered_for(Which::Podxt),
             BackupChoice::Variax => offered_for(Which::Variax),
             BackupChoice::VariaxFull => full_variax_offered(),
+            BackupChoice::WorkbenchHd => cfg!(test),
         }
     }
     #[cfg(not(feature = "usb"))]
@@ -751,6 +756,10 @@ impl Workbench {
                     self.backup_saved = Some(backup.folder().to_owned());
                     ("succeeded", notice)
                 }
+                Ok(BackupResult::WorkbenchHd { folder, notice }) => {
+                    self.backup_saved = Some(folder);
+                    ("succeeded", notice)
+                }
                 Err(detail) => ("failed", detail),
             };
             self.record_backup_feedback(choice, invocation, outcome, detail);
@@ -871,6 +880,9 @@ impl Workbench {
     }
 
     fn backup_firmware_blocked(&self, choice: BackupChoice) -> bool {
+        if choice == BackupChoice::WorkbenchHd {
+            return false;
+        }
         self.firmware_unverified(FirmwareDevice::Podxt)
             || (choice != BackupChoice::Podxt && self.firmware_unverified(FirmwareDevice::Variax))
     }
@@ -932,27 +944,31 @@ impl Workbench {
     }
 
     fn startup_backup_choices(&mut self, root: &Path) -> Vec<BackupChoice> {
-        [BackupChoice::Variax, BackupChoice::Podxt]
-            .into_iter()
-            .filter(|&choice| {
-                if !backup_offered(choice)
-                    || self.backup_firmware_blocked(choice)
-                    || self.verified_backup_device(choice).is_none()
-                {
-                    return false;
-                }
-                !*self
-                    .startup_backup_decisions
-                    .entry(choice)
-                    .or_insert_with(|| {
-                        variax_workbench::startup_backup_decided_in(
-                            root,
-                            self.backup_root.as_deref(),
-                            choice.family(),
-                        )
-                    })
-            })
-            .collect()
+        [
+            BackupChoice::Variax,
+            BackupChoice::Podxt,
+            BackupChoice::WorkbenchHd,
+        ]
+        .into_iter()
+        .filter(|&choice| {
+            if !backup_offered(choice)
+                || self.backup_firmware_blocked(choice)
+                || self.verified_backup_device(choice).is_none()
+            {
+                return false;
+            }
+            !*self
+                .startup_backup_decisions
+                .entry(choice)
+                .or_insert_with(|| {
+                    variax_workbench::startup_backup_decided_in(
+                        root,
+                        self.backup_root.as_deref(),
+                        choice.family(),
+                    )
+                })
+        })
+        .collect()
     }
 
     fn verified_backup_device(&self, choice: BackupChoice) -> Option<&detection::DeviceKey> {
@@ -1283,6 +1299,10 @@ impl Workbench {
                                 )
                             })
                     }
+                    BackupChoice::WorkbenchHd => Err(
+                        "Workbench HD backup is unavailable until the native route is verified."
+                            .into(),
+                    ),
                 };
                 if let Some(path) = preferences.as_deref()
                     && let Ok(backup_result) = &mut result
@@ -1294,6 +1314,9 @@ impl Workbench {
                         }
                         BackupResult::Podxt { backup, notice } => {
                             (preferences.remember_podxt_backup(backup), notice)
+                        }
+                        BackupResult::WorkbenchHd { .. } => {
+                            unreachable!("native HD backup is not admitted")
                         }
                     };
                     if let Err(error) = saved {
@@ -1652,6 +1675,7 @@ impl Workbench {
                             (BACKUP_VARIAX_FULL_DOES, BACKUP_VARIAX_FULL_YES)
                         }
                         BackupChoice::Podxt => (BACKUP_PODXT_DOES, BACKUP_PODXT_YES),
+                        BackupChoice::WorkbenchHd => unreachable!("HD uses the startup offer only"),
                     };
                     ui.label(does);
                     visible.push_str(does);

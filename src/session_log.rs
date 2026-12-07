@@ -251,6 +251,7 @@ pub enum DeviceCheckAuxAction {
     VariaxBackup,
     VariaxFullBackup,
     PodxtBackup,
+    WorkbenchHdBackup,
     TryCurrentTone,
     PlaySavedTone,
 }
@@ -260,6 +261,7 @@ impl DeviceCheckAuxAction {
         match self {
             Self::VariaxBackup | Self::VariaxFullBackup => Endpoint::Variax,
             Self::PodxtBackup | Self::TryCurrentTone | Self::PlaySavedTone => Endpoint::Podxt,
+            Self::WorkbenchHdBackup => Endpoint::WorkbenchHd,
         }
     }
 }
