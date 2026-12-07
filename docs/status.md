@@ -31,6 +31,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- PODxt save-notification TRACE records correlate observer arrival and bookkeeping completion with selection, recall echoes and baseline; offline fakes cover completed, outstanding, partial and absent notices. The trace does not establish physical store completion ([#555](https://github.com/guirossibrum/VariaxWorkbench/issues/555)).
+
 - The #506 research harness maps a bounded private region into a separate Y window and can stop before its later check; synthetic tests and an emulated run verify the bounds, hashes and stop. DMA transfer behavior and hardware timing remain unverified ([details](research/jtv-handler-emulation.md)).
 
 - Passive Line 6 USB classification preserves shared-ID aliases and logs

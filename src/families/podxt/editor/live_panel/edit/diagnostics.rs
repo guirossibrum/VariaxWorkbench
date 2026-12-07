@@ -28,7 +28,7 @@ impl RecallLog {
         Some(log)
     }
 
-    pub(super) fn operation(&self) -> &SessionOperation {
+    pub(in crate::editor::podxt_panel::live_panel) fn operation(&self) -> &SessionOperation {
         &self.operation
     }
 

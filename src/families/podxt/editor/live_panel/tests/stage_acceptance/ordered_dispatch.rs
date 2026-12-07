@@ -739,6 +739,15 @@ fn linux_sidebar_uses_one_receiver_from_startup_bank_through_clean_round_trip() 
     )));
     for target in [a, b] {
         let operation = operation_for(&rows, target);
+        assert!(
+            operation
+                .iter()
+                .any(|row| row["category"] == "podxt_save_selection"
+                    && row["observer_operation"].is_u64())
+        );
+        assert!(operation.iter().any(
+            |row| row["category"] == "podxt_recall_baseline" && row["target"] == target.index()
+        ));
         assert_eq!(operation.iter().filter(|row| program_sent(row)).count(), 1);
         assert!(!operation.iter().any(|row| {
             matches!(

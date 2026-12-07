@@ -754,6 +754,31 @@ pub enum PodxtStoreOutcome {
     SlotStateUnknown,
 }
 
+/// Local observation of a complete save-notification frame, not a physical
+/// store acknowledgement.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PodxtSaveNotificationPhase {
+    Arrived,
+    Completed,
+    Discarded,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum PodxtSaveBoundary {
+    ObserverBookkeeping,
+}
+
+/// Coverage at selection; busy means sampling would have required a wait.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PodxtSaveCoverage {
+    Active,
+    Unavailable,
+    Busy,
+}
+
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PodxtSyncReason {
@@ -942,6 +967,22 @@ enum Event {
         bank: &'static str,
         slot_index: u16,
         outcome: PodxtStoreOutcome,
+    },
+    PodxtSaveNotification {
+        phase: PodxtSaveNotificationPhase,
+        boundary: PodxtSaveBoundary,
+        bank: &'static str,
+        slot_index: u16,
+    },
+    PodxtSaveSelection {
+        target: PodxtChannel,
+        coverage: PodxtSaveCoverage,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        observer_operation: Option<OperationId>,
+    },
+    PodxtRecallBaseline {
+        target: PodxtChannel,
+        history_reset: bool,
     },
     PodxtSync {
         source: Option<PodxtChannel>,
@@ -1327,6 +1368,52 @@ impl Operation {
                 bank: slot.kind().slug(),
                 slot_index: slot.index(),
                 outcome,
+            },
+        );
+    }
+
+    /// Record receipt or processing of one complete, decoded save notice.
+    pub fn podxt_save_notification(
+        &self,
+        slot: line6_devices::family::podxt::Location,
+        phase: PodxtSaveNotificationPhase,
+    ) {
+        self.record(
+            Severity::Trace,
+            Event::PodxtSaveNotification {
+                phase,
+                boundary: PodxtSaveBoundary::ObserverBookkeeping,
+                bank: slot.kind().slug(),
+                slot_index: slot.index(),
+            },
+        );
+    }
+
+    /// Link a selection operation to the same attachment's save observer.
+    pub fn podxt_save_selection(
+        &self,
+        target: PodxtChannel,
+        observer: &Operation,
+        coverage: PodxtSaveCoverage,
+    ) {
+        self.record(
+            Severity::Trace,
+            Event::PodxtSaveSelection {
+                target,
+                coverage,
+                observer_operation: self.related_operation(observer),
+            },
+        );
+    }
+
+    /// Report which selection established the current/original snapshot and
+    /// whether the separate Undo history was reset from a fetched tone.
+    pub fn podxt_recall_baseline(&self, target: PodxtChannel, history_reset: bool) {
+        self.record(
+            Severity::Trace,
+            Event::PodxtRecallBaseline {
+                target,
+                history_reset,
             },
         );
     }
