@@ -91,6 +91,35 @@ pub mod direct {
         linked_control: Option<(linked_variax::ElectricControl, u8)>,
     }
 
+    /// An owned user gesture, prepared only when a current buffer is supplied.
+    #[derive(Clone, Debug)]
+    pub enum Intent {
+        Parameters(Vec<(String, u32)>),
+        ResetEq,
+        LinkedVariax {
+            control: linked_variax::ElectricControl,
+            bits: u32,
+        },
+    }
+
+    impl Intent {
+        pub fn prepare(&self, before: &EditorBuffer) -> Result<Edit, String> {
+            match self {
+                Self::Parameters(changes) => {
+                    let borrowed: Vec<_> = changes
+                        .iter()
+                        .map(|(key, bits)| (key.as_str(), *bits))
+                        .collect();
+                    Edit::parameters(before, &borrowed)
+                }
+                Self::ResetEq => Edit::reset_eq(before),
+                Self::LinkedVariax { control, bits } => {
+                    Edit::linked_variax(before, *control, *bits)
+                }
+            }
+        }
+    }
+
     pub enum Transaction {
         Gesture(Edit),
         Restore(super::restore::Restore),
@@ -376,6 +405,154 @@ pub mod direct {
                 packs: Packs(15),
                 tone: EditBuffer::parse(raw).unwrap(),
             }
+        }
+
+        #[test]
+        fn owned_intents_prepare_against_latest_snapshot_for_each_editor_gesture() {
+            use line6_devices::{
+                gate::{GatePolicy, Operation},
+                session::{Link, Path, Quiet, Session},
+            };
+            use std::time::Duration;
+            struct Allow;
+            impl GatePolicy for Allow {
+                fn allows(&self, _: Operation) -> bool {
+                    true
+                }
+            }
+            struct Fake {
+                writes: Vec<Vec<u8>>,
+                reply: Option<Vec<u8>>,
+                elapsed: Duration,
+            }
+            impl Link for Fake {
+                fn path(&self) -> Path {
+                    Path::PodxtMidi
+                }
+                fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+                    self.writes.push(bytes.to_vec());
+                    Ok(())
+                }
+                fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+                    self.elapsed += wait;
+                    Ok(self.reply.take())
+                }
+                fn elapsed(&self) -> Duration {
+                    self.elapsed
+                }
+                fn pause(&mut self, duration: Duration) {
+                    self.elapsed += duration;
+                }
+            }
+            fn transmit(
+                edit: &Edit,
+                before: &EditorBuffer,
+            ) -> (Result<Vec<u8>, String>, Vec<Vec<u8>>) {
+                let mut fake = Fake {
+                    writes: Vec::new(),
+                    reply: Some(before.tone.raw.clone()),
+                    elapsed: Duration::ZERO,
+                };
+                let result = {
+                    let mut quiet = Quiet;
+                    let mut session = Session::new(&mut fake, &Allow, &mut quiet);
+                    edit.send(&mut session, false, &mut false)
+                        .map(|b| b.tone.raw)
+                };
+                (result, fake.writes)
+            }
+            fn assert_send<T: Send>() {}
+            assert_send::<Intent>();
+            let before = playing();
+            let latest = Edit::parameters(&before, &[("DRIVE", 0.25_f32.to_bits())])
+                .unwrap()
+                .projected;
+            let tone = working_tone(&latest).unwrap();
+            let eq = ["EQ_FREQ1", "EQ_GAIN1"].map(|key| {
+                (
+                    key,
+                    tone.editor_control(key, latest.packs.0)
+                        .unwrap()
+                        .bits
+                        .unwrap(),
+                )
+            });
+            let amp = tone
+                .editor_control("AMP_MODEL", latest.packs.0)
+                .unwrap()
+                .choices[0]
+                .0;
+            let cases = [
+                (
+                    Intent::Parameters(vec![("DRIVE".into(), 0.75_f32.to_bits())]),
+                    Edit::parameters(&latest, &[("DRIVE", 0.75_f32.to_bits())]).unwrap(),
+                ),
+                (
+                    Intent::Parameters(
+                        eq.iter()
+                            .map(|(key, bits)| ((*key).to_owned(), *bits))
+                            .collect(),
+                    ),
+                    Edit::parameters(&latest, &eq).unwrap(),
+                ),
+                (
+                    Intent::Parameters(vec![("AMP_MODEL".into(), amp)]),
+                    Edit::parameters(&latest, &[("AMP_MODEL", amp)]).unwrap(),
+                ),
+                (Intent::ResetEq, Edit::reset_eq(&latest).unwrap()),
+                (
+                    Intent::LinkedVariax {
+                        control: linked_variax::ElectricControl::Tone,
+                        bits: 92,
+                    },
+                    Edit::linked_variax(&latest, linked_variax::ElectricControl::Tone, 92).unwrap(),
+                ),
+            ];
+            for (intent, expected) in cases {
+                let actual = intent.prepare(&latest).unwrap();
+                assert_eq!(actual.projected.tone, expected.projected.tone);
+                assert_eq!(actual.projected.channel, expected.projected.channel);
+                assert_eq!(actual.affects_sync(), expected.affects_sync());
+                assert_eq!(
+                    actual
+                        .changes
+                        .iter()
+                        .map(|c| (c.parameter.cc(), c.value))
+                        .collect::<Vec<_>>(),
+                    expected
+                        .changes
+                        .iter()
+                        .map(|c| (c.parameter.cc(), c.value))
+                        .collect::<Vec<_>>()
+                );
+                assert_eq!(
+                    actual.reset_payload.as_ref().map(|p| p.as_bytes()),
+                    expected.reset_payload.as_ref().map(|p| p.as_bytes())
+                );
+                assert_eq!(
+                    actual.linked_control.map(|(c, v)| (c.key(), v)),
+                    expected.linked_control.map(|(c, v)| (c.key(), v))
+                );
+                let (actual_result, actual_wire) = transmit(&actual, &latest);
+                let (expected_result, expected_wire) = transmit(&expected, &latest);
+                assert_eq!(actual_result, expected_result);
+                assert!(actual_result.is_ok());
+                assert_eq!(actual_wire, expected_wire);
+                assert!(!actual_wire.is_empty());
+            }
+            let intent = Intent::LinkedVariax {
+                control: linked_variax::ElectricControl::Tone,
+                bits: 92,
+            };
+            assert_ne!(
+                intent.prepare(&before).unwrap().projected.tone,
+                intent.prepare(&latest).unwrap().projected.tone
+            );
+            assert!(
+                Intent::Parameters(vec![("NOT_A_CONTROL".into(), 1)])
+                    .prepare(&latest)
+                    .is_err()
+            );
         }
 
         #[test]

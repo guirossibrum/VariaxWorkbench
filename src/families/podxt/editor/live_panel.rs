@@ -11,7 +11,10 @@ use variax_workbench::podxt_inspection::{
 };
 use variax_workbench::session_log::Disposition;
 use variax_workbench::session_log::Operation as TraceOperation;
-use variax_workbench::{HistoryAction, podxt_live_actions::direct::Transaction};
+use variax_workbench::{
+    HistoryAction,
+    podxt_live_actions::direct::{Intent, Transaction},
+};
 
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 mod connection;
@@ -1799,21 +1802,12 @@ impl LivePanel {
 
     pub(super) fn direct_edit(
         &mut self,
-        prepare: impl FnOnce(
-            &podxt::EditorBuffer,
-        )
-            -> Result<variax_workbench::podxt_live_actions::direct::Edit, String>,
+        intent: Intent,
         amp_defaults: bool,
         grouped: bool,
         log: &CommandLog,
     ) -> Disposition {
-        self.submit_direct_edit(
-            self.can_edit_directly(),
-            prepare,
-            amp_defaults,
-            grouped,
-            log,
-        )
+        self.submit_direct_edit(self.can_edit_directly(), intent, amp_defaults, grouped, log)
     }
 
     pub(super) fn linked_variax_edit(
@@ -1825,11 +1819,7 @@ impl LivePanel {
     ) -> Disposition {
         self.submit_direct_edit(
             self.can_edit_linked_variax(),
-            |before| {
-                variax_workbench::podxt_live_actions::direct::Edit::linked_variax(
-                    before, control, bits,
-                )
-            },
+            Intent::LinkedVariax { control, bits },
             false,
             grouped,
             log,
@@ -1839,10 +1829,7 @@ impl LivePanel {
     fn submit_direct_edit(
         &mut self,
         ready: bool,
-        prepare: impl FnOnce(
-            &podxt::EditorBuffer,
-        )
-            -> Result<variax_workbench::podxt_live_actions::direct::Edit, String>,
+        intent: Intent,
         amp_defaults: bool,
         grouped: bool,
         log: &CommandLog,
@@ -1855,7 +1842,7 @@ impl LivePanel {
             .editor
             .direct_current()
             .expect("direct edit has a playing tone");
-        let edit = match prepare(before) {
+        let edit = match intent.prepare(before) {
             Ok(edit) => edit,
             Err(error) => {
                 self.message = Some(error);
