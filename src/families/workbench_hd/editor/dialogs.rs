@@ -196,6 +196,19 @@ pub(super) fn strings(ui: &mut egui::Ui, editor: &mut WorkbenchHdTab) {
         if let Some(model) = editor.fake_pitch_fx.as_mut() {
             use variax_workbench::workbench_hd_pitch_fx::PitchFxAction;
             ui.label("Offline Pitch FX simulation");
+            let preset = chrome::toolbar_button(
+                ui,
+                "Simulate preset send",
+                true,
+                "Synthetic transcript only.",
+            );
+            if let Some(input) = button_input(&preset) {
+                let action = PitchFxAction::Preset {
+                    pitch: *model.pitch(),
+                    mix: *model.mix(),
+                };
+                let _ = model.apply(action, input, &Operation::begin(Endpoint::WorkbenchHd));
+            }
             ui.horizontal(|ui| {
                 for (label, locked, cents) in [
                     ("Cents Lock", model.cents_lock(), true),

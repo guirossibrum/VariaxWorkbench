@@ -1014,5 +1014,5 @@ fn synthetic_pitch_fx_gui_octave_and_lock_use_shared_actions() {
     assert_eq!(pitch_display(model.pitch()[0]).cents, -20);
     assert!(pitch_display(model.pitch()[0]).octave);
     assert!(model.cents_lock());
-    assert!(matches!(model.sends(), [SyntheticSend::Pitch(_)]));
+    assert!(matches!(model.sends(), [SyntheticSend::Pitch { .. }]));
 }

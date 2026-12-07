@@ -560,7 +560,7 @@ pub(super) fn simulate_pitch_fx(mut args: &[OsString]) -> Result<(), CommandErro
     use variax_workbench::workbench_hd_pitch_fx::{PitchFx, PitchFxAction, pitch_display};
     let usage = || {
         CommandError::usage(
-            "Use simulate-pitch-fx [--octave STRING on|off | --cents STRING VALUE | --mix STRING VALUE | --cents-lock on|off | --mix-lock on|off | --preset]...; STRING is 0 (Hi E) through 5 (Lo E). Simulation only.",
+            "Use simulate-pitch-fx [--octave STRING on|off | --cents STRING VALUE | --mix STRING VALUE | --cents-lock on|off | --mix-lock on|off | --preset PITCH1..6 MIX1..6]...; STRING is 0 (Hi E) through 5 (Lo E). Simulation only.",
         )
     };
     let parse_bool = |s: &OsString| match s.to_str() {
@@ -616,13 +616,26 @@ pub(super) fn simulate_pitch_fx(mut args: &[OsString]) -> Result<(), CommandErro
                     rest,
                 )
             }
-            Some("--preset") => (
-                PitchFxAction::Preset {
-                    pitch: [0.0; 6],
-                    mix: [0.0; 6],
-                },
-                tail,
-            ),
+            Some("--preset") => {
+                if tail.len() < 12 {
+                    return Err(usage());
+                }
+                let values = tail[..12]
+                    .iter()
+                    .map(|value| {
+                        value
+                            .to_str()
+                            .and_then(|s| s.parse::<f32>().ok())
+                            .filter(|value| value.is_finite())
+                            .ok_or_else(usage)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let mut pitch = [0.0; 6];
+                let mut mix = [0.0; 6];
+                pitch.copy_from_slice(&values[..6]);
+                mix.copy_from_slice(&values[6..]);
+                (PitchFxAction::Preset { pitch, mix }, &tail[12..])
+            }
             _ => return Err(usage()),
         };
         actions.push(action);

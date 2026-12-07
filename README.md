@@ -134,8 +134,8 @@ Earlier captures from floating windows using test presets with device discovery 
   Device Info shows unavailable fields until an HD connection is detected.
   The Strings view shows available preset values; its disconnected dialog
   previews do not change guitar settings. The CLI can simulate String Levels
-  and Alternate Tunings without a device using `workbench-hd simulate-levels`
-  and `workbench-hd simulate-tunings`.
+  Alternate Tunings and Pitch FX without a device using `workbench-hd simulate-levels`,
+  `workbench-hd simulate-tunings` and `workbench-hd simulate-pitch-fx`.
   A new tab lists the local factory bundle in read-only mode. Run
   `workbench-hd --help` for the matching CLI commands. See the
   [factory bundle setup](docs/reference/cli.md#workbench-hd-factory-bundle). The
