@@ -1253,8 +1253,7 @@ impl PodTone {
     }
 
     /// Writes an existing Mod NOTE record. Positive choices recalculate SPEED
-    /// from source System Tempo and also recalculates active Delay TIME.
-    /// Off remains limited to inactive Delay NOTE pending same-choice evidence.
+    /// from source System Tempo. Every choice recalculates active Delay TIME.
     pub fn set_mod_note_choice(&mut self, choice: ModNoteChoice) -> Result<(), ToneError> {
         self.require_control_edit_profile("Mod NOTE")?;
         let mod_model = self.unique_control_model(
@@ -1295,11 +1294,6 @@ impl PodTone {
         };
         let delay_choice = DelayNoteChoice::from_value(delay_note)
             .ok_or_else(|| ToneError::format("stored Delay NOTE is outside 0..=13"))?;
-        if delay_note != 0 && choice == ModNoteChoice::Off {
-            return Err(ToneError::format(
-                "Mod NOTE Off requires Delay NOTE Off until its callback semantics are verified",
-            ));
-        }
 
         let delay_target = if delay_note != 0 {
             let target =
@@ -1320,14 +1314,15 @@ impl PodTone {
         } else {
             None
         };
-        let mut delay_bits = None;
-        let speed_bits = if let Some((speed_index, _)) = speed_target {
+        if let Some((speed_index, _)) = speed_target {
             let old_speed = self.float_parameter_bits(mod_model, speed_index, "Mod SPEED")?;
             if !old_speed.is_finite() || !(0.0..=1.0).contains(&old_speed) {
                 return Err(ToneError::format(
                     "stored Mod SPEED is outside finite raw range 0..=1",
                 ));
             }
+        }
+        let tempo = if speed_target.is_some() || delay_target.is_some() {
             let system_model =
                 self.unique_control_model(&[0x0001_0000], &[0x3e70_0000], "System Tempo context")?;
             let (tempo_index, _) = self.unique_control_parameter(
@@ -1343,9 +1338,12 @@ impl PodTone {
                     "stored Tempo is outside finite BPM range 30..=240",
                 ));
             }
-            if delay_target.is_some() {
-                delay_bits = Some(delay_note_time_raw(delay_choice, tempo));
-            }
+            Some(tempo)
+        } else {
+            None
+        };
+        let delay_bits = delay_target.map(|_| delay_note_time_raw(delay_choice, tempo.unwrap()));
+        let speed_bits = if let Some(tempo) = tempo.filter(|_| speed_target.is_some()) {
             let multiplier = choice.multiplier().expect("positive Mod NOTE choice");
             let q = multiplier * 4.0_f32;
             let displayed_hz = (tempo / (q * 60.0_f32)).clamp(0.1, 15.0);

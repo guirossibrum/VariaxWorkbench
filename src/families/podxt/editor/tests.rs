@@ -4857,6 +4857,32 @@ fn mod_note_gui_stages_per_tone_and_applies_only_on_request() {
 }
 
 #[test]
+fn mod_note_off_gui_applies_both_active_delay_gestures() {
+    for old_note in [0, 6] {
+        let (context, mut app) = app();
+        app.select_test_editor::<PodxtEditor>();
+        let original = sample_delay_note_tone(6, old_note);
+        app.podxt_mut().pod_selected = Some(
+            app.podxt_mut()
+                .pod_library
+                .import_bytes(original.clone())
+                .unwrap(),
+        );
+        let mut expected = pod_preset::PodTone::parse(original).unwrap();
+        expected
+            .set_mod_note_choice(pod_preset::ModNoteChoice::Off)
+            .unwrap();
+        recording_frame_tall(&context, &mut app, vec![]);
+        stage_mod_note_choice(&context, &mut app, pod_preset::ModNoteChoice::Off);
+        click_pod(&context, &mut app, "pod-mod-apply");
+        assert_eq!(
+            app.podxt().pod_library.tone(0).unwrap().as_bytes(),
+            expected.as_bytes()
+        );
+    }
+}
+
+#[test]
 fn mod_speed_gui_stages_discards_applies_and_retains_failed_edits() {
     let (context, mut app) = app();
     app.select_test_editor::<PodxtEditor>();

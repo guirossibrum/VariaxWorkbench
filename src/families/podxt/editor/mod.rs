@@ -2244,7 +2244,7 @@ impl PodxtEditor {
                                     let response = ui.selectable_value(&mut selected, Some(choice), choice.label());
                                     #[cfg(test)]
                                     self.pod_mod_note_options.insert(choice, response.rect);
-                                    if response.changed() { changed = selected; }
+                                    if response.clicked() { changed = Some(choice); }
                                 }
                             });
                             if let Some(choice) = changed {
