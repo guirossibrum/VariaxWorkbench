@@ -422,6 +422,10 @@ variax-workbench podxt export Set-final.l6c Set-list.html
 `inspect` identifies the file by content and lists bank entries. `controls`
 lists the selected tone's available edit keys, displayed units, and choice IDs.
 Use `--block BLOCK` to inspect one group.
+Offline amp model selection preserves the stored controls. The
+`--load-amp-defaults` and `--keep-amp-settings` flags are accepted for
+compatibility and have no effect on file edits. Connected direct editing
+uses its separate [amp-defaults setting](#podxt-session-modes-tone-recovery-and-device-check).
 `edit` applies its requested changes in order and writes one copy after all
 edits validate. Model pack eligibility uses the explicit `--packs` mask.
 `move` reorders entries within a bank or folder and `extract` saves one entry.

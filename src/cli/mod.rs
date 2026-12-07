@@ -111,6 +111,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
             match command {
                 W::RigCheckPractice => rig_check::print_practice_help()?,
                 W::VariaxEdit => variax::print_help()?,
+                W::PodxtEdit => podxt::print_help()?,
                 W::WorkbenchHdEdit => workbench_hd::print_help()?,
                 W::RecordingSession => recording::print_help()?,
                 _ if spec.section == Section::Hd500x => hd500x::print_help()?,
