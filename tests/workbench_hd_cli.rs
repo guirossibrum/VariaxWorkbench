@@ -15,6 +15,17 @@ fn cli(dir: &Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
+#[test]
+fn device_info_without_a_route_reports_unavailable_without_scanning() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = success(cli(dir.path(), &["device-info"]));
+    assert_eq!(
+        output,
+        "Device: Unavailable\nVersion: Unavailable\nInterface: Unavailable\n"
+    );
+    assert!(!cli(dir.path(), &["device-info", "extra"]).status.success());
+}
+
 fn chunk(tag: &[u8; 4], bytes: &[u8]) -> Vec<u8> {
     let mut chunk = tag.to_vec();
     chunk.extend((bytes.len() as u32).to_be_bytes());

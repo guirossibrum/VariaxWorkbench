@@ -23,6 +23,7 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 - [ ] [#445](https://github.com/guirossibrum/VariaxWorkbench/issues/445) tracks native macOS checks and power-cycle and hot-plug verification. Verify automatic configuration, publication of USB interfaces 0 and 1, and ordinary PODxt Live identity with no extra interaction.
 - [ ] [#428](https://github.com/guirossibrum/VariaxWorkbench/issues/428) awaits a native Hyprland Wayland run. Switch workspaces for at least 30 seconds with the guitar connected and verify that Workbench stays responsive and shows current Follow and status on return. Repeat the workspace and minimize checks in Rig Check practice and correlate the window records with worker progress.
 - [ ] [#532](https://github.com/guirossibrum/VariaxWorkbench/issues/532) has an offline Workbench HD edit-buffer request plan and route firmware-floor checks. Fake download, progress, cancellation and guitar-state handling remain pending. Native read semantics and route limits remain with #540.
+- [ ] [#537](https://github.com/guirossibrum/VariaxWorkbench/issues/537) Device Info needs a shared HD identity adapter after [#553](https://github.com/guirossibrum/VariaxWorkbench/issues/553) to populate verified model, firmware and interface observations. The offline dialog and CLI currently show these fields as unavailable.
 
 - [ ] [#424](https://github.com/guirossibrum/VariaxWorkbench/issues/424) awaits
   owner rig acceptance on the exact package and route, and verification of the

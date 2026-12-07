@@ -131,6 +131,7 @@ Earlier captures from floating windows using test presets with device discovery 
 - **Workbench HD offline editing.** Open WB2P presets, WB2K banks and WB2B
   bundles. Copy and paste presets within the 12-by-5 librarian. Edit presets
   with Undo, Redo and Revert, then save a new copy.
+  Device Info shows unavailable fields until an HD connection is detected.
   A new tab lists the local factory bundle in read-only mode. Run
   `workbench-hd --help` for the matching CLI commands. See the
   [factory bundle setup](docs/reference/cli.md#workbench-hd-factory-bundle). The

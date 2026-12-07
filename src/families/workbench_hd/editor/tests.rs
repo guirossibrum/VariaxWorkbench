@@ -12,6 +12,84 @@ use variax_workbench::{
 mod workbench_hd_link;
 
 #[test]
+fn device_info_renders_fake_verified_fields_and_exact_interface_art() {
+    use variax_workbench::{workbench_hd_device_info::Interface, workbench_hd_model::Wb2ModelByte};
+    let mut tab = FAMILY
+        .open(
+            &EditorDefaults {
+                artwork: PathBuf::new(),
+                preferences: None,
+                startup_panel: None,
+            },
+            TabSource::New,
+        )
+        .unwrap();
+    let tab = (&mut *tab as &mut dyn std::any::Any)
+        .downcast_mut::<WorkbenchHdTab>()
+        .unwrap();
+    tab.device_info = Observation {
+        product: Some("James Tyler Variax".into()),
+        model: Some(Wb2ModelByte::from_byte(1)),
+        firmware: Some("2.23".into()),
+        interface: Some(Interface::PodHdPro),
+    };
+    tab.device_info_open = true;
+    let ctx = egui::Context::default();
+    let input = || egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1120.0, 760.0),
+        )),
+        ..Default::default()
+    };
+    let _ = ctx.run(input(), |ctx| tab.show_device_info(ctx, None));
+    let output = ctx.run(input(), |ctx| tab.show_device_info(ctx, None));
+    let strings: Vec<_> = output
+        .shapes
+        .iter()
+        .filter_map(|item| match &item.shape {
+            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    for expected in [
+        "Device: James Tyler Variax (JTV-69)",
+        "Version: 2.23",
+        "Interface: POD HD Pro",
+        "Unavailable",
+    ] {
+        assert!(
+            strings.iter().any(|text| text == expected),
+            "missing {expected}: {strings:?}"
+        );
+    }
+}
+
+#[test]
+fn device_info_interface_art_loads_from_approved_assets() {
+    use variax_workbench::workbench_hd_device_info::Interface;
+    let ctx = egui::Context::default();
+    for interface in [
+        Interface::VariaxUsb,
+        Interface::PodHd500,
+        Interface::PodHd500x,
+        Interface::PodHdProX,
+        Interface::Helix,
+        Interface::HelixLt,
+        Interface::HelixRack,
+    ] {
+        let path = interface.artwork().unwrap();
+        let art = variax_workbench::ui::assets::load(
+            &ctx,
+            &variax_workbench::ui::assets::workspace_root(),
+            path,
+        );
+        assert!(!art.missing, "missing {path}");
+    }
+    assert!(Interface::PodHdPro.artwork().is_none());
+}
+
+#[test]
 fn librarian_row_uses_the_verified_guitar_before_painting_selection() {
     use line6_devices::{
         family::workbench_hd::Guitar,
@@ -27,6 +105,9 @@ fn librarian_row_uses_the_verified_guitar_before_painting_selection() {
         factory_names: Vec::new(),
         gesture: None,
         error: None,
+        device_info: Observation::default(),
+        device_info_open: false,
+        rescan_requested: false,
         volume_rect: None,
     };
     let mut fake = Fake::new(RouteClass::HelixVdi);
@@ -365,6 +446,9 @@ fn librarian_buttons_copy_a_retained_draft_and_paint_the_shared_status() {
         factory_names: Vec::new(),
         gesture: None,
         error: None,
+        device_info: Observation::default(),
+        device_info_open: false,
+        rescan_requested: false,
         volume_rect: None,
     };
     let ctx = egui::Context::default();

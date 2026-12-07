@@ -1069,6 +1069,42 @@ fn shell_at(
 }
 
 #[test]
+fn workbench_hd_device_info_shows_unavailable_without_a_detection_route() {
+    let ctx = egui::Context::default();
+    let mut app = empty_shell(&ctx);
+    app.new_tab(&workbench_hd_panel::FAMILY);
+    click_shell_command(&ctx, &mut app, "Device Info…");
+    let output = ctx.run(layout_input(1120.0, 760.0, 1.0), |ctx| app.render(ctx));
+    let labels = painted_text(&output);
+    for label in [
+        "Device Info",
+        "Device: Unavailable",
+        "Version: Unavailable",
+        "Interface: Unavailable",
+        "Rescan",
+        "Close",
+    ] {
+        assert!(
+            labels.iter().any(|(text, _)| text == label),
+            "missing {label}: {labels:?}"
+        );
+    }
+    let close = labels
+        .iter()
+        .find(|(text, _)| text == "Close")
+        .unwrap()
+        .1
+        .center();
+    click_shell_at(&ctx, &mut app, close);
+    let output = ctx.run(layout_input(1120.0, 760.0, 1.0), |ctx| app.render(ctx));
+    assert!(
+        !painted_text(&output)
+            .iter()
+            .any(|(text, _)| text == "Device: Unavailable")
+    );
+}
+
+#[test]
 fn workbench_hd_regions_follow_the_wireframe_and_reflow() {
     let regions = |width, height| {
         let ctx = egui::Context::default();

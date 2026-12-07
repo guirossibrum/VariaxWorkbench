@@ -70,6 +70,9 @@ map to the six typed commands in `workbench-hd --help` (#527). Use
 The Workbench HD quit consent and decline actions map to
 `workbench-hd quit DATA_DIR --yes|--decline` (#529). Both front ends share
 the session file writer and report each file outcome.
+The Device Info dialog maps to `workbench-hd device-info`; its Rescan maps to
+the shared `device list` detection command. HD identity fields remain
+unavailable until an HD detection source is connected (#537).
 Broader Workbench HD CLI and session-log coverage is tracked in
 [#535](https://github.com/guirossibrum/VariaxWorkbench/issues/535).
 

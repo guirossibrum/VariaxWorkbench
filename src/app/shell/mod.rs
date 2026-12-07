@@ -452,6 +452,7 @@ impl Workbench {
     ) -> Option<CloseResult> {
         let index = self.tabs.index(id)?;
         let mut services = EditorServices {
+            log: self.session_log_panel.log(),
             dialogs: self.dialogs.as_mut(),
             picker: &mut self.picker,
             tab: id,
@@ -1506,6 +1507,14 @@ impl Workbench {
         });
         use variax_workbench::workbench_hd_preview::FileKind::{Bank, Bundle, Preset};
         match action {
+            Some(ShellAction::RescanWb2DeviceInfo) => {
+                self.shell_button(
+                    ShellAction::RescanWb2DeviceInfo,
+                    "workbench-hd",
+                    Disposition::Accepted,
+                );
+                self.retry_detection(ctx);
+            }
             Some(ShellAction::OpenWb2Preset) => {
                 self.request_wb2_open(ctx, Preset, ShellInput::Button)
             }
@@ -2211,7 +2220,10 @@ fn start_card(ui: &mut egui::Ui, family: &dyn ProductFamily) -> egui::Response {
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn shell_image(ctx: &egui::Context, relative: &'static str) -> assets::UiImage {
+pub(in crate::editor) fn shell_image(
+    ctx: &egui::Context,
+    relative: &'static str,
+) -> assets::UiImage {
     #[cfg(test)]
     if ctx.data(|data| data.get_temp::<bool>(egui::Id::new("shell-art-force-missing")))
         == Some(true)
