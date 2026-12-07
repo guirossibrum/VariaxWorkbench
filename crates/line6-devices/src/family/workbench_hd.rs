@@ -7,6 +7,7 @@ use std::{
 };
 
 pub mod dialog_frames;
+pub mod worker;
 
 use crate::{
     gate::Operation,
