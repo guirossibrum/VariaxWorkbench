@@ -319,6 +319,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
             (W::Wb2Factory, _) => workbench_hd::factory(values),
             (W::Wb2DeviceInfo, _) => workbench_hd::device_info(values),
             (W::Wb2DialogView, _) => workbench_hd::dialog_view(values),
+            (W::Wb2LevelSimulation, _) => workbench_hd::simulate_levels(values),
             (W::WorkbenchHdEdit, [file, edits @ ..]) => workbench_hd::edit(Path::new(file), edits),
             (W::Coverage, _) => Err(CommandError::usage(format!(
                 "Usage: variax-workbench {}",

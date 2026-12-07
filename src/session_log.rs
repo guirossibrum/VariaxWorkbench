@@ -121,6 +121,11 @@ pub enum WorkbenchHdIntent {
     OpenStringLevels,
     OpenAltTunings,
     CloseHdDialog,
+    HdStringLevel {
+        string: u8,
+    },
+    StoreHdStringLevels,
+    CancelHdStringLevels,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]

@@ -2,6 +2,7 @@
 
 use crate::session_log::{Disposition, Operation, WidgetInput, WorkbenchHdIntent};
 use line6_devices::family::workbench_hd::dialog_frames;
+use std::time::Duration;
 
 /// Presentation navigation, shared by the desktop and offline CLI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,6 +16,15 @@ pub enum ViewAction {
 
 impl ViewAction {
     pub fn record(self, operation: &Operation, input: WidgetInput) {
+        self.record_outcome(operation, input, Disposition::Applied);
+    }
+
+    pub fn record_outcome(
+        self,
+        operation: &Operation,
+        input: WidgetInput,
+        disposition: Disposition,
+    ) {
         let intent = match self {
             Self::Pickups => WorkbenchHdIntent::ViewPickups,
             Self::Strings => WorkbenchHdIntent::ViewStrings,
@@ -22,7 +32,7 @@ impl ViewAction {
             Self::Tunings => WorkbenchHdIntent::OpenAltTunings,
             Self::Close => WorkbenchHdIntent::CloseHdDialog,
         };
-        operation.workbench_hd_editor(input, intent, Disposition::Applied);
+        operation.workbench_hd_editor(input, intent, disposition);
     }
 }
 
@@ -53,12 +63,229 @@ pub fn level_db(word: u32) -> Result<f32, &'static str> {
 
 /// A synthetic global-level exchange. The caller supplies the read response;
 /// messages accumulate locally and never open a device.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Levels {
     original: Option<[f32; 6]>,
     current: Option<[f32; 6]>,
     transcript: Vec<Vec<u8>>,
     closed: bool,
+}
+
+/// Scriptable, in-memory link used only for offline dialog simulations.
+/// It cannot enumerate, open, or submit bytes to any native transport.
+#[derive(Debug)]
+pub struct FakeLevelLink {
+    reply: Vec<u8>,
+    fail_write: Option<usize>,
+    fail_release: bool,
+    writes: Vec<Vec<u8>>,
+    read_windows: Vec<Duration>,
+    release_attempted: bool,
+    released: bool,
+}
+
+impl FakeLevelLink {
+    pub fn new(reply: Vec<u8>, fail_write: Option<usize>, fail_release: bool) -> Self {
+        Self {
+            reply,
+            fail_write,
+            fail_release,
+            writes: Vec::new(),
+            read_windows: Vec::new(),
+            release_attempted: false,
+            released: false,
+        }
+    }
+
+    fn write(&mut self, bytes: Vec<u8>) -> Result<(), String> {
+        if self.release_attempted {
+            return Err("fake link release already attempted".into());
+        }
+        self.writes.push(bytes);
+        if self.fail_write == Some(self.writes.len()) {
+            Err("synthetic write failed".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn release(&mut self) -> Result<(), String> {
+        if self.release_attempted {
+            return Err("fake link release already attempted".into());
+        }
+        self.release_attempted = true;
+        if self.fail_release {
+            Err("synthetic release failed".into())
+        } else {
+            self.released = true;
+            Ok(())
+        }
+    }
+
+    fn read(&mut self, timeout: Duration) -> Result<&[u8], String> {
+        if self.release_attempted {
+            return Err("fake link release already attempted".into());
+        }
+        self.read_windows.push(timeout);
+        if self.reply.is_empty() {
+            Err("synthetic read timed out".into())
+        } else {
+            Ok(&self.reply)
+        }
+    }
+
+    pub fn writes(&self) -> &[Vec<u8>] {
+        &self.writes
+    }
+    pub fn released(&self) -> bool {
+        self.released
+    }
+    pub fn release_attempted(&self) -> bool {
+        self.release_attempted
+    }
+    pub fn read_windows(&self) -> &[Duration] {
+        &self.read_windows
+    }
+}
+
+/// An offline level dialog using the concrete fake link, never a live adapter.
+#[derive(Debug)]
+pub struct FakeLevelDialog {
+    link: FakeLevelLink,
+    levels: Levels,
+    active: bool,
+    error: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum LevelAction {
+    Set { string: u8, db: f32 },
+    Store,
+    Cancel,
+}
+
+impl FakeLevelDialog {
+    /// Run the same typed synthetic action from GUI or CLI. No values are
+    /// written to the session log.
+    pub fn apply(
+        &mut self,
+        action: LevelAction,
+        input: WidgetInput,
+        operation: &Operation,
+    ) -> Result<(), String> {
+        let mut no_op = false;
+        let (intent, result) = match action {
+            LevelAction::Set { string, db } => {
+                let intent = WorkbenchHdIntent::HdStringLevel { string };
+                let result = match self.values() {
+                    Some(mut values) if usize::from(string) < values.len() => {
+                        if values[usize::from(string)] == db {
+                            no_op = true;
+                            Ok(())
+                        } else {
+                            values[usize::from(string)] = db;
+                            self.preview(values)
+                        }
+                    }
+                    _ => Err("invalid string or inactive synthetic dialog".into()),
+                };
+                (intent, result)
+            }
+            LevelAction::Store => (WorkbenchHdIntent::StoreHdStringLevels, self.finish(true)),
+            LevelAction::Cancel => (WorkbenchHdIntent::CancelHdStringLevels, self.finish(false)),
+        };
+        operation.workbench_hd_editor(
+            input,
+            intent,
+            if no_op {
+                Disposition::NoOp
+            } else if result.is_ok() {
+                Disposition::Applied
+            } else {
+                Disposition::Failed
+            },
+        );
+        result
+    }
+    pub fn open(mut link: FakeLevelLink) -> Self {
+        let mut levels = Levels::new();
+        let read = link
+            .write(dialog_frames::read_levels())
+            .and_then(|()| link.read(Duration::from_secs(5)))
+            .and_then(|reply| levels.accept_reply(reply).map_err(str::to_owned));
+        let error = read.err().map(|error| with_release(error, link.release()));
+        Self {
+            link,
+            levels,
+            active: error.is_none(),
+            error,
+        }
+    }
+
+    pub fn values(&self) -> Option<[f32; 6]> {
+        self.active.then(|| self.levels.values()).flatten()
+    }
+
+    pub fn preview(&mut self, values: [f32; 6]) -> Result<(), String> {
+        if !self.active {
+            return Err("synthetic dialog is not active".into());
+        }
+        let mut candidate = self.levels.clone();
+        candidate.preview(values).map_err(str::to_owned)?;
+        let frame = candidate
+            .transcript()
+            .last()
+            .expect("preview appends a frame")
+            .clone();
+        if let Err(error) = self.link.write(frame) {
+            let error = with_release(error, self.link.release());
+            self.active = false;
+            self.error = Some(error.clone());
+            return Err(error);
+        }
+        self.levels = candidate;
+        Ok(())
+    }
+
+    pub fn finish(&mut self, store: bool) -> Result<(), String> {
+        if !self.active {
+            return Err("synthetic dialog is not active".into());
+        }
+        let mut candidate = self.levels.clone();
+        candidate.finish(store).map_err(str::to_owned)?;
+        let frame = candidate
+            .transcript()
+            .last()
+            .expect("finish appends a frame")
+            .clone();
+        let operation = self.link.write(frame);
+        let release = self.link.release();
+        self.active = false;
+        let result = match (operation, release) {
+            (Ok(()), Ok(())) => {
+                self.levels = candidate;
+                Ok(())
+            }
+            (Err(error), release) => Err(with_release(error, release)),
+            (Ok(()), Err(error)) => Err(error),
+        };
+        self.error = result.as_ref().err().cloned();
+        result
+    }
+
+    pub fn link(&self) -> &FakeLevelLink {
+        &self.link
+    }
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+}
+
+fn with_release(error: String, release: Result<(), String>) -> String {
+    match release {
+        Ok(()) => error,
+        Err(release) => format!("{error}; {release}"),
+    }
 }
 
 impl Levels {
@@ -232,5 +459,160 @@ mod tests {
         levels.preview([-12.0; 6]).unwrap();
         levels.finish(false).unwrap();
         assert_eq!(levels.transcript()[2], encode_levels(restored).unwrap());
+    }
+
+    #[test]
+    fn fake_level_dialog_checks_release_and_stops_after_failures() {
+        let mut reply = dialog_frames::set_levels([0x7fffff; 6]).unwrap();
+        reply[6] = 0x57;
+        for store in [false, true] {
+            let mut dialog = FakeLevelDialog::open(FakeLevelLink::new(reply.clone(), None, false));
+            dialog.preview([-6.0; 6]).unwrap();
+            dialog.finish(store).unwrap();
+            assert!(dialog.link().released());
+            assert_eq!(dialog.link().read_windows(), &[Duration::from_secs(5)]);
+            assert_eq!(dialog.link().writes().len(), 3);
+            assert_eq!(dialog.link().writes()[0], dialog_frames::read_levels());
+            assert_eq!(dialog.link().writes()[1], encode_levels([-6.0; 6]).unwrap());
+            assert_eq!(
+                dialog.link().writes()[2],
+                if store {
+                    dialog_frames::store_levels()
+                } else {
+                    encode_levels([0.0; 6]).unwrap()
+                }
+            );
+            assert!(dialog.preview([-3.0; 6]).is_err());
+        }
+        let bad_read = FakeLevelDialog::open(FakeLevelLink::new(vec![], None, true));
+        assert_eq!(bad_read.link().read_windows(), &[Duration::from_secs(5)]);
+        assert!(bad_read.link().release_attempted());
+        assert!(!bad_read.link().released());
+        assert!(
+            bad_read
+                .error()
+                .unwrap()
+                .contains("synthetic read timed out")
+        );
+        assert!(
+            bad_read
+                .error()
+                .unwrap()
+                .contains("synthetic release failed")
+        );
+        let failed_read = FakeLevelDialog::open(FakeLevelLink::new(reply.clone(), Some(1), false));
+        assert!(failed_read.link().released());
+        assert!(failed_read.link().read_windows().is_empty());
+        assert!(
+            failed_read
+                .error()
+                .unwrap()
+                .contains("synthetic write failed")
+        );
+        let mut failed = FakeLevelDialog::open(FakeLevelLink::new(reply.clone(), Some(2), true));
+        let error = failed.preview([-6.0; 6]).unwrap_err();
+        assert!(error.contains("synthetic write failed"));
+        assert!(error.contains("synthetic release failed"));
+        assert!(failed.link().release_attempted());
+        assert!(!failed.link().released());
+        assert!(failed.finish(true).is_err());
+        assert_eq!(failed.link().writes().len(), 2);
+        let mut failed_store =
+            FakeLevelDialog::open(FakeLevelLink::new(reply.clone(), Some(2), false));
+        assert!(
+            failed_store
+                .finish(true)
+                .unwrap_err()
+                .contains("synthetic write failed")
+        );
+        assert!(failed_store.link().released());
+        assert!(failed_store.finish(true).is_err());
+        assert_eq!(failed_store.link().writes().len(), 2);
+        let mut release = FakeLevelDialog::open(FakeLevelLink::new(reply, None, true));
+        assert!(
+            release
+                .finish(true)
+                .unwrap_err()
+                .contains("synthetic release failed")
+        );
+        assert!(release.link().release_attempted());
+        assert!(!release.link().released());
+    }
+
+    #[test]
+    fn synthetic_action_rejects_invalid_string_and_skips_unchanged_values() {
+        use crate::session_log::Endpoint;
+        let mut reply = dialog_frames::set_levels([0x7fffff; 6]).unwrap();
+        reply[6] = 0x57;
+        let mut dialog = FakeLevelDialog::open(FakeLevelLink::new(reply, None, false));
+        let operation = Operation::begin(Endpoint::WorkbenchHd);
+        dialog
+            .apply(
+                LevelAction::Set { string: 0, db: 0.0 },
+                WidgetInput::Other,
+                &operation,
+            )
+            .unwrap();
+        assert!(
+            dialog
+                .apply(
+                    LevelAction::Set {
+                        string: 6,
+                        db: -6.0
+                    },
+                    WidgetInput::Other,
+                    &operation
+                )
+                .is_err()
+        );
+        assert_eq!(dialog.link().writes().len(), 1);
+        dialog
+            .apply(LevelAction::Cancel, WidgetInput::Other, &operation)
+            .unwrap();
+        assert!(dialog.link().released());
+    }
+
+    #[test]
+    fn synthetic_actions_log_typed_redacted_outcomes() {
+        use crate::session_log::{Endpoint, SessionLog, Severity};
+        let folder = tempfile::tempdir().unwrap();
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(folder.path().into()), Severity::Trace);
+        let operation = Operation::with_log(&log, Endpoint::WorkbenchHd);
+        let mut reply = dialog_frames::set_levels([0x7fffff; 6]).unwrap();
+        reply[6] = 0x57;
+        let mut dialog = FakeLevelDialog::open(FakeLevelLink::new(reply, None, false));
+        dialog
+            .apply(
+                LevelAction::Set {
+                    string: 2,
+                    db: -7.3,
+                },
+                WidgetInput::Pointer,
+                &operation,
+            )
+            .unwrap();
+        dialog
+            .apply(LevelAction::Cancel, WidgetInput::Keyboard, &operation)
+            .unwrap();
+        drop(guard);
+        let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let rows: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert!(
+            rows.iter()
+                .any(|row| row["action"]["intent"] == "hd_string_level"
+                    && row["action"]["string"] == 2
+                    && row["disposition"] == "applied")
+        );
+        assert!(
+            rows.iter()
+                .any(|row| row["action"]["intent"] == "cancel_hd_string_levels"
+                    && row["disposition"] == "applied")
+        );
+        assert!(!text.contains("-7.3"));
+        assert!(!text.contains("F0 00"));
     }
 }

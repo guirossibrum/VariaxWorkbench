@@ -79,7 +79,11 @@ fn offline_strings_and_dialogs_render_without_a_guitar() {
         rescan_requested: false,
         strings_visible: false,
         dialog: None,
+        fake_levels: None,
+        fake_level_link: None,
+        close_release: None,
         volume_rect: None,
+        level_rects: Default::default(),
     };
     let ctx = egui::Context::default();
     editor.device_info_open = true;
@@ -140,6 +144,174 @@ fn device_info_interface_art_loads_from_approved_assets() {
 }
 
 #[test]
+fn synthetic_level_dialog_drives_preview_cancel_store_and_checked_release() {
+    use super::dialogs::{self, ViewAction};
+    use line6_devices::family::workbench_hd::dialog_frames;
+    use variax_workbench::workbench_hd_dialogs::FakeLevelLink;
+    for (store, fail_release) in [(false, false), (true, false), (true, true)] {
+        let mut reply = dialog_frames::set_levels([0x7fffff; 6]).unwrap();
+        reply[6] = 0x57;
+        let mut editor = WorkbenchHdTab {
+            drafts: Drafts::default(),
+            file: None,
+            factory_names: Vec::new(),
+            gesture: None,
+            error: None,
+            device_info: Observation::default(),
+            device_info_open: false,
+            rescan_requested: false,
+            strings_visible: true,
+            dialog: None,
+            fake_levels: None,
+            fake_level_link: Some(FakeLevelLink::new(reply, None, fail_release)),
+            close_release: None,
+            volume_rect: None,
+            level_rects: Default::default(),
+        };
+        let ctx = egui::Context::default();
+        let draw = |editor: &mut WorkbenchHdTab, events| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1024.0, 768.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| dialogs::show(ctx, editor),
+            );
+        };
+        let click = |editor: &mut WorkbenchHdTab, pos| {
+            let pointer = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            draw(editor, vec![egui::Event::PointerMoved(pos), pointer(true)]);
+            draw(editor, vec![pointer(false)]);
+        };
+        dialogs::navigate(&mut editor, ViewAction::Levels, WidgetInput::Other);
+        assert_eq!(
+            editor.fake_levels.as_ref().unwrap().link().writes(),
+            &[dialog_frames::read_levels()]
+        );
+        draw(&mut editor, vec![]);
+        draw(&mut editor, vec![]);
+        let slider = editor.level_rects["slider"].center();
+        click(&mut editor, slider);
+        assert_eq!(
+            editor.fake_levels.as_ref().unwrap().link().writes().len(),
+            2
+        );
+        let button = editor.level_rects[if store { "ok" } else { "cancel" }].center();
+        click(&mut editor, button);
+        let fake = editor.fake_levels.as_ref().unwrap();
+        assert!(fake.link().release_attempted());
+        assert_eq!(fake.link().released(), !fail_release);
+        assert_eq!(fake.link().writes().len(), 3);
+        assert_eq!(fake.link().writes()[2][6], if store { 0x56 } else { 0x54 });
+        assert_eq!(editor.dialog.is_some(), fail_release);
+        assert_eq!(fake.error().is_some(), fail_release);
+    }
+}
+
+#[test]
+fn synthetic_level_read_failure_releases_and_keeps_controls_unavailable() {
+    use super::dialogs::{self, ViewAction};
+    use variax_workbench::workbench_hd_dialogs::FakeLevelLink;
+    let mut editor = WorkbenchHdTab {
+        drafts: Drafts::default(),
+        file: None,
+        factory_names: Vec::new(),
+        gesture: None,
+        error: None,
+        device_info: Observation::default(),
+        device_info_open: false,
+        rescan_requested: false,
+        strings_visible: true,
+        dialog: None,
+        fake_levels: None,
+        fake_level_link: Some(FakeLevelLink::new(vec![], None, true)),
+        close_release: None,
+        volume_rect: None,
+        level_rects: Default::default(),
+    };
+    dialogs::navigate(&mut editor, ViewAction::Levels, WidgetInput::Other);
+    let fake = editor.fake_levels.as_ref().unwrap();
+    assert!(fake.link().release_attempted());
+    assert!(!fake.link().released());
+    assert_eq!(fake.link().writes().len(), 1);
+    assert!(fake.values().is_none());
+    assert!(fake.error().unwrap().contains("synthetic release failed"));
+    let ctx = egui::Context::default();
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        dialogs::show(ctx, &mut editor)
+    });
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        dialogs::show(ctx, &mut editor)
+    });
+    assert!(editor.dialog.is_some());
+    assert_eq!(
+        editor.fake_levels.as_ref().unwrap().link().writes().len(),
+        1
+    );
+}
+
+#[test]
+fn closing_editor_restores_and_reports_fake_release() {
+    use super::dialogs::{self, ViewAction};
+    use line6_devices::family::workbench_hd::dialog_frames;
+    use variax_workbench::workbench_hd_dialogs::{FakeLevelLink, LevelAction};
+    for fail_release in [false, true] {
+        let mut reply = dialog_frames::set_levels([0x7fffff; 6]).unwrap();
+        reply[6] = 0x57;
+        let mut editor = WorkbenchHdTab {
+            drafts: Drafts::default(),
+            file: None,
+            factory_names: Vec::new(),
+            gesture: None,
+            error: None,
+            device_info: Observation::default(),
+            device_info_open: false,
+            rescan_requested: false,
+            strings_visible: true,
+            dialog: None,
+            fake_levels: None,
+            fake_level_link: Some(FakeLevelLink::new(reply, None, fail_release)),
+            close_release: None,
+            volume_rect: None,
+            level_rects: Default::default(),
+        };
+        dialogs::navigate(&mut editor, ViewAction::Levels, WidgetInput::Other);
+        editor
+            .fake_levels
+            .as_mut()
+            .unwrap()
+            .apply(
+                LevelAction::Set {
+                    string: 0,
+                    db: -6.0,
+                },
+                WidgetInput::Other,
+                &Operation::begin(Endpoint::WorkbenchHd),
+            )
+            .unwrap();
+        editor.begin_close();
+        let std::task::Poll::Ready(CloseRelease::Checked(result)) = editor.poll_close() else {
+            panic!("expected checked fake release");
+        };
+        assert_eq!(result.is_err(), fail_release);
+        let link = editor.fake_levels.as_ref().unwrap().link();
+        assert!(link.release_attempted());
+        assert_eq!(link.released(), !fail_release);
+        assert_eq!(link.writes().len(), 3);
+        assert_eq!(link.writes()[2][6], 0x54);
+    }
+}
+
+#[test]
 fn librarian_row_uses_the_verified_guitar_before_painting_selection() {
     use line6_devices::{
         family::workbench_hd::Guitar,
@@ -160,7 +332,11 @@ fn librarian_row_uses_the_verified_guitar_before_painting_selection() {
         rescan_requested: false,
         strings_visible: false,
         dialog: None,
+        fake_levels: None,
+        fake_level_link: None,
+        close_release: None,
         volume_rect: None,
+        level_rects: Default::default(),
     };
     let mut fake = Fake::new(RouteClass::HelixVdi);
     fake.fail_program = Some(2);
@@ -503,7 +679,11 @@ fn librarian_buttons_copy_a_retained_draft_and_paint_the_shared_status() {
         rescan_requested: false,
         strings_visible: false,
         dialog: None,
+        fake_levels: None,
+        fake_level_link: None,
+        close_release: None,
         volume_rect: None,
+        level_rects: Default::default(),
     };
     let ctx = egui::Context::default();
     let draw = |editor: &mut WorkbenchHdTab, events| {

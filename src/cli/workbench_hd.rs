@@ -51,6 +51,74 @@ pub(super) fn dialog_view(args: &[OsString]) -> Result<(), CommandError> {
     Ok(())
 }
 
+pub(super) fn simulate_levels(mut args: &[OsString]) -> Result<(), CommandError> {
+    use line6_devices::family::workbench_hd::dialog_frames;
+    use variax_workbench::workbench_hd_dialogs::{
+        FakeLevelDialog, FakeLevelLink, LevelAction, level_word,
+    };
+    let usage = || {
+        CommandError::usage(
+            "Use simulate-levels [--set STRING DB]... --store|--cancel; STRING is 0 (Hi E) through 5 (Lo E). Simulation only.",
+        )
+    };
+    let mut actions = Vec::new();
+    let mut finished = false;
+    while let Some((first, tail)) = args.split_first() {
+        match first.to_str() {
+            Some("--set") if !finished => {
+                let [string, db, rest @ ..] = tail else {
+                    return Err(usage());
+                };
+                let string = string
+                    .to_str()
+                    .and_then(|value| value.parse::<u8>().ok())
+                    .ok_or_else(usage)?;
+                let db = db
+                    .to_str()
+                    .and_then(|value| value.parse::<f32>().ok())
+                    .ok_or_else(usage)?;
+                if string >= 6 || level_word(db).is_err() {
+                    return Err(usage());
+                }
+                actions.push(LevelAction::Set { string, db });
+                args = rest;
+            }
+            Some("--store" | "--cancel") if !finished && tail.is_empty() => {
+                let action = if first == "--store" {
+                    LevelAction::Store
+                } else {
+                    LevelAction::Cancel
+                };
+                actions.push(action);
+                finished = true;
+                args = tail;
+            }
+            _ => return Err(usage()),
+        }
+    }
+    if !finished {
+        return Err(usage());
+    }
+    let mut reply = dialog_frames::set_levels([0x7fffff; 6]).expect("synthetic fixture");
+    reply[6] = 0x57;
+    let _log = session_log::start(variax_workbench::output_paths::log());
+    let operation = Operation::begin(Endpoint::WorkbenchHd);
+    let mut dialog = FakeLevelDialog::open(FakeLevelLink::new(reply, None, false));
+    for action in actions {
+        dialog.apply(action, WidgetInput::Other, &operation)?;
+    }
+    outputln!("Synthetic only; checked fake release completed.")?;
+    for frame in dialog.link().writes() {
+        let bytes = frame
+            .iter()
+            .map(|byte| format!("{byte:02X}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        outputln!("{bytes}")?;
+    }
+    Ok(())
+}
+
 pub(super) fn factory(args: &[OsString]) -> Result<(), CommandError> {
     let [data_root] = args else {
         return Err(CommandError::usage(format!(

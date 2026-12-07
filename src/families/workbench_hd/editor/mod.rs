@@ -4,7 +4,7 @@ use super::{
 };
 use crate::editor::{
     shell::{ShellInvocation, toolbar_command},
-    tabs::CloseResult,
+    tabs::{CloseRelease, CloseResult},
 };
 use std::path::{Path, PathBuf};
 use variax_workbench::{
@@ -73,8 +73,13 @@ impl ProductFamily for Family {
             rescan_requested: false,
             strings_visible: false,
             dialog: None,
+            fake_levels: None,
+            fake_level_link: None,
+            close_release: None,
             #[cfg(test)]
             volume_rect: None,
+            #[cfg(test)]
+            level_rects: Default::default(),
         }))
     }
 }
@@ -90,8 +95,13 @@ pub(super) struct WorkbenchHdTab {
     rescan_requested: bool,
     strings_visible: bool,
     dialog: Option<dialogs::Dialog>,
+    fake_levels: Option<variax_workbench::workbench_hd_dialogs::FakeLevelDialog>,
+    fake_level_link: Option<variax_workbench::workbench_hd_dialogs::FakeLevelLink>,
+    close_release: Option<Result<(), String>>,
     #[cfg(test)]
     volume_rect: Option<egui::Rect>,
+    #[cfg(test)]
+    level_rects: std::collections::HashMap<&'static str, egui::Rect>,
 }
 
 impl WorkbenchHdTab {
@@ -339,6 +349,33 @@ impl WorkbenchHdTab {
 }
 
 impl FamilyTab for WorkbenchHdTab {
+    fn begin_close(&mut self) {
+        use variax_workbench::workbench_hd_dialogs::LevelAction;
+        self.close_release = self.fake_levels.as_mut().and_then(|levels| {
+            if levels.values().is_some() {
+                Some(levels.apply(
+                    LevelAction::Cancel,
+                    WidgetInput::Other,
+                    &Operation::begin(Endpoint::WorkbenchHd),
+                ))
+            } else if levels.link().release_attempted() && !levels.link().released() {
+                Some(Err(levels
+                    .error()
+                    .unwrap_or("Synthetic release failed.")
+                    .to_owned()))
+            } else {
+                None
+            }
+        });
+    }
+
+    fn poll_close(&mut self) -> std::task::Poll<CloseRelease> {
+        std::task::Poll::Ready(match self.close_release.take() {
+            Some(result) => CloseRelease::Checked(result),
+            None => CloseRelease::Idle,
+        })
+    }
+
     fn show(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>) {
         layout::show(ui, self, None);
         self.show_device_info(ui.ctx(), services.log);

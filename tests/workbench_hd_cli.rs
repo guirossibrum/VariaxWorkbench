@@ -25,6 +25,36 @@ fn disconnected_dialog_views_have_cli_navigation() {
     );
 }
 
+#[test]
+fn simulated_level_dialog_uses_offline_frames_and_rejects_invalid_edits() {
+    let temp = tempfile::tempdir().unwrap();
+    let output = success(cli(
+        temp.path(),
+        &["simulate-levels", "--set", "0", "-6", "--cancel"],
+    ));
+    let lines: Vec<_> = output.lines().collect();
+    assert!(lines[0].contains("Synthetic only"));
+    assert_eq!(lines[1], "F0 00 01 0C 07 05 57 F7");
+    assert!(lines[2].starts_with("F0 00 01 0C 07 05 54 "));
+    assert!(lines[3].starts_with("F0 00 01 0C 07 05 54 "));
+    assert_eq!(lines.len(), 4);
+    let output = success(cli(temp.path(), &["simulate-levels", "--store"]));
+    assert!(output.contains("F0 00 01 0C 07 05 56 F7"));
+    assert!(
+        !cli(
+            temp.path(),
+            &["simulate-levels", "--set", "6", "-6", "--store"]
+        )
+        .status
+        .success()
+    );
+    assert!(
+        !cli(temp.path(), &["simulate-levels", "--set", "0", "-6"])
+            .status
+            .success()
+    );
+}
+
 fn cli(dir: &Path, args: &[&str]) -> Output {
     workbench_command!("variax-workbench", dir.join("app-data"))
         .current_dir(dir)

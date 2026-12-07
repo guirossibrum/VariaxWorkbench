@@ -228,10 +228,10 @@ Editors and CLI:
   the optional INAM name. Five offline tests cover field decoding, malformed
   lengths, and all 60 presets in a synthetic 12-by-5 bundle ([#520](https://github.com/guirossibrum/VariaxWorkbench/issues/520)).
 - Workbench HD Strings and disconnected dialog shells expose typed navigation
-  with CLI coverage. Synthetic level and tuning transcript models use the HD
-  frame builders, including level conversion and cancel restoration. They do
-  not open devices or connect dialog controls to a transport. Dialog workflow
-  integration and tuning-list editing remain pending ([#534](https://github.com/guirossibrum/VariaxWorkbench/issues/534)).
+  with CLI coverage. Synthetic level dialog fixtures exercise fake read, edits,
+  OK, Cancel and checked release; the simulation-only CLI uses the same typed
+  actions. No native route is admitted. Alternate Tunings workflow integration
+  and tuning-list editing remain pending ([#534](https://github.com/guirossibrum/VariaxWorkbench/issues/534)).
 - Workbench HD 2.15 tuning streams read and write LIST/TUNE, preserving the
   six stored ALTT float bit patterns. Six synthetic offline tests cover
   round-trip, slot mapping and malformed streams ([#522](https://github.com/guirossibrum/VariaxWorkbench/issues/522)).
