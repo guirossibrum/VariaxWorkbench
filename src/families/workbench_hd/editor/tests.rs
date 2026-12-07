@@ -40,6 +40,10 @@ fn download_action_shows_progress_and_cancels_with_checked_release() {
         fake_levels: None,
         fake_level_link: None,
         close_release: None,
+        fake_tuning_link: None,
+        fake_tunings: None,
+        tuning_rename: None,
+        tuning_error: None,
         download: None,
         download_factory: Some(Box::new(move || {
             workbench_hd_download_fake::worker_with_state(
@@ -51,6 +55,7 @@ fn download_action_shows_progress_and_cancels_with_checked_release() {
         })),
         volume_rect: None,
         level_rects: Default::default(),
+        tuning_rects: Default::default(),
     };
     let ctx = egui::Context::default();
     let draw = |editor: &mut WorkbenchHdTab, events| {
@@ -138,6 +143,10 @@ fn download_gui_retains_checked_release_failure() {
         fake_levels: None,
         fake_level_link: None,
         close_release: None,
+        fake_tuning_link: None,
+        fake_tunings: None,
+        tuning_rename: None,
+        tuning_error: None,
         download: Some(variax_workbench::workbench_hd_download::Download::start(
             worker,
             Operation::begin(Endpoint::WorkbenchHd),
@@ -146,6 +155,7 @@ fn download_gui_retains_checked_release_failure() {
         download_factory: None,
         volume_rect: None,
         level_rects: Default::default(),
+        tuning_rects: Default::default(),
     };
     let deadline = Instant::now() + Duration::from_secs(5);
     while editor.download.as_ref().unwrap().running() {
@@ -232,8 +242,13 @@ fn offline_strings_and_dialogs_render_without_a_guitar() {
         close_release: None,
         download: None,
         download_factory: None,
+        fake_tuning_link: None,
+        fake_tunings: None,
+        tuning_rename: None,
+        tuning_error: None,
         volume_rect: None,
         level_rects: Default::default(),
+        tuning_rects: Default::default(),
     };
     let ctx = egui::Context::default();
     editor.device_info_open = true;
@@ -317,8 +332,13 @@ fn synthetic_level_dialog_drives_preview_cancel_store_and_checked_release() {
             close_release: None,
             download: None,
             download_factory: None,
+            fake_tuning_link: None,
+            fake_tunings: None,
+            tuning_rename: None,
+            tuning_error: None,
             volume_rect: None,
             level_rects: Default::default(),
+            tuning_rects: Default::default(),
         };
         let ctx = egui::Context::default();
         let draw = |editor: &mut WorkbenchHdTab, events| {
@@ -389,8 +409,13 @@ fn synthetic_level_read_failure_releases_and_keeps_controls_unavailable() {
         close_release: None,
         download: None,
         download_factory: None,
+        fake_tuning_link: None,
+        fake_tunings: None,
+        tuning_rename: None,
+        tuning_error: None,
         volume_rect: None,
         level_rects: Default::default(),
+        tuning_rects: Default::default(),
     };
     dialogs::navigate(&mut editor, ViewAction::Levels, WidgetInput::Other);
     let fake = editor.fake_levels.as_ref().unwrap();
@@ -437,8 +462,13 @@ fn closing_editor_restores_and_reports_fake_release() {
             close_release: None,
             download: None,
             download_factory: None,
+            fake_tuning_link: None,
+            fake_tunings: None,
+            tuning_rename: None,
+            tuning_error: None,
             volume_rect: None,
             level_rects: Default::default(),
+            tuning_rects: Default::default(),
         };
         dialogs::navigate(&mut editor, ViewAction::Levels, WidgetInput::Other);
         editor
@@ -468,6 +498,154 @@ fn closing_editor_restores_and_reports_fake_release() {
 }
 
 #[test]
+fn synthetic_tuning_dialog_multiselect_copy_rename_delete_and_close() {
+    use super::dialogs::{self, ViewAction};
+    use line6_devices::family::workbench_hd::dialog_frames;
+    use variax_workbench::workbench_hd_tuning::FakeTuningLink;
+    let mut tab = FAMILY
+        .open(
+            &EditorDefaults {
+                artwork: PathBuf::new(),
+                preferences: None,
+                startup_panel: None,
+            },
+            TabSource::New,
+        )
+        .unwrap();
+    let editor = (&mut *tab as &mut dyn std::any::Any)
+        .downcast_mut::<WorkbenchHdTab>()
+        .unwrap();
+    let replies = [b"Drop D".as_slice(), b"Open G"]
+        .into_iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let mut bytes = dialog_frames::write_tuning(index as u8, [0; 6], name).unwrap();
+            bytes[6] = 0x1b;
+            Some(bytes)
+        })
+        .collect();
+    editor.fake_tuning_link = Some((FakeTuningLink::new(replies, None, false), vec![]));
+    dialogs::navigate(editor, ViewAction::Tunings, WidgetInput::Other);
+    assert_eq!(
+        editor.fake_tunings.as_ref().unwrap().link().writes().len(),
+        2
+    );
+    let ctx = egui::Context::default();
+    let draw = |editor: &mut WorkbenchHdTab, events, modifiers| {
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1024.0, 768.0),
+                )),
+                events,
+                modifiers,
+                ..Default::default()
+            },
+            |ctx| dialogs::show(ctx, editor),
+        );
+    };
+    let click = |editor: &mut WorkbenchHdTab, key: &str, ctrl: bool| {
+        let pos = editor
+            .tuning_rects
+            .get(key)
+            .unwrap_or_else(|| panic!("missing tuning widget {key}"))
+            .center();
+        let modifiers = egui::Modifiers {
+            ctrl,
+            ..Default::default()
+        };
+        let pointer = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers,
+        };
+        draw(
+            editor,
+            vec![egui::Event::PointerMoved(pos), pointer(true)],
+            modifiers,
+        );
+        draw(editor, vec![pointer(false)], modifiers);
+        draw(editor, vec![], egui::Modifiers::default());
+    };
+    draw(editor, vec![], egui::Modifiers::default());
+    draw(editor, vec![], egui::Modifiers::default());
+    click(editor, "guitar0", false);
+    click(editor, "guitar1", true);
+    click(editor, "copy", false);
+    assert_eq!(
+        editor.fake_tunings.as_ref().unwrap().lists().user().len(),
+        2
+    );
+    click(editor, "user0", false);
+    click(editor, "rename", false);
+    assert!(editor.tuning_rename.is_some());
+    editor.tuning_rename = Some("Custom".into());
+    draw(editor, vec![], egui::Modifiers::default());
+    click(editor, "save", false);
+    assert_eq!(
+        editor.fake_tunings.as_ref().unwrap().lists().user()[0].name,
+        b"Custom"
+    );
+    draw(editor, vec![], egui::Modifiers::default());
+    click(editor, "user1", true);
+    click(editor, "delete", false);
+    assert!(
+        editor
+            .fake_tunings
+            .as_ref()
+            .unwrap()
+            .lists()
+            .user()
+            .is_empty()
+    );
+    click(editor, "close", false);
+    let session = editor.fake_tunings.as_ref().unwrap();
+    assert!(session.link().released());
+    assert_eq!(session.link().writes().len(), 2);
+    assert!(session.link().writes().iter().all(|frame| frame[6] == 0x1b));
+    assert!(editor.dialog.is_none());
+}
+
+#[test]
+fn closing_editor_reports_synthetic_tuning_release_failure() {
+    use super::dialogs::{self, ViewAction};
+    use line6_devices::family::workbench_hd::dialog_frames;
+    use variax_workbench::workbench_hd_tuning::FakeTuningLink;
+    let mut tab = FAMILY
+        .open(
+            &EditorDefaults {
+                artwork: PathBuf::new(),
+                preferences: None,
+                startup_panel: None,
+            },
+            TabSource::New,
+        )
+        .unwrap();
+    let editor = (&mut *tab as &mut dyn std::any::Any)
+        .downcast_mut::<WorkbenchHdTab>()
+        .unwrap();
+    let mut reply = dialog_frames::write_tuning(0, [0; 6], b"A").unwrap();
+    reply[6] = 0x1b;
+    editor.fake_tuning_link = Some((FakeTuningLink::new(vec![Some(reply)], None, true), vec![]));
+    dialogs::navigate(editor, ViewAction::Tunings, WidgetInput::Other);
+    editor.begin_close();
+    let std::task::Poll::Ready(CloseRelease::Checked(result)) = editor.poll_close() else {
+        panic!("expected checked fake release");
+    };
+    assert!(
+        result
+            .unwrap_err()
+            .contains("synthetic tuning release failed")
+    );
+    let link = editor.fake_tunings.as_ref().unwrap().link();
+    assert!(link.release_attempted());
+    assert!(!link.released());
+    assert_eq!(link.writes().len(), 1);
+}
+
+#[test]
 fn librarian_row_uses_the_verified_guitar_before_painting_selection() {
     use line6_devices::{
         family::workbench_hd::Guitar,
@@ -493,8 +671,13 @@ fn librarian_row_uses_the_verified_guitar_before_painting_selection() {
         close_release: None,
         download: None,
         download_factory: None,
+        fake_tuning_link: None,
+        fake_tunings: None,
+        tuning_rename: None,
+        tuning_error: None,
         volume_rect: None,
         level_rects: Default::default(),
+        tuning_rects: Default::default(),
     };
     let mut fake = Fake::new(RouteClass::HelixVdi);
     fake.fail_program = Some(2);
@@ -842,8 +1025,13 @@ fn librarian_buttons_copy_a_retained_draft_and_paint_the_shared_status() {
         close_release: None,
         download: None,
         download_factory: None,
+        fake_tuning_link: None,
+        fake_tunings: None,
+        tuning_rename: None,
+        tuning_error: None,
         volume_rect: None,
         level_rects: Default::default(),
+        tuning_rects: Default::default(),
     };
     let ctx = egui::Context::default();
     let draw = |editor: &mut WorkbenchHdTab, events| {

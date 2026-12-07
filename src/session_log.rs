@@ -24,6 +24,7 @@ use serde::Serialize;
 use crate::device_probe::{Consent, Stage, StageStatus};
 use crate::rig_check::diagnostics as rig_check;
 use crate::workbench_hd_editor::{ParameterKey, PresetSlot};
+use crate::workbench_hd_tuning::SelectionMode;
 use transport::serialize_observation;
 
 pub use crate::families::variax::diagnostics::*;
@@ -128,6 +129,24 @@ pub enum WorkbenchHdIntent {
     CancelHdStringLevels,
     DownloadHdLibrary,
     CancelHdDownload,
+    SelectHdGuitarTuning {
+        index: usize,
+        mode: SelectionMode,
+    },
+    SelectHdUserTuning {
+        index: usize,
+        mode: SelectionMode,
+    },
+    CopyHdTuningToUser {
+        count: usize,
+    },
+    RenameHdUserTuning,
+    BeginHdUserTuningRename,
+    CancelHdUserTuningRename,
+    DeleteHdUserTunings {
+        count: usize,
+    },
+    CloseHdTuningSimulation,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]

@@ -158,6 +158,8 @@ fn passive_unknown_and_ambiguous_rows_follow_hotplug() {
     usb.add_device("8-5", 0x0e41, 0x4152, "fixture", &[]);
     usb.add_device("8-6", 0x0e41, 0xffff, "fixture", &[]);
     usb.add_device("8-7", 0x1234, 0xffff, "other", &[]);
+    usb.add_device("8-8", 0x0e41, 0x414a, "fixture", &[]);
+    usb.add_device("8-9", 0x0e41, 0x414b, "fixture", &[]);
     source.0.borrow_mut().usb = usb.usb_devices().unwrap();
     app.poll_detection(&ctx);
     let rows: Vec<_> = app
@@ -166,12 +168,18 @@ fn passive_unknown_and_ambiguous_rows_follow_hotplug() {
         .unwrap()
         .unsupported_inventory()
         .collect();
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.len(), 4);
     assert!(
         rows.iter()
             .any(|(_, name)| name.contains("KB37") && name.contains("POD Studio KB37"))
     );
     assert!(rows.iter().any(|(_, name)| name.contains("0E41:FFFF")));
+    for name in [
+        "POD X3 — supported, connection pending",
+        "POD X3 Live — supported, connection pending",
+    ] {
+        assert!(rows.iter().any(|(_, label)| label == name));
+    }
     let _ = app
         .connection_inventory
         .attachment_for_test("8-5", "line6-unsupported");
@@ -187,6 +195,30 @@ fn passive_unknown_and_ambiguous_rows_follow_hotplug() {
         0
     );
     assert!(source.0.borrow().completed.is_empty());
+}
+
+#[test]
+fn passive_x3_rows_render_pending_without_identity_jobs() {
+    for (product, label) in [
+        (0x414a, "POD X3 — supported, connection pending Connected"),
+        (
+            0x414b,
+            "POD X3 Live — supported, connection pending Connected",
+        ),
+    ] {
+        let (ctx, mut app, source) = fixture();
+        let mut usb = SyntheticSysfs::new();
+        usb.add_device("8-8", 0x0e41, product, "fixture", &[]);
+        source.0.borrow_mut().usb = usb.usb_devices().unwrap();
+        tick(&ctx, &mut app);
+        let output = frame(&ctx, &mut app, vec![]);
+        assert!(
+            has_label(&output.shapes, label),
+            "missing rendered row: {label}"
+        );
+        assert!(source.0.borrow().completed.is_empty());
+        assert!(entries(&app).is_empty());
+    }
 }
 
 fn frame(ctx: &egui::Context, app: &mut Workbench, events: Vec<egui::Event>) -> egui::FullOutput {

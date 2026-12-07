@@ -1493,6 +1493,9 @@ impl DetectionService {
                     if let Some(classification) = classify_line6_usb(id.0, id.1) {
                         let reason = match classification {
                             Line6Product::Admitted => ConnectionReason::Line6Admitted,
+                            Line6Product::SupportedPendingRoute(_) => {
+                                ConnectionReason::Line6SupportedPendingRoute
+                            }
                             Line6Product::Known(names) if names.len() > 1 => {
                                 ConnectionReason::Line6Ambiguous
                             }

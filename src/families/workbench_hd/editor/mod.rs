@@ -78,10 +78,16 @@ impl ProductFamily for Family {
             close_release: None,
             download: None,
             download_factory: None,
+            fake_tuning_link: None,
+            fake_tunings: None,
+            tuning_rename: None,
+            tuning_error: None,
             #[cfg(test)]
             volume_rect: None,
             #[cfg(test)]
             level_rects: Default::default(),
+            #[cfg(test)]
+            tuning_rects: Default::default(),
         }))
     }
 }
@@ -104,10 +110,19 @@ pub(super) struct WorkbenchHdTab {
     download_factory: Option<
         Box<dyn FnOnce() -> line6_devices::family::workbench_hd::worker::DownloadWorker + Send>,
     >,
+    fake_tuning_link: Option<(
+        variax_workbench::workbench_hd_tuning::FakeTuningLink,
+        Vec<variax_workbench::workbench_hd_tuning::OwnedTuning>,
+    )>,
+    fake_tunings: Option<variax_workbench::workbench_hd_tuning::FakeTuningSession>,
+    tuning_rename: Option<String>,
+    tuning_error: Option<String>,
     #[cfg(test)]
     volume_rect: Option<egui::Rect>,
     #[cfg(test)]
     level_rects: std::collections::HashMap<&'static str, egui::Rect>,
+    #[cfg(test)]
+    tuning_rects: std::collections::HashMap<String, egui::Rect>,
 }
 
 impl WorkbenchHdTab {
@@ -376,6 +391,28 @@ impl FamilyTab for WorkbenchHdTab {
                 None
             }
         });
+        let tuning_release = self.fake_tunings.as_mut().and_then(|tunings| {
+            if tunings.active() {
+                Some(tunings.apply(
+                    variax_workbench::workbench_hd_tuning::TuningAction::Close,
+                    WidgetInput::Other,
+                    &Operation::begin(Endpoint::WorkbenchHd),
+                ))
+            } else if tunings.link().release_attempted() && !tunings.link().released() {
+                Some(Err(tunings
+                    .error()
+                    .unwrap_or("Synthetic tuning release failed.")
+                    .to_owned()))
+            } else {
+                None
+            }
+        });
+        self.close_release = match (self.close_release.take(), tuning_release) {
+            (Some(Err(first)), Some(Err(second))) => Some(Err(format!("{first}; {second}"))),
+            (Some(Err(error)), _) | (_, Some(Err(error))) => Some(Err(error)),
+            (Some(Ok(())), _) | (_, Some(Ok(()))) => Some(Ok(())),
+            (None, None) => None,
+        };
     }
 
     fn poll_close(&mut self) -> std::task::Poll<CloseRelease> {

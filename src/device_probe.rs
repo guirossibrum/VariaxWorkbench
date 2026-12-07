@@ -37,6 +37,8 @@ pub const PODXT_LIVE_USB: (u16, u16) = (0x0e41, 0x4650);
 #[derive(Debug, PartialEq, Eq)]
 pub enum Line6Product {
     Admitted,
+    /// Source-described product; no native route or identity query is admitted.
+    SupportedPendingRoute(&'static str),
     Known(Vec<&'static str>),
     Unknown,
 }
@@ -48,6 +50,9 @@ pub fn classify_line6_usb(vendor: u16, product: u16) -> Option<Line6Product> {
     }
     if matches!((vendor, product), PODXT_LIVE_USB | VARIAX_USB_INTERFACE) {
         return Some(Line6Product::Admitted);
+    }
+    if let Some(description) = line6_devices::family::pod_x3::description(vendor, product) {
+        return Some(Line6Product::SupportedPendingRoute(description.name));
     }
     let mut names = Vec::new();
     for line in include_str!("../supported-devices.txt").lines() {
@@ -81,6 +86,9 @@ pub fn line6_usb_label(vendor: u16, product: u16) -> Option<String> {
             0x534d => "Variax USB Interface".into(),
             _ => unreachable!(),
         }),
+        Line6Product::SupportedPendingRoute(name) => {
+            Some(format!("{name} — supported, connection pending"))
+        }
         Line6Product::Known(names) => Some(format!(
             "{} — detected, not supported yet",
             names.join(" / ")
@@ -107,6 +115,18 @@ fn passive_line6_product_catalogue_keeps_aliases_and_unknowns() {
         classify_line6_usb(0x0e41, 0xffff),
         Some(Line6Product::Unknown)
     );
+    assert_eq!(
+        classify_line6_usb(0x0e41, 0x414a),
+        Some(Line6Product::SupportedPendingRoute("POD X3"))
+    );
+    assert_eq!(
+        classify_line6_usb(0x0e41, 0x414b),
+        Some(Line6Product::SupportedPendingRoute("POD X3 Live"))
+    );
+    assert!(matches!(
+        classify_line6_usb(0x0e41, 0x414c),
+        Some(Line6Product::Known(_))
+    ));
     let Some(Line6Product::Known(names)) = classify_line6_usb(0x0e41, 0x4152) else {
         panic!("expected known aliases");
     };

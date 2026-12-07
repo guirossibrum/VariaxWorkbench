@@ -3,6 +3,11 @@
 use super::preset::PresetParameter;
 use crate::shared::iff::{chunks, container, word};
 
+mod fake;
+mod lists;
+pub use fake::{FakeTuningLink, FakeTuningSession, TuningAction};
+pub use lists::{OwnedTuning, SelectionMode, TuningLists, valid_dialog_name};
+
 const STRING_COUNT: usize = 6;
 const STRG_SIZE: usize = 8;
 const TINF_SIZE: u32 = 12;

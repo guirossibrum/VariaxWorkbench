@@ -105,6 +105,7 @@ impl ConnectionOutcome {
 #[serde(rename_all = "snake_case")]
 pub enum ConnectionReason {
     Line6Admitted,
+    Line6SupportedPendingRoute,
     Line6KnownUnsupported,
     Line6Ambiguous,
     Line6Unknown,

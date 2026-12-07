@@ -244,7 +244,7 @@ src/tools/recording/panel.rs Workbench::record_button button clicked
 src/tools/recording/panel.rs Workbench::record_choice clicked selectable_label
 src/tools/recording/panel.rs Workbench::recording_quit_dialog Button::new button*2 clicked*3
 src/tools/recording/panel.rs Workbench::recording_window open(&mut)
-src/families/workbench_hd/editor/dialogs.rs show button_input*3
+src/families/workbench_hd/editor/dialogs.rs show button_input*10 selectable_label*2 text_edit_singleline
 src/families/workbench_hd/editor/dialogs.rs strings button_input
 src/families/workbench_hd/editor/layout.rs inspector button_input
 src/families/workbench_hd/editor/layout.rs library Button::selectable button_input*4

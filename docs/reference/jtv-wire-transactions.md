@@ -455,6 +455,12 @@ from `ToSysEx`: six pitch words, then six name words. The host accepts
 only an 8-byte `3D` for type 3. The 2.23 listing says the reply is that
 8-byte `3D`.
 
+For type 4, the 2.15 MIDI callback checks opcode `1B`, length 81 and the
+active transfer type, then copies 72 bytes from offset 8; it does not compare
+the selector. `NibbleizedToVXWORD` masks each input to its low nibble.
+`WB2AltTuning::FromSysEx` converts six pitch words and six name words. This
+is static host evidence, not a physical capture ([#534](https://github.com/guirossibrum/VariaxWorkbench/issues/534)).
+
 `PingGuitar` redetects with a 250 ms budget and sends no SysEx. If that
 fails and the caller asked, it clears connections. `SleepMode` closes
 or opens the host MIDI ports and sends no SysEx.

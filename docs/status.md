@@ -78,6 +78,12 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
   their GearBox action and VDI transaction are unverified. Resume the distinct
   endpoint, receiver and persistence gaps with the source-qualified evidence
   listed in the [X3 wire reference](reference/x3-wire-transactions.md#what-remains-unverified).
+  Pinned Linux source and reported historical descriptors now bound bean and
+  Live bulk endpoint inventory; original-host pipe binding, Pro descriptors,
+  physical replies and persistence remain unverified. Source-qualified X3 and
+  Live connection data and fake Linux startup checks do not admit a native
+  route, run startup on hardware or open audio. Passive classification marks
+  those two IDs supported pending a route; Pro remains a known unsupported ID.
 
 - The [#25 application receiver](research/receiver-simulation.md#workbench-application-write-transcript-replay)
   covers 17 synthetic session and edit-buffer cases and two existing terminal-run
@@ -235,8 +241,10 @@ Editors and CLI:
 - Workbench HD Strings and disconnected dialog shells expose typed navigation
   with CLI coverage. Synthetic level dialog fixtures exercise fake read, edits,
   OK, Cancel and checked release; the simulation-only CLI uses the same typed
-  actions. No native route is admitted. Alternate Tunings workflow integration
-  and tuning-list editing remain pending ([#534](https://github.com/guirossibrum/VariaxWorkbench/issues/534)).
+  actions. Synthetic tuning fixtures cover `0x1B` reads, local multi-selection,
+  guitar-to-user copy, rename, delete and checked fake release, with typed GUI
+  and CLI actions. No native route is admitted and the fake does not load or
+  save user files ([#534](https://github.com/guirossibrum/VariaxWorkbench/issues/534)).
 - Workbench HD 2.15 tuning streams read and write LIST/TUNE, preserving the
   six stored ALTT float bit patterns. Six synthetic offline tests cover
   round-trip, slot mapping and malformed streams ([#522](https://github.com/guirossibrum/VariaxWorkbench/issues/522)).

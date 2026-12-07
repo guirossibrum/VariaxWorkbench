@@ -55,6 +55,93 @@ fn simulated_level_dialog_uses_offline_frames_and_rejects_invalid_edits() {
     );
 }
 
+#[test]
+fn simulated_tuning_lists_use_local_multiselect_and_checked_fake_release() {
+    let temp = tempfile::tempdir().unwrap();
+    let output = success(cli(
+        temp.path(),
+        &[
+            "simulate-tunings",
+            "--guitar",
+            "1",
+            "--toggle-guitar",
+            "0",
+            "--copy",
+            "--user",
+            "0",
+            "--begin-rename",
+            "--rename",
+            "Custom",
+            "--close",
+        ],
+    ));
+    assert!(output.contains("Synthetic only; checked fake release completed."));
+    assert!(output.contains("user\t0\tCustom"));
+    assert!(output.contains("user\t1\tFixture B"));
+    assert!(output.contains("F0 00 01 0C 07 05 1B 01 F7"));
+    assert!(output.contains("F0 00 01 0C 07 05 1B 02 F7"));
+    assert!(!output.contains("F0 00 01 0C 07 05 3D"));
+    let range = success(cli(
+        temp.path(),
+        &[
+            "simulate-tunings",
+            "--guitar",
+            "0",
+            "--range-guitar",
+            "1",
+            "--copy",
+            "--close",
+        ],
+    ));
+    assert!(range.contains("user\t0\tFixture A"));
+    assert!(range.contains("user\t1\tFixture B"));
+    let deleted = success(cli(
+        temp.path(),
+        &[
+            "simulate-tunings",
+            "--guitar",
+            "0",
+            "--copy",
+            "--user",
+            "0",
+            "--delete",
+            "--confirm",
+            "--close",
+        ],
+    ));
+    assert!(!deleted.contains("user\t0\t"));
+    assert!(
+        !cli(
+            temp.path(),
+            &[
+                "simulate-tunings",
+                "--guitar",
+                "0",
+                "--copy",
+                "--user",
+                "0",
+                "--delete",
+                "--close"
+            ]
+        )
+        .status
+        .success()
+    );
+    assert!(
+        !cli(
+            temp.path(),
+            &["simulate-tunings", "--guitar", "0", "--copy"]
+        )
+        .status
+        .success()
+    );
+    assert!(
+        !cli(temp.path(), &["simulate-tunings", "--user", "9", "--close"])
+            .status
+            .success()
+    );
+}
+
 fn cli(dir: &Path, args: &[&str]) -> Output {
     workbench_command!("variax-workbench", dir.join("app-data"))
         .current_dir(dir)
