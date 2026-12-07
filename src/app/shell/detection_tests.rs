@@ -4723,6 +4723,102 @@ fn guitar_replug_offers_the_closed_editor_on_the_same_attachment() {
     ));
 }
 
+#[cfg(all(feature = "usb", target_os = "linux"))]
+#[test]
+fn closed_guitar_editor_uses_identity_poll_to_withdraw_and_restore_offer() {
+    use super::super::detection::SimulatedJobKind::PollLinuxGuitar;
+    use line6_devices::device_lock::FollowDeviceLock;
+
+    const CHILD: &str = "VARIAX_TEST_CLOSED_EDITOR_POLL";
+    const WAIT: Duration = Duration::from_secs(10);
+    if std::env::var_os(CHILD).is_none() {
+        let runtime = tempfile::tempdir().unwrap();
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let exact = format!(
+            "{module}::closed_guitar_editor_uses_identity_poll_to_withdraw_and_restore_offer"
+        );
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &exact])
+            .env(CHILD, runtime.path())
+            .env("XDG_RUNTIME_DIR", runtime.path())
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+        return;
+    }
+    let StartupRig {
+        ctx,
+        mut app,
+        source,
+        pod,
+        guitar,
+    } = completed_startup_rig();
+    let (_, guitar_tab, device) = entries(&app)[1];
+    let parent = device.device.key.attachment.clone();
+    let pod_tab = app.tabs.active;
+    click_tab_close(&ctx, &mut app, guitar_tab);
+    let companion = app
+        .detection
+        .as_ref()
+        .unwrap()
+        .variax_companion_for_test(&parent);
+    let lease = FollowDeviceLock::acquire_passive().unwrap();
+    let deadline = Instant::now() + WAIT;
+    std::thread::scope(|scope| {
+        let worker =
+            scope.spawn(|| companion.serve(&parent, lease.rig(), &|| Instant::now() >= deadline));
+        while !companion.owns(&parent) {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        for (result, offered) in [
+            (SimulatedGuitar::Silent, false),
+            (SimulatedGuitar::Verified("3.10"), true),
+        ] {
+            let completed = source.0.borrow().completed.len();
+            source.finish(parent.clone(), result);
+            app.detection
+                .as_mut()
+                .unwrap()
+                .make_linux_guitar_poll_due(&parent);
+            loop {
+                tick(&ctx, &mut app);
+                let output = frame(&ctx, &mut app, vec![]);
+                if source.0.borrow().completed.len() > completed
+                    && has_label(&output.shapes, "Open guitar editor") == offered
+                {
+                    assert_eq!(
+                        has_label(&output.shapes, "Guitar: Variax 600 3.10"),
+                        offered
+                    );
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "identity poll did not update the offer"
+                );
+                std::thread::yield_now();
+            }
+            assert_eq!(
+                source.0.borrow().completed.last().unwrap().kind,
+                PollLinuxGuitar
+            );
+            assert_eq!(entries(&app).len(), 1);
+            assert_eq!(app.tabs.active, pod_tab);
+        }
+        assert_eq!(pod.borrow().starts, 1);
+        assert_eq!(guitar.borrow().starts, 1);
+        assert!(companion.fixture_sweeps().is_empty());
+        companion.stop();
+        worker.join().unwrap().unwrap();
+    });
+}
+
 #[test]
 fn noticed_vdi_return_offers_the_closed_guitar_editor_after_verification() {
     let StartupRig {

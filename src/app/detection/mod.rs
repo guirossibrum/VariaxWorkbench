@@ -2519,11 +2519,10 @@ impl DetectionService {
                     .deadline()
                     .is_some_and(|deadline| now >= deadline) =>
             {
-                if key.registry_id.is_none() {
-                    bridge.linux_poll_kind()
-                } else {
-                    JobKind::PollLinuxGuitar
-                }
+                // A bound interface does not prove that the guitar is still
+                // connected over VDI. Follow normally checks that presence;
+                // once it has stopped, use a paced identity check instead.
+                JobKind::PollLinuxGuitar
             }
             None => return,
         };
