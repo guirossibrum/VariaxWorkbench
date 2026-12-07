@@ -1,9 +1,11 @@
 # Herdr completion handoff
 
 **Historical reference.** The owner stopped and disabled the Herdr
-Dispatcher on November 27, 2026. Use
-[direct Herdr handoffs](../parallel-work.md#herdr-handoffs-for-gatekeepers).
-Keep the service disabled and use its saved records only to reconcile old
+Dispatcher on November 27, 2026, and on December 6, 2026 reinstated the
+rewritten host AC dispatcher for this project. Coordinate through AC as
+[AC coordination](../../AGENTS.md#ac-coordination-owner-decision-2026-12-06)
+and the [Gatekeeper cycle](../parallel-work.md#gatekeeper-cycle) describe.
+Keep this service disabled and use its saved records only to reconcile old
 deliveries. The deployment procedures below describe the former setup.
 
 The watcher observes fresh completions in all Git repositories visible in one
@@ -101,7 +103,7 @@ review checks. All GitHub, Git, and hardware decisions remain with the
 authorized reviewers and owner.
 
 For VariaxWorkbench, complete the
-[Gatekeeper handoff checklist](../parallel-work.md#herdr-handoffs-for-gatekeepers)
+[Gatekeeper handoff checklist](../parallel-work.md#gatekeeper-cycle)
 in the same coordination cycle as each verified merge. The checklist covers
 worktree cleanup, Dispatcher release, and verified receipt of the next
 assignment or a reported blocker and next action.
