@@ -92,7 +92,7 @@
   "stored_sysex_byte": {
     "index": 6,
     "meaning": "first payload byte after F0 00 01 0C 07 id. Firmware 2.23 opcode 0x18 selector 0 returns Y:0757 there and does not echo 0x18.",
-    "mac_parser": "CheckNextSysexPacket 0x1000a5476 requires bytes 1..3 to be 00 01 0C. When byte 4 is neither 1 nor 3 it calls vtable +0xe0 with (byte4<<16)|byte5, byte 6, packet index, length. HandleSysexPacket 0x1000a5022 is the matching filter and passes byte 6 as callback param_4. The Mach-O was not searched for a pointer that installs that function in slot 0xe0.",
+    "mac_parser": "CheckNextSysexPacket 0x1000a5476 requires bytes 1..3 to be 00 01 0C. When byte 4 is neither 1 nor 3 it calls vtable +0xe0 with (byte4<<16)|byte5, byte 6, packet index, length. Constructor 0x1000a5b90 installs vtable address 0x1001444d0; its +0xe0 entry at 0x1001445b0 points to HandleSysexPacket 0x1000a5022, which passes byte 6 as callback param_4.",
     "windows_parser": "FUN_00469460 uses the same four arguments on vtable +0x6c. FUN_00469990 is the filter. PE 0x469a15-0x469a2e pushes the compared opcode, which is parser argument 2, which is SysEx byte 6, as callback param_4.",
     "label": "static. Slot numbers 0xe0 and 0x6c are not claimed to be the same pointer."
   },
