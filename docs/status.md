@@ -164,6 +164,10 @@ Editors and CLI:
   PODxt Live 3.01 is the only verified editor identity
   ([#482](https://github.com/guirossibrum/VariaxWorkbench/issues/482),
   [#499](https://github.com/guirossibrum/VariaxWorkbench/issues/499)).
+- Synthetic PODxt and PODxt Pro attachment checks cover member and USB-ID
+  refusal, detach, checked-close failures and no traffic after close. The
+  Live-only probe still rejects both. No native desktop or Pro route is
+  established ([#487](https://github.com/guirossibrum/VariaxWorkbench/issues/487)).
 - Shared Guitar XT current and addressed reads match the selected member.
   Five offline tests cover desktop PODxt and Pro fake transcripts, the 299
   valid addresses and out-of-range requests, zero-based Program Change,

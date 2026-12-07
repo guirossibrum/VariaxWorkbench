@@ -764,3 +764,215 @@ fn synthetic_bean_usb_selection_refuses_pro_and_detects_detach() {
     .unwrap();
     assert_closed_without_traffic(&peer);
 }
+
+// These fixtures reuse the Live-shaped sentinel node and Unix socket solely to
+// exercise the existing generic selection/close seam. They do not assert a
+// bean/Pro ALSA card name, node, interface endpoint, or production route.
+fn synthetic_sharc_identity(member: u8) -> crate::identity::Identity {
+    crate::identity::Identity::parse(&[
+        0xf0, 0x7e, 0x7f, 0x06, 0x02, 0x00, 0x01, 0x0c, 0x03, 0x00, member, 0x00, 0, 0, 0, 0, 0xf7,
+    ])
+    .unwrap()
+}
+
+#[test]
+fn synthetic_desktop_and_pro_selection_reject_cross_sku_and_live_at_both_boundaries() {
+    use crate::family::podxt::profile::{SharcProduct, SharcProfile};
+
+    let products = [
+        (SharcProduct::Podxt, 0x5044, 0x02),
+        (SharcProduct::PodxtPro, 0x5050, 0x05),
+        (SharcProduct::PodxtLive, 0x4650, 0x0a),
+    ];
+    for (product, expected_pid, expected_member) in &products[..2] {
+        let tree = InventoryFixture::new();
+        let physical = tree.usb.join("8-2.1");
+        let profile = SharcProfile::for_file_id(product.file_id()).unwrap();
+        let usb = profile.static_usb_id.unwrap();
+        assert_eq!((usb.vid, usb.pid), (0x0e41, *expected_pid));
+        let rig = tree.root.lock();
+        for (_, actual_pid, actual_member) in products {
+            fs::write(physical.join("idProduct"), format!("{actual_pid:04x}\n")).unwrap();
+            let discovery = unique_podxt(&tree.usb, (usb.vid, usb.pid));
+            assert_eq!(discovery.is_ok(), actual_pid == *expected_pid);
+            let reply = synthetic_sharc_identity(actual_member);
+            assert_eq!(
+                profile.matches_identity(&reply),
+                actual_member == *expected_member
+            );
+            assert!(!profile.matches_verified_identity(&reply));
+            if actual_pid != *expected_pid {
+                let error = ScopedRawMidiLink::open_with(
+                    &selection(),
+                    &rig,
+                    || false,
+                    || {
+                        unique_podxt(&tree.usb, (usb.vid, usb.pid))?;
+                        Ok(identity())
+                    },
+                    |_| panic!("wrong USB product must not open"),
+                    |_| unreachable!(),
+                    |_| unreachable!(),
+                )
+                .err()
+                .unwrap();
+                assert!(matches!(error.failure, RawMidiOpenFailure::Attachment(_)));
+            }
+        }
+        // Identity refusal occurs after matching USB selection, before any open.
+        fs::write(physical.join("idProduct"), format!("{expected_pid:04x}\n")).unwrap();
+        for (_, _, other_member) in products {
+            if other_member == *expected_member {
+                continue;
+            }
+            let error = ScopedRawMidiLink::open_with(
+                &selection(),
+                &rig,
+                || false,
+                || {
+                    unique_podxt(&tree.usb, (usb.vid, usb.pid))?;
+                    if !profile.matches_identity(&synthetic_sharc_identity(other_member)) {
+                        return Err("wrong PODxt identity member".into());
+                    }
+                    Ok(identity())
+                },
+                |_| panic!("wrong member must not open"),
+                |_| unreachable!(),
+                |_| unreachable!(),
+            )
+            .err()
+            .unwrap();
+            assert!(
+                matches!(error.failure, RawMidiOpenFailure::Attachment(ref reason)
+                if reason.contains("wrong PODxt identity member"))
+            );
+        }
+        // The real Live-only Linux probe must refuse the desktop/Pro USB ID.
+        assert!(tree.probe(11).is_err());
+        fs::write(physical.join("idProduct"), "4650\n").unwrap();
+        assert!(tree.probe(11).is_ok());
+    }
+}
+
+#[test]
+fn synthetic_desktop_and_pro_release_once_and_detach_closes_without_traffic() {
+    use crate::family::podxt::profile::{SharcProduct, SharcProfile};
+
+    for product in [SharcProduct::Podxt, SharcProduct::PodxtPro] {
+        let profile = SharcProfile::for_file_id(product.file_id()).unwrap();
+        let usb = profile.static_usb_id.unwrap();
+        for close_fails in [false, true] {
+            let tree = InventoryFixture::new();
+            let physical = tree.usb.join("8-2.1");
+            fs::write(physical.join("idProduct"), format!("{:04x}\n", usb.pid)).unwrap();
+            let rig = tree.root.lock();
+            let (port, mut peer) = pair();
+            let mut link = ScopedRawMidiLink::open_with(
+                &selection(),
+                &rig,
+                || false,
+                || {
+                    unique_podxt(&tree.usb, (usb.vid, usb.pid))?;
+                    assert!(profile.matches_identity(&synthetic_sharc_identity(
+                        profile.identity_member as u8
+                    )));
+                    Ok(identity())
+                },
+                |_| Ok(port),
+                |_| Ok(node()),
+                |_| unreachable!(),
+            )
+            .unwrap();
+            link.write(&[0xf0, 0xf7]).unwrap();
+            let mut received = [0; 2];
+            peer.read_exact(&mut received).unwrap();
+            assert_eq!(received, [0xf0, 0xf7]);
+            let closes = Cell::new(0);
+            let result = link.finish_with(|port| {
+                tree.root.assert_locked();
+                closes.set(closes.get() + 1);
+                close_once(port)?;
+                if close_fails {
+                    Err(io::Error::from_raw_os_error(libc::EINTR))
+                } else {
+                    Ok(())
+                }
+            });
+            assert_eq!(result.is_err(), close_fails);
+            if let Err(error) = result {
+                assert_eq!(error.source.raw_os_error(), Some(libc::EINTR));
+            }
+            assert_eq!(closes.get(), 1);
+            assert_closed_without_traffic(&peer);
+            tree.root.assert_locked();
+        }
+
+        // Loss after admission is observed by the fake discovery check and
+        // the owned descriptor is still checked closed exactly once.
+        let tree = InventoryFixture::new();
+        let physical = tree.usb.join("8-2.1");
+        fs::write(physical.join("idProduct"), format!("{:04x}\n", usb.pid)).unwrap();
+        let rig = tree.root.lock();
+        let (port, peer) = pair();
+        let link = ScopedRawMidiLink::open_with(
+            &selection(),
+            &rig,
+            || false,
+            || {
+                unique_podxt(&tree.usb, (usb.vid, usb.pid))?;
+                Ok(identity())
+            },
+            |_| Ok(port),
+            |_| Ok(node()),
+            |_| unreachable!(),
+        )
+        .unwrap();
+        fs::remove_file(&physical).unwrap();
+        assert!(unique_podxt(&tree.usb, (usb.vid, usb.pid)).is_err());
+        let closes = Cell::new(0);
+        link.finish_with(|port| {
+            tree.root.assert_locked();
+            closes.set(closes.get() + 1);
+            close_once(port)
+        })
+        .unwrap();
+        assert_eq!(closes.get(), 1);
+        assert_closed_without_traffic(&peer);
+
+        // Detachment between open and revalidation closes the acquired port
+        // once and never returns a usable link or emits bytes.
+        let tree = InventoryFixture::new();
+        let physical = tree.usb.join("8-2.1");
+        fs::write(physical.join("idProduct"), format!("{:04x}\n", usb.pid)).unwrap();
+        let rig = tree.root.lock();
+        let (port, peer) = pair();
+        let probes = Cell::new(0);
+        let closes = Cell::new(0);
+        let error = ScopedRawMidiLink::open_with(
+            &selection(),
+            &rig,
+            || false,
+            || {
+                if probes.replace(probes.get() + 1) == 1 {
+                    fs::remove_file(&physical).unwrap();
+                }
+                unique_podxt(&tree.usb, (usb.vid, usb.pid))?;
+                Ok(identity())
+            },
+            |_| Ok(port),
+            |_| Ok(node()),
+            |port| {
+                closes.set(closes.get() + 1);
+                close_once(port)
+            },
+        )
+        .err()
+        .unwrap();
+        assert!(matches!(error.failure, RawMidiOpenFailure::Attachment(_)));
+        assert!(error.cleanup.is_none());
+        assert_eq!(probes.get(), 2);
+        assert_eq!(closes.get(), 1);
+        assert_closed_without_traffic(&peer);
+        tree.root.assert_locked();
+    }
+}
