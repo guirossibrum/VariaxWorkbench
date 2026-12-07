@@ -1548,6 +1548,9 @@ impl PodxtEditor {
                 for (index, control, mut position) in whammy_knob_positions {
                     ui.horizontal(|ui| {
                         ui.label(format!("Stomp Whammy {} knob position", control.label()));
+                        if let Some(label) = pod_preset::whammy_interval_display(position) {
+                            ui.label(format!("Line6Edit: {label}"));
+                        }
                         let output = variax_workbench::ui::interaction::configured_slider(ui, &mut position, 0.0..=1.0, |slider| slider.show_value(true));
                         let response = output.response.on_hover_text("Normalized Line6Edit knob position; source quantization is applied. No physical units or device acceptance are claimed.");
                         #[cfg(test)]

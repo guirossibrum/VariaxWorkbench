@@ -6577,6 +6577,50 @@ fn stomp_wave_gui_refuses_nonfinite_values_without_dirtying_the_library() {
 }
 
 #[test]
+fn whammy_gui_shows_formatted_labels_without_changing_raw_words() {
+    let (context, mut app) = app();
+    let mut original = sample_whammy_pod_tone();
+    let model = original
+        .windows(8)
+        .position(|w| w == [2, 10, 0, 14, 0, 2, 0, 3])
+        .unwrap();
+    for (id, value) in [(2u8, 0.75f32), (3, 0.25)] {
+        let marker = [0x3f, 0x10, 0, id, 0, 0, 0, 1];
+        let offset = model
+            + original[model..]
+                .windows(marker.len())
+                .position(|w| w == marker)
+                .unwrap()
+            + marker.len();
+        original[offset..offset + 4].copy_from_slice(&value.to_bits().to_be_bytes());
+    }
+    app.select_test_editor::<PodxtEditor>();
+    app.podxt_mut().pod_selected = Some(
+        app.podxt_mut()
+            .pod_library
+            .import_bytes(original.clone())
+            .unwrap(),
+    );
+    let frame = context.run(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 8000.0),
+            )),
+            ..Default::default()
+        },
+        |ctx| app.render(ctx),
+    );
+    locker::tests::label_position(&frame, "Line6Edit: +16");
+    locker::tests::label_position(&frame, "Line6Edit: -16");
+    assert_eq!(
+        app.podxt().pod_library.tone(0).unwrap().as_bytes(),
+        original
+    );
+    assert!(!app.podxt().pod_library.is_dirty(0));
+}
+
+#[test]
 fn whammy_knob_gui_edit_preserves_other_control_and_guards_save_and_quit() {
     let (context, mut app) = app();
     context.style_mut(|style| {
