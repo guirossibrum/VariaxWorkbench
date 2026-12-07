@@ -26,37 +26,10 @@ fn download_action_shows_progress_and_cancels_with_checked_release() {
     let releases = Arc::new(AtomicUsize::new(0));
     let worker_reads = Arc::clone(&reads);
     let worker_releases = Arc::clone(&releases);
-    let mut editor = WorkbenchHdTab {
-        drafts: Drafts::default(),
-        file: None,
-        factory_names: Vec::new(),
-        gesture: None,
-        error: None,
-        device_info: Observation::default(),
-        device_info_open: false,
-        rescan_requested: false,
-        strings_visible: false,
-        dialog: None,
-        fake_levels: None,
-        fake_level_link: None,
-        close_release: None,
-        fake_tuning_link: None,
-        fake_tunings: None,
-        tuning_rename: None,
-        tuning_error: None,
-        download: None,
-        download_factory: Some(Box::new(move || {
-            workbench_hd_download_fake::worker_with_state(
-                worker_reads,
-                worker_releases,
-                Some(5),
-                false,
-            )
-        })),
-        volume_rect: None,
-        level_rects: Default::default(),
-        tuning_rects: Default::default(),
-    };
+    let mut editor = WorkbenchHdTab::new(None, Drafts::default());
+    editor.download_factory = Some(Box::new(move || {
+        workbench_hd_download_fake::worker_with_state(worker_reads, worker_releases, Some(5), false)
+    }));
     let ctx = egui::Context::default();
     let draw = |editor: &mut WorkbenchHdTab, events| {
         ctx.run(
@@ -129,34 +102,12 @@ fn download_action_shows_progress_and_cancels_with_checked_release() {
 fn download_gui_retains_checked_release_failure() {
     use std::time::{Duration, Instant};
     let (worker, _, _) = workbench_hd_download_fake::worker_after(None, true);
-    let mut editor = WorkbenchHdTab {
-        drafts: Drafts::default(),
-        file: None,
-        factory_names: Vec::new(),
-        gesture: None,
-        error: None,
-        device_info: Observation::default(),
-        device_info_open: false,
-        rescan_requested: false,
-        strings_visible: false,
-        dialog: None,
-        fake_levels: None,
-        fake_level_link: None,
-        close_release: None,
-        fake_tuning_link: None,
-        fake_tunings: None,
-        tuning_rename: None,
-        tuning_error: None,
-        download: Some(variax_workbench::workbench_hd_download::Download::start(
-            worker,
-            Operation::begin(Endpoint::WorkbenchHd),
-            WidgetInput::Other,
-        )),
-        download_factory: None,
-        volume_rect: None,
-        level_rects: Default::default(),
-        tuning_rects: Default::default(),
-    };
+    let mut editor = WorkbenchHdTab::new(None, Drafts::default());
+    editor.download = Some(variax_workbench::workbench_hd_download::Download::start(
+        worker,
+        Operation::begin(Endpoint::WorkbenchHd),
+        WidgetInput::Other,
+    ));
     let deadline = Instant::now() + Duration::from_secs(5);
     while editor.download.as_ref().unwrap().running() {
         assert!(Instant::now() < deadline);
@@ -237,6 +188,8 @@ fn offline_strings_and_dialogs_render_without_a_guitar() {
         rescan_requested: false,
         strings_visible: false,
         dialog: None,
+        fake_pitch_fx: None,
+        pitch_rects: Default::default(),
         fake_levels: None,
         fake_level_link: None,
         close_release: None,
@@ -327,6 +280,8 @@ fn synthetic_level_dialog_drives_preview_cancel_store_and_checked_release() {
             rescan_requested: false,
             strings_visible: true,
             dialog: None,
+            fake_pitch_fx: None,
+            pitch_rects: Default::default(),
             fake_levels: None,
             fake_level_link: Some(FakeLevelLink::new(reply, None, fail_release)),
             close_release: None,
@@ -404,6 +359,8 @@ fn synthetic_level_read_failure_releases_and_keeps_controls_unavailable() {
         rescan_requested: false,
         strings_visible: true,
         dialog: None,
+        fake_pitch_fx: None,
+        pitch_rects: Default::default(),
         fake_levels: None,
         fake_level_link: Some(FakeLevelLink::new(vec![], None, true)),
         close_release: None,
@@ -457,6 +414,8 @@ fn closing_editor_restores_and_reports_fake_release() {
             rescan_requested: false,
             strings_visible: true,
             dialog: None,
+            fake_pitch_fx: None,
+            pitch_rects: Default::default(),
             fake_levels: None,
             fake_level_link: Some(FakeLevelLink::new(reply, None, fail_release)),
             close_release: None,
@@ -666,6 +625,8 @@ fn librarian_row_uses_the_verified_guitar_before_painting_selection() {
         rescan_requested: false,
         strings_visible: false,
         dialog: None,
+        fake_pitch_fx: None,
+        pitch_rects: Default::default(),
         fake_levels: None,
         fake_level_link: None,
         close_release: None,
@@ -1020,6 +981,8 @@ fn librarian_buttons_copy_a_retained_draft_and_paint_the_shared_status() {
         rescan_requested: false,
         strings_visible: false,
         dialog: None,
+        fake_pitch_fx: None,
+        pitch_rects: Default::default(),
         fake_levels: None,
         fake_level_link: None,
         close_release: None,
@@ -1117,4 +1080,60 @@ fn librarian_buttons_copy_a_retained_draft_and_paint_the_shared_status() {
     click(&mut editor, "Redo");
     assert_eq!(editor.drafts.entry(destination), Some(("Source", false)));
     assert_status(&mut editor, true, false);
+}
+
+#[test]
+fn synthetic_pitch_fx_gui_octave_and_lock_use_shared_actions() {
+    use variax_workbench::workbench_hd_pitch_fx::{PitchFx, SyntheticSend, pitch_display};
+    let mut tab = FAMILY
+        .open(
+            &EditorDefaults {
+                artwork: PathBuf::new(),
+                preferences: None,
+                startup_panel: None,
+            },
+            TabSource::New,
+        )
+        .unwrap();
+    let editor = (&mut *tab as &mut dyn std::any::Any)
+        .downcast_mut::<WorkbenchHdTab>()
+        .unwrap();
+    editor.fake_pitch_fx = Some(PitchFx::new([-0.2; 6], [0.5; 6]).unwrap());
+    let ctx = egui::Context::default();
+    let draw = |editor: &mut WorkbenchHdTab, events| {
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1024.0, 768.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| super::dialogs::strings(ui, editor));
+            },
+        );
+    };
+    let click = |editor: &mut WorkbenchHdTab, key: &str| {
+        let pos = editor.pitch_rects[key].center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        draw(editor, vec![egui::Event::PointerMoved(pos), button(true)]);
+        draw(editor, vec![button(false)]);
+        draw(editor, vec![]);
+    };
+    draw(editor, vec![]);
+    draw(editor, vec![]);
+    click(editor, "octave0");
+    click(editor, "Cents Lock");
+    let model = editor.fake_pitch_fx.as_ref().unwrap();
+    assert_eq!(pitch_display(model.pitch()[0]).cents, -20);
+    assert!(pitch_display(model.pitch()[0]).octave);
+    assert!(model.cents_lock());
+    assert!(matches!(model.sends(), [SyntheticSend::Pitch { .. }]));
 }

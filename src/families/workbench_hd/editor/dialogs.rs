@@ -70,6 +70,30 @@ pub(super) fn strings(ui: &mut egui::Ui, editor: &mut WorkbenchHdTab) {
                 }
             }
         });
+        if editor.fake_pitch_fx.is_none() {
+            let start =
+                chrome::toolbar_button(ui, "Simulate Pitch FX…", true, "Offline simulation only.");
+            if let Some(input) = button_input(&start) {
+                let read = |offset| {
+                    std::array::from_fn(|string| {
+                        ParameterKey::new("PIFX", string as u32 + offset)
+                            .ok()
+                            .and_then(|key| editor.drafts.active()?.value(key))
+                            .and_then(|value| match value {
+                                ParameterValue::Float(value) if value.is_finite() => Some(value),
+                                _ => None,
+                            })
+                            .unwrap_or(0.0)
+                    })
+                };
+                editor.fake_pitch_fx =
+                    variax_workbench::workbench_hd_pitch_fx::PitchFx::new(read(1), read(7)).ok();
+                variax_workbench::workbench_hd_pitch_fx::PitchFx::record_start(
+                    input,
+                    &Operation::begin(Endpoint::WorkbenchHd),
+                );
+            }
+        }
         egui::Grid::new("workbench-hd-strings-grid")
             .striped(true)
             .show(ui, |ui| {
@@ -78,24 +102,138 @@ pub(super) fn strings(ui: &mut egui::Ui, editor: &mut WorkbenchHdTab) {
                 }
                 ui.end_row();
                 for (index, name) in ["Lo E", "A", "D", "G", "B", "Hi E"].into_iter().enumerate() {
+                    let string = 5 - index;
                     ui.label(name);
-                    let display = |group, offset| {
-                        ParameterKey::new(group, (5 - index) as u32 + offset)
-                            .ok()
-                            .and_then(|key| editor.drafts.active()?.value(key))
-                            .and_then(|value| match value {
-                                ParameterValue::Float(value) => Some(format!("{value:.1}")),
-                                _ => None,
-                            })
-                            .unwrap_or_else(|| "—".into())
-                    };
-                    ui.label(display("ALTT", 1));
-                    ui.label(display("PIFX", 1));
-                    ui.label("—");
-                    ui.label(display("PIFX", 7));
+                    let tuning = ParameterKey::new("ALTT", string as u32 + 1)
+                        .ok()
+                        .and_then(|key| editor.drafts.active()?.value(key))
+                        .and_then(|value| match value {
+                            ParameterValue::Float(value) => Some(format!("{value:.1}")),
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| "—".into());
+                    ui.label(tuning);
+                    if let Some(model) = editor.fake_pitch_fx.as_mut() {
+                        use variax_workbench::ui::interaction::drag_value;
+                        use variax_workbench::workbench_hd_pitch_fx::{
+                            PitchFxAction, pitch_display,
+                        };
+                        let view = pitch_display(model.pitch()[string]);
+                        let toggle = chrome::toolbar_button(
+                            ui,
+                            if view.octave { "+12 on" } else { "+12 off" },
+                            true,
+                            "",
+                        );
+                        #[cfg(test)]
+                        editor
+                            .pitch_rects
+                            .insert(format!("octave{string}"), toggle.rect);
+                        if let Some(input) = button_input(&toggle) {
+                            let _ = model.apply(
+                                PitchFxAction::Octave {
+                                    string,
+                                    enabled: !view.octave,
+                                },
+                                input,
+                                &Operation::begin(Endpoint::WorkbenchHd),
+                            );
+                        }
+                        let mut cents = view.cents;
+                        let cents_output = drag_value(ui, &mut cents, |field| {
+                            field
+                                .range(-100..=if view.octave { 0 } else { 100 })
+                                .speed(1.0)
+                        });
+                        if let Some(change) = cents_output.change {
+                            let _ = model.apply(
+                                PitchFxAction::Cents {
+                                    string,
+                                    cents: change.new,
+                                },
+                                change.input,
+                                &Operation::begin(Endpoint::WorkbenchHd),
+                            );
+                        }
+                        let mut mix = model.mix_percent(string);
+                        let mix_output = drag_value(ui, &mut mix, |field| {
+                            field.range(0..=100).speed(1.0).suffix("%")
+                        });
+                        if let Some(change) = mix_output.change {
+                            let _ = model.apply(
+                                PitchFxAction::Mix {
+                                    string,
+                                    percent: change.new,
+                                },
+                                change.input,
+                                &Operation::begin(Endpoint::WorkbenchHd),
+                            );
+                        }
+                    } else {
+                        let get = |offset| {
+                            ParameterKey::new("PIFX", string as u32 + offset)
+                                .ok()
+                                .and_then(|key| editor.drafts.active()?.value(key))
+                                .and_then(|value| match value {
+                                    ParameterValue::Float(value) => Some(value),
+                                    _ => None,
+                                })
+                        };
+                        if let Some(value) = get(1).filter(|value| value.is_finite()) {
+                            let view =
+                                variax_workbench::workbench_hd_pitch_fx::pitch_display(value);
+                            ui.label(if view.octave { "+12" } else { "Off" });
+                            ui.label(format!("{:+}", view.cents));
+                        } else {
+                            ui.label("—");
+                            ui.label("—");
+                        }
+                        ui.label(get(7).map_or_else(|| "—".into(), |value| format!("{value:.1}")));
+                    }
                     ui.end_row();
                 }
             });
+        if let Some(model) = editor.fake_pitch_fx.as_mut() {
+            use variax_workbench::workbench_hd_pitch_fx::PitchFxAction;
+            ui.label("Offline Pitch FX simulation");
+            let preset = chrome::toolbar_button(
+                ui,
+                "Simulate preset send",
+                true,
+                "Synthetic transcript only.",
+            );
+            if let Some(input) = button_input(&preset) {
+                let action = PitchFxAction::Preset {
+                    pitch: *model.pitch(),
+                    mix: *model.mix(),
+                };
+                let _ = model.apply(action, input, &Operation::begin(Endpoint::WorkbenchHd));
+            }
+            ui.horizontal(|ui| {
+                for (label, locked, cents) in [
+                    ("Cents Lock", model.cents_lock(), true),
+                    ("Mix Lock", model.mix_lock(), false),
+                ] {
+                    let response = chrome::toolbar_button(
+                        ui,
+                        &format!("{label}: {}", if locked { "on" } else { "off" }),
+                        true,
+                        "",
+                    );
+                    #[cfg(test)]
+                    editor.pitch_rects.insert(label.to_owned(), response.rect);
+                    if let Some(input) = button_input(&response) {
+                        let action = if cents {
+                            PitchFxAction::CentsLock(!locked)
+                        } else {
+                            PitchFxAction::MixLock(!locked)
+                        };
+                        let _ =
+                            model.apply(action, input, &Operation::begin(Endpoint::WorkbenchHd));
+                    }
+                }
+            });
+        }
     });
 }
 

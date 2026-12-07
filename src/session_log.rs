@@ -147,6 +147,19 @@ pub enum WorkbenchHdIntent {
         count: usize,
     },
     CloseHdTuningSimulation,
+    StartHdPitchSimulation,
+    HdPitchOctave {
+        string: usize,
+    },
+    HdPitchCents {
+        string: usize,
+    },
+    HdPitchMix {
+        string: usize,
+    },
+    HdPitchCentsLock,
+    HdPitchMixLock,
+    HdPitchPreset,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]

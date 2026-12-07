@@ -103,6 +103,7 @@ gui_inventory! {
       workbench(W::Wb2DialogView) => [ViewPickups, ViewStrings, OpenStringLevels, OpenAltTunings, CloseHdDialog,];
       workbench(W::Wb2DownloadAll) => [DownloadHdLibrary, CancelHdDownload,];
       workbench(W::Wb2LevelSimulation) => [HdStringLevel, StoreHdStringLevels, CancelHdStringLevels,];
+      workbench(W::Wb2PitchSimulation) => [StartHdPitchSimulation, HdPitchOctave, HdPitchCents, HdPitchMix, HdPitchCentsLock, HdPitchMixLock, HdPitchPreset,];
       workbench(W::Wb2TuningSimulation) => [SelectHdGuitarTuning, SelectHdUserTuning, CopyHdTuningToUser, BeginHdUserTuningRename, CancelHdUserTuningRename, RenameHdUserTuning, DeleteHdUserTunings, CloseHdTuningSimulation,];
     }
     Control {

@@ -62,7 +62,13 @@ impl ProductFamily for Family {
                 (Some(file), drafts)
             }
         };
-        Ok(Box::new(WorkbenchHdTab {
+        Ok(Box::new(WorkbenchHdTab::new(file, drafts)))
+    }
+}
+
+impl WorkbenchHdTab {
+    fn new(file: Option<Document>, drafts: Drafts) -> Self {
+        Self {
             drafts,
             file,
             factory_names: Vec::new(),
@@ -73,6 +79,9 @@ impl ProductFamily for Family {
             rescan_requested: false,
             strings_visible: false,
             dialog: None,
+            fake_pitch_fx: None,
+            #[cfg(test)]
+            pitch_rects: Default::default(),
             fake_levels: None,
             fake_level_link: None,
             close_release: None,
@@ -88,7 +97,7 @@ impl ProductFamily for Family {
             level_rects: Default::default(),
             #[cfg(test)]
             tuning_rects: Default::default(),
-        }))
+        }
     }
 }
 
@@ -103,6 +112,9 @@ pub(super) struct WorkbenchHdTab {
     rescan_requested: bool,
     strings_visible: bool,
     dialog: Option<dialogs::Dialog>,
+    fake_pitch_fx: Option<variax_workbench::workbench_hd_pitch_fx::PitchFx>,
+    #[cfg(test)]
+    pitch_rects: std::collections::HashMap<String, egui::Rect>,
     fake_levels: Option<variax_workbench::workbench_hd_dialogs::FakeLevelDialog>,
     fake_level_link: Option<variax_workbench::workbench_hd_dialogs::FakeLevelLink>,
     close_release: Option<Result<(), String>>,
