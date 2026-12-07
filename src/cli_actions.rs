@@ -203,6 +203,27 @@ mod tests {
     }
 
     #[test]
+    fn inflight_podxt_undo_and_cancel_are_tracked_as_pending() {
+        let rows = inventory_rows();
+        for name in [
+            "PodxtAction::UndoStageEdit · while a direct edit is in flight",
+            "PodxtAction::CancelLiveUndo · while a direct edit is in flight",
+        ] {
+            assert!(
+                rows.iter()
+                    .any(|(row, coverage)| row == &format!("`{name}`")
+                        && matches!(
+                            coverage,
+                            Coverage::Pending {
+                                issue: 556,
+                                split: Split::LiveEdits
+                            }
+                        ))
+            );
+        }
+    }
+
+    #[test]
     fn action_and_capability_inventory_rows_have_documented_coverage() {
         fn validate(coverage: Coverage) {
             match coverage {

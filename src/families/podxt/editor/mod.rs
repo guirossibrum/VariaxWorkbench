@@ -4078,6 +4078,18 @@ impl FamilyTab for PodxtEditor {
         self.file_history_available(action)
     }
 
+    fn history_while_busy(&self, action: HistoryAction) -> bool {
+        #[cfg(feature = "usb")]
+        {
+            self.stage_is_current() && self.live.pending_direct_undo_available(action)
+        }
+        #[cfg(not(feature = "usb"))]
+        {
+            let _ = action;
+            false
+        }
+    }
+
     fn run_history(
         &mut self,
         action: HistoryAction,

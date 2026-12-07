@@ -346,7 +346,9 @@ impl Workbench {
                 .and_then(|id| self.tabs.index(id))
                 .is_some_and(|index| {
                     let editor = &self.tabs.entries[index].editor;
-                    !editor.busy() && !editor.blocking_prompt() && editor.history_available(action)
+                    (!editor.busy() || editor.history_while_busy(action))
+                        && !editor.blocking_prompt()
+                        && editor.history_available(action)
                 })
     }
 

@@ -40,6 +40,20 @@ macro_rules! gui_inventory {
 // Desktop metadata and family-specific coverage for shared actions.
 const DESKTOP_METADATA: &[(&str, Coverage)] = &[
     (
+        "PodxtAction::UndoStageEdit · while a direct edit is in flight",
+        Coverage::Pending {
+            issue: 556,
+            split: Split::LiveEdits,
+        },
+    ),
+    (
+        "PodxtAction::CancelLiveUndo · while a direct edit is in flight",
+        Coverage::Pending {
+            issue: 556,
+            split: Split::LiveEdits,
+        },
+    ),
+    (
         "Workbench HD Save As · edited drafts",
         workbench(W::WorkbenchHdEdit),
     ),

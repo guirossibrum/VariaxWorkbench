@@ -3576,3 +3576,652 @@ fn queued_direct_edits_wait_for_completion_and_cancel_stale_work() {
         }
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn ordinary_undo_is_available_during_held_send_and_cancel_keeps_the_completed_edit() {
+    use variax_workbench::{
+        HistoryAction,
+        podxt_live_actions::direct::{Intent, Transaction},
+    };
+    struct Wire(Rc<RefCell<Vec<Vec<u8>>>>);
+    impl Link for Wire {
+        fn path(&self) -> MidiPath {
+            MidiPath::PodxtMidi
+        }
+        fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+            self.0.borrow_mut().push(bytes.to_vec());
+            Ok(())
+        }
+        fn read(&mut self, _: Duration) -> Result<Option<Vec<u8>>, String> {
+            Ok(None)
+        }
+        fn elapsed(&self) -> Duration {
+            Duration::ZERO
+        }
+        fn pause(&mut self, _: Duration) {}
+    }
+    let ctx = egui::Context::default();
+    let (mut app, _) = current_fixture(&ctx);
+    let writes = Rc::new(RefCell::new(Vec::new()));
+    let waiting = Rc::new(RefCell::new(VecDeque::new()));
+    {
+        let panel = &mut app.podxt_mut().live;
+        panel.advanced_edits = false;
+        panel.live_editing = true;
+        let before = podxt::EditorBuffer {
+            channel: panel.snapshot.channel.unwrap(),
+            tone: panel.snapshot.tone.clone().unwrap(),
+            packs: Packs(4),
+        };
+        panel.editor.accept_follow(before.clone());
+        panel.update_playing(before);
+        let device = panel.device.clone().unwrap();
+        let generation =
+            detection::ordered::ChannelGeneration::for_test(device.attachment.clone(), 1);
+        panel.test_direct_generation = Some(generation);
+        panel.test_direct_transport =
+            Some(Box::new(|_, _| panic!("no synchronous restore should run")));
+        let sent = Rc::clone(&writes);
+        let pending = Rc::clone(&waiting);
+        panel.test_async_direct = Some(Box::new(move |transaction: Transaction, amp_defaults| {
+            let mut wire = Wire(Rc::clone(&sent));
+            let mut quiet = Quiet;
+            let mut session =
+                MidiSession::new(&mut wire, &hardware_gates::PodxtEditorWrite, &mut quiet);
+            let result = transaction.send(&mut session, amp_defaults, &mut false);
+            let (ticket, finish) = detection::ordered::RetainedCompletion::for_test();
+            pending.borrow_mut().push_back((finish, result));
+            Ok(ticket)
+        }));
+        let log = CommandLog::begin(&ctx, PodxtAction::DirectEdit);
+        assert_eq!(
+            panel.direct_edit(
+                Intent::Parameters(vec![("DRIVE".into(), 0.25_f32.to_bits())]),
+                false,
+                true,
+                &log
+            ),
+            Disposition::Queued
+        );
+        panel.poll(&ctx);
+        assert_eq!(writes.borrow().len(), 1);
+        assert_eq!(
+            panel.direct_edit(
+                Intent::Parameters(vec![("BASS".into(), 0.5_f32.to_bits())]),
+                false,
+                true,
+                &log
+            ),
+            Disposition::Queued
+        );
+    }
+    let audit = EditorLog::attach(&ctx, &mut app);
+    app.session_log_panel.use_log(audit.sink.clone());
+    assert!(app.podxt().history_while_busy(HistoryAction::Undo));
+    assert!(!app.podxt().history_while_busy(HistoryAction::Redo));
+    let shortcut = egui::Modifiers {
+        command: true,
+        ctrl: true,
+        ..Default::default()
+    };
+    let key = |pressed| egui::Event::Key {
+        key: egui::Key::Z,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: shortcut,
+    };
+    for pressed in [true, false] {
+        let _ = ctx.run(
+            egui::RawInput {
+                modifiers: shortcut,
+                events: vec![key(pressed)],
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 820.0))),
+                ..Default::default()
+            },
+            |ctx| app.render(ctx),
+        );
+    }
+    assert!(app.podxt().live.pending_direct_undo().is_some());
+    for pressed in [true, false] {
+        let _ = ctx.run(
+            egui::RawInput {
+                modifiers: shortcut,
+                events: vec![key(pressed)],
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 820.0))),
+                ..Default::default()
+            },
+            |ctx| app.render(ctx),
+        );
+    }
+    assert!(app.podxt().live.pending_direct_undo().is_some());
+    assert_eq!(
+        waiting.borrow().len(),
+        1,
+        "duplicate Undo cannot start another operation"
+    );
+    assert!(
+        !app.podxt()
+            .live
+            .direct_queue
+            .iter()
+            .any(|item| matches!(item, QueuedDirect::Edit { .. })),
+        "unsent controls were discarded"
+    );
+    assert!(
+        !app.podxt().history_while_busy(HistoryAction::Undo),
+        "only one Undo may be queued"
+    );
+    let frame = render_stage(&ctx, &mut app, vec![]);
+    assert!(visible_text(&frame, "Cancel pending Undo").is_some());
+    click_text(&ctx, &mut app, "Cancel pending Undo");
+    assert!(app.podxt().live.pending_direct_undo().is_none());
+    let (finish, result) = waiting.borrow_mut().pop_front().unwrap();
+    finish.send(Some(result)).unwrap();
+    app.podxt_mut().live.poll(&ctx);
+    assert_eq!(
+        writes.borrow().len(),
+        1,
+        "cancel does not restore or send queued edits"
+    );
+    assert_ne!(
+        app.podxt()
+            .live
+            .editor
+            .direct_current()
+            .unwrap()
+            .tone
+            .cc(13),
+        0
+    );
+    let rows = audit.read(&["Playing Tone"]);
+    assert!(
+        rows.iter()
+            .any(|row| row["podxt_action"] == "undo_stage_edit" && row["disposition"] == "queued")
+    );
+    assert!(
+        rows.iter()
+            .any(|row| row["podxt_action"] == "cancel_live_undo"
+                && row["disposition"] == "cancelled")
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn ordinary_undo_discards_unsent_direct_intents_without_sending() {
+    use variax_workbench::{HistoryAction, podxt_live_actions::direct::Intent};
+    let ctx = egui::Context::default();
+    let (mut app, _) = current_fixture(&ctx);
+    let panel = &mut app.podxt_mut().live;
+    panel.advanced_edits = false;
+    panel.live_editing = true;
+    let before = podxt::EditorBuffer {
+        channel: panel.snapshot.channel.unwrap(),
+        tone: panel.snapshot.tone.clone().unwrap(),
+        packs: Packs(4),
+    };
+    panel.editor.accept_follow(before.clone());
+    panel.update_playing(before.clone());
+    let device = panel.device.clone().unwrap();
+    panel.test_direct_generation = Some(detection::ordered::ChannelGeneration::for_test(
+        device.attachment,
+        1,
+    ));
+    panel.test_direct_transport = Some(Box::new(|_, _| panic!("must not run synchronous send")));
+    panel.test_async_direct = Some(Box::new(|_, _| panic!("must not dispatch an unsent edit")));
+    let log = CommandLog::begin(&ctx, PodxtAction::DirectEdit);
+    assert_eq!(
+        panel.direct_edit(
+            Intent::Parameters(vec![("DRIVE".into(), 0.25_f32.to_bits())]),
+            false,
+            true,
+            &log
+        ),
+        Disposition::Queued
+    );
+    assert!(panel.history_available(HistoryAction::Undo));
+    let undo = CommandLog::begin(&ctx, PodxtAction::UndoStageEdit);
+    panel.restore_history(HistoryAction::Undo, &undo);
+    assert!(panel.pending_direct_undo().is_none());
+    assert!(!panel.direct_busy());
+    assert_eq!(panel.editor.direct_current().unwrap().tone, before.tone);
+    assert_eq!(
+        panel.message.as_deref(),
+        Some("Pending live edits discarded.")
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn ordinary_pending_undo_is_cancelled_when_the_held_send_loses_proof() {
+    use variax_workbench::{
+        HistoryAction,
+        podxt_live_actions::direct::{Intent, Transaction},
+    };
+    struct Wire(Rc<RefCell<Vec<Vec<u8>>>>);
+    impl Link for Wire {
+        fn path(&self) -> MidiPath {
+            MidiPath::PodxtMidi
+        }
+        fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+            self.0.borrow_mut().push(bytes.to_vec());
+            Ok(())
+        }
+        fn read(&mut self, _: Duration) -> Result<Option<Vec<u8>>, String> {
+            Ok(None)
+        }
+        fn elapsed(&self) -> Duration {
+            Duration::ZERO
+        }
+        fn pause(&mut self, _: Duration) {}
+    }
+    for mode in [
+        "failed",
+        "physical",
+        "disconnect",
+        "reply_uncertain",
+        "reply_pending",
+        "restore_failed",
+        "restore_stale",
+        "history_changed",
+        "same_snapshot",
+    ] {
+        let ctx = egui::Context::default();
+        let (mut app, _) = current_fixture(&ctx);
+        let panel = &mut app.podxt_mut().live;
+        panel.advanced_edits = false;
+        panel.live_editing = true;
+        let before = podxt::EditorBuffer {
+            channel: panel.snapshot.channel.unwrap(),
+            tone: panel.snapshot.tone.clone().unwrap(),
+            packs: Packs(4),
+        };
+        panel.editor.accept_follow(before.clone());
+        panel.update_playing(before);
+        let device = panel.device.clone().unwrap();
+        panel.test_direct_generation = Some(detection::ordered::ChannelGeneration::for_test(
+            device.attachment.clone(),
+            1,
+        ));
+        panel.test_direct_transport = Some(Box::new(|_, _| panic!("stale Undo must not restore")));
+        let writes = Rc::new(RefCell::new(Vec::new()));
+        let pending = Rc::new(RefCell::new(VecDeque::new()));
+        let sent = Rc::clone(&writes);
+        let completions = Rc::clone(&pending);
+        panel.test_async_direct = Some(Box::new(move |transaction: Transaction, amp_defaults| {
+            let mut wire = Wire(Rc::clone(&sent));
+            let mut quiet = Quiet;
+            let mut session =
+                MidiSession::new(&mut wire, &hardware_gates::PodxtEditorWrite, &mut quiet);
+            let result = transaction.send(&mut session, amp_defaults, &mut false);
+            let (ticket, finish) = detection::ordered::RetainedCompletion::for_test();
+            completions.borrow_mut().push_back((finish, result));
+            Ok(ticket)
+        }));
+        let log = CommandLog::begin(&ctx, PodxtAction::DirectEdit);
+        assert_eq!(
+            panel.direct_edit(
+                Intent::Parameters(vec![("DRIVE".into(), 0.25_f32.to_bits())]),
+                false,
+                true,
+                &log
+            ),
+            Disposition::Queued
+        );
+        panel.poll(&ctx);
+        let undo = CommandLog::begin(&ctx, PodxtAction::UndoStageEdit);
+        panel.restore_history(HistoryAction::Undo, &undo);
+        assert!(panel.pending_direct_undo().is_some(), "{mode}");
+        let (finish, result) = pending.borrow_mut().pop_front().unwrap();
+        if mode.starts_with("restore_") {
+            finish.send(Some(result)).unwrap();
+            panel.poll_direct(&ctx);
+            assert!(panel.direct_restoring(), "{mode}");
+            let (finish, result) = pending.borrow_mut().pop_front().unwrap();
+            if mode == "restore_failed" {
+                finish
+                    .send(Some(Err("fake restore failure".into())))
+                    .unwrap();
+            } else {
+                panel.test_direct_generation = Some(
+                    detection::ordered::ChannelGeneration::for_test(device.attachment.clone(), 3),
+                );
+                finish.send(Some(result)).unwrap();
+            }
+            panel.poll_direct(&ctx);
+            assert!(!panel.direct_busy(), "{mode}");
+            assert!(panel.editor.playing_unverified(), "{mode}");
+            assert_eq!(
+                writes.borrow().len(),
+                2,
+                "{mode} must not retry the restore"
+            );
+            assert!(
+                panel
+                    .message
+                    .as_deref()
+                    .is_some_and(|text| text.contains("Undo cancelled")),
+                "{mode}"
+            );
+            continue;
+        }
+        match mode {
+            "failed" => finish.send(Some(Err("fake failure".into()))).unwrap(),
+            "physical" => {
+                panel.test_direct_generation = Some(
+                    detection::ordered::ChannelGeneration::for_test(device.attachment, 2),
+                );
+                finish.send(Some(result)).unwrap();
+            }
+            "disconnect" => {
+                panel.device = None;
+                finish.send(Some(result)).unwrap();
+            }
+            "reply_uncertain" => finish.send(None).unwrap(),
+            "reply_pending" => {
+                panel.editor.reply_pending.store(true, Ordering::Release);
+                finish.send(Some(result)).unwrap();
+            }
+            "history_changed" => {
+                let mut altered = panel.editor.direct_current().unwrap().clone();
+                altered.tone.raw[52] ^= 1;
+                panel.editor.record_direct_history(&altered, false);
+                finish.send(Some(result)).unwrap();
+            }
+            "same_snapshot" => {
+                let current = panel.editor.direct_current().unwrap().clone();
+                panel.editor.accept_follow(current);
+                finish.send(Some(result)).unwrap();
+            }
+            _ => unreachable!(),
+        }
+        panel.poll_direct(&ctx);
+        assert!(panel.pending_direct_undo().is_none(), "{mode}");
+        assert_eq!(writes.borrow().len(), 1, "{mode} sent a stale restore");
+        assert!(
+            panel
+                .message
+                .as_deref()
+                .is_some_and(|text| text.contains("Undo cancelled")),
+            "{mode}"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn queued_ordinary_undo_restores_the_whole_drag_and_keeps_earlier_history() {
+    use variax_workbench::{
+        HistoryAction,
+        podxt_live_actions::direct::{Intent, Transaction},
+    };
+    struct Wire(Rc<RefCell<Vec<Vec<u8>>>>);
+    impl Link for Wire {
+        fn path(&self) -> MidiPath {
+            MidiPath::PodxtMidi
+        }
+        fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+            self.0.borrow_mut().push(bytes.to_vec());
+            Ok(())
+        }
+        fn read(&mut self, _: Duration) -> Result<Option<Vec<u8>>, String> {
+            Ok(None)
+        }
+        fn elapsed(&self) -> Duration {
+            Duration::ZERO
+        }
+        fn pause(&mut self, _: Duration) {}
+    }
+    let ctx = egui::Context::default();
+    let (mut app, _) = current_fixture(&ctx);
+    let writes = Rc::new(RefCell::new(Vec::new()));
+    let waiting = Rc::new(RefCell::new(VecDeque::new()));
+    let prior;
+    {
+        let panel = &mut app.podxt_mut().live;
+        panel.advanced_edits = false;
+        panel.live_editing = true;
+        let before = podxt::EditorBuffer {
+            channel: panel.snapshot.channel.unwrap(),
+            tone: panel.snapshot.tone.clone().unwrap(),
+            packs: Packs(4),
+        };
+        panel.editor.accept_follow(before.clone());
+        panel.update_playing(before);
+        let sent = Rc::clone(&writes);
+        panel.test_direct_transport =
+            Some(Box::new(move |transaction: Transaction, amp_defaults| {
+                let mut wire = Wire(Rc::clone(&sent));
+                let mut quiet = Quiet;
+                let mut session =
+                    MidiSession::new(&mut wire, &hardware_gates::PodxtEditorWrite, &mut quiet);
+                transaction.send(&mut session, amp_defaults, &mut false)
+            }));
+        let log = CommandLog::begin(&ctx, PodxtAction::DirectEdit);
+        assert_eq!(
+            panel.direct_edit(
+                Intent::Parameters(vec![("BASS".into(), 0.5_f32.to_bits())]),
+                false,
+                false,
+                &log
+            ),
+            Disposition::Applied
+        );
+        prior = panel.editor.direct_current().unwrap().clone();
+        assert!(panel.editor.history_available(HistoryAction::Undo));
+        assert_eq!(
+            panel.direct_edit(
+                Intent::Parameters(vec![("DRIVE".into(), 0.125_f32.to_bits())]),
+                false,
+                true,
+                &log
+            ),
+            Disposition::Applied
+        );
+        let device = panel.device.clone().unwrap();
+        panel.test_direct_generation = Some(detection::ordered::ChannelGeneration::for_test(
+            device.attachment,
+            1,
+        ));
+        let sent = Rc::clone(&writes);
+        let completions = Rc::clone(&waiting);
+        panel.test_async_direct = Some(Box::new(move |transaction: Transaction, amp_defaults| {
+            let mut wire = Wire(Rc::clone(&sent));
+            let mut quiet = Quiet;
+            let mut session =
+                MidiSession::new(&mut wire, &hardware_gates::PodxtEditorWrite, &mut quiet);
+            let result = transaction.send(&mut session, amp_defaults, &mut false);
+            let (ticket, finish) = detection::ordered::RetainedCompletion::for_test();
+            completions.borrow_mut().push_back((finish, result));
+            Ok(ticket)
+        }));
+        assert_eq!(
+            panel.direct_edit(
+                Intent::Parameters(vec![("DRIVE".into(), 0.25_f32.to_bits())]),
+                false,
+                true,
+                &log
+            ),
+            Disposition::Queued
+        );
+        panel.poll(&ctx);
+        assert_eq!(writes.borrow().len(), 3, "the last drag event is held");
+        assert_eq!(
+            panel.direct_edit(
+                Intent::Parameters(vec![("TREBLE".into(), 0.75_f32.to_bits())]),
+                false,
+                true,
+                &log
+            ),
+            Disposition::Queued
+        );
+    }
+    let modifiers = egui::Modifiers {
+        command: true,
+        ctrl: true,
+        ..Default::default()
+    };
+    for pressed in [true, false] {
+        let _ = ctx.run(
+            egui::RawInput {
+                modifiers,
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Z,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers,
+                }],
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 820.0))),
+                ..Default::default()
+            },
+            |ctx| app.render(ctx),
+        );
+    }
+    assert!(app.podxt().live.pending_direct_undo().is_some());
+    assert_eq!(
+        writes.borrow().len(),
+        3,
+        "no restore runs while the edit is held"
+    );
+    let (finish, result) = waiting.borrow_mut().pop_front().unwrap();
+    finish.send(Some(result)).unwrap();
+    app.podxt_mut().live.poll(&ctx);
+    assert!(app.podxt().live.direct_restoring());
+    assert!(
+        !app.podxt().history_while_busy(HistoryAction::Undo),
+        "Undo cannot be queued twice"
+    );
+    assert_eq!(writes.borrow().len(), 4, "exactly one restore is sent");
+    let (finish, result) = waiting.borrow_mut().pop_front().unwrap();
+    finish.send(Some(result)).unwrap();
+    app.podxt_mut().live.poll(&ctx);
+    assert_eq!(
+        app.podxt().live.editor.direct_current().unwrap().tone,
+        prior.tone,
+        "Undo restores the entire drag"
+    );
+    assert!(
+        app.podxt()
+            .live
+            .editor
+            .history_available(HistoryAction::Undo),
+        "the older edit remains undoable"
+    );
+    assert!(
+        app.podxt()
+            .live
+            .editor
+            .history_available(HistoryAction::Redo)
+    );
+    assert_eq!(
+        writes
+            .borrow()
+            .iter()
+            .map(|packet| packet[0] & 0xf0)
+            .collect::<Vec<_>>(),
+        [0xb0, 0xb0, 0xb0, 0xb0],
+        "no Store or channel switch"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn pending_undo_after_noop_send_uses_existing_history_or_stays_noop() {
+    use variax_workbench::{HistoryAction, podxt_live_actions::direct::Transaction};
+    struct Wire(Rc<RefCell<Vec<Vec<u8>>>>);
+    impl Link for Wire {
+        fn path(&self) -> MidiPath {
+            MidiPath::PodxtMidi
+        }
+        fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+            self.0.borrow_mut().push(bytes.to_vec());
+            Ok(())
+        }
+        fn read(&mut self, _: Duration) -> Result<Option<Vec<u8>>, String> {
+            Ok(None)
+        }
+        fn elapsed(&self) -> Duration {
+            Duration::ZERO
+        }
+        fn pause(&mut self, _: Duration) {}
+    }
+    for earlier in [false, true] {
+        let ctx = egui::Context::default();
+        let (mut app, _) = current_fixture(&ctx);
+        let panel = &mut app.podxt_mut().live;
+        panel.advanced_edits = false;
+        panel.live_editing = true;
+        let original = podxt::EditorBuffer {
+            channel: panel.snapshot.channel.unwrap(),
+            tone: panel.snapshot.tone.clone().unwrap(),
+            packs: Packs(4),
+        };
+        panel.editor.accept_follow(original.clone());
+        panel.update_playing(original.clone());
+        if earlier {
+            let mut changed = original.clone();
+            changed.tone.raw[52] = if original.tone.raw[52] == 32 { 64 } else { 32 };
+            panel.editor.record_direct_history(&changed, false);
+            panel.editor.accept_follow_edit(changed.clone(), true);
+            panel.update_playing(changed);
+        }
+        let device = panel.device.clone().unwrap();
+        let generation =
+            detection::ordered::ChannelGeneration::for_test(device.attachment.clone(), 1);
+        panel.test_direct_generation = Some(generation.clone());
+        panel.test_direct_transport = Some(Box::new(|_, _| panic!("must use retained receiver")));
+        let writes = Rc::new(RefCell::new(Vec::new()));
+        let waiting = Rc::new(RefCell::new(VecDeque::new()));
+        let sent = Rc::clone(&writes);
+        let completions = Rc::clone(&waiting);
+        panel.test_async_direct = Some(Box::new(move |transaction: Transaction, amp_defaults| {
+            let mut wire = Wire(Rc::clone(&sent));
+            let mut quiet = Quiet;
+            let mut session =
+                MidiSession::new(&mut wire, &hardware_gates::PodxtEditorWrite, &mut quiet);
+            let result = transaction.send(&mut session, amp_defaults, &mut false);
+            let (ticket, finish) = detection::ordered::RetainedCompletion::for_test();
+            completions.borrow_mut().push_back((finish, result));
+            Ok(ticket)
+        }));
+        let current = panel.editor.direct_current().unwrap().clone();
+        let (target, previous_target) = panel.editor.direct_undo_targets(false).unwrap();
+        let binding = DirectBinding {
+            device,
+            buffer: current,
+            generation,
+        };
+        panel.direct_binding = Some(binding.clone());
+        panel
+            .direct_queue
+            .push_back(QueuedDirect::Undo(Box::new(PendingDirectUndo {
+                binding,
+                target,
+                previous_target,
+                history_revision: panel.editor.history_revision(),
+                log: CommandLog::begin(&ctx, PodxtAction::UndoStageEdit),
+            })));
+        panel.poll_direct(&ctx);
+        if earlier {
+            assert!(
+                panel.direct_restoring(),
+                "the earlier real edit remains the next Undo"
+            );
+            assert_eq!(writes.borrow().len(), 1);
+            let (finish, result) = waiting.borrow_mut().pop_front().unwrap();
+            finish.send(Some(result)).unwrap();
+            panel.poll_direct(&ctx);
+            assert_eq!(panel.editor.direct_current().unwrap().tone, original.tone);
+            assert!(panel.editor.history_available(HistoryAction::Redo));
+        } else {
+            assert!(!panel.direct_busy());
+            assert!(writes.borrow().is_empty());
+            assert_eq!(
+                panel.message.as_deref(),
+                Some("Nothing to undo after the control change.")
+            );
+        }
+    }
+}

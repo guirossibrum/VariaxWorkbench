@@ -114,8 +114,9 @@ Earlier captures from floating windows using test presets with device discovery 
   and macOS.
 - **PODxt editor.** Verified connections open on the playing tone, with saved
   channels beside the stage. The stage, file editor and Tone Locker offer
-  Undo, Redo and Revert to original. Verified edits are retained as per-channel session
-  drafts. Clean channel switches play the saved tone. Returning to an edited
+  Undo, Redo and Revert to original. On a proven retained connection, Undo can
+  wait for an in-flight control edit and be canceled before the restore. Verified
+  edits are retained as per-channel session drafts. Clean channel switches play the saved tone. Returning to an edited
   channel auditions its retained draft, with native verification pending.
   The paired Linux and macOS USB routes can reuse downloaded settings while the
   same receiver covers the

@@ -1137,6 +1137,10 @@ For the ordinary PODxt live stage, use `history undo --yes --confirm`,
 `history revert-to-original --yes --confirm` in the device edit session.
 The session restores changed controls through the direct encoder. Model
 changes use their ordinary merge and keep amp defaults off during restoration.
+The session processes commands synchronously: its `--cancel` declines an Undo
+before it starts and cannot cancel a queued Undo during an in-flight direct
+send. That CLI parity gap is tracked by [#556](https://github.com/guirossibrum/VariaxWorkbench/issues/556);
+an owner decision on a temporary exemption is pending.
 Enter Live or Recover reads a new baseline. The GUI also resets the addressed
 channel’s history after a fresh read or verified store. The staged Locker has
 local `locker-history undo`, `locker-history redo` and
