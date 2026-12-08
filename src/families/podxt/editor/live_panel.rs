@@ -342,6 +342,30 @@ fn library_total(command: ReadCommand) -> usize {
 }
 
 impl LivePanel {
+    pub(super) fn known_installed_packs(&self) -> Option<u8> {
+        self.device.as_ref()?;
+        self.snapshot.packs.map(|packs| packs.0)
+    }
+
+    /// The old device's already-observed packs, only when the attachment changes.
+    pub(super) fn packs_before_device_change(
+        &self,
+        device: Option<&tabs::DeviceTab>,
+    ) -> Option<u8> {
+        let key = device
+            .filter(|tab| {
+                tab.connection == tabs::Connection::Present
+                    && tab.device.key.family_id == "podxt"
+                    && tab.device.support == detection::DeviceSupport::Verified("3.01")
+            })
+            .map(|tab| &tab.device.key);
+        if self.device.is_some() && self.device.as_ref() != key {
+            self.snapshot.packs.map(|packs| packs.0)
+        } else {
+            None
+        }
+    }
+
     /// True when a new verified attachment should take over the stage.
     pub(super) fn set_device(&mut self, device: Option<&tabs::DeviceTab>) -> bool {
         self.device_tab = device.is_some();

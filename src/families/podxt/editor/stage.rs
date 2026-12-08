@@ -326,9 +326,23 @@ impl PodxtEditor {
         use variax_workbench::variax_preferences::{EditorFamily, load};
         if let Some(path) = &self.stage.preferences {
             match load(&EditorFamily::Podxt.settings_path(path)) {
-                Ok(settings) => self.locker.files.apply_preferences(&settings),
+                Ok(settings) => {
+                    self.parameter_panel.packs = settings.podxt_installed_packs;
+                    self.locker.files.apply_preferences(&settings);
+                }
                 Err(error) => self.pod_message = error,
             }
+        }
+    }
+
+    #[cfg(feature = "usb")]
+    pub(super) fn remember_known_packs(&mut self, packs: u8) {
+        self.parameter_panel.packs = packs;
+        if let Some(path) = &self.stage.preferences
+            && let Err(error) =
+                variax_workbench::variax_preferences::remember_podxt_packs(path, packs)
+        {
+            self.pod_message = error;
         }
     }
 

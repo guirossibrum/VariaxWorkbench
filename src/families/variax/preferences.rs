@@ -13,6 +13,7 @@ pub struct Preferences {
     legacy_startup_help: bool,
     pub double_click_opens_editor: bool,
     pub library_home: Option<OsString>,
+    pub podxt_installed_packs: u8,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     optional_dialogs: BTreeSet<String>,
 }
@@ -26,6 +27,7 @@ impl Default for Preferences {
             legacy_startup_help: true,
             double_click_opens_editor: true,
             library_home: None,
+            podxt_installed_packs: 0,
             optional_dialogs: BTreeSet::new(),
         }
     }
@@ -173,6 +175,16 @@ fn update(path: &Path, change: impl FnOnce(&mut Preferences)) -> Result<(), Stri
     Ok(())
 }
 
+/// Remember an already-observed PODxt pack mask for a later editor session.
+pub fn remember_podxt_packs(editor_preferences: &Path, packs: u8) -> Result<(), String> {
+    update(
+        &EditorFamily::Podxt.settings_path(editor_preferences),
+        |settings| {
+            settings.podxt_installed_packs = packs;
+        },
+    )
+}
+
 pub fn save_author(editor_preferences: &Path, author: &str) -> Result<(), String> {
     if let Some(error) = legacy_text_issue(author, false) {
         return Err(error.into());
@@ -283,6 +295,32 @@ mod general_tests {
                 .unwrap()
                 .default_author
                 .is_empty()
+        );
+    }
+    #[test]
+    fn podxt_pack_mask_round_trips_without_changing_other_preferences() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("editor-preferences.txt");
+        let pod = EditorFamily::Podxt.settings_path(&path);
+        assert_eq!(load(&pod).unwrap().podxt_installed_packs, 0);
+        save_general(
+            &path,
+            EditorFamily::Podxt,
+            GeneralChanges {
+                default_author: Some("Author".into()),
+                ..GeneralChanges::default()
+            },
+        )
+        .unwrap();
+        remember_podxt_packs(&path, 0x8d).unwrap();
+        let reopened = load(&pod).unwrap();
+        assert_eq!(reopened.podxt_installed_packs, 0x8d);
+        assert_eq!(reopened.default_author, "Author");
+        assert_eq!(
+            load(&EditorFamily::Variax.settings_path(&path))
+                .unwrap()
+                .podxt_installed_packs,
+            0
         );
     }
 }

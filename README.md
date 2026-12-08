@@ -14,7 +14,7 @@ library sync; broader macOS acceptance is still open. [Product vision](docs/prod
 Rig 1 is a Variax 600 connected by VDI to a PODxt Live on Linux.
 
 - [x] Edit Variax presets offline and save copies.
-- [x] Edit PODxt Live tones offline and save copies.
+- [x] Edit PODxt Live tones offline and save copies, including model-pack selection using the remembered pack mask.
 - [x] Discover and identify both devices on the Linux rig.
 - [x] Read current Variax settings and a complete current preset program
   through the PODxt Live. Settings and the full program are separate reads.

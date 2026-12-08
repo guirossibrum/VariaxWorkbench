@@ -7776,3 +7776,18 @@ fn empty_fixed_bank_actions_keep_the_library_reachable_without_a_selected_tone()
         original
     );
 }
+
+#[test]
+#[cfg(feature = "usb")]
+fn file_editor_loads_remembered_pack_mask_without_device_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("editor-preferences.txt");
+    variax_workbench::variax_preferences::remember_podxt_packs(&path, 4).unwrap();
+    let mut editor = PodxtEditor::new();
+    editor.initialize_stage(Some(path.clone()));
+    assert_eq!(editor.parameter_panel.packs, 4);
+    editor.remember_known_packs(8);
+    let mut reopened = PodxtEditor::new();
+    reopened.initialize_stage(Some(path));
+    assert_eq!(reopened.parameter_panel.packs, 8);
+}

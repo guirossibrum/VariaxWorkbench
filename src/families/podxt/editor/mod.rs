@@ -4223,6 +4223,9 @@ impl FamilyTab for PodxtEditor {
     fn begin_close(&mut self) {
         #[cfg(feature = "usb")]
         {
+            if let Some(packs) = self.live.known_installed_packs() {
+                self.remember_known_packs(packs);
+            }
             self.live.discard_private_text();
             self.live.begin_close();
         }
@@ -4238,6 +4241,9 @@ impl FamilyTab for PodxtEditor {
         self.stage.observe(device);
         #[cfg(feature = "usb")]
         {
+            if let Some(packs) = self.live.packs_before_device_change(device) {
+                self.remember_known_packs(packs);
+            }
             if self.live.set_device(device) {
                 if self.pod_dirty()
                     || self.pod_has_staged_edit()
