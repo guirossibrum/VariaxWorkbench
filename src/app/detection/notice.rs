@@ -27,7 +27,7 @@ pub(in crate::editor) use variax_workbench::podxt_notice::{Notice, PodxtProgram}
 /// Save evidence is shared by the listener and the editor for one USB
 /// attachment. A replacement attachment always gets a new instance.
 #[cfg(feature = "usb")]
-pub(in crate::editor) struct PodxtSaveIngress {
+pub(crate) struct PodxtSaveIngress {
     state: Mutex<SaveState>,
     trace: variax_workbench::session_log::Operation,
     #[cfg(test)]
