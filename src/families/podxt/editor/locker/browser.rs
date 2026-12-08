@@ -790,7 +790,7 @@ impl Browser {
         let close_text =
             variax_workbench::document::bundle_close_message(self.library.is_collection());
         let (text, yes) = match confirm {
-            Confirm::Delete => ("Delete the selected items?", "Delete"),
+            Confirm::Delete => ("Are you sure you want to delete the selected items?", "Yes"),
             Confirm::Unlock => (
                 "Convert this bundle to a collection? A collection cannot be sent as a device bundle.",
                 "Convert",
@@ -805,6 +805,8 @@ impl Browser {
         .show(ctx, |ui| {
             if matches!(confirm, Confirm::Close) {
                 ui.heading("Are you sure?");
+            } else if matches!(confirm, Confirm::Delete) {
+                ui.heading("Delete");
             }
             ui.label(text);
             ui.horizontal(|ui| {

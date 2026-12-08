@@ -496,6 +496,34 @@ fn new_folder_dialog_uses_its_own_name_and_requires_confirmation() {
         library.bank_name(2),
         Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
     );
+    headless.click(&ctx, &mut app, true, "Fresh");
+    headless.click(&ctx, &mut app, true, "Delete selected…");
+    assert!(
+        headless
+            .labels()
+            .contains(&"Are you sure you want to delete the selected items?".into())
+    );
+    headless.click(&ctx, &mut app, true, "Cancel");
+    assert_eq!(
+        app.podxt()
+            .locker
+            .files
+            .browser
+            .as_ref()
+            .unwrap()
+            .library
+            .bank_count(),
+        3
+    );
+    headless.click(&ctx, &mut app, true, "Delete selected…");
+    headless.click(&ctx, &mut app, true, "Yes");
+    let library = &app.podxt().locker.files.browser.as_ref().unwrap().library;
+    assert_eq!(library.bank_count(), 2);
+    assert_eq!(library.bank_name(0), Some("Existing"));
+    assert_eq!(
+        library.bank_name(1),
+        Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    );
 }
 
 #[test]

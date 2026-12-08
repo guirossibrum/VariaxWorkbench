@@ -65,6 +65,15 @@ Vetta slots `0x01030000` and `0x01040000` are not used. Guitar slots
 
 ## What this librarian does
 
+Line 6 Edit 3.06 `L6BundleBrowser.NewFolder` creates an unlocked empty
+`L6PatchBank` after validating a nonempty name of at most 32 UTF-16 units.
+`L6BundleBrowser.Delete` confirms deletion, removes selected unlocked banks,
+and inserts `New Folder` if the collection would otherwise have no banks. The
+existing typed librarian actions and `podxt library add-folder` / `delete`
+share this behavior. The synthetic Line 6 Edit Java reader oracle reopens
+`.l6c` and `.vwb` copies after creating and deleting an empty folder, including
+a five-tone, three-folder fixture with even unknown chunks.
+
 `src/pod_preset.rs` accepts one `FORM/L6PA`, `FORM/L6FS`, or `FORM/L6AS` file
 whose PINF target is `0x0003000A`. A Variax-family id is a cross-family
 rejection. Any other id is rejected and is not treated as a decoded PODxt Live
