@@ -19,6 +19,12 @@ use variax_workbench::{
     },
 };
 
+fn remembered_packs() -> Result<u8, String> {
+    use variax_workbench::variax_preferences::{EditorFamily, default_data_root, load};
+    let path = default_data_root().join("editor-preferences.txt");
+    Ok(load(&EditorFamily::Podxt.settings_path(&path))?.podxt_installed_packs)
+}
+
 pub(super) fn general_author() -> Result<String, String> {
     use variax_workbench::variax_preferences::{EditorFamily, default_data_root, load};
     let path = default_data_root().join("editor-preferences.txt");
@@ -140,7 +146,7 @@ pub(super) fn print_help() -> Result<(), CommandError> {
          --whammy-heel and --whammy-toe accept normalized positions from 0 to 1.\n\
          Offline amp model changes preserve stored controls. --load-amp-defaults and\n\
          --keep-amp-settings are accepted for compatibility and have no effect on file edits.\n\
-         --packs is a bit mask: 1 Metal Shop, 2 Collector Classics, 4 FX Junkie, 8 Bass Expansion.\n\
+         --packs overrides the remembered mask: 1 Metal Shop, 2 Collector Classics, 4 FX Junkie, 8 Bass Expansion.\n\
          Metadata fields: song, guitarist, band, author, pickup-type, pickup-position, style, notes.\n\
          Writes create new files. Removal and EQ reset require --confirm."
     )?;
@@ -206,7 +212,7 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
             controls(
                 &Document::read(input)?,
                 entry,
-                packs.unwrap_or_default(),
+                packs.map_or_else(remembered_packs, Ok)?,
                 block,
             )
         }
@@ -235,7 +241,10 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
         (W::PodxtConvertToLive, [input, output]) => convert_to_live(input, output),
         (W::PodxtCopy, [input, output]) => write_document(input, output, Document::save_copy),
         (W::PodxtEdit, [input, output, options @ ..]) => {
-            let options = EditOptions::parse(options).map_err(CommandError::usage)?;
+            let mut options = EditOptions::parse(options).map_err(CommandError::usage)?;
+            if output != "--cancel" && !options.packs_seen {
+                options.packs = remembered_packs().map_err(CommandError::refused)?;
+            }
             if output != "--cancel" {
                 options
                     .require_confirmation()
@@ -691,6 +700,7 @@ pub(super) fn describe_controls(
 pub(super) struct EditOptions<'a> {
     pub(super) entry: Option<Entry>,
     pub(super) packs: u8,
+    packs_seen: bool,
     confirmed: bool,
     pub(super) edits: Vec<Edit<'a>>,
 }
@@ -752,7 +762,6 @@ impl FxLoopEdit {
 impl<'a> EditOptions<'a> {
     pub(super) fn parse(mut args: &'a [OsString]) -> Result<Self, String> {
         let mut options = Self::default();
-        let mut packs_seen = false;
         while let Some((flag, remaining)) = args.split_first() {
             let take = |count| {
                 remaining
@@ -766,10 +775,10 @@ impl<'a> EditOptions<'a> {
                     options.entry = Some(Entry::parse(utf8(&values[0])?)?);
                     rest
                 }
-                "--packs" if !packs_seen => {
+                "--packs" if !options.packs_seen => {
                     let (values, rest) = take(1)?;
                     options.packs = pack_mask(&values[0])?;
-                    packs_seen = true;
+                    options.packs_seen = true;
                     rest
                 }
                 "--load-amp-defaults" | "--keep-amp-settings" => remaining,

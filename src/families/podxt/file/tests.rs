@@ -11924,12 +11924,13 @@ fn original_model_selection_checks_all_pack_masks_and_keeps_parameter_words() {
         for mask in 0..16 {
             let tone = table_test_tone();
             let control = tone.editor_control(key, mask).unwrap();
-            let expected: Vec<_> = table
+            let mut expected: Vec<_> = table
                 .catalog
                 .iter()
-                .filter(|model| model.block == block && (model.pack == 0 || mask & model.pack != 0))
+                .filter(|model| model.block == block)
                 .map(|model| (model.id, table.model_name(model.id).unwrap()))
                 .collect();
+            expected.sort_by_key(|(id, _)| !podxt_model_is_installed(*id, mask));
             assert_eq!(
                 control
                     .choices
@@ -11953,6 +11954,14 @@ fn original_model_selection_checks_all_pack_masks_and_keeps_parameter_words() {
                     .index;
                 let change = control.direct_change(model.id).unwrap();
                 assert_eq!(change.value, u16::from(expected_index), "{key} {mask}");
+                let mut edited = tone.clone();
+                edited.select_editor_model(key, model.id, mask).unwrap();
+                assert_eq!(
+                    edited.editor_control(key, mask).unwrap().bits,
+                    Some(expected),
+                    "{key} mask {mask} request {:#x}",
+                    model.id
+                );
             }
         }
     }

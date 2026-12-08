@@ -223,7 +223,8 @@ fn create_edit_copy_and_report_a_tone_through_the_shared_editor() {
     let amp = success(cli(["controls", input, "--block", "amp"]));
     assert!(amp.contains("AMP_MODEL\tamp\t"));
     assert!(!amp.contains("TEMPO\t"));
-    assert!(!amp.contains("0x2002f="));
+    assert!(amp.contains("0x2002f="));
+    assert!(amp.find("0x20001=") < amp.find("0x2002f="));
     let packed = success(cli(["controls", input, "--packs", "1", "--block", "amp"]));
     assert!(packed.contains("0x2002f="));
 
@@ -408,9 +409,19 @@ fn validation_confirmation_collisions_and_cancellation_leave_inputs_unchanged() 
         ]),
         "outside the editor domain",
     );
-    refusal(
-        cli(["edit", &tone, &output, "--choice", "AMP_MODEL", "0x2002f"]),
-        "requires an installed pack",
+    let unavailable = temp.path().join("unavailable.l6t");
+    success(cli([
+        "edit",
+        &tone,
+        unavailable.to_str().unwrap(),
+        "--choice",
+        "AMP_MODEL",
+        "0x2002f",
+    ]));
+    let fallback = PodTone::parse(fs::read(unavailable).unwrap()).unwrap();
+    assert_eq!(
+        fallback.editor_control("AMP_MODEL", 0).unwrap().bits,
+        Some(0x0002_0000)
     );
     refusal(
         cli(["remove", &collection, &output, "1:1"]),
@@ -441,7 +452,7 @@ fn validation_confirmation_collisions_and_cancellation_leave_inputs_unchanged() 
     }
     assert!(!fs::exists(output).unwrap());
     assert_eq!(fs::read(tone).unwrap(), original);
-    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 3);
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 4);
 }
 
 #[test]
@@ -2367,4 +2378,51 @@ fn mixed_podxt_view_keeps_existing_homogeneous_admission() {
     assert!(text.contains("PODxt Live"));
     assert!(!text.contains("read-only"));
     assert_eq!(fs::read(source).unwrap(), homogeneous);
+}
+
+#[test]
+fn cli_model_choices_use_the_remembered_mask_or_explicit_override() {
+    use variax_workbench::variax_preferences::remember_podxt_packs;
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("input.l6t");
+    let remembered = dir.path().join("remembered.l6t");
+    let overridden = dir.path().join("overridden.l6t");
+    let invoke = |args: &[&OsStr]| {
+        success(
+            workbench_command!("variax-workbench", dir.path())
+                .arg("podxt")
+                .args(args)
+                .output()
+                .unwrap(),
+        );
+    };
+    invoke(&[OsStr::new("new-tone"), input.as_os_str()]);
+    remember_podxt_packs(&dir.path().join("editor-preferences.txt"), 1).unwrap();
+    invoke(&[
+        OsStr::new("edit"),
+        input.as_os_str(),
+        remembered.as_os_str(),
+        OsStr::new("--choice"),
+        OsStr::new("AMP_MODEL"),
+        OsStr::new("0x2002f"),
+    ]);
+    invoke(&[
+        OsStr::new("edit"),
+        input.as_os_str(),
+        overridden.as_os_str(),
+        OsStr::new("--packs"),
+        OsStr::new("0"),
+        OsStr::new("--choice"),
+        OsStr::new("AMP_MODEL"),
+        OsStr::new("0x2002f"),
+    ]);
+    let read = |path| {
+        PodTone::parse(fs::read(path).unwrap())
+            .unwrap()
+            .editor_control("AMP_MODEL", 0)
+            .unwrap()
+            .bits
+    };
+    assert_eq!(read(remembered), Some(0x0002_002f));
+    assert_eq!(read(overridden), Some(0x0002_0000));
 }

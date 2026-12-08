@@ -266,6 +266,7 @@ pub struct PodControl<'a> {
     pub format: Option<&'a DisplayFormat>,
     pub bits: Option<u32>,
     pub choices: Vec<(u32, Cow<'a, str>)>,
+    packs: u8,
 }
 
 impl PodControl<'_> {
@@ -314,12 +315,13 @@ impl PodControl<'_> {
     }
 
     fn editor_model_selection(&self, id: u32) -> Result<u32, ToneError> {
-        let selected = if self.choices.iter().any(|(choice, _)| id == *choice) {
-            id
-        } else if pod_parameter_table().catalog.iter().any(|model| {
+        let known = pod_parameter_table().catalog.iter().any(|model| {
             Some(model.block.as_str()) == self.parameter.catalog.as_deref() && model.id == id
-        }) {
-            // The editor's pack check substitutes these models before dispatch.
+        });
+        let selected = if known && podxt_model_is_installed(id, self.packs) {
+            id
+        } else if known {
+            // The editor substitutes a default before dispatch.
             match self.parameter.key.as_str() {
                 "AMP_MODEL" => 0x0002_0000,
                 "CAB_MODEL" => 0x0102_0000,
@@ -627,19 +629,19 @@ impl PodTone {
             });
         let bits = self.read_table_bits(row, definition).ok()?;
         let choices = if let Some(block) = &row.catalog {
-            table
+            let mut choices: Vec<_> = table
                 .catalog
                 .iter()
-                .filter(|choice| {
-                    choice.block == *block && (choice.pack == 0 || packs & choice.pack != 0)
-                })
+                .filter(|choice| choice.block == *block)
                 .map(|choice| {
                     (
                         choice.id,
                         Cow::Borrowed(table.model_name(choice.id).expect("catalog label")),
                     )
                 })
-                .collect()
+                .collect();
+            choices.sort_by_key(|(id, _)| !podxt_model_is_installed(*id, packs));
+            choices
         } else if row.key == "TWEAK_PARAM" {
             self.tweak_choices()
         } else {
@@ -659,6 +661,7 @@ impl PodTone {
             format,
             bits,
             choices,
+            packs,
         })
     }
 
@@ -1056,7 +1059,9 @@ impl PodTone {
         let control = self
             .table_control(row, packs)
             .ok_or_else(|| ToneError::format("Model selector is unavailable"))?;
-        if !control.choices.iter().any(|(choice, _)| id == *choice) {
+        if !control.choices.iter().any(|(choice, _)| id == *choice)
+            || !podxt_model_is_installed(id, packs)
+        {
             return Err(ToneError::format(
                 "Model is outside the catalog or requires an installed pack",
             ));
@@ -1085,7 +1090,9 @@ impl PodTone {
                 let choices = candidate
                     .table_control(param, packs)
                     .ok_or_else(|| ToneError::format("Companion model selector is unavailable"))?;
-                if !choices.choices.iter().any(|(model, _)| *model == companion) {
+                if !choices.choices.iter().any(|(model, _)| *model == companion)
+                    || !podxt_model_is_installed(companion, packs)
+                {
                     return Err(ToneError::format(
                         "Companion model is unknown or requires an installed pack",
                     ));

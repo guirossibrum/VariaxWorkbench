@@ -39,6 +39,8 @@ Static inspection of the supplied `L6PODxtParamMap`,
   parameter-format class defines PODxt mic choices. On a PODxt cab change the
   editor refreshes the MIC control from the current patch. This establishes the
   binding, not physical acceptance of every cab/mic pairing.
+- `L6SharcToneEditor.IsModelInstalled` checks `L6PODxtDevice.IsPackInstalled` against the already known mask; `GetInstalledPacks` chooses the last valid observation or `m_default_installed_packs`. `OnDeviceChanged` remembers the old mask in `L6PODxtDevice.installed_packs` and supplies that preference to the next device, defaulting to zero. The preset itself is not an entitlement record. The offline editor and CLI use the app's remembered mask; the existing explicit mask control is a simulation. No additional query is performed for model selection.
+- `L6SharcToneEditor.UpdateModelListOrder` places unavailable choices after available ones. Selecting an unavailable choice follows the source fallback in `OnParamChange`; tests cover all catalog choices under all 16 low-bit masks. This is a file-editor contract, not a device acceptance claim.
 - The control router forwards changed control ids and raw values to
   `L6SharcToneEditor.OnParamChange`. Before the base handler, that method checks
   AMP, CAB and effect-model choices with `IsModelInstalled`; an unavailable
@@ -351,10 +353,7 @@ slots rather than copying that creation behavior.
 `0x01030001..=0x01030016` CAB ids to pack index 8. CAB selector handling
 substitutes `0x01020000` when that check fails. The 25 corrected unconditional ids do not have CAB cases in that switch and reach
 its default-true branch. An offline file contains no authoritative pack state.
-The admitted CAB-choice operation therefore accepts exactly the 25
-default-true ids and rejects pack-gated CAB choices while their eligibility is
-unknown. It never silently applies the source editor's pack fallback, because
-the app cannot evaluate the source's installed-pack condition. `0x01020000` is
+The bounded typed CAB-choice API accepts exactly the 25 default-true ids and rejects pack-gated choices. The generic editor path instead uses the remembered mask and applies the source fallback when the check fails. `0x01020000` is
 itself an explicit listed choice; that is distinct from implicit substitution.
 This is an offline admission boundary, not an entitlement claim.
 
@@ -513,9 +512,7 @@ default for Delay ids `0x02020002`–`0x0202000A`. The five ids
 substitutes that fallback before calling the base handler. This is an
 installation-state branch, not a model-specific parameter reset. The current
 offline tone has no authenticated pack-installation state, so a Rust choice
-list cannot claim those five optional-pack models are available. The
-conservative proposed choices are exactly `0x02020002`–`0x0202000A`; the five
-pack-gated IDs and any non-listed id reject as requested choices. This is an
+list cannot claim those five optional-pack models are available. The bounded typed Delay-choice API accepts `0x02020002`–`0x0202000A`. The generic editor path uses the remembered mask and source fallback for the five gated IDs; non-listed IDs remain rejected. This is an
 offline policy inferred from the source guard, not a claim about entitlement or
 physical support.
 
@@ -706,8 +703,7 @@ current ID to belong to the complete 107-ID static catalog returned by
 `GetAmpModelList` from its 107-entry `AMP_MODELS` initializer, including No
 Amp. The separate 106-entry control table omits only No Amp. This is classification
 of the stored value only; it is not a connected installed-pack query or
-runtime entitlement. Pack-gated catalog members remain raw/lossless current
-values and cannot be requested. An unknown current ID remains raw/lossless and
+runtime entitlement. The bounded typed AMP-choice API cannot request pack-gated catalog members; the generic editor path can request them using the remembered mask and source fallback. An unknown current ID remains raw/lossless and
 cannot gain access to the new choices.
 
 For an admitted request the Rust operation requires FORM/L6PA, PINF target

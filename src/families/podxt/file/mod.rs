@@ -15,6 +15,7 @@ mod iff_edit;
 mod library;
 mod metadata;
 mod mixed_view;
+mod model_packs;
 mod parameters;
 mod startup;
 #[cfg(test)]
@@ -28,6 +29,7 @@ pub use history::*;
 pub use library::*;
 pub use metadata::*;
 pub use mixed_view::*;
+pub use model_packs::{podxt_model_is_installed, podxt_model_pack};
 pub use parameters::*;
 pub use startup::*;
 pub use tone::*;

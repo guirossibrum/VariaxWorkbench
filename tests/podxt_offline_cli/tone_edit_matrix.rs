@@ -128,22 +128,25 @@ fn baseline_v1(suite: &mut Suite) {
             &["--name", "Draft", "--set", "TEMPO", "NaN"],
             "outside the editor domain",
         ),
-        (
-            &["--choice", "AMP_MODEL", "0x2002f"],
-            "requires an installed pack",
-        ),
         (&["--set", "MOD_PARAM5", "42"], "unavailable"),
         (&["--set", "DELAY_PARAM5", "42"], "unavailable"),
     ] {
         suite.edit(&stock, args, Some(message), false);
     }
+    let fallback = suite
+        .edit(&stock, &["--choice", "AMP_MODEL", "0x2002f"], None, false)
+        .unwrap();
+    assert_eq!(
+        PodTone::parse(fallback).unwrap().amp_model_id(),
+        Some(0x20000)
+    );
     let volume = suite
         .edit(&stock, &["--set", "VOL_PEDAL_LEVEL", "42"], None, false)
         .unwrap();
     let volume = PodTone::parse(volume).unwrap();
     let level = volume.editor_control("VOL_PEDAL_LEVEL", 0).unwrap();
     assert_eq!(level.displayed(level.bits.unwrap()), Some(42.0));
-    assert_eq!((suite.keys.len(), suite.accepted, suite.refused), (8, 3, 5));
+    assert_eq!((suite.keys.len(), suite.accepted, suite.refused), (8, 4, 4));
 }
 
 fn word(bytes: &[u8], offset: usize) -> u32 {
@@ -360,7 +363,7 @@ fn saved_tone_cli_edit_matrix() {
             suite.edit(&first, &options, Some("outside the editor domain"), false);
         }
     }
-    for id in ["0x2002f", "0x200ff", "0x1020003"] {
+    for id in ["0x200ff", "0x1020003"] {
         suite.edit(
             &second,
             &["--choice", "AMP_MODEL", id],
@@ -368,12 +371,29 @@ fn saved_tone_cli_edit_matrix() {
             false,
         );
     }
+    let fallback = suite
+        .edit(&second, &["--choice", "AMP_MODEL", "0x2002f"], None, false)
+        .unwrap();
+    exact_tone(
+        fallback,
+        &changes(&second, 0x20000, None, None),
+        "Second tone",
+        &["uninstalled amp"],
+    );
     for packs in ["2", "4", "8"] {
-        suite.edit(
-            &second,
-            &["--packs", packs, "--choice", "AMP_MODEL", "0x2002f"],
-            Some("outside the catalog or requires an installed pack"),
-            false,
+        let fallback = suite
+            .edit(
+                &second,
+                &["--packs", packs, "--choice", "AMP_MODEL", "0x2002f"],
+                None,
+                false,
+            )
+            .unwrap();
+        exact_tone(
+            fallback,
+            &changes(&second, 0x20000, None, None),
+            "Second tone",
+            &["uninstalled amp"],
         );
     }
     for (source, args, reason, occupied) in [
@@ -408,11 +428,11 @@ fn saved_tone_cli_edit_matrix() {
     }
     assert_eq!(
         (suite.keys.len(), suite.accepted, suite.refused),
-        (54, 31, 23)
+        (54, 36, 18)
     );
     assert!(suite.keys.len() >= baseline * 5);
     eprintln!(
-        "PODxt saved tone CLI v1: {baseline} baseline in {baseline_elapsed:?}; 46 added in {:?} (31 accepted, 23 refused overall)",
+        "PODxt saved tone CLI v1: {baseline} baseline in {baseline_elapsed:?}; 46 added in {:?} (36 accepted, 18 refused overall)",
         start.elapsed()
     );
 }

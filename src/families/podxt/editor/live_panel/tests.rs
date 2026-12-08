@@ -985,3 +985,16 @@ fn notification_merge_keeps_the_current_name_and_marks_an_equal_tone_unsynchroni
         Some(&podxt::TonePayload::from_dump(&current).unwrap())
     );
 }
+
+#[test]
+fn pack_cache_uses_only_an_observed_mask_when_attachment_changes() {
+    let ctx = egui::Context::default();
+    let (mut app, _) = connected_fixture(&ctx);
+    let panel = &mut app.podxt_mut().live;
+    assert_eq!(panel.packs_before_device_change(None), None);
+    panel
+        .snapshot
+        .apply(ReadUpdate::Packs(Packs(0x85)), Instant::now());
+    assert_eq!(panel.known_installed_packs(), Some(0x85));
+    assert_eq!(panel.packs_before_device_change(None), Some(0x85));
+}
