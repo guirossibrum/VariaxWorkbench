@@ -762,7 +762,17 @@ impl Bridge {
                                 "Guitar identity reply incomplete; checking again.".into();
                         }
                     }
-                    Guitar::Silent if mac && self.last_notice == Some(Notice::Disconnected) => {
+                    // #565: a silent Mac timed check withdraws previously verified
+                    // guitar proof; initial/discovery silence keeps POD-only startup quiet.
+                    Guitar::Silent
+                        if mac
+                            && (self.last_notice == Some(Notice::Disconnected)
+                                || kind == JobKind::PollLinuxGuitar
+                                    && matches!(
+                                        self.guitar,
+                                        Some((_, GuitarIdentity::Verified(_)))
+                                    )) =>
+                    {
                         self.guitar = None;
                         self.guitar_verification_uncertain = false;
                         self.last_notice = Some(Notice::Disconnected);
@@ -776,7 +786,10 @@ impl Bridge {
                             self.status = "no guitar answered".into();
                         }
                         if mac && self.guitar.is_none() {
-                            let attempt = if kind == JobKind::RefreshGuitar {
+                            let attempt = if matches!(
+                                kind,
+                                JobKind::RefreshGuitar | JobKind::PollLinuxGuitar
+                            ) {
                                 "One Variax identity request went unanswered"
                             } else {
                                 "Two Variax identity requests went unanswered"
@@ -2709,6 +2722,12 @@ impl DetectionService {
                     && let Outcome::Finished { guitar, .. } = &outcome
                 {
                     match guitar {
+                        Guitar::Silent
+                            if trace_job.attachment.registry_id.is_some()
+                                && kind == JobKind::PollLinuxGuitar =>
+                        {
+                            companion.retire_guitar_after_identity();
+                        }
                         Guitar::Silent | Guitar::Incomplete => {
                             companion.withhold_guitar_verification();
                         }
