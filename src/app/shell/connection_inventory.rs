@@ -485,38 +485,6 @@ impl Workbench {
         self.verified_connection_tab(row.current.as_ref()?)
     }
 
-    pub(super) fn skip_startup_sync(&mut self) {
-        for row in self.connection_inventory.rows.values_mut() {
-            match row.sync {
-                Sync::Pending
-                | Sync::Consent
-                | Sync::Approved
-                | Sync::Running(_)
-                | Sync::RetryAt(_) => {
-                    if let Some(entry) = self.tabs.entries.iter_mut().find(|entry| {
-                        entry.device.as_ref().map(|device| &device.device.key)
-                            == row.current.as_ref()
-                            && row.current.is_some()
-                    }) {
-                        entry.editor.cancel_connection_sync();
-                    }
-                    self.connections
-                        .skip(row.attachment, "Startup download skipped");
-                    row.record_sync_reason(
-                        ConnectionOutcome::Cancelled,
-                        ConnectionReason::UserCancelled,
-                    );
-                    row.finish_podxt_wait(ConnectionReason::UserCancelled);
-                    row.trace = None;
-                    row.interrupted = None;
-                    row.cancelled_by_user = false;
-                    row.sync = Sync::Skipped;
-                }
-                Sync::Settled | Sync::Skipped | Sync::CleanupFailed => {}
-            }
-        }
-    }
-
     pub(super) fn connection_family(&self, attachment: Attachment) -> &'static str {
         self.connection_inventory
             .rows

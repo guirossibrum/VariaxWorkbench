@@ -1647,11 +1647,30 @@ impl Workbench {
                 Action::EnterWorkbench | Action::EditOffline | Action::OpenOfflineEditor(_)
             )
         {
-            if action != Action::EnterWorkbench {
-                self.skip_startup_sync();
-            }
             self.startup_connection = false;
-            self.connections.dismiss();
+            if action == Action::EnterWorkbench {
+                self.connections.dismiss();
+            } else {
+                self.connections.continue_in_background();
+                use variax_workbench::session_log::{
+                    ConnectionOutcome, ConnectionRoute, ConnectionStage,
+                };
+                let command = match action {
+                    Action::EditOffline => ShellAction::EditOffline,
+                    Action::OpenOfflineEditor(_) => ShellAction::OpenOfflineEditor,
+                    _ => unreachable!(),
+                };
+                self.shell_invocation(command, ShellInput::Button, "")
+                    .connection(
+                        ConnectionRoute::Unspecified,
+                        ConnectionStage::OpenEditor,
+                        if self.connections.progress_hidden() {
+                            ConnectionOutcome::Background
+                        } else {
+                            ConnectionOutcome::Dismissed
+                        },
+                    );
+            }
             ctx.request_repaint();
         }
         match action {

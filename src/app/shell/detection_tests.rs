@@ -3265,7 +3265,7 @@ fn launch_splash_is_first_then_returns_to_the_movable_popup_after_reconnect() {
 
     let entry_frame = click_sync_label(&ctx, &mut app, "Edit offline");
     assert!(!has_label(&entry_frame.shapes, "Home"));
-    assert_eq!(pod.borrow().cancellations, 1);
+    assert_eq!(pod.borrow().cancellations, 0);
     let home = frame(&ctx, &mut app, vec![]);
     assert!(has_label(&home.shapes, "Home"));
     assert!(!has_label(&home.shapes, "Device connections"));
@@ -3338,6 +3338,95 @@ fn group_checked_release_failure_does_not_start_paired_download() {
 // Exercise a guitar that appears while the PODxt is already reading.
 fn startup_rig_with_fake_downloads() -> StartupRig {
     startup_rig_with_log(None)
+}
+
+#[test]
+fn edit_offline_keeps_both_startup_downloads_running_in_either_order() {
+    use tabs::SyncUpdate::Finished;
+    for pod_finished in [false, true] {
+        let StartupRig {
+            ctx,
+            mut app,
+            pod,
+            guitar,
+            ..
+        } = startup_rig_with_fake_downloads();
+        if pod_finished {
+            pod.borrow_mut().update = Some(Finished(Ok(())));
+            frame(&ctx, &mut app, vec![]);
+            frame(&ctx, &mut app, vec![]);
+            assert_eq!(guitar.borrow().starts, 1);
+        }
+        app.apply_connection_action(Some(connections::Action::EditOffline), &ctx);
+        assert!(!app.startup_connection);
+        assert!(app.connections.progress_hidden());
+        assert_eq!(pod.borrow().cancellations, 0);
+        assert_eq!(guitar.borrow().cancellations, 0);
+        if !pod_finished {
+            pod.borrow_mut().update = Some(Finished(Ok(())));
+            frame(&ctx, &mut app, vec![]);
+            frame(&ctx, &mut app, vec![]);
+        }
+        assert_eq!(guitar.borrow().starts, 1);
+        guitar.borrow_mut().update = Some(Finished(Ok(())));
+        frame(&ctx, &mut app, vec![]);
+        assert!(pod.borrow().complete_library);
+        assert!(guitar.borrow().complete_library);
+        assert_eq!(guitar.borrow().cancellations, 0);
+    }
+}
+
+#[test]
+fn opening_offline_editor_keeps_sync_running_until_explicit_cancel() {
+    let StartupRig {
+        ctx,
+        mut app,
+        pod,
+        guitar,
+        ..
+    } = startup_rig_with_fake_downloads();
+    let attachment = app
+        .connection_inventory
+        .attachment_for_test("8-2.1", "podxt");
+    app.apply_connection_action(Some(connections::Action::OpenOfflineEditor("podxt")), &ctx);
+    assert!(!app.startup_connection);
+    assert!(app.connections.progress_hidden());
+    assert_eq!(pod.borrow().cancellations, 0);
+    app.connection_sync_action(connections::Action::CancelDownload(attachment), &ctx);
+    assert_eq!(pod.borrow().cancellations, 1);
+    assert_eq!(guitar.borrow().cancellations, 0);
+}
+
+#[test]
+fn editing_offline_logs_background_without_cancelling_sync() {
+    use variax_workbench::session_log::{SessionLog, Severity};
+    let folder = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().to_owned()), Severity::Trace);
+    let StartupRig {
+        ctx,
+        mut app,
+        pod,
+        guitar,
+        ..
+    } = startup_rig_with_log(Some(log.clone()));
+    app.apply_connection_action(Some(connections::Action::EditOffline), &ctx);
+    drop(app);
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let records = connection_records(&text);
+    assert!(
+        records
+            .iter()
+            .any(|record| record["stage"] == "open_editor" && record["outcome"] == "background")
+    );
+    assert!(
+        !records
+            .iter()
+            .any(|record| record["outcome"] == "cancelled")
+    );
+    assert_eq!(pod.borrow().cancellations, 0);
+    assert_eq!(guitar.borrow().cancellations, 0);
 }
 
 fn connection_records(text: &str) -> Vec<serde_json::Value> {
@@ -3931,6 +4020,42 @@ fn finish_frame_guitar_download(ctx: &egui::Context, app: &mut Workbench) {
         assert!(Instant::now() < deadline, "no completed guitar download");
         std::thread::yield_now();
         frame(ctx, app, vec![]);
+    }
+}
+
+#[cfg(feature = "usb")]
+#[test]
+fn offline_entry_allows_real_variax_editor_to_publish_after_pod_sync() {
+    for pod_finished in [false, true] {
+        let StartupRig {
+            ctx, mut app, pod, ..
+        } = startup_rig_with_fake_downloads();
+        enable_frame_guitar_reader(&ctx);
+        let entry = &mut app.tabs.entries[1];
+        entry.editor = entry
+            .family
+            .open(&app.defaults, tabs::TabSource::New)
+            .unwrap();
+        if pod_finished {
+            pod.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Ok(())));
+            frame(&ctx, &mut app, vec![]);
+            frame(&ctx, &mut app, vec![]);
+        }
+        app.apply_connection_action(Some(connections::Action::EditOffline), &ctx);
+        if !pod_finished {
+            pod.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Ok(())));
+            frame(&ctx, &mut app, vec![]);
+        }
+        finish_frame_guitar_download(&ctx, &mut app);
+        assert_eq!(pod.borrow().cancellations, 0);
+        #[cfg(target_os = "linux")]
+        {
+            let guitar_tab = app.test_editor_id::<VariaxEditor>();
+            app.tabs.active = Some(guitar_tab);
+            app.variax_mut().use_fake_follow_for_shell_test();
+            frame(&ctx, &mut app, vec![]);
+            assert!(app.variax().fake_follow_is_enabled());
+        }
     }
 }
 
