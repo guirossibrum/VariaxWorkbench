@@ -534,3 +534,30 @@ service point. Word timing, address generation, and bus contention stay
 unmodeled. Opcode `0x5D` stops on the empty receive ring above
 and does not reach `P:0x28B5`. Physical page-wrap, flash faults, and
 real time are outside this model.
+
+## Editor transaction replay (#506)
+
+`JTV_EDITOR_SEQUENCE=1` runs a synthetic all-zero 1,092-word `0x43`,
+slot-zero `0x61`, the store checksum `0x21`, the four edit and four stored
+`0x21` windows, then `0x44`.
+It preserves the process-local flash and memory between returned handlers and
+stops if a request leaves input in the ring. `JTV_PRIVATE_REPLY=1` preserves
+reply bytes locally for a separate selected run. Reply files and memory effects
+are written only beneath the ignored `analysis/jtv-506/runs/` directory; flash
+contents are never saved. The emulator starts each handler with a fresh CPU;
+it does not model host slice pacing or inter-message real time.
+
+Emulated Tyler 2.23: the 6,572-byte `0x43` returned an eight-byte `0x71`
+after 594,937 cycles; `0x61` returned the same reply after 408,336 cycles
+and programmed 3,277 bytes to the in-memory flash. The first reply was
+observed at cycles 590,934 and 408,336 respectively, sampled after up to
+4,000-cycle execution slices. Both replies are `F0 00 01 0C 07 05 71 F7`.
+The checksum returned 35 bytes in 8,005 cycles. Each window `0x21` returned
+963 bytes in 340,294 cycles. `0x44` returned no bytes
+in 4,002 cycles and left two bytes in the receive ring, ending the sequence.
+A separate fresh `0x1B 01` run returned 81 bytes in 8,002 cycles with no
+remaining input. Full reply bytes and hashes are retained locally, not
+published. The silent `0x44` and ring residue do not establish whether an
+original host would proceed or whether a physical device behaves this way.
+Cycle counts depend on the inferred DMA and timer model; they are not elapsed
+real time, proof of device acceptance, or evidence of physical safety.

@@ -81,6 +81,7 @@ fn main() {
     };
     let only = env::var("JTV_ONLY").unwrap_or_default();
 
+    let editor_sequence = env::var("JTV_EDITOR_SEQUENCE").is_ok_and(|value| value == "1");
     let stream_input = env::var("JTV_STREAM_INPUT").is_ok_and(|value| value == "1");
     assert!(
         !stream_input || env::var_os("JTV_SYNTHETIC_HEX").is_none(),
@@ -433,6 +434,52 @@ fn main() {
         });
     }
 
+    if editor_sequence {
+        assert!(
+            !stream_input && env::var_os("JTV_SYNTHETIC_HEX").is_none() && only.is_empty(),
+            "editor sequence cannot be combined with other input selection"
+        );
+        plan.clear();
+        plan.push(Step {
+            id: "editor-upload-43",
+            bytes: upload_43(),
+            budget: 200_000_000,
+            fresh: true,
+            redact: false,
+        });
+        push_hex(
+            &mut plan,
+            "editor-store-61",
+            "f000010c07056100f7",
+            80_000_000,
+            false,
+        );
+        push_hex(
+            &mut plan,
+            "editor-checksum-21",
+            "f000010c07052100090c0c0000000b0c0c000000f7",
+            8_000_000,
+            false,
+        );
+        for (id, hex) in EDIT_WINDOWS.iter().chain(STORED_WINDOWS) {
+            push_hex(&mut plan, id, hex, 20_000_000, false);
+        }
+        push_hex(
+            &mut plan,
+            "editor-read-44",
+            "f000010c0705447ff7",
+            20_000_000,
+            false,
+        );
+        push_hex(
+            &mut plan,
+            "editor-alt-1b",
+            "f000010c07051b01f7",
+            20_000_000,
+            false,
+        );
+    }
+
     let selected = plan
         .iter()
         .any(|step| only.is_empty() || step.id.contains(&only));
@@ -485,6 +532,17 @@ fn main() {
         );
         results.push(result.json(step));
         carry = result.stop == "returned";
+        if editor_sequence
+            && (!carry
+                || result.rx_pending != 0
+                || result.rx_left != 0
+                || (step.id == "editor-upload-43" && reply_class(&result.reply) != "ack-71"))
+        {
+            eprintln!(
+                "editor sequence stopped on return or input-ring boundary; subsequent frames were not sent"
+            );
+            break;
+        }
     }
     let body = json_document(&results);
     if let Err(error) = publish_new(&output, body.as_bytes()) {
@@ -553,6 +611,7 @@ struct Outcome {
     stop_pc: String,
     cycles: u64,
     reply: Vec<u8>,
+    first_reply_cycle: Option<u64>,
     rx_left: usize,
     rx_pending: usize,
     program_sha: String,
@@ -630,6 +689,7 @@ fn execute(
     let mut prev_pc = dsp.pc;
     let mut prev_uf = false;
     let mut reply = Vec::new();
+    let mut first_reply_cycle = None;
     let mut stop = "budget";
     let mut quiet = 0u32;
     let mut last_mark = progress_mark(
@@ -720,6 +780,9 @@ fn execute(
             break;
         }
         let drained = tx_drain(xram, &mut reply);
+        if drained > 0 && first_reply_cycle.is_none() {
+            first_reply_cycle = Some(dsp.cycle_count as u64);
+        }
         if coarse {
             let sen_now = dsp.registers[reg::OMR] & (1 << 20) != 0;
             if dsp.cycle_count / 1_000_000 != before / 1_000_000 {
@@ -823,15 +886,19 @@ fn execute(
     }
     let effects = memory_effects(&p_before, pram, &x_before, xram, &y_before, yram);
     let effects_sha = write_effects(effects_dir, step.id, &effects);
-    if step.id == "region-stream" {
-        publish_new(&effects_dir.join("region-stream-reply.bin"), &reply)
-            .expect("private stream reply");
+    if step.id == "region-stream"
+        || env::var("JTV_EDITOR_SEQUENCE").is_ok_and(|v| v == "1")
+        || env::var("JTV_PRIVATE_REPLY").is_ok_and(|v| v == "1")
+    {
+        publish_new(&effects_dir.join(format!("{}-reply.bin", step.id)), &reply)
+            .expect("private reply");
     }
     Outcome {
         stop,
         stop_pc: format!("0x{:04X}", dsp.pc),
         cycles: dsp.cycle_count as u64,
         reply,
+        first_reply_cycle,
         rx_left: step.bytes.len() - cursor,
         rx_pending: rx_pending_len(xram),
         program_sha: sha256(&words_bytes(yram, 0x1117, 0x444)),
@@ -1630,6 +1697,11 @@ impl Outcome {
         num(&mut text, "request_bytes", step.bytes.len() as u64);
         field(&mut text, "request_sha256", &request_sha, true);
         num(&mut text, "reply_bytes", self.reply.len() as u64);
+        if env::var("JTV_EDITOR_SEQUENCE").is_ok_and(|v| v == "1")
+            && let Some(cycle) = self.first_reply_cycle
+        {
+            num(&mut text, "first_reply_observed_cycle", cycle);
+        }
         field(&mut text, "reply_sha256", &reply_sha, true);
         field(&mut text, "reply_class", reply_class(&self.reply), true);
         if step.id == "region-stream" {
