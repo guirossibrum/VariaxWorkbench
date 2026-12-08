@@ -212,7 +212,7 @@ pub(crate) fn save_open(path: &Path, saved: &[u8], bytes: &[u8]) -> Result<(), S
     replace_checked(&canonical, saved, bytes, metadata.permissions())
 }
 
-pub(super) fn replace_checked(
+pub(crate) fn replace_checked(
     path: &Path,
     saved: &[u8],
     bytes: &[u8],

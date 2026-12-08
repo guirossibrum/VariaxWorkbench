@@ -602,6 +602,25 @@ fn synthetic_tuning_dialog_multiselect_copy_rename_delete_and_close() {
     let editor = (&mut *tab as &mut dyn std::any::Any)
         .downcast_mut::<WorkbenchHdTab>()
         .unwrap();
+    let shared = std::sync::Arc::new(std::sync::Mutex::new(
+        variax_workbench::workbench_hd_tuning::UserTuningCollection::default(),
+    ));
+    editor.set_user_tuning_collection(shared.clone());
+    let mut other_tab = FAMILY
+        .open(
+            &EditorDefaults {
+                artwork: PathBuf::new(),
+                preferences: None,
+                startup_panel: None,
+            },
+            TabSource::New,
+        )
+        .unwrap();
+    let other = (&mut *other_tab as &mut dyn std::any::Any)
+        .downcast_mut::<WorkbenchHdTab>()
+        .unwrap();
+    other.set_user_tuning_collection(shared.clone());
+    dialogs::navigate(other, ViewAction::Tunings, WidgetInput::Other);
     let replies = [b"Drop D".as_slice(), b"Open G"]
         .into_iter()
         .enumerate()
@@ -673,6 +692,11 @@ fn synthetic_tuning_dialog_multiselect_copy_rename_delete_and_close() {
     click(editor, "save", false);
     assert_eq!(
         editor.fake_tunings.as_ref().unwrap().lists().user()[0].name,
+        b"Custom"
+    );
+    draw(other, vec![], egui::Modifiers::default());
+    assert_eq!(
+        other.fake_tunings.as_ref().unwrap().lists().user()[0].name,
         b"Custom"
     );
     draw(editor, vec![], egui::Modifiers::default());

@@ -50,6 +50,15 @@ impl TuningLists {
     pub fn user(&self) -> &[OwnedTuning] {
         &self.user
     }
+    pub fn sync_user(&mut self, user: &[OwnedTuning]) -> bool {
+        if self.user == user {
+            return false;
+        }
+        self.user = user.to_vec();
+        self.user_selection.clear();
+        self.user_anchor = None;
+        true
+    }
     pub fn guitar_selection(&self) -> &BTreeSet<usize> {
         &self.guitar_selection
     }
@@ -220,6 +229,19 @@ mod tests {
             [0]
         );
         assert!(lists.select_user(0, SelectionMode::Toggle).is_err());
+    }
+
+    #[test]
+    fn syncing_another_tabs_changes_clears_stale_selection() {
+        let mut first = TuningLists::new(vec![], vec![tuning(b"A", 0), tuning(b"B", 0)]);
+        let mut second = first.clone();
+        second.select_user(1, SelectionMode::Replace).unwrap();
+        first.select_user(0, SelectionMode::Replace).unwrap();
+        first.delete_user();
+        assert!(second.sync_user(first.user()));
+        assert!(second.user_selection().is_empty());
+        assert_eq!(second.user(), &[tuning(b"B", 0)]);
+        assert!(!second.sync_user(first.user()));
     }
 
     #[test]

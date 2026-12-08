@@ -247,6 +247,12 @@ pub(super) fn strings(ui: &mut egui::Ui, editor: &mut WorkbenchHdTab) {
 }
 
 pub(super) fn show(ctx: &egui::Context, editor: &mut WorkbenchHdTab) {
+    if let (Some(session), Some(user)) = (&mut editor.fake_tunings, &editor.user_tuning_collection)
+        && let Ok(user) = user.lock()
+        && session.sync_user(&user.tunings)
+    {
+        editor.tuning_rename = None;
+    }
     let Some(dialog) = editor.dialog else { return };
     enum Choice {
         Close(WidgetInput),
@@ -370,7 +376,11 @@ pub(super) fn show(ctx: &egui::Context, editor: &mut WorkbenchHdTab) {
                         .expect("active fake")
                         .link()
                         .fixture_count();
-                    ui.label(format!("Offline simulation: {count} of 11 guitar tunings"));
+                    if count == 0 && editor.user_tuning_collection.is_some() {
+                        ui.label("User tunings available offline; guitar tunings unavailable.");
+                    } else {
+                        ui.label(format!("Offline simulation: {count} of 11 guitar tunings"));
+                    }
                 }
                 if let Some(error) = &tuning_error {
                     ui.label(error);

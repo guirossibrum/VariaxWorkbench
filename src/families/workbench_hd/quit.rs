@@ -4,7 +4,10 @@ use std::{
     fmt, fs,
     io::ErrorKind,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use crate::{
@@ -37,6 +40,7 @@ pub struct SessionFiles {
     baseline: Result<Option<Vec<u8>>, String>,
     tunings: Result<Option<Vec<u8>>, String>,
     user_tunings: Arc<Mutex<UserTuningCollection>>,
+    hd_active: AtomicBool,
 }
 
 impl SessionFiles {
@@ -60,6 +64,7 @@ impl SessionFiles {
             }),
             tunings,
             user_tunings: Arc::new(Mutex::new(collection)),
+            hd_active: AtomicBool::new(false),
         }
     }
 
@@ -67,15 +72,21 @@ impl SessionFiles {
         Arc::clone(&self.user_tunings)
     }
 
+    pub fn activate_hd(&self) {
+        self.hd_active.store(true, Ordering::Relaxed);
+    }
+
     pub fn has_input(&self) -> bool {
         !matches!(self.baseline, Ok(None))
             || !matches!(self.tunings, Ok(None))
+            || self.hd_active.load(Ordering::Relaxed)
             || self.user_tunings.lock().is_ok_and(|user| user.modified)
     }
 
     pub fn has_available(&self) -> bool {
         matches!(self.baseline, Ok(Some(_)))
             || matches!(self.tunings, Ok(Some(_)))
+            || self.hd_active.load(Ordering::Relaxed)
             || self.user_tunings.lock().is_ok_and(|user| user.modified)
     }
 
@@ -86,12 +97,26 @@ impl SessionFiles {
         operation: &Operation,
         input: ShellInput,
     ) -> [FileOutcome; 2] {
+        let active = self.hd_active.load(Ordering::Relaxed)
+            || self.user_tunings.lock().is_ok_and(|user| user.modified);
         let results = match decision {
             Decision::Decline => [
                 declined(BASELINE, self.baseline),
-                declined(TUNINGS, self.tunings),
+                declined(
+                    TUNINGS,
+                    match self.tunings {
+                        Ok(None) if active => Ok(Some(Vec::new())),
+                        source => source,
+                    },
+                ),
             ],
-            Decision::Save => self.publish(document::save_new),
+            Decision::Save => self.publish(|path, bytes| {
+                if path.file_name().is_some_and(|name| name == TUNINGS) {
+                    save_tunings(path, bytes)
+                } else {
+                    document::save_new(path, bytes)
+                }
+            }),
         };
         let disposition = match decision {
             Decision::Decline => Disposition::Cancelled,
@@ -120,7 +145,7 @@ impl SessionFiles {
     fn publish(self, mut save: impl FnMut(&Path, &[u8]) -> Result<(), String>) -> [FileOutcome; 2] {
         let modified = self.user_tunings.lock().is_ok_and(|user| user.modified);
         let tunings = match self.tunings {
-            Ok(None) if modified => Ok(Some(Vec::new())),
+            Ok(None) if modified || self.hd_active.load(Ordering::Relaxed) => Ok(Some(Vec::new())),
             source => source,
         };
         [
@@ -136,6 +161,29 @@ impl SessionFiles {
                 save(&self.directory.join(TUNINGS), &encoded)
             }),
         ]
+    }
+}
+
+fn save_tunings(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let parent = path.parent().ok_or("missing tuning data directory")?;
+    fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => document::save_new(path, bytes),
+        Err(error) => Err(error.to_string()),
+        Ok(metadata) if metadata.is_file() => {
+            let original = open_candidate(path, FILE_BYTES_CEILING)?;
+            let backup = parent.join("AltTunings.dat.original");
+            match fs::symlink_metadata(&backup) {
+                Err(error) if error.kind() == ErrorKind::NotFound => {
+                    document::save_new(&backup, &original)?;
+                }
+                Ok(metadata) if metadata.is_file() => {}
+                Ok(_) => return Err("tuning original backup is not a regular file".into()),
+                Err(error) => return Err(error.to_string()),
+            }
+            document::replace_checked(path, &original, bytes, metadata.permissions())
+        }
+        Ok(_) => Err("tuning destination is not a regular file".into()),
     }
 }
 

@@ -128,6 +128,14 @@ impl FakeTuningSession {
     pub fn lists(&self) -> &TuningLists {
         &self.lists
     }
+    pub fn sync_user(&mut self, user: &[OwnedTuning]) -> bool {
+        if self.lists.sync_user(user) {
+            self.renaming = false;
+            true
+        } else {
+            false
+        }
+    }
     pub fn link(&self) -> &FakeTuningLink {
         &self.link
     }

@@ -490,7 +490,25 @@ pub(super) fn quit(args: &[OsString]) -> Result<(), CommandError> {
     };
     let (data_root, source_root, answer) = match args {
         [root, answer] => (root, root, answer),
-        [root, option, source, answer] if option == "--source-dir" => (root, source, answer),
+        [root, option, source, answer] if option == "--source-dir" => {
+            let same = |destination: &Path, source: &Path| {
+                std::fs::canonicalize(destination)
+                    .ok()
+                    .zip(std::fs::canonicalize(source).ok())
+                    .is_some_and(|(destination, source)| destination == source)
+            };
+            if same(Path::new(root), Path::new(source))
+                || same(
+                    &Path::new(root).join("workbench-hd"),
+                    &Path::new(source).join("workbench-hd"),
+                )
+            {
+                return Err(CommandError::refused(
+                    "Import source and app data folders must be different.",
+                ));
+            }
+            (root, source, answer)
+        }
         _ => return Err(usage()),
     };
     let decision = match answer.to_str() {

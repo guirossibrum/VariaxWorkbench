@@ -1968,7 +1968,13 @@ fn workbench_hd_quit_consent_controls_the_session_write_and_allows_close() {
             };
             assert!(outcomes[0].to_string().contains("no session source"));
             assert!(outcomes[1].to_string().ends_with("Saved"));
-            assert_eq!(fs::read(&path).unwrap(), tuning);
+            let written = fs::read(&path).unwrap();
+            assert_eq!(
+                variax_workbench::workbench_hd_tuning::UserTuningCollection::parse(&written)
+                    .unwrap()
+                    .tunings,
+                []
+            );
             click_prompt(&ctx, &mut app, "wb2-quit-continue");
         } else {
             assert!(!path.exists());

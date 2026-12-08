@@ -433,6 +433,9 @@ impl Workbench {
         };
         let editor = self.tabs.entries[index].editor.as_mut() as &mut dyn std::any::Any;
         if let Some(editor) = editor.downcast_mut::<super::workbench_hd_panel::WorkbenchHdTab>() {
+            if let Some(files) = &self.wb2_quit_files {
+                files.activate_hd();
+            }
             editor.set_user_tuning_collection(user);
         }
     }

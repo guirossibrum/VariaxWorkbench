@@ -150,7 +150,9 @@ mod tests {
         for (name, encoded) in [
             (&b""[..], &b"\0\0\0\0\0\0\0\0"[..]),
             (b"A", b"\0\0\0\0A\0\0\0"),
+            (b"Ab", b"\0\0\0\0Ab\0\0"),
             (b"Abc", b"\0\0\0\0Abc\0"),
+            (b"Abcd", b"\0\0\0\0Abcd\0\0\0\0"),
             ("é".as_bytes(), b"\0\0\0\0\xc3\xa9\0\0"),
         ] {
             assert_eq!(encode_name(name).unwrap(), encoded);
@@ -159,6 +161,24 @@ mod tests {
         assert_eq!(decode_name(b"\x11\x22\x33\x44A\0B\0").unwrap(), b"A");
         assert!(decode_name(b"\0\0\0\0A").is_err());
         assert!(encode_name(b"A\0B").is_err());
+    }
+    #[test]
+    fn partial_collection_retains_prior_record_but_cannot_be_written() {
+        let item = OwnedTuning {
+            name: b"first".to_vec(),
+            offset_bits: [0; 6],
+        };
+        let collection = UserTuningCollection {
+            tunings: vec![item.clone(), item.clone()],
+            ..Default::default()
+        };
+        let mut bytes = collection.to_bytes().unwrap();
+        let second = bytes.windows(4).rposition(|part| part == b"THDR").unwrap();
+        bytes[second + 12..second + 20].fill(b'X');
+        let parsed = UserTuningCollection::parse(&bytes).unwrap();
+        assert_eq!(parsed.tunings, [item]);
+        assert!(parsed.incomplete);
+        assert!(parsed.to_bytes().is_err());
     }
     #[test]
     fn collection_resets_target_words_and_preserves_non_utf8_and_duplicates() {
