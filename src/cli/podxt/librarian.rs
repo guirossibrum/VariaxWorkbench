@@ -5,6 +5,8 @@ const HELP: &str = "podxt library new OUTPUT
 podxt library browse INPUT [BANK:TONE]
 podxt library preview INPUT BANK:TONE
 podxt library close INPUT | --cancel
+podxt library add-empty-bank INPUT OUTPUT NAME
+podxt library delete-empty-bank INPUT OUTPUT BANK --confirm
 podxt library add-folder INPUT OUTPUT NAME
 podxt library rename INPUT OUTPUT BANK[:TONE] NAME
 podxt library delete INPUT OUTPUT BANK[:TONE]... --confirm
@@ -138,6 +140,8 @@ fn apply(bundle: &mut PodBundleLibrary, action: &str, args: &[&str]) -> Result<(
     let position = |value| position(value).map_err(ToneError::format);
     let tone = |file| read_podxt_file(Path::new(file)).and_then(PodTone::parse);
     match (action, args) {
+        ("add-empty-bank", [name]) => bundle.add_empty_bank(name),
+        ("delete-empty-bank", [bank, "--confirm"]) => bundle.delete_empty_bank(position(bank)?),
         ("add-folder", [name]) => bundle.add_folder(name),
         ("rename", [target, name]) => {
             if target.contains(':') {

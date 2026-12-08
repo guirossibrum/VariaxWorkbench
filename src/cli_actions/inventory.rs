@@ -421,6 +421,8 @@ gui_inventory! {
       ];
       // `podxt library new` corresponds to the empty collection action.
       workbench(W::PodxtLibrary) => [
+        AddEmptyBank,
+        DeleteEmptyBank,
         OpenLibraryBrowser,
         NewLibraryCollection,
         SelectLibraryItem,

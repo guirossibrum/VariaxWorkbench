@@ -126,7 +126,7 @@ src/families/podxt/editor/stage.rs PodxtEditor::stage_filename_controls button c
 src/families/podxt/editor/stage.rs PodxtEditor::stage_fx_loop Button::new click_input
 # Tone name changes emit redacted ApplyName and map to podxt edit --name.
 src/families/podxt/editor/stage.rs PodxtEditor::stage_header TextEdit::singleline button changed
-src/families/podxt/editor/stage.rs PodxtEditor::stage_library Button::new Button::selectable click_input menu_button
+src/families/podxt/editor/stage.rs PodxtEditor::stage_library Button::new*2 Button::selectable button click_input menu_button
 src/families/podxt/editor/stage.rs PodxtEditor::stage_settings changed*2 checkbox*2 collapsing menu_button
 src/families/podxt/editor/stage.rs PodxtEditor::stage_side_library Button::selectable button*2 click_input context_menu secondary_clicked
 src/families/podxt/editor/stage.rs PodxtEditor::stage_strip_choice ComboBox::from_id_salt

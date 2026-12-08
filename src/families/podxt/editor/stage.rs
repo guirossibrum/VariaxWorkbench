@@ -1063,8 +1063,11 @@ impl PodxtEditor {
                     });
                 });
             } else {
+                if self.pod_bundle.is_some() {
+                    self.stage_side_library(ui, false);
+                }
                 #[cfg(feature = "usb")]
-                if self.live.draft_counts() != (0, 0) {
+                if self.pod_bundle.is_none() && self.live.draft_counts() != (0, 0) {
                     self.stage_side_library(ui, false);
                 }
                 chrome::section_panel(ui, "PODxt Live", |ui| {
@@ -1778,8 +1781,40 @@ impl PodxtEditor {
                         change.input,
                         true,
                     );
-                    self.show_pod_channel(bank, slot);
+                    if self
+                        .pod_bundle
+                        .as_ref()
+                        .and_then(|bundle| bundle.preset_count(bank))
+                        == Some(0)
+                    {
+                        self.pod_selected = None;
+                    } else {
+                        self.show_pod_channel(bank, slot);
+                    }
                     self.pod_bank = bank;
+                }
+            }
+            if self
+                .pod_bundle
+                .as_ref()
+                .is_some_and(|bundle| bundle.empty_bank_structure_editable())
+            {
+                if let Some(log) = ui
+                    .button("Add empty bank")
+                    .podxt_command(PodxtAction::AddEmptyBank)
+                {
+                    log.finish(self.apply_empty_bank_action(true));
+                }
+                let can_delete = self
+                    .pod_bundle
+                    .as_ref()
+                    .and_then(|bundle| bundle.preset_count(self.pod_bank))
+                    == Some(0);
+                if let Some(log) = ui
+                    .add_enabled(can_delete, egui::Button::new("Delete empty bank"))
+                    .podxt_command(PodxtAction::DeleteEmptyBank)
+                {
+                    log.finish(self.apply_empty_bank_action(false));
                 }
             }
             let rows: Vec<_> = (0..self.pod_library.len())

@@ -629,6 +629,8 @@ pub enum PodxtAction {
     OpenStoreSlotChoices,
     StartLockerFileDrag,
     StartLockerDeviceDrag,
+    AddEmptyBank,
+    DeleteEmptyBank,
     DuplicateEntry,
     RemoveEntry,
     MoveEntryUp,
