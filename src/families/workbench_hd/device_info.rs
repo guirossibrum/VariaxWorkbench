@@ -66,6 +66,51 @@ impl Observation {
     }
 }
 
+/// Render the same observation for the Device Info CLI command.
+pub fn cli_text(info: &Observation) -> String {
+    format!(
+        "Device: {}\nVersion: {}\nInterface: {}",
+        info.device_label().as_deref().unwrap_or("Unavailable"),
+        info.firmware.as_deref().unwrap_or("Unavailable"),
+        info.interface
+            .map_or("Unavailable", |interface| interface.label())
+    )
+}
+
+/// Adapt a current passive inventory. A USB product identifies an interface,
+/// not the attached guitar or its firmware. Multiple possible attachments
+/// remain unavailable because this screen has no selection context.
+pub fn from_passive_usb(items: impl IntoIterator<Item = (u16, u16)>) -> Observation {
+    use crate::device_probe::{Line6Product, classify_line6_usb};
+    let mut found = None;
+    for (vendor, product) in items {
+        let interface = match classify_line6_usb(vendor, product) {
+            Some(Line6Product::Admitted) if product == 0x534d => Some(Interface::VariaxUsb),
+            Some(Line6Product::Known(names)) if names.len() == 1 => match names[0] {
+                "POD HD500" => Some(Interface::PodHd500),
+                "POD HD500X" => Some(Interface::PodHd500x),
+                "POD HD Pro" => Some(Interface::PodHdPro),
+                "POD HD Pro X" => Some(Interface::PodHdProX),
+                "Helix Floor" => Some(Interface::Helix),
+                "Helix LT" => Some(Interface::HelixLt),
+                "Helix Rack" => Some(Interface::HelixRack),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(interface) = interface {
+            if found.is_some() {
+                return Observation::default();
+            }
+            found = Some(interface);
+        }
+    }
+    Observation {
+        interface: found,
+        ..Observation::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,6 +132,40 @@ mod tests {
         assert_eq!(info.device_label().as_deref(), Some("James Tyler Variax"));
         assert_eq!(info.firmware, None);
         assert_eq!(info.interface, None);
+    }
+
+    #[test]
+    fn passive_inventory_keeps_identity_unavailable_and_refuses_ambiguity() {
+        for (product, interface) in [
+            (0x534d, Interface::VariaxUsb),
+            (0x414d, Interface::PodHd500),
+            (0x4159, Interface::PodHd500x),
+            (0x4157, Interface::PodHdPro),
+            (0x415a, Interface::PodHdProX),
+        ] {
+            let info = from_passive_usb([(0x0e41, product)]);
+            assert_eq!(info.interface, Some(interface));
+            assert_eq!(info.product, None);
+            assert_eq!(info.model, None);
+            assert_eq!(info.firmware, None);
+            assert_eq!(
+                cli_text(&info),
+                format!(
+                    "Device: Unavailable\nVersion: Unavailable\nInterface: {}",
+                    interface.label()
+                )
+            );
+        }
+        assert_eq!(from_passive_usb([(0x1234, 0x4159)]), Observation::default());
+        assert_eq!(from_passive_usb([(0x0e41, 0xffff)]), Observation::default());
+        assert_eq!(
+            from_passive_usb([(0x0e41, 0x4159), (0x0e41, 0x534d)]),
+            Observation::default()
+        );
+        assert_eq!(
+            from_passive_usb([(0x0e41, 0x4159), (0x0e41, 0x4159)]),
+            Observation::default()
+        );
     }
 
     #[test]

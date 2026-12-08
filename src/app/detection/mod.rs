@@ -1187,6 +1187,19 @@ impl DetectionService {
         })
     }
 
+    pub fn workbench_hd_observation(
+        &self,
+    ) -> variax_workbench::workbench_hd_device_info::Observation {
+        if !self.inventory_current {
+            return Default::default();
+        }
+        variax_workbench::workbench_hd_device_info::from_passive_usb(
+            self.attachments
+                .values()
+                .map(|attachment| (attachment.usb.vendor_id, attachment.usb.product_id)),
+        )
+    }
+
     pub fn unsupported_inventory(&self) -> impl Iterator<Item = (DeviceKey, String)> + '_ {
         self.attachments.values().filter_map(|attachment| {
             use variax_workbench::device_probe::{

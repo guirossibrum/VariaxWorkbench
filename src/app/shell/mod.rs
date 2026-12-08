@@ -473,6 +473,16 @@ impl Workbench {
         action: impl FnOnce(&mut TabEntry, &mut EditorServices<'_>),
     ) -> Option<CloseResult> {
         let index = self.tabs.index(id)?;
+        let hd_observation = self
+            .detection
+            .as_ref()
+            .map(DetectionService::workbench_hd_observation)
+            .unwrap_or_default();
+        if let Some(editor) = (self.tabs.entries[index].editor.as_mut() as &mut dyn std::any::Any)
+            .downcast_mut::<super::workbench_hd_panel::WorkbenchHdTab>()
+        {
+            editor.set_device_info(hd_observation);
+        }
         let mut services = EditorServices {
             log: self.session_log_panel.log(),
             dialogs: self.dialogs.as_mut(),

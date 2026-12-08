@@ -462,19 +462,10 @@ pub(super) fn device_info(args: &[OsString]) -> Result<(), CommandError> {
         },
         Disposition::Applied,
     );
-    let info = variax_workbench::workbench_hd_device_info::Observation::default();
+    let info = variax_workbench::cli_device::workbench_hd_passive_observation();
     outputln!(
-        "Device: {}",
-        info.device_label().as_deref().unwrap_or("Unavailable")
-    )?;
-    outputln!(
-        "Version: {}",
-        info.firmware.as_deref().unwrap_or("Unavailable")
-    )?;
-    outputln!(
-        "Interface: {}",
-        info.interface
-            .map_or("Unavailable", |interface| interface.label())
+        "{}",
+        variax_workbench::workbench_hd_device_info::cli_text(&info)
     )?;
     Ok(())
 }

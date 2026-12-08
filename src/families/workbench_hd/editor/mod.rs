@@ -165,6 +165,10 @@ pub(super) struct WorkbenchHdTab {
 }
 
 impl WorkbenchHdTab {
+    pub(in crate::editor) fn set_device_info(&mut self, info: Observation) {
+        self.device_info = info;
+    }
+
     fn log_device_info(
         log: Option<&variax_workbench::session_log::SessionLog>,
         action: ShellAction,
