@@ -58,13 +58,14 @@ fn replacement_preserves_original_and_failures_leave_the_current_file_intact() {
     let path = root.path().join(TUNINGS);
     fs::write(&path, WBAT).unwrap();
     let replacement = UserTuningCollection::default().to_bytes().unwrap();
-    save_tunings(&path, &replacement).unwrap();
+    save_tunings(&path, &replacement, Some(WBAT)).unwrap();
     let backup = root.path().join("AltTunings.dat.original");
     assert_eq!(fs::read(&backup).unwrap(), WBAT);
     assert_eq!(fs::read(&path).unwrap(), replacement);
     for stage in crate::shared::document::failure::STAGES {
-        let result =
-            crate::shared::document::failure::fail_at(stage, || save_tunings(&path, b"changed"));
+        let result = crate::shared::document::failure::fail_at(stage, || {
+            save_tunings(&path, b"changed", Some(&replacement))
+        });
         assert!(result.is_err());
         assert_eq!(fs::read(&path).unwrap(), replacement);
         assert_eq!(fs::read(&backup).unwrap(), WBAT);
@@ -78,7 +79,7 @@ fn activating_hd_offers_to_save_an_initial_empty_collection() {
     assert!(!session.has_input());
     session.activate_hd();
     assert!(session.has_available());
-    let result = session.publish(save_tunings);
+    let result = session.publish(|path, bytes| save_tunings(path, bytes, None));
     assert!(matches!(result[0].result, Outcome::Missing));
     assert!(matches!(result[1].result, Outcome::Saved));
     let file = fs::read(root.path().join("workbench-hd").join(TUNINGS)).unwrap();
@@ -88,4 +89,89 @@ fn activating_hd_offers_to_save_an_initial_empty_collection() {
             .tunings
             .is_empty()
     );
+}
+
+#[test]
+fn quit_rejects_external_changes_and_creation_at_destination() {
+    use crate::session_log::{Endpoint, Operation, ShellInput};
+    for existed in [false, true] {
+        let source_root = tempfile::tempdir().unwrap();
+        let destination_root = tempfile::tempdir().unwrap();
+        let source = source_root.path().join("workbench-hd");
+        let destination = destination_root.path().join("workbench-hd");
+        fs::create_dir(&source).unwrap();
+        fs::create_dir(&destination).unwrap();
+        fs::write(source.join(TUNINGS), WBAT).unwrap();
+        let target = destination.join(TUNINGS);
+        if existed {
+            fs::write(&target, b"different destination baseline").unwrap();
+        }
+        let session = SessionFiles::load(source_root.path(), destination_root.path());
+        fs::write(&target, b"external update").unwrap();
+        let outcomes = session.resolve(
+            Decision::Save,
+            &Operation::begin(Endpoint::WorkbenchHd),
+            ShellInput::Cli,
+        );
+        assert!(matches!(outcomes[1].result, Outcome::Failed(_)));
+        assert_eq!(fs::read(&target).unwrap(), b"external update");
+        assert!(!destination.join("AltTunings.dat.original").exists());
+        assert_eq!(fs::read(source.join(TUNINGS)).unwrap(), WBAT);
+    }
+}
+
+#[test]
+fn same_folder_session_rejects_changed_or_removed_destination() {
+    use crate::session_log::{Endpoint, Operation, ShellInput};
+    for removed in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("workbench-hd");
+        fs::create_dir(&directory).unwrap();
+        let target = directory.join(TUNINGS);
+        fs::write(&target, WBAT).unwrap();
+        let session = SessionFiles::load(root.path(), root.path());
+        if removed {
+            fs::remove_file(&target).unwrap();
+        } else {
+            fs::write(&target, b"newer data").unwrap();
+        }
+        let outcomes = session.resolve(
+            Decision::Save,
+            &Operation::begin(Endpoint::WorkbenchHd),
+            ShellInput::Cli,
+        );
+        assert!(matches!(outcomes[1].result, Outcome::Failed(_)));
+        if removed {
+            assert!(!target.exists());
+        } else {
+            assert_eq!(fs::read(target).unwrap(), b"newer data");
+        }
+        assert!(!directory.join("AltTunings.dat.original").exists());
+    }
+}
+
+#[test]
+fn imported_source_and_destination_have_independent_baselines() {
+    use crate::session_log::{Endpoint, Operation, ShellInput};
+    let source_root = tempfile::tempdir().unwrap();
+    let destination_root = tempfile::tempdir().unwrap();
+    let source = source_root.path().join("workbench-hd");
+    let destination = destination_root.path().join("workbench-hd");
+    fs::create_dir(&source).unwrap();
+    fs::create_dir(&destination).unwrap();
+    fs::write(source.join(TUNINGS), WBAT).unwrap();
+    let target = destination.join(TUNINGS);
+    fs::write(&target, b"different destination baseline").unwrap();
+    let session = SessionFiles::load(source_root.path(), destination_root.path());
+    let outcomes = session.resolve(
+        Decision::Save,
+        &Operation::begin(Endpoint::WorkbenchHd),
+        ShellInput::Cli,
+    );
+    assert!(matches!(outcomes[1].result, Outcome::Saved));
+    assert_eq!(
+        fs::read(destination.join("AltTunings.dat.original")).unwrap(),
+        b"different destination baseline"
+    );
+    assert_eq!(fs::read(source.join(TUNINGS)).unwrap(), WBAT);
 }

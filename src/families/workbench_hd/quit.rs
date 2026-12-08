@@ -39,6 +39,7 @@ pub struct SessionFiles {
     directory: PathBuf,
     baseline: Result<Option<Vec<u8>>, String>,
     tunings: Result<Option<Vec<u8>>, String>,
+    destination_tunings: Result<Option<Vec<u8>>, String>,
     user_tunings: Arc<Mutex<UserTuningCollection>>,
     hd_active: AtomicBool,
 }
@@ -48,9 +49,27 @@ impl SessionFiles {
     /// The factory preview and file-backed tab drafts have separate lifetimes.
     pub fn load(source_root: &Path, data_root: &Path) -> Self {
         let source = source_root.join("workbench-hd");
-        let tunings = read(&source.join(TUNINGS), |bytes| {
+        let source_tunings = source.join(TUNINGS);
+        let destination_path = data_root.join("workbench-hd").join(TUNINGS);
+        let tunings = read(&source_tunings, |bytes| {
             UserTuningCollection::parse(bytes).map(drop)
         });
+        let same_file = source_tunings == destination_path
+            || source_tunings
+                .canonicalize()
+                .ok()
+                .zip(destination_path.canonicalize().ok())
+                .is_some_and(|(source, destination)| source == destination)
+            || source
+                .canonicalize()
+                .ok()
+                .zip(data_root.join("workbench-hd").canonicalize().ok())
+                .is_some_and(|(source, destination)| source == destination);
+        let destination_tunings = if same_file {
+            tunings.clone()
+        } else {
+            read(&destination_path, |_| Ok(()))
+        };
         let collection = tunings
             .as_ref()
             .ok()
@@ -63,6 +82,7 @@ impl SessionFiles {
                 Wb2Bundle::parse(bytes).map(drop)
             }),
             tunings,
+            destination_tunings,
             user_tunings: Arc::new(Mutex::new(collection)),
             hd_active: AtomicBool::new(false),
         }
@@ -99,6 +119,7 @@ impl SessionFiles {
     ) -> [FileOutcome; 2] {
         let active = self.hd_active.load(Ordering::Relaxed)
             || self.user_tunings.lock().is_ok_and(|user| user.modified);
+        let destination_tunings = self.destination_tunings.clone();
         let results = match decision {
             Decision::Decline => [
                 declined(BASELINE, self.baseline),
@@ -112,7 +133,8 @@ impl SessionFiles {
             ],
             Decision::Save => self.publish(|path, bytes| {
                 if path.file_name().is_some_and(|name| name == TUNINGS) {
-                    save_tunings(path, bytes)
+                    let baseline = destination_tunings.as_ref().map_err(Clone::clone)?;
+                    save_tunings(path, bytes, baseline.as_deref())
                 } else {
                     document::save_new(path, bytes)
                 }
@@ -164,26 +186,32 @@ impl SessionFiles {
     }
 }
 
-fn save_tunings(path: &Path, bytes: &[u8]) -> Result<(), String> {
+fn save_tunings(path: &Path, bytes: &[u8], baseline: Option<&[u8]>) -> Result<(), String> {
     let parent = path.parent().ok_or("missing tuning data directory")?;
     fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    match fs::symlink_metadata(path) {
-        Err(error) if error.kind() == ErrorKind::NotFound => document::save_new(path, bytes),
-        Err(error) => Err(error.to_string()),
-        Ok(metadata) if metadata.is_file() => {
-            let original = open_candidate(path, FILE_BYTES_CEILING)?;
+    match baseline {
+        None => document::save_new(path, bytes),
+        Some(original) => {
+            let metadata = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
+            if !metadata.is_file() {
+                return Err("tuning destination is not a regular file".into());
+            }
+            if open_candidate(path, FILE_BYTES_CEILING)? != original {
+                return Err(
+                    "The tuning collection changed on disk since this session started.".into(),
+                );
+            }
             let backup = parent.join("AltTunings.dat.original");
             match fs::symlink_metadata(&backup) {
                 Err(error) if error.kind() == ErrorKind::NotFound => {
-                    document::save_new(&backup, &original)?;
+                    document::save_new(&backup, original)?;
                 }
                 Ok(metadata) if metadata.is_file() => {}
                 Ok(_) => return Err("tuning original backup is not a regular file".into()),
                 Err(error) => return Err(error.to_string()),
             }
-            document::replace_checked(path, &original, bytes, metadata.permissions())
+            document::replace_checked(path, original, bytes, metadata.permissions())
         }
-        Ok(_) => Err("tuning destination is not a regular file".into()),
     }
 }
 

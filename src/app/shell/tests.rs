@@ -1956,10 +1956,10 @@ fn workbench_hd_quit_consent_controls_the_session_write_and_allows_close() {
         )
         .unwrap();
         let mut app = Workbench::from_options(&ctx, options);
-        fs::rename(&path, root.path().join("retained.dat")).unwrap();
+        fs::copy(&path, root.path().join("retained.dat")).unwrap();
         app.request_close(&ctx);
         assert!(!app.permit_close);
-        assert!(!path.exists());
+        assert_eq!(fs::read(&path).unwrap(), tuning);
         click_prompt(&ctx, &mut app, answer);
         if answer == "wb2-quit-save" {
             assert!(!app.permit_close);
@@ -1977,7 +1977,7 @@ fn workbench_hd_quit_consent_controls_the_session_write_and_allows_close() {
             );
             click_prompt(&ctx, &mut app, "wb2-quit-continue");
         } else {
-            assert!(!path.exists());
+            assert_eq!(fs::read(&path).unwrap(), tuning);
         }
         assert!(app.permit_close);
         assert_eq!(fs::read(&preferences).unwrap(), b"DontAsk=1\n");
