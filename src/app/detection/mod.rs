@@ -17,7 +17,7 @@ pub(in crate::editor) mod variax_companion;
 pub(in crate::editor) use notice::Notice;
 use notice::PodxtProgram;
 #[cfg(feature = "usb")]
-pub(super) use notice::PodxtSaveIngress;
+pub(crate) use notice::PodxtSaveIngress;
 #[cfg(feature = "usb")]
 pub(super) use notice::SaveListener;
 #[cfg(feature = "usb")]
