@@ -1634,7 +1634,7 @@ impl Workbench {
         self.apply_connection_action(action, ctx);
     }
 
-    fn apply_connection_action(
+    pub(in crate::editor) fn apply_connection_action(
         &mut self,
         action: Option<connections::Action>,
         ctx: &egui::Context,
