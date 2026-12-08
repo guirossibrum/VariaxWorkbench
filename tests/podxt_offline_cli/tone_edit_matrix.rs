@@ -358,7 +358,15 @@ fn saved_tone_cli_edit_matrix() {
     }
 
     for key in ["DRIVE", "BASS"] {
-        for value in ["-0.125", "100.125", "NaN", "inf"] {
+        for (value, expected) in [("-0.125", 0.0_f32), ("100.125", 1.0_f32)] {
+            let options = ["--choice", "AMP_MODEL", "0x20014", "--set", key, value];
+            let mut tone = PodTone::parse(first.clone()).unwrap();
+            tone.select_editor_model("AMP_MODEL", 0x20014, 0).unwrap();
+            tone.set_table_parameter(key, expected.to_bits()).unwrap();
+            let actual = suite.edit(&first, &options, None, false).unwrap();
+            assert_eq!(actual, tone.as_bytes(), "{options:?}");
+        }
+        for value in ["NaN", "inf"] {
             let options = ["--choice", "AMP_MODEL", "0x20014", "--set", key, value];
             suite.edit(&first, &options, Some("outside the editor domain"), false);
         }
@@ -428,11 +436,11 @@ fn saved_tone_cli_edit_matrix() {
     }
     assert_eq!(
         (suite.keys.len(), suite.accepted, suite.refused),
-        (54, 36, 18)
+        (54, 40, 14)
     );
     assert!(suite.keys.len() >= baseline * 5);
     eprintln!(
-        "PODxt saved tone CLI v1: {baseline} baseline in {baseline_elapsed:?}; 46 added in {:?} (36 accepted, 18 refused overall)",
+        "PODxt saved tone CLI v1: {baseline} baseline in {baseline_elapsed:?}; 46 added in {:?} (40 accepted, 14 refused overall)",
         start.elapsed()
     );
 }

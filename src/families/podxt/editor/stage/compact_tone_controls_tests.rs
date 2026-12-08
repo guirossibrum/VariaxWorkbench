@@ -1123,3 +1123,21 @@ fn volume_minimum_gui_clips_typed_percentages_to_original_endpoints() {
         assert_eq!(gui.bits(0, "VOL_PEDAL_MIN"), Some(expected.to_bits()));
     }
 }
+
+#[test]
+fn amp_drive_gui_clips_typed_percentages_to_original_endpoints() {
+    for (input, expected) in [("125", 1.0_f32), ("-25", 0.0_f32)] {
+        let mut tone = PodTone::new_podxt_tone("Amp percent").unwrap();
+        tone.set_table_parameter("AMP_ENABLE", 1).unwrap();
+        tone.set_table_parameter("DRIVE", 0.5_f32.to_bits())
+            .unwrap();
+        let mut gui = StageGui::new(VIEWPORTS[0], vec![tone]);
+        let dial = gui.app.podxt().pod_buttons["stage-drive"].center();
+        gui.frame(vec![Event::PointerMoved(dial), pointer(dial, true)]);
+        gui.frame(vec![pointer(dial, false)]);
+        gui.key(Key::Enter);
+        gui.frame(vec![Event::Text(input.into())]);
+        gui.key(Key::Enter);
+        assert_eq!(gui.bits(0, "DRIVE"), Some(expected.to_bits()));
+    }
+}
