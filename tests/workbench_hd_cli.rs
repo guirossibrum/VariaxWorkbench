@@ -879,3 +879,21 @@ fn pitch_fx_simulation_uses_typed_controls_and_separate_sends() {
     );
     assert!(!bad.status.success());
 }
+
+#[test]
+fn upload_commands_require_confirmation_and_refuse_native_route() {
+    let temp = tempfile::tempdir().unwrap();
+    for command in ["write-to-slot", "upload-all"] {
+        let missing = cli(temp.path(), &[command]);
+        assert!(!missing.status.success());
+        assert!(String::from_utf8_lossy(&missing.stderr).contains("--confirm"));
+        let confirmed = cli(temp.path(), &[command, "--confirm"]);
+        assert!(!confirmed.status.success());
+        assert!(
+            String::from_utf8_lossy(&confirmed.stderr).contains("unavailable on native routes")
+        );
+    }
+    let edit = cli(temp.path(), &["send-to-guitar"]);
+    assert!(!edit.status.success());
+    assert!(String::from_utf8_lossy(&edit.stderr).contains("unavailable on native routes"));
+}

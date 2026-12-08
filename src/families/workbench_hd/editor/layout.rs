@@ -109,10 +109,43 @@ fn library(
 ) {
     chrome::section_panel(ui, "Model list", |ui| {
         ui.horizontal_wrapped(|ui| {
-            for label in ["Download selected", "Upload selected", "Upload all"] {
+            for label in ["Download selected", "Upload selected"] {
                 disabled_button(ui, label);
             }
-            let ready = editor.download_factory.is_some() && editor.download.is_none();
+            use variax_workbench::workbench_hd_upload::{Kind, Upload};
+            if editor.upload_factory.is_some() || editor.upload.is_some() {
+                for (label, kind) in [
+                    ("Send to guitar", Kind::Edit),
+                    ("Write to slot", Kind::Store),
+                    ("Upload all", Kind::All),
+                ] {
+                    let ready = editor.upload_factory.is_some()
+                        && editor.upload.is_none()
+                        && editor
+                            .download
+                            .as_ref()
+                            .is_none_or(|download| !download.running());
+                    let response = chrome::toolbar_button(ui, label, ready, UNAVAILABLE);
+                    if let Some(input) = button_input(&response)
+                        && let Some(factory) = editor.upload_factory.take()
+                    {
+                        editor.upload = Some(Upload::start(
+                            factory(kind),
+                            Operation::begin(Endpoint::WorkbenchHd),
+                            kind,
+                            input,
+                        ));
+                    }
+                }
+            } else {
+                disabled_button(ui, "Upload all");
+            }
+            let ready = editor.download_factory.is_some()
+                && editor.download.is_none()
+                && editor
+                    .upload
+                    .as_ref()
+                    .is_none_or(|upload| !upload.running());
             let response = chrome::toolbar_button(ui, "Download all", ready, UNAVAILABLE);
             if let Some(input) = button_input(&response)
                 && let Some(factory) = editor.download_factory.take()
@@ -148,6 +181,32 @@ fn library(
                     Err(_) => "Download stopped; guitar state is unverified.",
                 };
                 ui.label(status);
+            }
+        }
+        if let Some(upload) = &mut editor.upload {
+            upload.poll();
+            if upload.running() {
+                ui.label(format!("{} of {}", upload.completed(), upload.total()));
+                let response = chrome::toolbar_button(
+                    ui,
+                    "Cancel upload",
+                    !upload.cancelling(),
+                    "Cancellation requested.",
+                );
+                if let Some(input) = button_input(&response) {
+                    upload.cancel(input);
+                }
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(50));
+            } else if let Some(result) = upload.outcome() {
+                ui.label(if result.is_ok() {
+                    "Synthetic upload complete."
+                } else {
+                    "Upload stopped; guitar state is unverified."
+                });
+                if matches!(upload.backup(), Some(Err(_))) {
+                    ui.label("Backup failed; upload continued.");
+                }
             }
         }
         let actions_top = ui.cursor().top();

@@ -381,3 +381,61 @@ fn synthetic_upload_all_publishes_backup_before_sixty_traced_stores() {
         );
     }
 }
+
+#[test]
+fn owned_fake_worker_writes_bundle_before_upload_all() {
+    use line6_devices::family::workbench_hd::{
+        upload::{PROGRAM_WORDS, Reply, Transfer, fake::Wire},
+        upload_worker::{Message, Mode, UploadWorker},
+    };
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(BASENAME);
+    let bytes = bundle();
+    let snapshot = bytes.clone();
+    let destination = path.clone();
+    let transfers = (0..60)
+        .map(|index| {
+            Transfer::store(
+                &[0; PROGRAM_WORDS],
+                PresetSlot::new(index / 5, index % 5).unwrap(),
+                0x0200_006a,
+            )
+            .unwrap()
+        })
+        .collect();
+    let worker = UploadWorker::start(
+        Mode::All,
+        transfers,
+        Wire {
+            replies: vec![Reply::Ack; 180].into(),
+            ..Wire::default()
+        },
+        Some(Box::new(move || {
+            Wb2Bundle::parse(&snapshot)?.save_new(&destination)
+        })),
+        || Ok(()),
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match worker.try_recv() {
+            Ok(Message::Finished {
+                result,
+                backup,
+                wire,
+            }) => {
+                assert_eq!(result, Ok(()));
+                assert_eq!(backup, Some(Ok(())));
+                assert_eq!(wire.sent.len(), 180);
+                break;
+            }
+            Ok(Message::Progress { .. }) | Err(std::sync::mpsc::TryRecvError::Empty) => {
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            Err(error) => panic!("worker failed: {error}"),
+        }
+    }
+    worker.join().unwrap();
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}

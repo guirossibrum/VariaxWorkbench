@@ -194,6 +194,7 @@ pub use families::workbench_hd::preview as workbench_hd_preview;
 pub use families::workbench_hd::program as workbench_hd_program;
 pub use families::workbench_hd::quit as workbench_hd_quit;
 pub use families::workbench_hd::tuning as workbench_hd_tuning;
+pub use families::workbench_hd::upload as workbench_hd_upload;
 
 pub const HEADER: [u8; 6] = [0xf0, 0, 1, 0x0c, 7, 0];
 pub const PODXT_ROUTING_ENABLE: [u8; 8] = [0xf0, 0, 1, 0x0c, 3, 0x23, 1, 0xf7];

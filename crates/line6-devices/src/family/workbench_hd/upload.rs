@@ -117,6 +117,14 @@ pub struct Transfer {
 }
 
 impl Transfer {
+    pub fn slot(&self) -> Option<super::PresetSlot> {
+        self.slot
+    }
+
+    pub fn is_store(&self) -> bool {
+        self.slot.is_some()
+    }
+
     pub fn edit(words: &[u32]) -> Result<Self, String> {
         Ok(Self {
             frame: edit_buffer_frame(words)?,
@@ -299,7 +307,6 @@ mod sequence_tests {
 }
 
 /// A fake-only transport for exercising the sequencing model without a device.
-#[cfg(any(test, feature = "test-support"))]
 pub mod fake {
     use super::{EVENT_WAIT, Reply, Transfer, TransferStatus, TransferStep};
     use std::{collections::VecDeque, time::Duration};
@@ -311,23 +318,28 @@ pub mod fake {
     }
 
     /// All sends and replies are in-memory. An exhausted script fails closed.
-    #[derive(Default)]
+    #[derive(Debug, Default)]
     pub struct Wire {
         pub sent: Vec<Sent>,
         pub replies: VecDeque<Reply>,
     }
 
     impl Wire {
+        pub fn send(&mut self, bytes: Vec<u8>) -> Reply {
+            self.sent.push(Sent {
+                bytes,
+                wait: EVENT_WAIT,
+            });
+            self.replies.pop_front().unwrap_or(Reply::Timeout)
+        }
+
         pub fn run(&mut self, transfer: &mut Transfer) -> TransferStatus {
             loop {
                 match transfer.step() {
                     TransferStep::Finished(status) => return status,
                     TransferStep::Send(bytes) => {
-                        self.sent.push(Sent {
-                            bytes,
-                            wait: EVENT_WAIT,
-                        });
-                        transfer.complete(self.replies.pop_front().unwrap_or(Reply::Timeout));
+                        let reply = self.send(bytes);
+                        transfer.complete(reply);
                     }
                 }
             }

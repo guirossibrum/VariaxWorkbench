@@ -119,6 +119,71 @@ pub(super) fn simulate_levels(mut args: &[OsString]) -> Result<(), CommandError>
     Ok(())
 }
 
+pub(super) fn upload(command: WorkbenchCommand, args: &[OsString]) -> Result<(), CommandError> {
+    use variax_workbench::workbench_hd_upload::Kind;
+    let kind = match command {
+        WorkbenchCommand::Wb2SendEdit if args.is_empty() => Kind::Edit,
+        WorkbenchCommand::Wb2Store if args == ["--confirm"] => Kind::Store,
+        WorkbenchCommand::Wb2UploadAll if args == ["--confirm"] => Kind::All,
+        _ => {
+            return Err(CommandError::usage(format!(
+                "Usage: variax-workbench {}",
+                command.spec().usage()
+            )));
+        }
+    };
+    let _log = session_log::start(variax_workbench::output_paths::log());
+    run_upload(None, Operation::begin(Endpoint::WorkbenchHd), kind, || {
+        false
+    })
+}
+
+fn run_upload(
+    worker: Option<line6_devices::family::workbench_hd::upload_worker::UploadWorker>,
+    operation: Operation,
+    kind: variax_workbench::workbench_hd_upload::Kind,
+    mut stop: impl FnMut() -> bool,
+) -> Result<(), CommandError> {
+    use variax_workbench::workbench_hd_upload::{self, Upload};
+    let Some(worker) = worker else {
+        workbench_hd_upload::unavailable(&operation, kind, WidgetInput::Other);
+        return Err(CommandError::refused(
+            "Workbench HD upload is unavailable on native routes.",
+        ));
+    };
+    let mut upload = Upload::start(worker, operation, kind, WidgetInput::Other);
+    let mut displayed = 0;
+    let mut output_error = None;
+    loop {
+        if stop() {
+            upload.cancel(WidgetInput::Other);
+        }
+        upload.poll();
+        if upload.completed() != displayed {
+            displayed = upload.completed();
+            if output_error.is_none()
+                && let Err(error) = outputln!("{} of {}", displayed, upload.total())
+            {
+                output_error = Some(error);
+                upload.cancel(WidgetInput::Other);
+            }
+        }
+        if let Some(outcome) = upload.outcome() {
+            if let Some(error) = output_error {
+                return Err(error);
+            }
+            if matches!(upload.backup(), Some(Err(_))) {
+                outputln!("Backup failed; upload continued.")?;
+            }
+            return outcome
+                .as_ref()
+                .map(|_| ())
+                .map_err(|_| CommandError::refused("Upload stopped; guitar state is unverified."));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 pub(super) fn download_all() -> Result<(), CommandError> {
     let _log = session_log::start(variax_workbench::output_paths::log());
     let operation = Operation::begin(Endpoint::WorkbenchHd);
@@ -747,6 +812,44 @@ mod tests {
     use std::time::Duration;
     use variax_workbench::workbench_hd_bank_bundle::{Wb2Bank, Wb2PresetRecord};
     use workbench_hd_link::{Fake, FakePolicy, IDENTITY, MODEL, SETUP, Step};
+
+    #[test]
+    fn upload_cli_uses_fake_worker_and_enforces_store_confirmation() {
+        use line6_devices::family::workbench_hd::{
+            PresetSlot,
+            upload::{PROGRAM_WORDS, Reply, Transfer, fake::Wire},
+            upload_worker::{Mode, UploadWorker},
+        };
+        use variax_workbench::workbench_hd_upload::Kind;
+        assert!(upload(WorkbenchCommand::Wb2Store, &[]).is_err());
+        assert!(upload(WorkbenchCommand::Wb2UploadAll, &[]).is_err());
+        assert!(upload(WorkbenchCommand::Wb2Store, &["--confirm".into()]).is_err());
+        let transfer = Transfer::store(
+            &[0; PROGRAM_WORDS],
+            PresetSlot::new(0, 0).unwrap(),
+            0x0200_006a,
+        )
+        .unwrap();
+        let worker = UploadWorker::start(
+            Mode::Store,
+            vec![transfer],
+            Wire {
+                replies: vec![Reply::Ack, Reply::Ack, Reply::Ack].into(),
+                ..Wire::default()
+            },
+            None,
+            || Ok(()),
+        );
+        assert!(
+            run_upload(
+                Some(worker),
+                Operation::begin(Endpoint::WorkbenchHd),
+                Kind::Store,
+                || false
+            )
+            .is_ok()
+        );
+    }
 
     #[test]
     fn download_cli_runs_fake_worker_and_waits_for_checked_release() {

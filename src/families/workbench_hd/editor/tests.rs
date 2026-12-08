@@ -99,6 +99,122 @@ fn download_action_shows_progress_and_cancels_with_checked_release() {
 }
 
 #[test]
+fn upload_actions_start_fake_workers_and_wait_for_release() {
+    use line6_devices::family::workbench_hd::{
+        PresetSlot as Slot,
+        upload::{PROGRAM_WORDS, Reply, Transfer, fake::Wire},
+        upload_worker::{Mode, UploadWorker},
+    };
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::{Duration, Instant},
+    };
+    use variax_workbench::workbench_hd_upload::Kind;
+    for (label, expected) in [
+        ("Send to guitar", Kind::Edit),
+        ("Write to slot", Kind::Store),
+        ("Upload all", Kind::All),
+    ] {
+        let releases = Arc::new(AtomicUsize::new(0));
+        let worker_releases = Arc::clone(&releases);
+        let mut editor = WorkbenchHdTab::new(None, Drafts::default());
+        editor.upload_factory = Some(Box::new(move |kind| {
+            assert_eq!(kind, expected);
+            let transfers = (0..if kind == Kind::All { 60 } else { 1 })
+                .map(|index| match kind {
+                    Kind::Edit => Transfer::edit(&[0; PROGRAM_WORDS]).unwrap(),
+                    _ => Transfer::store(
+                        &[0; PROGRAM_WORDS],
+                        Slot::new(index / 5, index % 5).unwrap(),
+                        0x0200_006a,
+                    )
+                    .unwrap(),
+                })
+                .collect::<Vec<_>>();
+            let count = transfers.len() * if kind == Kind::Edit { 1 } else { 3 };
+            let backup = (kind == Kind::All)
+                .then(|| Box::new(|| Ok(())) as Box<dyn FnOnce() -> Result<(), String> + Send>);
+            UploadWorker::start(
+                match kind {
+                    Kind::Edit => Mode::Edit,
+                    Kind::Store => Mode::Store,
+                    Kind::All => Mode::All,
+                },
+                transfers,
+                Wire {
+                    replies: vec![Reply::Ack; count].into(),
+                    ..Wire::default()
+                },
+                backup,
+                move || {
+                    worker_releases.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                },
+            )
+        }));
+        let ctx = egui::Context::default();
+        let draw = |editor: &mut WorkbenchHdTab, events| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1200.0, 900.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| layout::show(ui, editor, None));
+                },
+            )
+            .shapes
+        };
+        let click = |editor: &mut WorkbenchHdTab, text: &str| {
+            let shapes = draw(editor, vec![]);
+            let pos = shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text_shape) if text_shape.galley.text() == text => {
+                        let pos = text_shape.galley.rect.center() + text_shape.pos.to_vec2();
+                        shape.clip_rect.contains(pos).then_some(pos)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing {text}"));
+            let pointer = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            draw(editor, vec![egui::Event::PointerMoved(pos), pointer(true)]);
+            draw(editor, vec![pointer(false)]);
+        };
+        click(&mut editor, label);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            draw(&mut editor, vec![]);
+            if let Some(upload) = &editor.upload
+                && !upload.running()
+            {
+                assert!(upload.outcome().unwrap().is_ok());
+                assert_eq!(
+                    upload.completed(),
+                    if expected == Kind::All { 60 } else { 1 }
+                );
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert_eq!(releases.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[test]
 fn download_gui_retains_checked_release_failure() {
     use std::time::{Duration, Instant};
     let (worker, _, _) = workbench_hd_download_fake::worker_after(None, true);
@@ -193,6 +309,8 @@ fn offline_strings_and_dialogs_render_without_a_guitar() {
         fake_levels: None,
         fake_level_link: None,
         close_release: None,
+        upload: None,
+        upload_factory: None,
         download: None,
         download_factory: None,
         fake_tuning_link: None,
@@ -285,6 +403,8 @@ fn synthetic_level_dialog_drives_preview_cancel_store_and_checked_release() {
             fake_levels: None,
             fake_level_link: Some(FakeLevelLink::new(reply, None, fail_release)),
             close_release: None,
+            upload: None,
+            upload_factory: None,
             download: None,
             download_factory: None,
             fake_tuning_link: None,
@@ -364,6 +484,8 @@ fn synthetic_level_read_failure_releases_and_keeps_controls_unavailable() {
         fake_levels: None,
         fake_level_link: Some(FakeLevelLink::new(vec![], None, true)),
         close_release: None,
+        upload: None,
+        upload_factory: None,
         download: None,
         download_factory: None,
         fake_tuning_link: None,
@@ -419,6 +541,8 @@ fn closing_editor_restores_and_reports_fake_release() {
             fake_levels: None,
             fake_level_link: Some(FakeLevelLink::new(reply, None, fail_release)),
             close_release: None,
+            upload: None,
+            upload_factory: None,
             download: None,
             download_factory: None,
             fake_tuning_link: None,
@@ -630,6 +754,8 @@ fn librarian_row_uses_the_verified_guitar_before_painting_selection() {
         fake_levels: None,
         fake_level_link: None,
         close_release: None,
+        upload: None,
+        upload_factory: None,
         download: None,
         download_factory: None,
         fake_tuning_link: None,
@@ -986,6 +1112,8 @@ fn librarian_buttons_copy_a_retained_draft_and_paint_the_shared_status() {
         fake_levels: None,
         fake_level_link: None,
         close_release: None,
+        upload: None,
+        upload_factory: None,
         download: None,
         download_factory: None,
         fake_tuning_link: None,

@@ -247,7 +247,7 @@ src/tools/recording/panel.rs Workbench::recording_window open(&mut)
 src/families/workbench_hd/editor/dialogs.rs show button_input*10 selectable_label*2 text_edit_singleline
 src/families/workbench_hd/editor/dialogs.rs strings button_input*5
 src/families/workbench_hd/editor/layout.rs inspector button_input
-src/families/workbench_hd/editor/layout.rs library Button::selectable button_input*4
+src/families/workbench_hd/editor/layout.rs library Button::selectable button_input*6
 src/families/workbench_hd/editor/layout.rs positions button_input
 src/families/workbench_hd/editor/mod.rs WorkbenchHdTab::close_prompt button_input*3 close_buttons
 src/families/workbench_hd/editor/mod.rs WorkbenchHdTab::control drag_stopped
