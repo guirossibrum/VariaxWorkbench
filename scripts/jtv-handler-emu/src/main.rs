@@ -471,6 +471,18 @@ fn main() {
             20_000_000,
             false,
         );
+        // The receiver entry handles one pending MIDI byte per call. Drive it
+        // twice for the two bytes left by the unsupported 0x44 dispatch.
+        // Do not discard the bytes or reset the RX ring between calls.
+        for id in ["editor-drain-1", "editor-drain-2"] {
+            plan.push(Step {
+                id,
+                bytes: Vec::new(),
+                budget: 2_000_000,
+                fresh: false,
+                redact: false,
+            });
+        }
         push_hex(
             &mut plan,
             "editor-alt-1b",
@@ -532,9 +544,14 @@ fn main() {
         );
         results.push(result.json(step));
         carry = result.stop == "returned";
+        let expected_pending = match step.id {
+            "editor-read-44" => 2,
+            "editor-drain-1" => 1,
+            _ => 0,
+        };
         if editor_sequence
             && (!carry
-                || result.rx_pending != 0
+                || result.rx_pending != expected_pending
                 || result.rx_left != 0
                 || (step.id == "editor-upload-43" && reply_class(&result.reply) != "ack-71"))
         {
