@@ -1,7 +1,9 @@
 //! One ordered receiver serializes passive MIDI and foreground work.
 
 mod primitives;
+mod standalone;
 pub use primitives::{AfterExchange, ChannelGeneration, RetainedCompletion};
+pub use standalone::StandaloneIngress;
 
 use crate::attachment_key::AttachmentKey;
 use crate::podxt_notice::{self as notice, Notice, PodxtProgram};
@@ -65,7 +67,7 @@ enum Retention {
     Library,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct DispatchFor<O: SaveOwner> {
     offer: Mutex<Option<Offer<O>>>,
     channel_generation: AtomicU64,
@@ -73,6 +75,19 @@ pub struct DispatchFor<O: SaveOwner> {
     connection: Mutex<Option<(AttachmentKey, Arc<ReceiverClose>)>>,
     program: Mutex<Option<PodxtProgram>>,
     presence: Mutex<Option<PresenceMailbox>>,
+}
+
+impl<O: SaveOwner> Default for DispatchFor<O> {
+    fn default() -> Self {
+        Self {
+            offer: Mutex::default(),
+            channel_generation: AtomicU64::default(),
+            channel_owner: Arc::default(),
+            connection: Mutex::default(),
+            program: Mutex::default(),
+            presence: Mutex::default(),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
