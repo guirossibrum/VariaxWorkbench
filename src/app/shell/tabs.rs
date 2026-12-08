@@ -355,6 +355,8 @@ pub(super) enum Connection {
 
 pub(super) const RECONNECTED_WITH_EDITS: &str =
     "Reconnected. Your unsaved edits are kept; nothing was sent.";
+pub(super) const PODXT_RECONNECTED_WITH_EDITS: &str =
+    "Reconnected. Unsaved edits are kept; see the playing tone read status.";
 
 pub(super) struct DeviceTab {
     pub device: DetectedDevice,
@@ -442,6 +444,8 @@ pub(super) struct TabEntry {
     pub device: Option<DeviceTab>,
     pub editor: Box<dyn FamilyTab>,
     session_library: Option<(DeviceKey, &'static str)>,
+    session_library_model: Option<&'static str>,
+    guitar_loss_seen: bool,
     pub closing: bool,
     pub close_started: Option<std::time::Instant>,
 }
@@ -458,6 +462,7 @@ impl TabEntry {
             && let DeviceSupport::Verified(firmware) = device.device.support
         {
             self.session_library = Some((device.device.key.clone(), firmware));
+            self.session_library_model = Some(device.device.model);
         }
     }
 
@@ -479,6 +484,25 @@ impl TabEntry {
             .as_ref()
             .is_some_and(|(key, _)| key != &device.key)
             && self.reuses_library(device)
+    }
+
+    pub fn guitar_library_reuse_is_confirmed(&self, device: &DetectedDevice) -> bool {
+        !self.guitar_loss_seen
+            && device.key.podxt_upstream().is_some()
+            && self.session_library_model == Some(device.model)
+            && self
+                .session_library
+                .as_ref()
+                .is_some_and(|(key, _)| key.attachment != device.key.attachment)
+            && self.reuses_guitar_library(device)
+    }
+
+    pub fn notice_guitar_loss(&mut self) {
+        self.guitar_loss_seen = true;
+    }
+
+    pub fn guitar_library_checked(&mut self) {
+        self.guitar_loss_seen = false;
     }
 
     fn observe_library_identity(&mut self, device: &DetectedDevice) {
@@ -554,6 +578,8 @@ impl Tabs {
             device: None,
             editor,
             session_library: None,
+            session_library_model: None,
+            guitar_loss_seen: false,
             closing: false,
             close_started: None,
         });
@@ -689,6 +715,17 @@ impl Tabs {
         });
         self.parked
             .retain(|key, entry| remaining.contains_key(key) || entry.session_library.is_some());
+        let observed_keys: BTreeSet<_> = remaining.keys().cloned().collect();
+        for (key, entry) in &mut self.parked {
+            if key.family_id == "variax"
+                && !observed_keys.contains(key)
+                && key
+                    .podxt_upstream()
+                    .is_some_and(|upstream| observed_keys.contains(&upstream))
+            {
+                entry.guitar_loss_seen = true;
+            }
+        }
         for entry in &mut self.entries {
             let Some(device) = &mut entry.device else {
                 continue;
@@ -714,6 +751,15 @@ impl Tabs {
                     device.reused_session_library = false;
                 }
             } else {
+                if device.device.key.family_id == "variax"
+                    && device
+                        .device
+                        .key
+                        .podxt_upstream()
+                        .is_some_and(|upstream| observed_keys.contains(&upstream))
+                {
+                    entry.guitar_loss_seen = true;
+                }
                 // Keep the editor instance, including any uncommitted input the
                 // family keeps outside its applied dirty state.
                 self.disconnect_sequence += 1;

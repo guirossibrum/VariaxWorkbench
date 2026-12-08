@@ -542,6 +542,7 @@ gui_inventory! {
         CancelLibraryRead,
         SaveDeviceBackup,
         ReadStartupTone,
+        ReadReconnectTone,
         RefreshToneBank,
         RefreshLibrary,
         RetryEditorLock,

@@ -4556,7 +4556,9 @@ fn linux_watcher_downloads_once_then_reuses_the_library_on_vdi_and_usb_return() 
 fn usb_replug_preserves_follow_and_selects_the_first_delivered_guitar_notice() {
     use line6_devices::family::variax::Preset;
     use variax_workbench::session_patch::SessionCopies;
-    let (ctx, mut app, source, pod) = startup_with_pod_and_no_guitar(None);
+    let temp = tempfile::tempdir().unwrap();
+    let (ctx, mut app, source, pod) =
+        startup_with_pod_and_no_guitar(Some(temp.path().join("preferences")));
     let old_relay = app.detection.as_ref().unwrap().attachment_key("8-2.1");
     enable_frame_guitar_reader(&ctx);
     source.guitar(old_relay.clone());
@@ -4599,10 +4601,7 @@ fn usb_replug_preserves_follow_and_selects_the_first_delivered_guitar_notice() {
     assert!(!app.variax().is_reading());
     app.tabs.active = None;
     let reused = frame(&ctx, &mut app, vec![]);
-    assert!(has_label(
-        &reused.shapes,
-        "Earlier session library · source guitar unverified"
-    ));
+    assert!(has_label(&reused.shapes, "Session library reused"));
     app.tabs.active = Some(guitar_tab);
     app.connections.dismiss();
     let destination = Preset::new(4, 2).unwrap();
@@ -4625,10 +4624,7 @@ fn usb_replug_preserves_follow_and_selects_the_first_delivered_guitar_notice() {
     assert!(!app.variax().is_reading());
     app.tabs.active = None;
     let after = frame(&ctx, &mut app, vec![]);
-    assert!(has_label(
-        &after.shapes,
-        "Earlier session library · source guitar unverified"
-    ));
+    assert!(has_label(&after.shapes, "Session library reused"));
 }
 
 #[cfg(all(feature = "usb", target_os = "linux"))]
@@ -6496,4 +6492,74 @@ fn workbench_hd_info_tracks_fake_passive_inventory_and_removal() {
             .interface,
         None
     );
+}
+
+#[cfg(all(feature = "usb", target_os = "linux"))]
+#[test]
+fn guitar_loss_before_host_replug_keeps_library_warning() {
+    let temp = tempfile::tempdir().unwrap();
+    let (ctx, mut app, source, _) =
+        startup_with_pod_and_no_guitar(Some(temp.path().join("preferences")));
+    let old_relay = app.detection.as_ref().unwrap().attachment_key("8-2.1");
+    enable_frame_guitar_reader(&ctx);
+    source.guitar(old_relay.clone());
+    app.detection
+        .as_mut()
+        .unwrap()
+        .make_linux_guitar_poll_due(&old_relay);
+    tick(&ctx, &mut app);
+    finish_frame_guitar_download(&ctx, &mut app);
+    let guitar_tab = app.test_editor_id::<VariaxEditor>();
+    let key = app.tabs.entries[app.tabs.index(guitar_tab).unwrap()]
+        .device
+        .as_ref()
+        .unwrap()
+        .device
+        .key
+        .clone();
+    app.apply_device_event(guitar_tab, tabs::DeviceEvent::GuitarDisconnected(key));
+    source.usb(false, false);
+    tick(&ctx, &mut app);
+    source.usb(true, false);
+    tick(&ctx, &mut app);
+    let new_relay = app.detection.as_ref().unwrap().attachment_key("8-2.1");
+    source.guitar(new_relay);
+    tick(&ctx, &mut app);
+    app.tabs.active = None;
+    let view = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(
+        &view.shapes,
+        "Earlier session library · source guitar unverified"
+    ));
+}
+
+#[cfg(feature = "usb")]
+#[test]
+fn parked_guitar_loss_before_usb_return_keeps_library_warning() {
+    let temp = tempfile::tempdir().unwrap();
+    let StartupRig {
+        ctx,
+        mut app,
+        source,
+        ..
+    } = completed_startup_rig();
+    app.defaults.preferences = Some(temp.path().join("preferences"));
+    let (_, guitar_tab, device) = entries(&app)[1];
+    let relay = device.device.key.attachment.clone();
+    click_tab_close(&ctx, &mut app, guitar_tab);
+    source.notice(&relay, SimulatedNotice::Disconnected);
+    tick(&ctx, &mut app);
+    source.usb(false, false);
+    tick(&ctx, &mut app);
+    source.usb(true, false);
+    tick(&ctx, &mut app);
+    let new_relay = app.detection.as_ref().unwrap().attachment_key("8-2.1");
+    source.guitar(new_relay);
+    tick(&ctx, &mut app);
+    app.tabs.active = None;
+    let view = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(
+        &view.shapes,
+        "Earlier session library · source guitar unverified"
+    ));
 }

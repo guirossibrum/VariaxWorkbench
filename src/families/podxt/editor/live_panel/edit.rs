@@ -1275,7 +1275,7 @@ impl LiveEditor {
                 let message = match action {
                     Action::Controls | Action::Recall(_) => None,
                     Action::Get => Some(format!(
-                        "Edit buffer read from {}.",
+                        "Playing tone re-read from {}.",
                         active.current.channel.label()
                     )),
                     Action::Undo => Some("Original snapshot verified byte for byte.".into()),
@@ -1931,6 +1931,25 @@ impl LiveEditor {
             new,
             gesture: None,
         })
+    }
+
+    /// Retain unsent staged controls as a previous-connection draft before
+    /// the automatic reconnect read. If the source cannot be reconstructed,
+    /// leave the pending controls untouched and keep the read blocked.
+    pub(super) fn preserve_reconnect_staged(&mut self, source: &EditorBuffer) -> bool {
+        if !self.has_pending() {
+            return true;
+        }
+        let Some(bytes) = self.stage_payload(&source.tone) else {
+            return false;
+        };
+        let Ok(payload) = TonePayload::from_bytes(bytes) else {
+            return false;
+        };
+        self.drafts.mark_unsynchronized(source.channel, payload);
+        self.drafts.end_attachment();
+        self.pending.clear(Disposition::Cancelled);
+        true
     }
 
     pub(super) fn stage_payload(&self, dump: &EditBuffer) -> Option<[u8; 160]> {

@@ -35,6 +35,10 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
   Variax and PODxt choices. HD backup verification and the dialog integration
   remain pending ([#536](https://github.com/guirossibrum/VariaxWorkbench/issues/536)).
 
+- After a verified same-route PODxt return, the editor reads the playing tone
+  once and retains earlier edits as session drafts; fake transport tests cover
+  read success, failure and staged edits. This is not hardware verification
+  ([#575](https://github.com/guirossibrum/VariaxWorkbench/issues/575)).
 - PODxt save-notification TRACE records correlate observer arrival and bookkeeping completion with selection, recall echoes and baseline; offline fakes cover completed, outstanding, partial and absent notices. The trace does not establish physical store completion ([#555](https://github.com/guirossibrum/VariaxWorkbench/issues/555)).
 
 - The #506 research harness builds a bounded type-0 stream and maps a private region into a separate Y window. The emulated stream consumed its input and reached the later check entry; synthetic tests cover the builder, bounds, hashes and guard. DMA transfer behavior and hardware timing remain unverified ([details](research/jtv-handler-emulation.md)).

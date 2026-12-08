@@ -733,6 +733,7 @@ pub enum PodxtAction {
     ReadDiagnosticPacks,
     ReadDiagnosticTone,
     ReadStartupTone,
+    ReadReconnectTone,
     RecoverEditSession,
     RefreshToneBank,
     RefreshLibrary,

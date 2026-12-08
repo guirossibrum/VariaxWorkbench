@@ -277,6 +277,7 @@ impl Workbench {
                     continue;
                 };
                 if verified && matches!(update, SyncUpdate::Finished(Ok(()))) {
+                    entry.guitar_library_checked();
                     entry.remember_connection_library();
                 }
                 if verified
@@ -322,7 +323,11 @@ impl Workbench {
             }
             if reuse {
                 if key.family_id == "variax" {
-                    self.connections.library_retained(row.attachment);
+                    if entry.guitar_library_reuse_is_confirmed(&device.device) {
+                        self.connections.library_restored(row.attachment);
+                    } else {
+                        self.connections.library_retained(row.attachment);
+                    }
                 } else {
                     let endpoint = endpoint(key.family_id);
                     trace_root.child(endpoint).connection(
