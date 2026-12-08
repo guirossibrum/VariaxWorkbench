@@ -6406,3 +6406,69 @@ fn active_variax_follow_keeps_retry_stable_during_guitar_checks() {
     assert!(app.variax().test_follow_is_enabled());
     assert!(!has_label(&recovered.shapes, "Retry guitar connection"));
 }
+
+#[cfg(feature = "usb")]
+#[test]
+fn mac_silent_timed_check_keeps_pod_and_editor_document_then_reverifies() {
+    let mut rig = startup_rig_with_log_and_registry(None, Some(30));
+    rig.pod.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Ok(())));
+    frame(&rig.ctx, &mut rig.app, vec![]);
+    frame(&rig.ctx, &mut rig.app, vec![]);
+    rig.guitar.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Ok(())));
+    frame(&rig.ctx, &mut rig.app, vec![]);
+    click_sync_label(&rig.ctx, &mut rig.app, "PODxt Live Connected");
+    rig.app.connections.dismiss();
+    let guitar_tab = entries(&rig.app)[1].1;
+    let pod_tab = entries(&rig.app)[0].1;
+    let key = entries(&rig.app)[1].2.device.key.clone();
+    rig.guitar.borrow_mut().gain = 7;
+    let active = rig.app.tabs.active;
+    let devices = rig
+        .app
+        .detection
+        .as_mut()
+        .unwrap()
+        .simulate_mac_timed_result(
+            &key.attachment,
+            SimulatedGuitar::Silent,
+            registry::DEVICE_PROFILES,
+        );
+    assert!(devices.iter().any(|device| device.key.family_id == "podxt"
+        && device.support == DeviceSupport::Verified("3.01")));
+    assert!(
+        !devices
+            .iter()
+            .any(|device| device.key.family_id == "variax")
+    );
+    rig.app.reconcile_connection_inventory(&devices);
+    rig.app
+        .tabs
+        .reconcile_devices(devices, registry::FAMILIES, &rig.app.defaults)
+        .unwrap();
+    frame(&rig.ctx, &mut rig.app, vec![]);
+    assert_eq!(entries(&rig.app)[0].1, pod_tab);
+    assert_eq!(entries(&rig.app)[1].1, guitar_tab);
+    assert!(entries(&rig.app)[1].2.verified_attachment().is_none());
+    assert_eq!(rig.guitar.borrow().gain, 7);
+    let devices = rig
+        .app
+        .detection
+        .as_mut()
+        .unwrap()
+        .simulate_mac_timed_result(
+            &key.attachment,
+            SimulatedGuitar::Verified("3.10"),
+            registry::DEVICE_PROFILES,
+        );
+    rig.app.reconcile_connection_inventory(&devices);
+    rig.app
+        .tabs
+        .reconcile_devices(devices, registry::FAMILIES, &rig.app.defaults)
+        .unwrap();
+    frame(&rig.ctx, &mut rig.app, vec![]);
+    assert_eq!(entries(&rig.app)[1].1, guitar_tab);
+    assert!(entries(&rig.app)[1].2.verified_attachment().is_some());
+    assert_eq!(rig.app.tabs.active, active);
+    assert_eq!(rig.guitar.borrow().gain, 7);
+    assert_eq!(rig.guitar.borrow().starts, 1);
+}

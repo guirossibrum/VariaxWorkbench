@@ -65,7 +65,12 @@ unavailable. Real release, revoked presence and input loss end recall
 coverage. On a paired Linux startup the guitar sweep finishes before the
 PODxt bank read establishes coverage. Variax preset Follow waits for the
 paired startup bank and acquires the rig without preempting the ordered
-receiver. The VDI watcher continues through that receiver. The ordinary
+receiver. The VDI watcher continues through that receiver. A silent Mac paired idle timed check now withdraws a previously verified
+guitar while keeping the PODxt and editor document. The timed check sends one
+identity request with a three-second window; the existing orphan-tail resend
+remains available. Initial discovery keeps its existing retry and POD-only
+behavior. Immediate interface-1 burst-triggered return remains pending #565.
+The ordinary
 identity window is three seconds. An orphan tail can permit the
 existing single resend. Background checking needs one ready, verified
 PODxt Live 3.01, supported USB access and the expected bound interface 1

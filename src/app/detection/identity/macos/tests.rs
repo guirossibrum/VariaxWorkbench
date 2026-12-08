@@ -461,10 +461,7 @@ fn no_answer_is_bounded_by_the_selected_silence_policy() {
             vec![Duration::ZERO, Duration::from_secs(5)],
         ),
         (JobKind::RefreshGuitar, vec![Duration::ZERO]),
-        (
-            JobKind::PollLinuxGuitar,
-            vec![Duration::ZERO, Duration::from_secs(5)],
-        ),
+        (JobKind::PollLinuxGuitar, vec![Duration::ZERO]),
     ] {
         let rig = Rig {
             guitar_replies: vec![vec![], vec![], split_reply(guitar_reply())],
@@ -486,9 +483,7 @@ fn no_answer_is_bounded_by_the_selected_silence_policy() {
 }
 
 #[test]
-fn timed_check_after_sweep_release_accepts_second_reply_on_the_same_interface_claim() {
-    // Build 769 shows checked release after SessionOff and BridgeDisable.
-    // Model a fresh claim with no response until the second identity request.
+fn timed_check_after_sweep_release_sends_once_on_silence() {
     let rig = Rig {
         guitar_replies: vec![vec![], split_reply(guitar_reply())],
         ..Default::default()
@@ -496,8 +491,8 @@ fn timed_check_after_sweep_release_accepts_second_reply_on_the_same_interface_cl
     assert!(matches!(
         rig.run(JobKind::PollLinuxGuitar),
         Outcome::Finished {
-            pod_firmware: None,
-            guitar: Guitar::Verified("3.10"),
+            guitar: Guitar::Silent,
+            ..
         }
     ));
     assert_eq!(
@@ -505,30 +500,31 @@ fn timed_check_after_sweep_release_accepts_second_reply_on_the_same_interface_cl
         [
             Event::Open(Interface::Variax),
             Event::Identity(Interface::Variax, Duration::ZERO),
-            Event::Identity(Interface::Variax, Duration::from_secs(5)),
             Event::Finish(Interface::Variax),
-            Event::Drop(Interface::Variax),
-        ],
+            Event::Drop(Interface::Variax)
+        ]
     );
 }
 
 #[test]
 fn existing_orphan_tail_resend_is_still_available() {
-    let rig = Rig {
-        guitar_replies: vec![vec![vec![0xf7]], split_reply(guitar_reply())],
-        ..Default::default()
-    };
-    assert!(matches!(
-        rig.run(JobKind::RefreshGuitar),
-        Outcome::Finished {
-            guitar: Guitar::Verified("3.10"),
-            ..
-        }
-    ));
-    assert_eq!(
-        rig.guitar_requests(),
-        [Duration::ZERO, Duration::from_millis(300)]
-    );
+    for kind in [JobKind::RefreshGuitar, JobKind::PollLinuxGuitar] {
+        let rig = Rig {
+            guitar_replies: vec![vec![vec![0xf7]], split_reply(guitar_reply())],
+            ..Default::default()
+        };
+        assert!(matches!(
+            rig.run(kind),
+            Outcome::Finished {
+                guitar: Guitar::Verified("3.10"),
+                ..
+            }
+        ));
+        assert_eq!(
+            rig.guitar_requests(),
+            [Duration::ZERO, Duration::from_millis(300)]
+        );
+    }
 }
 
 #[test]

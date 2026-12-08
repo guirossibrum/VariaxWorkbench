@@ -328,7 +328,7 @@ Connections and startup:
   macOS session of that order, not acceptance.
 - macOS startup identity reused for paired idle checks (#458). The missing
   first reply on the owner's Mac is still unexplained.
-- Attachment presence during Follow, including the macOS route (#456).
+- Attachment presence during Follow, including the macOS route (#456). A synthetic Mac idle check withdraws a previously verified guitar after one silent identity window (#565); owner hardware verification and immediate interface-1 burst-triggered return remain pending.
 - DSP bypass during automatic, connection Sync and manual Variax Refresh;
   backup-to-file reads keep DSP active (#454). Audible behaviour is pending.
 - Native route capabilities: each connection names its route, and shared
