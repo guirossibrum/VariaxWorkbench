@@ -2471,6 +2471,7 @@ struct FakeSync {
     update: Option<tabs::SyncUpdate>,
     complete_library: bool,
     busy: bool,
+    close_blocked: bool,
 }
 
 struct SyncEditor {
@@ -2480,6 +2481,21 @@ struct SyncEditor {
 }
 
 impl FamilyTab for SyncEditor {
+    fn begin_close(&mut self) {
+        let mut state = self.state.borrow_mut();
+        if state.starts > 0 && !state.complete_library {
+            state.cancellations += 1;
+        }
+    }
+
+    fn poll_close(&mut self) -> std::task::Poll<tabs::CloseRelease> {
+        if self.state.borrow().close_blocked {
+            std::task::Poll::Pending
+        } else {
+            std::task::Poll::Ready(tabs::CloseRelease::Checked(Ok(())))
+        }
+    }
+
     fn show(&mut self, ui: &mut egui::Ui, _: &mut EditorServices<'_>) {
         let mut state = self.state.borrow_mut();
         if ui.button("Increase test gain").clicked() {
@@ -2784,7 +2800,7 @@ fn startup_sync_queues_the_guitar_until_checked_release_while_independent_work_c
     tick(&ctx, &mut app);
     let window = frame(&ctx, &mut app, vec![]);
     assert!(!has_label(&window.shapes, "Temporarily switch presets?"));
-    assert!(has_label(&window.shapes, "Skip"));
+    assert!(!has_label(&window.shapes, "Skip"));
     assert_eq!(guitar.borrow().starts, 0);
     assert_eq!(pod.borrow().starts, 1);
     assert_eq!(other.borrow().starts, 1);
@@ -2846,12 +2862,8 @@ fn startup_sync_queues_the_guitar_until_checked_release_while_independent_work_c
     assert!(has_label(&lost.shapes, "Model Sync 62 of 128"));
 
     app.connection_sync_action(connections::Action::Retry(guitar_attachment), &ctx);
-    app.connection_sync_action(connections::Action::CancelDownload(other_attachment), &ctx);
     assert_eq!(guitar.borrow().starts, 1);
-    assert_eq!(other.borrow().cancellations, 1);
-    other.borrow_mut().update = Some(Finished(Err("Download cancelled.".into())));
-    let cancelled = frame(&ctx, &mut app, vec![]);
-    assert!(has_label(&cancelled.shapes, "Download cancelled."));
+    assert_eq!(other.borrow().cancellations, 0);
 }
 
 fn visible_label_position(view: &egui::FullOutput, label: &str) -> Option<Pos2> {
@@ -3377,7 +3389,7 @@ fn edit_offline_keeps_both_startup_downloads_running_in_either_order() {
 }
 
 #[test]
-fn opening_offline_editor_keeps_sync_running_until_explicit_cancel() {
+fn opening_offline_editor_keeps_sync_running() {
     let StartupRig {
         ctx,
         mut app,
@@ -3385,15 +3397,10 @@ fn opening_offline_editor_keeps_sync_running_until_explicit_cancel() {
         guitar,
         ..
     } = startup_rig_with_fake_downloads();
-    let attachment = app
-        .connection_inventory
-        .attachment_for_test("8-2.1", "podxt");
     app.apply_connection_action(Some(connections::Action::OpenOfflineEditor("podxt")), &ctx);
     assert!(!app.startup_connection);
     assert!(app.connections.progress_hidden());
     assert_eq!(pod.borrow().cancellations, 0);
-    app.connection_sync_action(connections::Action::CancelDownload(attachment), &ctx);
-    assert_eq!(pod.borrow().cancellations, 1);
     assert_eq!(guitar.borrow().cancellations, 0);
 }
 
@@ -3675,7 +3682,7 @@ fn opening_a_completed_startup_editor_keeps_another_failure_inspectable() {
 }
 
 #[test]
-fn queued_startup_cancel_can_retry_and_disconnected_completed_card_is_rejected() {
+fn disconnected_completed_startup_card_is_rejected() {
     use tabs::SyncUpdate::Finished;
     let StartupRig {
         ctx,
@@ -3690,11 +3697,6 @@ fn queued_startup_cancel_can_retry_and_disconnected_completed_card_is_rejected()
     let guitar_attachment = app
         .connection_inventory
         .attachment_for_test("8-2.1", "variax");
-    // The POD also exposes Cancel. Select the guitar's queue action explicitly.
-    app.connection_sync_action(connections::Action::CancelDownload(guitar_attachment), &ctx);
-    let cancelled = frame(&ctx, &mut app, vec![]);
-    assert!(has_label(&cancelled.shapes, "Download cancelled."));
-    click_sync_label(&ctx, &mut app, "Retry");
     assert_eq!(guitar.borrow().starts, 0);
     pod.borrow_mut().update = Some(Finished(Ok(())));
     frame(&ctx, &mut app, vec![]);
@@ -3715,59 +3717,6 @@ fn queued_startup_cancel_can_retry_and_disconnected_completed_card_is_rejected()
     );
     assert!(app.startup_connection);
     assert_eq!(app.tabs.active, active);
-}
-
-#[test]
-fn startup_completion_leaves_keyboard_focus_on_cancel_and_opens_via_tab_and_enter() {
-    use tabs::SyncUpdate::Finished;
-    let StartupRig {
-        ctx,
-        mut app,
-        pod,
-        guitar,
-        ..
-    } = startup_rig_with_fake_downloads();
-    let key = |key, modifiers| egui::Event::Key {
-        key,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers,
-    };
-    frame(
-        &ctx,
-        &mut app,
-        vec![key(egui::Key::Tab, egui::Modifiers::NONE)],
-    );
-    frame(
-        &ctx,
-        &mut app,
-        vec![key(egui::Key::Tab, egui::Modifiers::NONE)],
-    );
-    let guitar_cancel = ctx.memory(|memory| memory.focused()).unwrap();
-    pod.borrow_mut().update = Some(Finished(Ok(())));
-    frame(&ctx, &mut app, vec![]);
-    assert_eq!(ctx.memory(|memory| memory.focused()), Some(guitar_cancel));
-    frame(&ctx, &mut app, vec![]);
-    assert_eq!(guitar.borrow().starts, 1);
-    assert_eq!(ctx.memory(|memory| memory.focused()), Some(guitar_cancel));
-    frame(
-        &ctx,
-        &mut app,
-        vec![key(egui::Key::Tab, egui::Modifiers::SHIFT)],
-    );
-    frame(
-        &ctx,
-        &mut app,
-        vec![key(egui::Key::Enter, egui::Modifiers::NONE)],
-    );
-    assert!(!app.startup_connection);
-    assert_eq!(app.tabs.active, Some(entries(&app)[0].1));
-    assert!(app.connections.progress_hidden());
-    let editor = frame(&ctx, &mut app, vec![]);
-    assert!(!has_label(&editor.shapes, "Device connections"));
-    assert!(has_label(&editor.shapes, "Show sync progress"));
-    assert_eq!(guitar.borrow().cancellations, 0);
 }
 
 #[cfg(feature = "usb")]
@@ -3815,69 +3764,7 @@ fn startup_silent_guitar_preflight_withdraws_proof_and_recovers_after_return() {
 }
 
 #[test]
-fn cancelling_startup_guitar_identity_retry_stops_the_automatic_queue() {
-    use tabs::{SyncRetry, SyncUpdate};
-    use variax_workbench::session_log::{SessionLog, Severity};
-    let folder = tempfile::tempdir().unwrap();
-    let (log, guard) =
-        SessionLog::open_lossless_for_test(Some(folder.path().to_owned()), Severity::Trace);
-    let StartupRig {
-        ctx,
-        mut app,
-        pod,
-        guitar,
-        ..
-    } = startup_rig_with_log(Some(log.clone()));
-    pod.borrow_mut().update = Some(SyncUpdate::Finished(Ok(())));
-    frame(&ctx, &mut app, vec![]);
-    frame(&ctx, &mut app, vec![]);
-    assert_eq!(guitar.borrow().starts, 1);
-    guitar.borrow_mut().update = Some(SyncUpdate::Retry(SyncRetry::IdentityIncompleteSecondReply));
-    let pending = frame(&ctx, &mut app, vec![]);
-    assert!(has_label(
-        &pending.shapes,
-        "Waiting to sync · guitar identity was incomplete; checking again automatically"
-    ));
-    assert!(!has_label(&pending.shapes, "Sync failed"));
-    assert!(!has_label(
-        &pending.shapes,
-        "Earlier session library · source guitar unverified"
-    ));
-    assert_eq!(guitar.borrow().starts, 1);
-
-    click_sync_label(&ctx, &mut app, "Cancel download");
-    std::thread::sleep(Duration::from_millis(800));
-    frame(&ctx, &mut app, vec![]);
-    assert_eq!(guitar.borrow().starts, 1);
-    assert!(!guitar.borrow().complete_library);
-    drop(guard);
-    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
-    let records = connection_records(&text);
-    let launch = records
-        .iter()
-        .find(|record| record["stage"] == "startup")
-        .unwrap();
-    let sweep: Vec<_> = records
-        .iter()
-        .filter(|record| record["stage"] == "sweep" && record["endpoint"] == "variax")
-        .collect();
-    let [began, incomplete, retry] = sweep.as_slice() else {
-        panic!("unexpected sweep records: {sweep:?}");
-    };
-    assert_eq!(began["parent_operation"], launch["operation"]);
-    assert_eq!(began["outcome"], "started");
-    assert_eq!(began["route"], "linux_variax_via_podxt_usb");
-    assert_eq!(incomplete["outcome"], "incomplete");
-    assert_eq!(retry["outcome"], "retry_scheduled");
-    assert_eq!(retry["reason"], "identity_incomplete_second_reply");
-    assert_eq!(retry["retry"]["attempt"], 2);
-    assert_eq!(retry["retry"]["delay_ms"], 750);
-    assert_eq!(began["operation"], retry["operation"]);
-    assert!(!text.contains("8-2.1"));
-}
-
-#[test]
-fn skipping_the_queued_startup_guitar_leaves_the_pod_read_running() {
+fn startup_progress_offers_no_cancel_or_skip_while_a_download_waits() {
     let StartupRig {
         ctx,
         mut app,
@@ -3885,15 +3772,36 @@ fn skipping_the_queued_startup_guitar_leaves_the_pod_read_running() {
         guitar,
         ..
     } = startup_rig_with_fake_downloads();
-    click_sync_label(&ctx, &mut app, "Skip");
-    let skipped = frame(&ctx, &mut app, vec![]);
-    assert!(has_label(&skipped.shapes, "Download skipped"));
-    assert_eq!(pod.borrow().starts, 1);
-    assert_eq!(pod.borrow().cancellations, 0);
-
+    let waiting = frame(&ctx, &mut app, vec![]);
+    assert!(!has_label(&waiting.shapes, "Cancel download"));
+    assert!(!has_label(&waiting.shapes, "Skip"));
     pod.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Ok(())));
     frame(&ctx, &mut app, vec![]);
     frame(&ctx, &mut app, vec![]);
+    assert_eq!(guitar.borrow().starts, 1);
+}
+
+#[test]
+fn quitting_during_startup_stops_the_running_sync() {
+    let StartupRig {
+        ctx,
+        mut app,
+        pod,
+        guitar,
+        ..
+    } = startup_rig_with_fake_downloads();
+    assert_eq!(pod.borrow().starts, 1);
+    pod.borrow_mut().close_blocked = true;
+    app.request_close(&ctx);
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![]);
+    }
+    assert!(!app.permit_close);
+    assert_eq!(pod.borrow().cancellations, 1);
+    pod.borrow_mut().close_blocked = false;
+    frame(&ctx, &mut app, vec![]);
+    assert!(app.permit_close);
+    assert_eq!(pod.borrow().cancellations, 1);
     assert_eq!(guitar.borrow().starts, 0);
 }
 
@@ -5676,55 +5584,6 @@ fn closed_incomplete_editor_recovers_through_a_new_checked_read_on_home() {
         &completed.shapes,
         "Reconnected after disconnect"
     ));
-}
-
-#[test]
-fn logging_startup_skip_records_one_cancellation_without_an_extra_device_read() {
-    use super::super::shell_tests::session_log::shell_records;
-    use variax_workbench::session_log::{SessionLog, Severity};
-
-    let StartupRig {
-        ctx,
-        mut app,
-        source,
-        pod,
-        guitar,
-    } = startup_rig_with_fake_downloads();
-    let root = tempfile::tempdir().unwrap();
-    let (log, guard) =
-        SessionLog::open_lossless_for_test(Some(root.path().join("logs")), Severity::Trace);
-    app.session_log_panel.use_log(log.clone());
-
-    click_sync_label(&ctx, &mut app, "Skip");
-    assert!(has_label(
-        &frame(&ctx, &mut app, vec![]).shapes,
-        "Download skipped"
-    ));
-    assert_eq!(source.0.borrow().completed.len(), 2);
-    assert_eq!(pod.borrow().starts, 1);
-    assert_eq!(pod.borrow().cancellations, 0);
-    assert_eq!(guitar.borrow().starts, 0);
-
-    pod.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Ok(())));
-    for _ in 0..3 {
-        frame(&ctx, &mut app, vec![]);
-    }
-    assert_eq!(source.0.borrow().completed.len(), 2);
-    assert_eq!(pod.borrow().starts, 1);
-    assert_eq!(guitar.borrow().starts, 0);
-
-    drop(guard);
-    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
-    let records = shell_records(&text);
-    assert_eq!(records.len(), 1, "{text}");
-    let skip = &records[0];
-    assert_eq!(skip["action"]["id"], "skip_download");
-    assert_eq!(skip["action"]["input"], "button");
-    assert_eq!(skip["disposition"], "cancelled");
-    assert_eq!(skip["endpoint"], "variax");
-    assert!(!text.contains("8-2.1"));
-    assert!(!text.contains("Download skipped"));
-    assert!(!text.contains("\"category\":\"transport\""));
 }
 
 #[test]

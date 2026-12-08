@@ -657,7 +657,8 @@ fn injected_command_uses_real_consent_download_and_backup_orchestration() {
     use crate::cli_device::download::DownloadTerminal;
     use std::cell::Cell;
 
-    for choice in ["--skip", "--cancel"] {
+    {
+        let choice = "--skip";
         let backend = CaptureBackend::default();
         let discovered = Cell::new(0);
         let mut errors = Vec::new();
@@ -1250,9 +1251,7 @@ mod group_fixture_tests {
         assert!(
             matches!(&outcome.items[0], Item::Executed(e) if e.result.as_ref().unwrap().execution == crate::cli_device::DownloadExecution::Skipped)
         );
-        assert!(
-            matches!(&outcome.items[1], Item::Executed(e) if e.result.as_ref().unwrap().execution == crate::cli_device::DownloadExecution::Cancelled)
-        );
+        assert!(matches!(&outcome.items[1], Item::Executed(e) if e.result.is_err()));
         backend.assert_finished(0);
         let mut bad = member(&a, Decision::Read);
         bad.binding.unit = "podxt:8-2.2".into();

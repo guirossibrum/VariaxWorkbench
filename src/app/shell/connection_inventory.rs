@@ -30,7 +30,6 @@ struct Row {
     attempts: u32,
     podxt_wait: Option<PodxtWait>,
     interrupted: Option<Operation>,
-    cancelled_by_user: bool,
 }
 
 enum PodxtWait {
@@ -419,7 +418,6 @@ impl Workbench {
                             .take()
                             .unwrap_or_else(|| trace_root.child(endpoint(key.family_id)));
                         self.connections.observe_sync_status(read, &trace);
-                        row.cancelled_by_user = false;
                         row.attempts = row.attempts.saturating_add(1);
                         row.trace = Some(trace.clone());
                         row.record_sync(ConnectionOutcome::Started);
@@ -508,7 +506,6 @@ impl Workbench {
         let (attachment, command) = match action {
             Action::AllowDownload(attachment) => (attachment, ShellAction::AllowDownload),
             Action::SkipDownload(attachment) => (attachment, ShellAction::SkipDownload),
-            Action::CancelDownload(attachment) => (attachment, ShellAction::CancelDownload),
             Action::Retry(attachment) => (attachment, ShellAction::RetryDownload),
             Action::RetryPodxtIdentity(attachment) => (attachment, ShellAction::RetryPodxtIdentity),
             _ => return,
@@ -542,10 +539,7 @@ impl Workbench {
                 row.sync = Sync::Approved;
                 Disposition::Queued
             }
-            Action::SkipDownload(_)
-                if matches!(row.sync, Sync::Consent)
-                    || row.startup && matches!(row.sync, Sync::Pending | Sync::RetryAt(_)) =>
-            {
+            Action::SkipDownload(_) if matches!(row.sync, Sync::Consent) => {
                 self.connections.skip(attachment, "Download skipped");
                 row.finish_podxt_wait(ConnectionReason::UserCancelled);
                 row.trace = None;
@@ -570,34 +564,6 @@ impl Workbench {
                 row.sync = Sync::Pending;
                 Disposition::Queued
             }
-            Action::CancelDownload(_) => match row.sync {
-                Sync::Running(_) => {
-                    if let Some(entry) = self.tabs.entries.iter_mut().find(|entry| {
-                        entry.device.as_ref().map(|device| &device.device.key)
-                            == row.current.as_ref()
-                    }) {
-                        row.cancelled_by_user = true;
-                        entry.editor.cancel_connection_sync();
-                        Disposition::Cancelled
-                    } else {
-                        Disposition::Blocked
-                    }
-                }
-                Sync::Pending | Sync::Approved | Sync::RetryAt(_) => {
-                    row.record_sync_reason(
-                        ConnectionOutcome::Cancelled,
-                        ConnectionReason::UserCancelled,
-                    );
-                    row.finish_podxt_wait(ConnectionReason::UserCancelled);
-                    row.trace = None;
-                    row.interrupted = None;
-                    self.connections
-                        .fail_to_start(attachment, "Download cancelled.".into());
-                    row.sync = Sync::Settled;
-                    Disposition::Cancelled
-                }
-                _ => Disposition::Blocked,
-            },
             _ => Disposition::Blocked,
         };
         invocation.record(disposition);
@@ -668,11 +634,6 @@ impl Row {
         verified: bool,
         ctx: &egui::Context,
     ) {
-        let update = if self.cancelled_by_user && matches!(update, SyncUpdate::Retry(_)) {
-            SyncUpdate::Finished(Err("Download cancelled.".into()))
-        } else {
-            update
-        };
         match update {
             SyncUpdate::WaitingForRig => connections.waiting_for_rig(read, PODXT_SYNC_RESOURCE),
             SyncUpdate::Reading(count) => connections.progress(read, count),
@@ -739,15 +700,7 @@ impl Row {
                 self.sync = Sync::CleanupFailed;
             }
             SyncUpdate::Finished(result) => {
-                let cancelled = std::mem::take(&mut self.cancelled_by_user);
-                if cancelled {
-                    self.interrupted = None;
-                }
-                let reason = if cancelled {
-                    ConnectionReason::UserCancelled
-                } else {
-                    ConnectionReason::TransferFailed
-                };
+                let reason = ConnectionReason::TransferFailed;
                 if result.is_ok() {
                     if self
                         .current
@@ -766,9 +719,7 @@ impl Row {
                         );
                     }
                 } else {
-                    let (outcome, reason) = if cancelled {
-                        (ConnectionOutcome::Cancelled, reason)
-                    } else if verified {
+                    let (outcome, reason) = if verified {
                         (ConnectionOutcome::Failed, reason)
                     } else {
                         (
@@ -825,7 +776,6 @@ impl ConnectionInventory {
                 row.finish_podxt_wait(ConnectionReason::ObservedDetach);
                 row.trace = None;
                 row.interrupted = None;
-                row.cancelled_by_user = false;
                 row.current = None;
             }
         }
@@ -887,7 +837,6 @@ impl ConnectionInventory {
                 attempts: 0,
                 podxt_wait: None,
                 interrupted: None,
-                cancelled_by_user: false,
             });
             if row.current.as_ref() != Some(&key) {
                 row.attachment.generation += 1;
@@ -911,7 +860,6 @@ impl ConnectionInventory {
                 row.attempts = 0;
                 row.podxt_wait = None;
                 row.interrupted = None;
-                row.cancelled_by_user = false;
                 row.sync = Sync::Pending;
             }
             let Some(verification) = verification else {

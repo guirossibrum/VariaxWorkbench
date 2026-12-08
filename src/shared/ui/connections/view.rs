@@ -19,7 +19,6 @@ pub enum Action {
     RetryPodxtIdentity(Attachment),
     AllowDownload(Attachment),
     SkipDownload(Attachment),
-    CancelDownload(Attachment),
 }
 
 /// Fill the viewport before the shell mounts the workspace.
@@ -443,10 +442,10 @@ fn row_status(ui: &mut egui::Ui, row: &Row, startup: bool) -> Option<Action> {
                 .inner;
         }
         Status::Skipped(reason) => status_label(ui, row, Card::Skipped, *reason),
-        Status::Waiting => return waiting(ui, row, startup),
+        Status::Waiting => return waiting(ui, row),
         Status::Reading { done, total, .. } => {
             if row.wait_reason.is_some() {
-                return waiting(ui, row, false);
+                return waiting(ui, row);
             }
             status_label(
                 ui,
@@ -462,7 +461,7 @@ fn row_status(ui: &mut egui::Ui, row: &Row, startup: bool) -> Option<Action> {
                     .desired_width(ui.available_width())
                     .desired_height(theme::SPACE_8),
             );
-            return cancel(ui, row);
+            return None;
         }
         Status::Complete(library) => {
             let (status, label) = match library {
@@ -500,7 +499,7 @@ fn row_status(ui: &mut egui::Ui, row: &Row, startup: bool) -> Option<Action> {
     None
 }
 
-fn waiting(ui: &mut egui::Ui, row: &Row, can_skip: bool) -> Option<Action> {
+fn waiting(ui: &mut egui::Ui, row: &Row) -> Option<Action> {
     let state = Card::Waiting {
         resource_named: row.wait_reason.is_some(),
     };
@@ -509,12 +508,7 @@ fn waiting(ui: &mut egui::Ui, row: &Row, can_skip: bool) -> Option<Action> {
     } else {
         status_label(ui, row, state, "Waiting to sync");
     }
-    ui.horizontal_wrapped(|ui| {
-        let action = cancel(ui, row);
-        let skip = can_skip && ui.add(action_button("Skip")).clicked();
-        action.or(skip.then_some(Action::SkipDownload(row.attachment)))
-    })
-    .inner
+    None
 }
 
 fn status_label(ui: &mut egui::Ui, row: &Row, status: Card, label: impl Into<egui::WidgetText>) {
@@ -532,12 +526,6 @@ fn status_label(ui: &mut egui::Ui, row: &Row, status: Card, label: impl Into<egu
             status,
         );
     }
-}
-
-fn cancel(ui: &mut egui::Ui, row: &Row) -> Option<Action> {
-    ui.add(action_button("Cancel download"))
-        .clicked()
-        .then_some(Action::CancelDownload(row.attachment))
 }
 
 fn offline_editor(ui: &mut egui::Ui, row: &Row) -> Option<Action> {

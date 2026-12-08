@@ -31,7 +31,7 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
-- Entering the editor offline during startup leaves device downloads running; shell fakes cover both PODxt/Variax timing orders and explicit cancellation. A simulated Variax reader checks library publication after offline entry. Owner hardware verification remains pending ([#568](https://github.com/guirossibrum/VariaxWorkbench/issues/568)).
+- Entering the editor offline during startup leaves device downloads running; shell fakes cover both PODxt/Variax timing orders and the absence of a startup Cancel control. A simulated Variax reader checks library publication after offline entry. Owner hardware verification remains pending ([#568](https://github.com/guirossibrum/VariaxWorkbench/issues/568)).
 
 - First-launch backup decision records preserve a Workbench HD Skip alongside
   Variax and PODxt choices. HD backup verification and the dialog integration

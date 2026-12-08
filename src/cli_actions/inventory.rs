@@ -242,7 +242,6 @@ gui_inventory! {
         CancelEditorRead,
         AllowDownload,
         SkipDownload,
-        CancelDownload,
         RetryDownload,
         ShowSyncProgress,
       ];

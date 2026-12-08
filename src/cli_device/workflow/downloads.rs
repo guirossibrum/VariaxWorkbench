@@ -330,7 +330,6 @@ pub(in crate::cli_device) fn run<B: Backend>(
             }
             kind.record(trace, disposition);
             if failure.state == State::Cancelled {
-                shell(trace, ShellAction::CancelDownload, disposition);
                 if kind == Kind::EditBuffer {
                     shell(trace, ShellAction::CancelEditorRead, disposition);
                 }
