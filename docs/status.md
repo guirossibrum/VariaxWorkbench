@@ -217,6 +217,7 @@ Editors and CLI:
   Synthetic tests cover selector 786438, CC 107 values 0 and 127, Pro undo,
   and desktop and Live refusal ([#486](https://github.com/guirossibrum/VariaxWorkbench/issues/486)).
 - Mixed PODxt Live and PODxt/PODxt Pro collections have a metadata-only GUI and CLI browser; synthetic checks retain the editable parser rejection and block writes and preview ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
+- PODxt A.I.R. Room Level clips finite typed percentages to the original 0–100 range in GUI and CLI, preserving other synthetic tone bytes ([#572](https://github.com/guirossibrum/VariaxWorkbench/issues/572)).
 - PODxt amp Drive, Bass, Mid, Treble, Presence and Channel Volume clip finite typed percentages to the original 0–100 range in GUI and CLI; synthetic files retain other bytes ([#572](https://github.com/guirossibrum/VariaxWorkbench/issues/572)).
 - PODxt volume-pedal minimum clips finite typed percentages to the original 0–100 range in both GUI and CLI; synthetic files and rendered controls cover the endpoints ([#572](https://github.com/guirossibrum/VariaxWorkbench/issues/572)).
 - PODxt collection empty-folder create/delete and last-folder replacement match the original librarian; the Line 6 Edit Java reader reopens synthetic `.l6c` and `.vwb` copies with existing tones and even unknown chunks preserved ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).

@@ -75,7 +75,7 @@ existing parameter words until that catalogue is verified.
 | Domain | Line 6 Edit 3.06 source | Offline status and remaining scope |
 | --- | --- | --- |
 | Amp | `L6PODxtParamMap.GetAmpModelList`; `L6SharcToneParamMap.GetAmpParam` / `GetAmpParamDef`; `L6SharcTonePercentFormat.FromString`; `L6ValueRange.DeNormalize` | Partial: model selection and six existing percent records; finite typed percent inputs clip to 0–100 in GUI and CLI. Missing-slot creation, nonfinite input and companion defaults remain pending. |
-| Cab | `L6PODxtParamMap.GetCabModelList`; `L6SharcToneParamMap.GetCabParam` / `GetCabParamDef` | Partial: existing model selection and room level; model creation and companion defaults pending. |
+| Cab | `L6PODxtParamMap.GetCabModelList`; `L6SharcToneParamMap.GetCabParam` / `GetCabParamDef` and `GetAIRParam` / `GetAIRParamDef`; `L6SharcTonePercentFormat.FromString`; `L6ValueRange.DeNormalize` | Partial: existing model selection and room level; finite typed room percentages clip to 0–100 in GUI and CLI. Model creation, nonfinite input and companion defaults remain pending. |
 | Mic | `L6SharcToneParamMap.GetCabParamDef`; `L6SharcToneEditor.SetupMicPanel` | Partial: existing ordinal selection and cab-specific labels; missing or ambiguous record repair pending. |
 | Stomp | `L6PODxtParamMap.GetStompModelList`; `L6SharcToneParamMap.SetupStompLayouts` / `GetFXParamDef` | Partial: existing model, percent controls, SYNWAVE, Harmony and Whammy; other records and model companions need evidence. |
 | Mod | `L6SharcToneParamMap.SetupModLayouts` / `GetFXParamDef` | Partial: existing model, speed/note, mix and mapped controls; P5 has no Live layout, companions pending. |
