@@ -1,7 +1,9 @@
 //! One ordered receiver serializes passive MIDI and foreground work.
 
 mod primitives;
+mod standalone;
 pub use primitives::{AfterExchange, ChannelGeneration, RetainedCompletion};
+pub use standalone::StandaloneIngress;
 
 use crate::attachment_key::AttachmentKey;
 use crate::podxt_notice::{self as notice, Notice, PodxtProgram};
@@ -65,7 +67,7 @@ enum Retention {
     Library,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct DispatchFor<O: SaveOwner> {
     offer: Mutex<Option<Offer<O>>>,
     channel_generation: AtomicU64,
@@ -73,6 +75,19 @@ pub struct DispatchFor<O: SaveOwner> {
     connection: Mutex<Option<(AttachmentKey, Arc<ReceiverClose>)>>,
     program: Mutex<Option<PodxtProgram>>,
     presence: Mutex<Option<PresenceMailbox>>,
+}
+
+impl<O: SaveOwner> Default for DispatchFor<O> {
+    fn default() -> Self {
+        Self {
+            offer: Mutex::default(),
+            channel_generation: AtomicU64::default(),
+            channel_owner: Arc::default(),
+            connection: Mutex::default(),
+            program: Mutex::default(),
+            presence: Mutex::default(),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -845,6 +860,41 @@ impl<O: SaveOwner + 'static> ReceiverFor<'_, O> {
             finish,
             (None, idle),
         )
+    }
+
+    /// Run the same ordered receiver without a companion when a caller owns
+    /// only the PODxt route. The caller retains its existing rig lease and
+    /// supplies the checked finalizer for the descriptor.
+    pub fn run_unaccompanied<L: Link>(
+        self,
+        link: L,
+        cancelled: impl Fn() -> bool,
+        yield_requested: impl Fn() -> bool,
+        revalidate: impl Fn() -> Result<(), String>,
+        finish: impl FnOnce(L) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let owner = self.dispatch.own_receiver(self.attachment);
+        let requested = || owner.close.requested.load(Ordering::Acquire);
+        let complete = |result: Result<(), String>| {
+            *owner.close.released.lock().expect("PODxt checked release") = Some(result.clone());
+            result
+        };
+        if requested() || cancelled() || yield_requested() || revalidate().is_err() {
+            return complete(self.close_unstarted(link, finish));
+        }
+        let mut release = Ok(());
+        self.pump(
+            link,
+            || requested() || cancelled(),
+            yield_requested,
+            revalidate,
+            |link| {
+                release = finish(link);
+                release.clone()
+            },
+            (None, || Ok(false)),
+        );
+        complete(release)
     }
 
     /// Drive ALSA on the current thread and run interface 1 on a child
@@ -1681,6 +1731,56 @@ mod tests {
 
         fn pause(&mut self, _: Duration) {
             panic!("this handoff does not run a protocol exchange")
+        }
+    }
+
+    #[test]
+    fn unaccompanied_receiver_reports_checked_release_and_clears_offer() {
+        for release_fails in [false, true] {
+            let key = AttachmentKey {
+                path: "fake".into(),
+                address: Some(2),
+                generation: 1,
+                registry_id: None,
+                standalone_variax: false,
+            };
+            let ingress = Arc::new(PodxtSaveIngress::default());
+            let (ready, wait_ready) = mpsc::channel();
+            let worker = std::thread::spawn({
+                let ingress = Arc::clone(&ingress);
+                let key = key.clone();
+                move || {
+                    let saves = ingress.begin();
+                    Receiver {
+                        attachment: &key,
+                        dispatch: &ingress.ordered,
+                        saves: &saves,
+                        pending_reply: &AtomicBool::new(false),
+                    }
+                    .run_unaccompanied(
+                        Idle(Some(ready)),
+                        || false,
+                        || false,
+                        || Ok(()),
+                        |_| {
+                            if release_fails {
+                                Err("checked close failed".into())
+                            } else {
+                                Ok(())
+                            }
+                        },
+                    )
+                }
+            });
+            wait_ready.recv_timeout(Duration::from_secs(5)).unwrap();
+            let close = ingress
+                .ordered
+                .request_release(&key)
+                .expect("owned receiver");
+            let result = worker.join().unwrap();
+            assert_eq!(result.is_err(), release_fails);
+            assert_eq!(close.result().unwrap(), result);
+            assert!(!ingress.ordered.ready(&key));
         }
     }
 

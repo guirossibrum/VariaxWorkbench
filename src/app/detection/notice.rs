@@ -126,11 +126,7 @@ impl PodxtSaveIngress {
         }
     }
     pub fn begin(self: &Arc<Self>) -> SaveListener {
-        let mut state = self.state.lock().expect("PODxt save ingress");
-        state.revision += 1;
-        state.last_gap = state.revision;
-        state.listener = Some(state.last_gap);
-        SaveListener::new(Arc::clone(self), state.last_gap)
+        SaveListener::begin(Arc::clone(self))
     }
 
     pub fn interrupt(&self) {
