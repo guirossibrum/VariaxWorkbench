@@ -980,7 +980,8 @@ fn live_edit_help_and_local_decisions_dispatch_without_device_access() {
 
 #[test]
 fn connected_editor_download_requires_consent_and_has_offline_choices() {
-    for (option, state, code) in [("--skip", "skipped", 0), ("--cancel", "cancelled", 130)] {
+    {
+        let (option, state, code) = ("--skip", "skipped", 0);
         let output = cli(["device", "download", "variax", option, "--json"]);
         assert_eq!(output.status.code(), Some(code), "{output:?}");
         assert!(output.stderr.is_empty(), "{output:?}");

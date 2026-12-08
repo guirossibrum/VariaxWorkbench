@@ -223,6 +223,103 @@ struct RetainedReceiver {
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
+#[test]
+fn edit_offline_preserves_paired_scripted_startup_in_both_orders() {
+    const CHILD: &str = "VARIAX_TEST_OFFLINE_PAIRED_568";
+    if std::env::var_os(CHILD).is_none() {
+        let root = tempfile::tempdir().unwrap();
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let exact =
+            format!("{module}::edit_offline_preserves_paired_scripted_startup_in_both_orders");
+        let output = std::process::Command::new(std::env::args_os().next().unwrap())
+            .args(["--exact", &exact, "--nocapture"])
+            .env(CHILD, root.path())
+            .env("XDG_RUNTIME_DIR", root.path())
+            .env("XDG_DATA_HOME", root.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let root = PathBuf::from(std::env::var_os(CHILD).unwrap());
+    for pod_finished in [false, true] {
+        let ctx = egui::Context::default();
+        ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-shell-variax-download"), true));
+        let mut app = startup_app(&ctx, Some(root.join(format!("prefs-{pod_finished}"))));
+        app.startup_connection = true;
+        let presence = Presence::default();
+        presence.attached.set(true);
+        presence.guitar_verified.set(true);
+        app.detection = Some(DetectionService::new(Box::new(presence.clone())));
+        render_stage(&ctx, &mut app, vec![]);
+        app.podxt_mut().live.test_ordered_bank = true;
+        presence.identified.set(true);
+        app.next_detection = Instant::now();
+        let deadline = Instant::now() + WAIT;
+        while !app.podxt().live.connected()
+            || !app
+                .tabs
+                .entries
+                .iter()
+                .any(|entry| entry.family.info().id == "variax")
+        {
+            assert!(Instant::now() < deadline, "devices did not verify");
+            render_stage(&ctx, &mut app, vec![]);
+        }
+        let saved = valid_dump("Saved 2A");
+        let other = valid_dump("Saved 2B");
+        if !pod_finished {
+            assert!(app.podxt().live.busy(), "PODxt sync must be in progress");
+            app.apply_connection_action(
+                Some(variax_workbench::ui::connections::Action::EditOffline),
+                &ctx,
+            );
+        }
+        let receiver =
+            RetainedReceiver::start(&app.podxt().live, startup_library(&saved, &other), None);
+        while app.podxt().live.snapshot.complete_tone_bank().is_none() || app.podxt().live.busy() {
+            assert!(Instant::now() < deadline, "PODxt library did not finish");
+            render_stage(&ctx, &mut app, vec![]);
+            std::thread::yield_now();
+        }
+        if pod_finished {
+            assert!(
+                !app.tabs
+                    .entries
+                    .iter()
+                    .any(|entry| entry.family.info().id == "variax" && entry.has_session_library())
+            );
+            app.apply_connection_action(
+                Some(variax_workbench::ui::connections::Action::EditOffline),
+                &ctx,
+            );
+        }
+        assert!(!app.startup_connection);
+        while !app
+            .tabs
+            .entries
+            .iter()
+            .any(|entry| entry.family.info().id == "variax" && entry.has_session_library())
+        {
+            assert!(Instant::now() < deadline, "guitar library did not finish");
+            render_stage(&ctx, &mut app, vec![]);
+            std::thread::yield_now();
+        }
+        assert_eq!(app.podxt().live.snapshot.library_count, Some(299));
+        assert_eq!(app.podxt().live.playing_channel(), Some(recall_pair().0));
+        assert!(app.podxt().live.snapshot.tone.is_some());
+        assert!(app.podxt().live.pending_reply_message().is_none());
+        assert!(app.podxt().live.device_ready());
+        assert!(app.podxt().live.live_editing);
+        receiver.finish();
+    }
+}
+
 impl RetainedReceiver {
     fn start(panel: &LivePanel, script: Requests, acknowledge: Option<HeldSend>) -> Self {
         Self::start_with_idle(panel, script, acknowledge, || Ok(false))

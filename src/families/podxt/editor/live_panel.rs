@@ -200,8 +200,9 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        if self.thread.is_some() {
+        if let Some(thread) = self.thread.take() {
             self.request_stop();
+            crate::editor::worker_release::defer(thread);
         }
     }
 }
@@ -3075,7 +3076,9 @@ impl LivePanel {
                     self.start(command, ui.ctx(), input.into());
                 }
             }
-            if let Some(worker) = &self.worker {
+            if let Some(worker) = &self.worker
+                && worker.acquired.is_none()
+            {
                 let label = match worker.command {
                     ReadCommand::Tuner => "Stop tuner",
                     _ => "Cancel read",

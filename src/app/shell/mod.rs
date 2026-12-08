@@ -724,7 +724,27 @@ impl Workbench {
             if !consider {
                 continue;
             }
+            let startup_sync = entry.device.as_ref().is_some_and(|device| {
+                self.connection_inventory
+                    .startup_sync_active(&device.device.key)
+            });
+            if startup_sync && matches!(request, CloseRequest::Tab(_)) {
+                self.tabs.active = Some(entry.id);
+                self.cancel_close();
+                return;
+            }
             if entry.editor.busy_for_close() || entry.editor.blocking_prompt() {
+                if startup_sync {
+                    if matches!(request, CloseRequest::Quit { .. })
+                        && !entry.editor.blocking_prompt()
+                    {
+                        entry.editor.cancel_connection_sync();
+                        continue;
+                    }
+                    self.tabs.active = Some(entry.id);
+                    self.cancel_close();
+                    return;
+                }
                 entry.editor.cancel_operation();
                 self.tabs.active = Some(entry.id);
                 self.cancel_close();
@@ -1256,12 +1276,23 @@ impl Workbench {
                                 }
                             });
                         }
+                        let startup_sync = self
+                            .tabs
+                            .active
+                            .and_then(|id| self.tabs.index(id))
+                            .and_then(|index| self.tabs.entries[index].device.as_ref())
+                            .is_some_and(|device| {
+                                self.connection_inventory
+                                    .startup_sync_active(&device.device.key)
+                            });
                         let mut cancelled_read = None;
                         self.with_active(|entry, _| {
                             if entry.editor.shows_operation_progress() {
                                 ui.spinner();
                                 status_line(ui, "Reading model settings…", theme::TEXT);
-                                if command_button(ui, "Cancel read", true).clicked() {
+                                if !startup_sync
+                                    && command_button(ui, "Cancel read", true).clicked()
+                                {
                                     entry.editor.cancel_operation();
                                     cancelled_read = Some(entry.family.info().id);
                                 }
@@ -1634,7 +1665,7 @@ impl Workbench {
         self.apply_connection_action(action, ctx);
     }
 
-    fn apply_connection_action(
+    pub(in crate::editor) fn apply_connection_action(
         &mut self,
         action: Option<connections::Action>,
         ctx: &egui::Context,
@@ -1647,11 +1678,30 @@ impl Workbench {
                 Action::EnterWorkbench | Action::EditOffline | Action::OpenOfflineEditor(_)
             )
         {
-            if action != Action::EnterWorkbench {
-                self.skip_startup_sync();
-            }
             self.startup_connection = false;
-            self.connections.dismiss();
+            if action == Action::EnterWorkbench {
+                self.connections.dismiss();
+            } else {
+                self.connections.continue_in_background();
+                use variax_workbench::session_log::{
+                    ConnectionOutcome, ConnectionRoute, ConnectionStage,
+                };
+                let command = match action {
+                    Action::EditOffline => ShellAction::EditOffline,
+                    Action::OpenOfflineEditor(_) => ShellAction::OpenOfflineEditor,
+                    _ => unreachable!(),
+                };
+                self.shell_invocation(command, ShellInput::Button, "")
+                    .connection(
+                        ConnectionRoute::Unspecified,
+                        ConnectionStage::OpenEditor,
+                        if self.connections.progress_hidden() {
+                            ConnectionOutcome::Background
+                        } else {
+                            ConnectionOutcome::Dismissed
+                        },
+                    );
+            }
             ctx.request_repaint();
         }
         match action {

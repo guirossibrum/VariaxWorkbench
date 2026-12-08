@@ -141,7 +141,6 @@ used only on refusal can be placeholders.
 "$WB" device download podxt --library --output library.l6b --json
 "$WB" device download podxt --startup-tone --output current.l6t --json
 "$WB" device download variax --skip --json
-"$WB" device download podxt --cancel --json
 "$WB" device check --report < /dev/null
 "$WB" device follow variax --json
 "$WB" device follow podxt --json
@@ -172,9 +171,8 @@ Device Check defaults to No on EOF or Enter, stops at step 1, and prints
 a text report of that declined check, and exits nonzero. It uses per-step
 prompts instead of a `--yes` flag. Download emits one JSON line with
 `state: refused`, `read: 0`, `total: 0` and the consent detail. Explicit
-skip and cancel finish successfully with `skipped` and `cancelled`
-respectively and zero counts. Check Allow Download blocked, Skip
-Download and Cancel Download decisions.
+skip finishes successfully with `skipped` and zero counts. Check Allow
+Download blocked and Skip Download decisions.
 
 Start a PODxt session and enter the following lines interactively. It starts
 in Edit. Test a consent decline for Live Tap in step 5, where the session

@@ -957,7 +957,7 @@ variax-workbench device download podxt --refresh --yes --output refreshed.l6b
 ```
 
 - Supply `--yes` for the selected read and `--unit ID` from `device list`
-  when there is more than one candidate. `--skip` and `--cancel` exit before
+  when there is more than one candidate. `--skip` exits before
   discovery. Ctrl+C requests a stop and checked cleanup. Text or JSON lines
   report the read count and outcome. A partial, stale or stopped read produces
   no editor document.

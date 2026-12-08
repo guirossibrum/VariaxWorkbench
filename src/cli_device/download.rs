@@ -39,7 +39,6 @@ enum Choice {
     Decline,
     Yes,
     Skip,
-    Cancel,
 }
 
 pub(super) struct Request {
@@ -87,11 +86,10 @@ impl Request {
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             match arg.to_str() {
-                Some("--yes" | "--skip" | "--cancel") if request.choice == Choice::Decline => {
+                Some("--yes" | "--skip") if request.choice == Choice::Decline => {
                     request.choice = match arg.to_str() {
                         Some("--yes") => Choice::Yes,
-                        Some("--skip") => Choice::Skip,
-                        _ => Choice::Cancel,
+                        _ => Choice::Skip,
                     };
                 }
                 Some("--json") if !request.json => request.json = true,
@@ -194,7 +192,7 @@ impl Request {
                 && (!matches!(request.kind, Kind::PodxtRefresh { initial: true })
                     || request.output == request.edited_output
                     || request.choice != Choice::Yes))
-            || (matches!(request.choice, Choice::Skip | Choice::Cancel)
+            || (request.choice == Choice::Skip
                 && (request.retry
                     || request.output.is_some()
                     || request.playing_model.is_some()
@@ -301,7 +299,7 @@ pub(super) fn shell(trace: &Operation, id: ShellAction, disposition: Disposition
 
 pub fn print_download_help() -> Result<(), CommandError> {
     outputln!(
-        "{}\nProvide --output FILE for a standalone capture, or use device download within session and open-downloaded FAMILY.\nPODxt --startup-refresh reads the saved bundle and imports a working-buffer copy only if edited. Use --edited-output FILE to export that copy. --refresh reads the saved bundle.\nVariax library reads select presets and verify return to the original. --retry retries only preflight misses after checked release.\n--recover-driver explicitly allows Linux guitar-interface recovery before verification.\n--skip and --cancel exit before discovery. Ctrl+C cancels an active read and allows checked release.",
+        "{}\nProvide --output FILE for a standalone capture, or use device download within session and open-downloaded FAMILY.\nPODxt --startup-refresh reads the saved bundle and imports a working-buffer copy only if edited. Use --edited-output FILE to export that copy. --refresh reads the saved bundle.\nVariax library reads select presets and verify return to the original. --retry retries only preflight misses after checked release.\n--recover-driver explicitly allows Linux guitar-interface recovery before verification.\n--skip exits before discovery. Ctrl+C stops an active read and allows checked release.",
         WorkbenchCommand::DeviceDownload.spec().usage()
     )?;
     Ok(())
@@ -474,38 +472,13 @@ impl Downloads {
             progress.write(request.family, request.json, output)
         };
         match request.choice {
-            Choice::Skip | Choice::Cancel => {
-                let skip = request.choice == Choice::Skip;
-                shell(
-                    trace,
-                    if skip {
-                        ShellAction::SkipDownload
-                    } else {
-                        ShellAction::CancelDownload
-                    },
-                    Disposition::Cancelled,
-                );
-                if skip {
-                    emit(Progress::new("skipped", 0, 0, None), output)?;
-                } else {
-                    let error = CommandError::cancelled("Editor download cancelled.");
-                    emit(
-                        Progress::new("cancelled", 0, 0, Some(&error.detail))
-                            .with_outcome(error.status),
-                        output,
-                    )?;
-                    if standalone {
-                        return Err(error.reported());
-                    }
-                }
+            Choice::Skip => {
+                shell(trace, ShellAction::SkipDownload, Disposition::Cancelled);
+                emit(Progress::new("skipped", 0, 0, None), output)?;
                 return Ok(DownloadOutcome {
                     capture: None,
                     startup: Ok(()),
-                    execution: if skip {
-                        DownloadExecution::Skipped
-                    } else {
-                        DownloadExecution::Cancelled
-                    },
+                    execution: DownloadExecution::Skipped,
                 });
             }
             Choice::Decline => {

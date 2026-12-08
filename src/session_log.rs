@@ -418,7 +418,6 @@ pub enum ShellAction {
     OpenOfflineEditor,
     AllowDownload,
     SkipDownload,
-    CancelDownload,
     RetryDownload,
     RetryPodxtIdentity,
     ShowSyncProgress,
