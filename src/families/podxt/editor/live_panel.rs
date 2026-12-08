@@ -200,8 +200,9 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        if self.thread.is_some() {
+        if let Some(thread) = self.thread.take() {
             self.request_stop();
+            crate::editor::worker_release::defer(thread);
         }
     }
 }

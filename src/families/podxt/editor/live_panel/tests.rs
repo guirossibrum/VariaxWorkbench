@@ -12,6 +12,34 @@ use variax_workbench::device_probe::{
     MetadataError, OsMetadataSource, PODXT_LIVE_USB, SoundCard, SyntheticSysfs, UsbDevice,
 };
 
+#[test]
+fn dropped_download_worker_is_stopped_and_joined_before_exit() {
+    let ctx = egui::Context::default();
+    let (app, _) = connected_fixture(&ctx);
+    let device = app.podxt().live.device.clone().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopped = Arc::clone(&stop);
+    let (finished, received) = std::sync::mpsc::channel();
+    let thread = std::thread::spawn(move || {
+        while !stopped.load(Ordering::Acquire) {
+            std::thread::yield_now();
+        }
+        finished.send(()).unwrap();
+        Ok(())
+    });
+    drop(Worker {
+        command: ReadCommand::ToneBank,
+        log: None,
+        device,
+        stop,
+        snapshot: Arc::new(Mutex::new(Snapshot::default())),
+        acquired: None,
+        thread: Some(thread),
+    });
+    crate::editor::worker_release::wait_after_event_loop();
+    received.recv_timeout(Duration::from_secs(5)).unwrap();
+}
+
 fn tone(name: &[u8]) -> EditBuffer {
     let mut frame = vec![0; EDIT_BUFFER_LEN];
     frame[..7].copy_from_slice(&[0xf0, 0, 1, 0x0c, 3, 0x74, 0x0a]);
