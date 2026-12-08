@@ -7,39 +7,22 @@ use line6_devices::midi::Assembler;
 use line6_devices::midi::{Event, ReceiveObserver};
 #[cfg(feature = "usb")]
 use line6_devices::{
-    family::podxt::{FollowNotice, Location, StoredTone, save_notification},
+    family::podxt::{FollowNotice, Location, StoredTone},
     midi::{Event, ReceiveObserver},
 };
+#[cfg(any(test, feature = "usb"))]
 use std::time::Instant;
 #[cfg(feature = "usb")]
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Mutex},
 };
 #[cfg(any(test, all(feature = "usb", target_os = "linux")))]
 use variax_workbench::midi::SysexDecoder;
 #[cfg(feature = "usb")]
 use variax_workbench::podxt_save_state::SaveState;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::editor) struct PodxtProgram {
-    pub channel: u8,
-    pub observed_at: Instant,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[cfg_attr(
-    not(any(
-        test,
-        all(feature = "usb", any(target_os = "linux", target_os = "macos"))
-    )),
-    allow(dead_code)
-)]
-pub(in crate::editor) enum Notice {
-    Connected,
-    Disconnected,
-    PodxtProgram(PodxtProgram),
-}
+pub(in crate::editor) use variax_workbench::podxt_notice::{Notice, PodxtProgram};
 
 /// Save evidence is shared by the listener and the editor for one USB
 /// attachment. A replacement attachment always gets a new instance.
@@ -76,41 +59,25 @@ impl std::fmt::Debug for PodxtSaveIngress {
     }
 }
 
-// These proofs bind addressed bytes to an uninterrupted listener window.
 #[cfg(feature = "usb")]
-#[allow(dead_code)]
-pub(in crate::editor) struct SavedSlotRefresh {
-    ingress: Weak<PodxtSaveIngress>,
-    window: u64,
-    slot: Location,
-    last_save: Option<u64>,
-}
+use variax_workbench::podxt_save_state::SaveOwner;
+#[cfg(feature = "usb")]
+pub(in crate::editor) type SavedSlotRefresh =
+    variax_workbench::podxt_save_state::SavedSlotRefresh<PodxtSaveIngress>;
+#[cfg(feature = "usb")]
+pub(in crate::editor) type FreshSavedSlot =
+    variax_workbench::podxt_save_state::FreshSavedSlot<PodxtSaveIngress>;
+#[cfg(feature = "usb")]
+pub(in crate::editor) type SaveListener =
+    variax_workbench::podxt_save_state::SaveListener<PodxtSaveIngress>;
 
 #[cfg(feature = "usb")]
-#[allow(dead_code)]
-pub(in crate::editor) struct FreshSavedSlot {
-    refresh: SavedSlotRefresh,
-    stored: StoredTone,
-}
-
-#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
-impl FreshSavedSlot {
-    pub fn into_current(self, ingress: &PodxtSaveIngress) -> Option<StoredTone> {
-        self.refresh
-            .matches(ingress, self.stored.location)
-            .then_some(self.stored)
+impl SaveOwner for PodxtSaveIngress {
+    fn save_state(&self) -> &Mutex<SaveState> {
+        &self.state
     }
-}
-
-#[cfg(feature = "usb")]
-#[allow(dead_code)]
-impl SavedSlotRefresh {
-    fn matches(&self, ingress: &PodxtSaveIngress, slot: Location) -> bool {
-        if !std::ptr::eq(ingress, self.ingress.as_ptr()) || self.slot != slot {
-            return false;
-        }
-        let state = ingress.state.lock().expect("PODxt save ingress");
-        state.observes(self.window) && state.slots.get(&slot.address()).copied() == self.last_save
+    fn save_trace(&self) -> variax_workbench::session_log::Operation {
+        self.trace()
     }
 }
 
@@ -163,10 +130,7 @@ impl PodxtSaveIngress {
         state.revision += 1;
         state.last_gap = state.revision;
         state.listener = Some(state.last_gap);
-        SaveListener {
-            ingress: Arc::clone(self),
-            window: state.last_gap,
-        }
+        SaveListener::new(Arc::clone(self), state.last_gap)
     }
 
     pub fn interrupt(&self) {
@@ -227,9 +191,7 @@ impl PodxtSaveIngress {
         refresh: SavedSlotRefresh,
         stored: StoredTone,
     ) -> Option<FreshSavedSlot> {
-        refresh
-            .matches(self, stored.location)
-            .then_some(FreshSavedSlot { refresh, stored })
+        FreshSavedSlot::reconcile(self, refresh, stored)
     }
 
     /// Revalidate at consumption time. Keep the proof with these exact bytes.
@@ -240,132 +202,7 @@ impl PodxtSaveIngress {
         slot: Location,
         fresh: &'a FreshSavedSlot,
     ) -> Option<&'a StoredTone> {
-        fresh.refresh.matches(self, slot).then_some(&fresh.stored)
-    }
-}
-
-#[cfg(feature = "usb")]
-pub(in crate::editor) struct SaveListener {
-    ingress: Arc<PodxtSaveIngress>,
-    window: u64,
-}
-
-#[cfg(feature = "usb")]
-impl SaveListener {
-    pub fn observe(&self, slot: Location) {
-        self.observe_with(slot, || {});
-    }
-
-    #[cfg(test)]
-    pub fn observe_with_test_hook(&self, slot: Location, after_arrival: impl FnOnce()) {
-        self.observe_with(slot, after_arrival);
-    }
-
-    fn observe_with(&self, slot: Location, after_arrival: impl FnOnce()) {
-        use variax_workbench::session_log::{Endpoint, PodxtSaveNotificationPhase as Phase};
-        let trace = self.ingress.trace().child(Endpoint::Podxt);
-        trace.podxt_save_notification(slot, Phase::Arrived);
-        after_arrival();
-        let mut state = self.ingress.state.lock().expect("PODxt save ingress");
-        if state.observes(self.window) {
-            state.revision += 1;
-            let revision = state.revision;
-            state.slots.insert(slot.address(), revision);
-            trace.podxt_save_notification(slot, Phase::Completed);
-        } else {
-            trace.podxt_save_notification(slot, Phase::Discarded);
-        }
-    }
-
-    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
-    pub fn observe_follow(&self, notice: FollowNotice, now: Instant) {
-        let repaint = {
-            let mut state = self.ingress.state.lock().expect("PODxt save ingress");
-            if !state.observes(self.window) {
-                return;
-            }
-            let Some(repaint) = state.follow_wake.clone() else {
-                return;
-            };
-            if state.follow.len() == 1024 {
-                // Losing input also invalidates the covered recall data.
-                state.follow.clear();
-                state.gap(self.window);
-            } else {
-                state.follow.push_back((now, notice));
-            }
-            repaint
-        };
-        repaint();
-    }
-
-    /// Capture the window and slot epoch before sending the addressed read.
-    /// Only call with an open, caught-up save observer on the read's verified
-    /// attachment. End the window on any coverage gap, ambiguous input or
-    /// write whose effects are not covered by save observation.
-    #[allow(dead_code)]
-    pub fn begin_saved_slot_refresh(&self, slot: Location) -> Option<SavedSlotRefresh> {
-        let state = self.ingress.state.lock().expect("PODxt save ingress");
-        state.observes(self.window).then(|| SavedSlotRefresh {
-            ingress: Arc::downgrade(&self.ingress),
-            window: self.window,
-            slot,
-            last_save: state.slots.get(&slot.address()).copied(),
-        })
-    }
-
-    /// A checked playing-tone result can finish after passive coverage ends,
-    /// but must be discarded after the attachment observation is revoked.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub(super) fn covers_stream(&self) -> bool {
-        self.ingress
-            .state
-            .lock()
-            .expect("PODxt save ingress")
-            .observes(self.window)
-    }
-
-    pub fn is_current(&self) -> bool {
-        self.ingress
-            .state
-            .lock()
-            .expect("PODxt save ingress")
-            .listener
-            == Some(self.window)
-    }
-
-    pub fn gap(&self) {
-        self.ingress
-            .state
-            .lock()
-            .expect("PODxt save ingress")
-            .gap(self.window);
-    }
-}
-
-#[cfg(feature = "usb")]
-impl ReceiveObserver for SaveListener {
-    fn event(&self, event: &Event) {
-        if let Event::Sysex(frame) = event
-            && frame.len() == 9
-            && frame.starts_with(&[0xf0, 0x00, 0x01, 0x0c, 0x03, 0x24])
-        {
-            match save_notification(frame) {
-                Some(slot) => self.observe(slot),
-                None => self.gap(),
-            }
-        }
-    }
-
-    fn gap(&self) {
-        self.gap();
-    }
-}
-
-#[cfg(feature = "usb")]
-impl Drop for SaveListener {
-    fn drop(&mut self) {
-        self.gap();
+        fresh.matches(self, slot).then_some(fresh.stored())
     }
 }
 
@@ -384,24 +221,7 @@ fn known_prefix(bytes: &[u8]) -> bool {
     test,
     all(feature = "usb", any(target_os = "linux", target_os = "macos"))
 ))]
-pub(super) fn decode(frame: &[u8]) -> Option<Result<Notice, &'static str>> {
-    if !frame.starts_with(&LINE6_HEADER) {
-        return None;
-    }
-    match frame.get(4..6) {
-        Some([0x03, 0x11]) if frame.len() == 11 => Some(Ok(if frame[9] == 0 {
-            Notice::Disconnected
-        } else {
-            Notice::Connected
-        })),
-        Some([0x7f, 0x03]) if frame.len() == 12 => Some(Ok(Notice::Disconnected)),
-        Some([0x03, 0x11] | [0x7f, 0x03]) => Some(Err("malformed notice length")),
-        Some([0x03, 0x24]) => None,
-        Some([0x03, _]) if frame.len() == 11 => Some(Err("unknown 03 notice opcode")),
-        Some([0x7f, _]) if frame.len() == 12 => Some(Err("unknown 7F notice opcode")),
-        _ => None,
-    }
-}
+pub(super) use variax_workbench::podxt_notice::decode;
 
 #[cfg(any(test, all(feature = "usb", target_os = "linux")))]
 #[derive(Default)]
