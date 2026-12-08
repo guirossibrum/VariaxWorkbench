@@ -540,8 +540,8 @@ real time are outside this model.
 `JTV_EDITOR_SEQUENCE=1` runs a synthetic all-zero 1,092-word `0x43`,
 slot-zero `0x61`, the store checksum `0x21`, the four edit and four stored
 `0x21` windows, then `0x44`.
-It preserves the process-local flash and memory between returned handlers and
-stops if a request leaves input in the ring. `JTV_PRIVATE_REPLY=1` preserves
+It preserves the process-local flash and memory between returned handlers. It
+requires the expected input-ring length after each step and stops otherwise. `JTV_PRIVATE_REPLY=1` preserves
 reply bytes locally for a separate selected run. Reply files and memory effects
 are written only beneath the ignored `analysis/jtv-506/runs/` directory; flash
 contents are never saved. The emulator starts each handler with a fresh CPU;
@@ -554,10 +554,35 @@ observed at cycles 590,934 and 408,336 respectively, sampled after up to
 4,000-cycle execution slices. Both replies are `F0 00 01 0C 07 05 71 F7`.
 The checksum returned 35 bytes in 8,005 cycles. Each window `0x21` returned
 963 bytes in 340,294 cycles. `0x44` returned no bytes
-in 4,002 cycles and left two bytes in the receive ring, ending the sequence.
-A separate fresh `0x1B 01` run returned 81 bytes in 8,002 cycles with no
-remaining input. Full reply bytes and hashes are retained locally, not
-published. The silent `0x44` and ring residue do not establish whether an
-original host would proceed or whether a physical device behaves this way.
+in 4,002 cycles and left two bytes in the receive ring. Two further receiver
+entry calls consumed those bytes, with no reply, in 4,003 and 4,001 cycles.
+Then `0x1B 01` returned 81 bytes in 8,002 cycles with no remaining input. Full reply bytes and hashes are retained locally, not
+published. The silent `0x44` does not establish whether a physical device behaves this
+way; the host would wait for the model-read event rather than sending the next
+request immediately.
 Cycle counts depend on the inferred DMA and timer model; they are not elapsed
 real time, proof of device acceptance, or evidence of physical safety.
+
+## Why the emulated 0x44 is silent
+
+The nine-byte input `F0 00 01 0C 07 05 44 7F F7` matches the #505
+`RequestPresetForModels` edit-buffer request (Windows `FUN_0040c4c0`).
+The `7F` byte is the program selector, not a count. There is no count field
+or 512-byte chunking in this nine-byte request; it is one send with a
+5,000 ms event wait. A normal 2.23 preset read instead uses four 21-byte
+`0x21` windows because version `0x02230000` exceeds `0x0200006A`; model
+reads use `0x44` regardless of version. Upload, store, checksum and read
+requests preceding this probe are a synthetic sequence, not a claim that
+the host always issues them before a model read.
+
+In Tyler 2.23, SysEx parsing enters at `P:0x31B2`; family `07` and member
+`05` reach the opcode comparisons beginning at `P:0x3230`. The indexed
+41-opcode chain contains no `0x44` case and ends at `P:0x378B` (see
+[dispatch index](../../research/jtv-223-dispatch.json)). The emulator
+returns without replying after reading the opcode, leaving `7F F7` in
+the ring. The two explicit receiver-entry calls consume those bytes without
+a reset or new input; the next `0x1B` produces an 81-byte reply with SHA-256
+`7df1bba2880c225f8062135076280359a26f2fa2da4a49bc8332a166c6529a86`.
+This is an emulated receiver sequence: each entry uses a freshly initialized
+CPU, while RAM and flash persist. It does not reproduce the host's 5-second
+timeout, boot loop, interrupt scheduling, or physical transport timing.
