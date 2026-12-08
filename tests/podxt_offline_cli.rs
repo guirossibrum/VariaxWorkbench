@@ -2426,3 +2426,44 @@ fn cli_model_choices_use_the_remembered_mask_or_explicit_override() {
     assert_eq!(read(remembered), Some(0x0002_002f));
     assert_eq!(read(overridden), Some(0x0002_0000));
 }
+
+#[test]
+fn volume_pedal_minimum_cli_clips_finite_percentages_and_preserves_input() {
+    let temp = tempfile::tempdir().unwrap();
+    let input = temp.path().join("source.l6t");
+    success(cli(["new-tone", input.to_str().unwrap()]));
+    let before = fs::read(&input).unwrap();
+    for (index, (value, expected)) in [("-25", 0.0_f32), ("42", 0.42_f32), ("125", 1.0_f32)]
+        .into_iter()
+        .enumerate()
+    {
+        let output = temp.path().join(format!("result-{index}.l6t"));
+        success(cli([
+            "edit",
+            input.to_str().unwrap(),
+            output.to_str().unwrap(),
+            "--set",
+            "VOL_PEDAL_MIN",
+            value,
+        ]));
+        let tone = PodTone::parse(fs::read(output).unwrap()).unwrap();
+        assert_eq!(
+            tone.editor_control("VOL_PEDAL_MIN", 0).unwrap().bits,
+            Some(expected.to_bits())
+        );
+        assert_eq!(fs::read(&input).unwrap(), before);
+    }
+    let invalid = temp.path().join("invalid.l6t");
+    refusal(
+        cli([
+            "edit",
+            input.to_str().unwrap(),
+            invalid.to_str().unwrap(),
+            "--set",
+            "VOL_PEDAL_MIN",
+            "NaN",
+        ]),
+        "outside the editor domain",
+    );
+    assert!(!invalid.exists());
+}

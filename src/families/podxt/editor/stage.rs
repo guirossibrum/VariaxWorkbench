@@ -2581,6 +2581,11 @@ impl PodxtEditor {
                         if label == "Drive" {
                             self.pod_buttons.insert("stage-drive", output.response.rect);
                         }
+                        #[cfg(test)]
+                        if row.parameter.key == "VOL_PEDAL_MIN" {
+                            self.pod_buttons
+                                .insert("stage-volume-min", output.response.rect);
+                        }
                         let streaming = self.streams_stage_drags(index);
                         if stage_drag_active(&output.response) {
                             self.parameter_panel.slider = Some((index, selector, current));

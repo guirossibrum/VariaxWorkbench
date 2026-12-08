@@ -63,6 +63,29 @@ the PINF tail, are kept. Duplicate model slots are rejected because
 Vetta slots `0x01030000` and `0x01040000` are not used. Guitar slots
 `0x02010000` through `0x02010005` are not applied to a POD tone.
 
+## PODxt Live parameter-domain audit (#572)
+
+The listed operations are offline, target PODxt Live, and edit only supported
+existing records. “Partial” means broader model-specific records, noncanonical
+inputs, or other host behavior remain unresolved; it is not a hardware claim.
+The generic editor selectors use the remembered pack mask. Companion values
+after model changes await the firmware companion catalogue; the editor keeps
+existing parameter words until that catalogue is verified.
+
+| Domain | Line 6 Edit 3.06 source | Offline status and remaining scope |
+| --- | --- | --- |
+| Amp | `L6PODxtParamMap.GetAmpModelList`; `L6SharcToneParamMap.GetAmpParam` / `GetAmpParamDef` | Partial: model selection and six existing percent records; missing-slot creation and companion defaults pending. |
+| Cab | `L6PODxtParamMap.GetCabModelList`; `L6SharcToneParamMap.GetCabParam` / `GetCabParamDef` | Partial: existing model selection and room level; model creation and companion defaults pending. |
+| Mic | `L6SharcToneParamMap.GetCabParamDef`; `L6SharcToneEditor.SetupMicPanel` | Partial: existing ordinal selection and cab-specific labels; missing or ambiguous record repair pending. |
+| Stomp | `L6PODxtParamMap.GetStompModelList`; `L6SharcToneParamMap.SetupStompLayouts` / `GetFXParamDef` | Partial: existing model, percent controls, SYNWAVE, Harmony and Whammy; other records and model companions need evidence. |
+| Mod | `L6SharcToneParamMap.SetupModLayouts` / `GetFXParamDef` | Partial: existing model, speed/note, mix and mapped controls; P5 has no Live layout, companions pending. |
+| Delay | `L6SharcToneParamMap.SetupDelayLayouts` / `GetFXParamDef` | Partial: existing model, time/note, mix, mapped controls and HEADS/BITS; P5 has no Live layout, companions pending. |
+| Reverb | `L6SharcToneParamMap.SetupReverbLayouts` / `GetFXParamDef` | Partial: existing model, mix and mapped decay/tone/predelay; absent records and companions pending. |
+| Compressor | `L6SharcToneParamMap.GetCompParam` / `GetCompParamDef`; `L6AX3ParamDefs.Init` | Partial: existing gain, threshold and enable; missing-record creation and hardware behavior pending. |
+| EQ | `L6SharcToneParamMap.GetEQParam` / `GetEQParamDef`; `L6AX3ParamFormats.Init` | Partial: four existing bands and reset; missing records, other device models and hardware behavior pending. |
+| Wah | `L6SharcToneParamMap.GetWahPedalParam` / `GetWahPedalParamDef` | Partial: existing model, position and enable; missing records and companion defaults pending. |
+| Volume pedal | `L6SharcToneParamMap.GetVolPedalParam` / `GetVolPedalParamDef`; `L6SharcTonePercentFormat.FromString`; `L6ValueRange.DeNormalize` | Partial: existing level, minimum and pre/post; finite typed minimum percentages now clip to 0–100 in GUI and CLI. Missing-record creation and nonfinite input remain outside this edit. |
+
 ## What this librarian does
 
 Line 6 Edit 3.06 `L6BundleBrowser.NewFolder` creates an unlocked empty

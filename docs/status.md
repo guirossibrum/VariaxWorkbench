@@ -216,6 +216,7 @@ Editors and CLI:
   Synthetic tests cover selector 786438, CC 107 values 0 and 127, Pro undo,
   and desktop and Live refusal ([#486](https://github.com/guirossibrum/VariaxWorkbench/issues/486)).
 - Mixed PODxt Live and PODxt/PODxt Pro collections have a metadata-only GUI and CLI browser; synthetic checks retain the editable parser rejection and block writes and preview ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
+- PODxt volume-pedal minimum clips finite typed percentages to the original 0–100 range in both GUI and CLI; synthetic files and rendered controls cover the endpoints ([#572](https://github.com/guirossibrum/VariaxWorkbench/issues/572)).
 - PODxt collection empty-folder create/delete and last-folder replacement match the original librarian; the Line 6 Edit Java reader reopens synthetic `.l6c` and `.vwb` copies with existing tones and even unknown chunks preserved ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
 - PODxt Live collection folder naming accepts nonempty space-only names in the GUI and CLI; synthetic save and reopen checks cover preserved UTF-16 bytes and original ASCII-space decoding ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
 - PODxt editor New collection opens an unsaved empty Tone Locker collection; the distinct starter action retains its one-tone document. Offline GUI and CLI tests cover both routes and first-save cancellation ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
