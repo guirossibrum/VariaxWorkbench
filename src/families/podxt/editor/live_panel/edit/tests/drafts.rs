@@ -574,3 +574,127 @@ fn post_sync_audition_updates_the_playing_image_without_creating_an_imported_dra
     editor.accept_library_selection(saved.clone(), Some(edited.tone));
     assert!(!editor.draft_is_imported(saved.channel));
 }
+
+#[test]
+fn reconnect_reads_once_and_keeps_the_previous_playing_draft() {
+    for dirty in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut f = Fixture::new();
+        f.app.defaults.preferences = Some(temp.path().join("preferences"));
+        f.panel.editor.fake_dispatch = None;
+        f.panel.editor.use_fake_get();
+        let saved = TonePayload::from_dump(&f.draft.tone).unwrap();
+        if !dirty {
+            f.panel.editor.discard_drafts();
+        }
+        assert!(!f.panel.set_device(None));
+        f.app.tabs.entries[0]
+            .device
+            .as_mut()
+            .unwrap()
+            .device
+            .key
+            .attachment
+            .generation += 1;
+        assert!(f.panel.set_device(f.app.tabs.entries[0].device.as_ref()));
+        f.panel.poll(&f.ctx);
+        if f.panel.editor.worker.is_some() {
+            f.finish();
+        }
+        assert_eq!(
+            f.panel.snapshot.tone.as_ref().unwrap().name(),
+            "Read Live Tone"
+        );
+        assert!(!f.panel.playing_unverified());
+        assert!(f.panel.live_editing);
+        if dirty {
+            assert_eq!(
+                f.panel.editor.drafts.previous_attachments[0]
+                    .get(&f.a.channel.address())
+                    .unwrap()
+                    .payload,
+                saved
+            );
+        } else {
+            assert_eq!(f.panel.editor.draft_counts(), (0, 0));
+        }
+        assert!(!f.panel.reconnect_read_pending);
+        f.panel.poll(&f.ctx);
+        assert!(!f.panel.editor.busy());
+    }
+}
+
+#[test]
+fn failed_reconnect_read_keeps_the_playing_tone_locked() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut f = Fixture::new();
+    f.app.defaults.preferences = Some(temp.path().join("preferences"));
+    f.panel.editor.fake_dispatch = Some(Arc::new(|job, _| {
+        assert_eq!(job.action, Action::Get);
+        Err("fake read failure".into())
+    }));
+    assert!(!f.panel.set_device(None));
+    f.app.tabs.entries[0]
+        .device
+        .as_mut()
+        .unwrap()
+        .device
+        .key
+        .attachment
+        .generation += 1;
+    assert!(f.panel.set_device(f.app.tabs.entries[0].device.as_ref()));
+    f.panel.poll(&f.ctx);
+    if f.panel.editor.worker.is_some() {
+        f.finish();
+    }
+    assert!(f.panel.playing_unverified());
+    assert!(!f.panel.reconnect_read_pending);
+    assert!(!f.panel.editor.recall_ready());
+    f.panel.poll(&f.ctx);
+    assert!(!f.panel.editor.busy());
+}
+
+#[test]
+fn reconnect_preserves_staged_controls_as_a_draft_without_sending() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut f = Fixture::new();
+    f.app.defaults.preferences = Some(temp.path().join("preferences"));
+    f.panel.editor.fake_dispatch = None;
+    f.panel.editor.use_fake_get();
+    f.panel.enter_edit();
+    f.panel.editor.stage_test_target(drive(88));
+    let expected =
+        TonePayload::from_bytes(f.panel.editor.stage_payload(&f.a.tone).unwrap()).unwrap();
+    assert!(!f.panel.set_device(None));
+    f.app.tabs.entries[0]
+        .device
+        .as_mut()
+        .unwrap()
+        .device
+        .key
+        .attachment
+        .generation += 1;
+    assert!(f.panel.set_device(f.app.tabs.entries[0].device.as_ref()));
+    f.panel.poll(&f.ctx);
+    if f.panel.editor.worker.is_some() {
+        f.finish();
+    }
+    assert_eq!(
+        f.panel.snapshot.tone.as_ref().unwrap().name(),
+        "Read Live Tone"
+    );
+    assert!(!f.panel.playing_unverified());
+    assert!(!f.panel.editor.has_pending());
+    assert!(
+        f.panel
+            .editor
+            .drafts
+            .previous_attachments
+            .iter()
+            .any(|drafts| drafts
+                .get(&f.a.channel.address())
+                .is_some_and(|draft| draft.payload == expected))
+    );
+    f.panel.poll(&f.ctx);
+    assert!(!f.panel.editor.busy());
+}

@@ -1343,7 +1343,12 @@ impl Workbench {
                                 if device.connection == tabs::Connection::Present
                                     && device.reconnected_with_edits
                                 {
-                                    status_line(ui, tabs::RECONNECTED_WITH_EDITS, theme::TEXT);
+                                    let status = if device.device.key.family_id == "podxt" {
+                                        tabs::PODXT_RECONNECTED_WITH_EDITS
+                                    } else {
+                                        tabs::RECONNECTED_WITH_EDITS
+                                    };
+                                    status_line(ui, status, theme::TEXT);
                                 }
                                 if device.connection == tabs::Connection::Present {
                                     for notice in

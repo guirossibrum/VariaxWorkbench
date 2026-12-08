@@ -1651,10 +1651,12 @@ fn unconfirmed_return_keeps_failed_and_cancelled_downloads_out_of_the_live_sideb
 
 #[test]
 fn known_podxt_return_reuses_addresses_and_checks_new_generation_by_sidebar() {
+    let temp = tempfile::tempdir().unwrap();
     let ctx = egui::Context::default();
     let (source, target) = recall_pair();
     let saved_a = valid_dump("Saved 2A");
     let (mut app, presence, steps, previous_b) = recall_fixture(&ctx, &saved_a, &saved_a);
+    app.defaults.preferences = Some(temp.path().join("preferences"));
     let original = app.podxt().live.device.clone().unwrap();
     let id = app.tabs.active.unwrap();
     let index = app.tabs.index(id).unwrap();
@@ -1669,14 +1671,18 @@ fn known_podxt_return_reuses_addresses_and_checks_new_generation_by_sidebar() {
     app.next_detection = Instant::now();
     render_stage(&ctx, &mut app, vec![]);
     let requests = app.podxt().live.device_requests;
+    let mut read = recall_source(source, &saved_a);
+    read.extend([recall_packs(), recall_channel(source)]);
+    expect_action(&steps, None, read, || Ok(()));
     presence.attached.set(true);
     app.next_detection = Instant::now();
     render_stage(&ctx, &mut app, vec![]);
 
+    finish_action(&ctx, &mut app, &steps);
     let panel = &app.podxt().live;
     assert_ne!(panel.device.as_ref(), Some(&original));
     assert_eq!(app.tabs.active, Some(id));
-    assert_eq!(panel.device_requests, requests, "no reconnect reads");
+    assert_eq!(panel.device_requests, requests + 1, "one reconnect read");
     assert_eq!(panel.playing_channel(), Some(source));
     assert!(panel.has_historical_addresses());
     assert!(panel.snapshot.recall_bank.is_none());
@@ -1697,7 +1703,7 @@ fn known_podxt_return_reuses_addresses_and_checks_new_generation_by_sidebar() {
     assert_eq!(app.podxt().live.playing_channel(), Some(target));
     assert_eq!(app.podxt().live.snapshot.tone.as_ref(), Some(&actual_b));
     assert!(app.podxt().stage_is_current());
-    assert_eq!(app.podxt().live.device_requests, requests + 1);
+    assert_eq!(app.podxt().live.device_requests, requests + 2);
 
     // A verified device on an unknown route opens its own tab. The original
     // RAM names stay on the offline tab and are not offered by the new one.

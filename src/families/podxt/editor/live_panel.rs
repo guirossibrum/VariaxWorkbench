@@ -77,6 +77,8 @@ pub(super) struct LivePanel {
     #[cfg(all(test, target_os = "linux"))]
     test_ordered_bank: bool,
     resume_live: bool,
+    reconnect_source: Option<detection::DeviceKey>,
+    reconnect_read_pending: bool,
     reveal_playing: bool,
     live_since: Option<Instant>,
     linux_program_seen: Option<Instant>,
@@ -420,6 +422,16 @@ impl LivePanel {
             self.editor.reply_pending = Arc::clone(&tab.device.podxt_reply_pending);
         }
         let previous_device = std::mem::replace(&mut self.device, key.cloned());
+        if self.device.is_none() {
+            if previous_device.is_some() {
+                self.reconnect_source = previous_device.clone();
+            }
+            self.reconnect_read_pending = false;
+        } else if let Some(source) = previous_device.as_ref().or(self.reconnect_source.as_ref()) {
+            self.reconnect_read_pending =
+                key.is_some_and(|key| source != key && source.same_session_route(key));
+            self.reconnect_source = None;
+        }
         self.initial_refresh = self.device.is_some();
         self.sync_result = None;
         self.live_editing = false;
@@ -1357,6 +1369,27 @@ impl LivePanel {
     }
 
     pub(super) fn poll(&mut self, ctx: &egui::Context) {
+        if self.reconnect_read_pending
+            && self.editor.has_pending()
+            && !self.busy()
+            && let (Some(channel), Some(tone), Some(packs)) = (
+                self.snapshot.channel,
+                self.snapshot.tone.clone(),
+                self.snapshot.packs,
+            )
+        {
+            self.editor.preserve_reconnect_staged(&podxt::EditorBuffer {
+                channel,
+                tone,
+                packs,
+            });
+        }
+        if self.reconnect_read_pending && self.can_refresh_current() {
+            self.reconnect_read_pending = false;
+            self.resume_live = true;
+            let log = self.editor.command_log(PodxtAction::ReadReconnectTone);
+            self.refresh_current_logged(ctx, log);
+        }
         if !self.editor.background_send() && !self.direct_busy() {
             self.waiting_for_live_send = false;
         }

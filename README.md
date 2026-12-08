@@ -129,6 +129,8 @@ Earlier captures from floating windows using test presets with device discovery 
   New collection opens an empty library; New starter collection includes one tone.
   On a supported connection, the Tuner toolbar button or Ctrl/Command+T
   opens the Digital and Analog tuner.
+- After a verified PODxt reconnect, the app reads the playing tone and keeps
+  unsaved edits as session drafts.
 - **Workbench HD offline editing.** Open WB2P presets, WB2K banks and WB2B
   bundles. Copy and paste presets within the 12-by-5 librarian. Edit presets
   with Undo, Redo and Revert, then save a new copy.
