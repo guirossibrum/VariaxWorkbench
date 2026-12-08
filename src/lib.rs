@@ -66,6 +66,9 @@ pub mod cli_output;
 pub mod device_probe;
 #[doc(hidden)]
 pub mod device_stream;
+#[cfg(feature = "usb")]
+#[doc(hidden)]
+pub mod podxt_save_state;
 
 pub mod dsp;
 pub mod factory_comparison;
