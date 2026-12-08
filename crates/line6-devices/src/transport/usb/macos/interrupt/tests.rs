@@ -121,6 +121,47 @@ fn finish(mut receiver: Receiver<Script>, expected: Result<(), String>) {
 }
 
 #[test]
+fn checked_finish_drains_before_release_and_reports_cleanup_errors() {
+    for fails in [false, true] {
+        let mut receiver = Receiver::new(Script::new([
+            Step::submit(0),
+            Step::Cancel(Ok(())),
+            Step::completion(0, Status::Cancelled, Some(0), &[]),
+            Step::Release(if fails {
+                Err("release failed".into())
+            } else {
+                Ok(())
+            }),
+        ]));
+        assert_eq!(receiver.arm(), Ok(true));
+        let result = receiver.finish_checked();
+        assert_eq!(
+            result,
+            if fails {
+                Err("release failed".into())
+            } else {
+                Ok(())
+            }
+        );
+    }
+}
+
+#[test]
+fn checked_finish_preserves_cancel_and_release_errors() {
+    let mut receiver = Receiver::new(Script::new([
+        Step::submit(0),
+        Step::Cancel(Err("cancel failed".into())),
+        Step::completion(0, Status::Cancelled, Some(0), &[]),
+        Step::Release(Err("release failed".into())),
+    ]));
+    assert_eq!(receiver.arm(), Ok(true));
+    assert_eq!(
+        receiver.finish_checked(),
+        Err("cancel failed release failed".into())
+    );
+}
+
+#[test]
 fn split_save_and_running_status_keep_order_across_scheduler_deadlines() {
     let mut receiver = Receiver::new(Script::new([
         Step::submit(0),

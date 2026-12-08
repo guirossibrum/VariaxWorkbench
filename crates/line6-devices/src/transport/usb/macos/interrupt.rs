@@ -59,7 +59,7 @@ pub enum Gap {
     Failed,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(test, target_os = "macos"))]
 impl std::fmt::Display for Gap {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -227,6 +227,33 @@ impl<B: InterruptBackend> Receiver<B> {
                 Ok(())
             })
             .clone()
+    }
+
+    /// The single native shutdown sequence: cancel, drain, then release or quarantine.
+    #[cfg(any(test, target_os = "macos"))]
+    fn finish_checked(mut self) -> Result<(), String> {
+        let cancel = self.request_stop().err();
+        let deadline = std::time::Instant::now() + Duration::from_millis(400);
+        while let Some(wait) = deadline.checked_duration_since(std::time::Instant::now()) {
+            match self.poll(wait.min(Duration::from_millis(20))) {
+                Ingress::Packet(_) | Ingress::Stopped => break,
+                Ingress::Deadline => {}
+                // Failed waits are distinct from terminal completions. Continue
+                // with a bounded budget until the callback returns ownership.
+                Ingress::Gap {
+                    reason: Gap::Wait(_),
+                    ..
+                } => {
+                    std::thread::sleep(Duration::from_millis(4));
+                }
+                Ingress::Gap { .. } => break,
+            }
+        }
+        match (self.finish_or_quarantine(), cancel) {
+            (Ok(()), _) => Ok(()),
+            (Err(error), None) => Err(error),
+            (Err(error), Some(cancel)) => Err(format!("{cancel} {error}")),
+        }
     }
 
     fn finish_or_quarantine(mut self) -> Result<(), String> {
