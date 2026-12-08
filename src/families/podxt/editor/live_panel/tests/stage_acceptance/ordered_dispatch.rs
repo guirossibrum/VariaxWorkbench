@@ -315,6 +315,7 @@ fn edit_offline_preserves_paired_scripted_startup_in_both_orders() {
         assert!(app.podxt().live.snapshot.tone.is_some());
         assert!(app.podxt().live.pending_reply_message().is_none());
         assert!(app.podxt().live.device_ready());
+        assert!(app.podxt().live.live_editing);
         receiver.finish();
     }
 }

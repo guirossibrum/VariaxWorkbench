@@ -1276,12 +1276,23 @@ impl Workbench {
                                 }
                             });
                         }
+                        let startup_sync = self
+                            .tabs
+                            .active
+                            .and_then(|id| self.tabs.index(id))
+                            .and_then(|index| self.tabs.entries[index].device.as_ref())
+                            .is_some_and(|device| {
+                                self.connection_inventory
+                                    .startup_sync_active(&device.device.key)
+                            });
                         let mut cancelled_read = None;
                         self.with_active(|entry, _| {
                             if entry.editor.shows_operation_progress() {
                                 ui.spinner();
                                 status_line(ui, "Reading model settings…", theme::TEXT);
-                                if command_button(ui, "Cancel read", true).clicked() {
+                                if !startup_sync
+                                    && command_button(ui, "Cancel read", true).clicked()
+                                {
                                     entry.editor.cancel_operation();
                                     cancelled_read = Some(entry.family.info().id);
                                 }

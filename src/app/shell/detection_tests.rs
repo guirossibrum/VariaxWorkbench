@@ -3813,6 +3813,10 @@ fn closing_a_tab_during_startup_does_not_stop_its_sync() {
     } = startup_rig_with_fake_downloads();
     let id = entries(&app)[0].1;
     pod.borrow_mut().busy = true;
+    app.apply_connection_action(Some(connections::Action::EditOffline), &ctx);
+    app.tabs.active = Some(id);
+    let editor = frame(&ctx, &mut app, vec![]);
+    assert!(!has_label(&editor.shapes, "Cancel read"));
     app.close_tab(id, &ctx);
     frame(&ctx, &mut app, vec![]);
     assert!(app.tabs.index(id).is_some());
