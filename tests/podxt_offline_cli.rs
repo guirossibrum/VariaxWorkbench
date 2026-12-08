@@ -2467,3 +2467,31 @@ fn volume_pedal_minimum_cli_clips_finite_percentages_and_preserves_input() {
     );
     assert!(!invalid.exists());
 }
+
+#[test]
+fn amp_percent_cli_clips_finite_inputs_and_keeps_the_source() {
+    let temp = tempfile::tempdir().unwrap();
+    let input = temp.path().join("input.l6t");
+    success(cli(["new-tone", input.to_str().unwrap()]));
+    let before = fs::read(&input).unwrap();
+    for key in ["DRIVE", "BASS", "MID", "TREBLE", "PRESENCE", "CHANVOL"] {
+        for (value, expected) in [("-25", 0.0_f32), ("42", 0.42_f32), ("125", 1.0_f32)] {
+            let output = temp.path().join(format!("{key}-{value}.l6t"));
+            success(cli([
+                "edit",
+                input.to_str().unwrap(),
+                output.to_str().unwrap(),
+                "--set",
+                key,
+                value,
+            ]));
+            let tone = PodTone::parse(fs::read(output).unwrap()).unwrap();
+            assert_eq!(
+                tone.editor_control(key, 0).unwrap().bits,
+                Some(expected.to_bits()),
+                "{key} {value}"
+            );
+            assert_eq!(fs::read(&input).unwrap(), before);
+        }
+    }
+}

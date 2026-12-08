@@ -12095,3 +12095,42 @@ fn volume_minimum_percent_text_matches_source_clipping_without_mutating_other_re
             .is_none()
     );
 }
+
+#[test]
+fn amp_percent_text_clips_finite_inputs_and_preserves_other_records() {
+    let original = PodTone::new_podxt_tone("Amp domains").unwrap();
+    let baseline = original.as_bytes().to_vec();
+    for key in ["DRIVE", "BASS", "MID", "TREBLE", "PRESENCE", "CHANVOL"] {
+        for (input, expected) in [(-25.0, 0.0_f32), (42.0, 0.42_f32), (125.0, 1.0_f32)] {
+            let mut tone = original.clone();
+            let bits = tone
+                .editor_control(key, 0)
+                .unwrap()
+                .bits_from_display(input)
+                .unwrap();
+            assert_eq!(bits, expected.to_bits(), "{key} {input}");
+            tone.set_table_parameter(key, bits).unwrap();
+            assert_eq!(tone.editor_control(key, 0).unwrap().bits, Some(bits));
+            assert_eq!(tone.as_bytes().len(), baseline.len());
+            assert!(
+                tone.as_bytes()
+                    .iter()
+                    .zip(&baseline)
+                    .filter(|(a, b)| a != b)
+                    .count()
+                    <= 4
+            );
+        }
+        let control = original.editor_control(key, 0).unwrap();
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(control.bits_from_display(invalid).is_none());
+        }
+    }
+    assert!(
+        original
+            .editor_control("VOL_PEDAL_LEVEL", 0)
+            .unwrap()
+            .bits_from_display(125.0)
+            .is_none()
+    );
+}

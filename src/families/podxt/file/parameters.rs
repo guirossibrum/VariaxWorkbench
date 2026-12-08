@@ -458,9 +458,12 @@ impl PodControl<'_> {
         if !shown.is_finite() {
             return None;
         }
-        // Line 6 Edit's percent parser clips the Volume Pedal Minimum
-        // input through L6ValueRange.DeNormalize(..., true).
-        let shown = if self.parameter.key == "VOL_PEDAL_MIN" {
+        // Line 6 Edit's percent parser clips these admitted fields through
+        // L6ValueRange.DeNormalize(..., true).
+        let shown = if matches!(
+            self.parameter.key.as_str(),
+            "VOL_PEDAL_MIN" | "DRIVE" | "BASS" | "MID" | "TREBLE" | "PRESENCE" | "CHANVOL"
+        ) {
             shown.clamp(min, max)
         } else if (min..=max).contains(&shown) {
             shown
