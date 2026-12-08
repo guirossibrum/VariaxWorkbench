@@ -56,6 +56,8 @@ pub fn app_title() -> String {
     format!("Variax Workbench {APP_VERSION} (build {BUILD_NUMBER})")
 }
 
+#[doc(hidden)]
+pub mod attachment_key;
 pub mod body;
 pub mod cli_actions;
 #[doc(hidden)]
