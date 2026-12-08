@@ -6472,3 +6472,28 @@ fn mac_silent_timed_check_keeps_pod_and_editor_document_then_reverifies() {
     assert_eq!(rig.guitar.borrow().gain, 7);
     assert_eq!(rig.guitar.borrow().starts, 1);
 }
+
+#[test]
+fn workbench_hd_info_tracks_fake_passive_inventory_and_removal() {
+    use variax_workbench::workbench_hd_device_info::Interface;
+    let (ctx, mut app, source) = fixture();
+    let mut usb = SyntheticSysfs::new();
+    usb.add_device("8-5", 0x0e41, 0x4159, "fixture", &[]);
+    source.0.borrow_mut().usb = usb.usb_devices().unwrap();
+    app.poll_detection(&ctx);
+    let info = app.detection.as_ref().unwrap().workbench_hd_observation();
+    assert_eq!(info.interface, Some(Interface::PodHd500x));
+    assert_eq!(info.product, None);
+    assert_eq!(info.firmware, None);
+    source.0.borrow_mut().usb.clear();
+    app.next_detection = Instant::now();
+    app.poll_detection(&ctx);
+    assert_eq!(
+        app.detection
+            .as_ref()
+            .unwrap()
+            .workbench_hd_observation()
+            .interface,
+        None
+    );
+}

@@ -132,7 +132,8 @@ Earlier captures from floating windows using test presets with device discovery 
 - **Workbench HD offline editing.** Open WB2P presets, WB2K banks and WB2B
   bundles. Copy and paste presets within the 12-by-5 librarian. Edit presets
   with Undo, Redo and Revert, then save a new copy.
-  Device Info shows unavailable fields until an HD connection is detected.
+  Device Info shows a single known interface detected through passive USB
+  inventory; guitar identity and firmware require a verified HD connection.
   The Strings view shows available preset values; its disconnected dialog
   previews do not change guitar settings. User alternate tunings can be
   edited offline and saved in the app's data folder on quit. The CLI can simulate String Levels,

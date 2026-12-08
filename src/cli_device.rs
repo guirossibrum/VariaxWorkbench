@@ -1017,6 +1017,22 @@ fn fake_passive_listing_labels_x3_models_without_device_operations() {
     }
 }
 
+/// Read the same passive inventory used by `device list`; no identity query.
+pub fn workbench_hd_passive_observation() -> crate::workbench_hd_device_info::Observation {
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
+        use crate::hardware_gates::{Gate, run_if_unlocked};
+        let items = run_if_unlocked(Gate::OsDiscovery, passive_line6_inventory).unwrap_or_default();
+        crate::workbench_hd_device_info::from_passive_usb(
+            items.into_iter().map(|(_, product)| (0x0e41, product)),
+        )
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        Default::default()
+    }
+}
+
 #[cfg(not(any(test, feature = "test-support")))]
 fn passive_line6_inventory() -> Result<Vec<(String, u16)>, String> {
     #[cfg(any(target_os = "windows", all(target_os = "macos", feature = "usb")))]

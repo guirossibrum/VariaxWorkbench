@@ -357,6 +357,55 @@ fn offline_strings_and_dialogs_render_without_a_guitar() {
 }
 
 #[test]
+fn device_info_renders_fake_passive_interface_without_guitar_identity() {
+    let mut tab = FAMILY
+        .open(
+            &EditorDefaults {
+                artwork: PathBuf::new(),
+                preferences: None,
+                startup_panel: None,
+            },
+            TabSource::New,
+        )
+        .unwrap();
+    let tab = (&mut *tab as &mut dyn std::any::Any)
+        .downcast_mut::<WorkbenchHdTab>()
+        .unwrap();
+    tab.set_device_info(
+        variax_workbench::workbench_hd_device_info::from_passive_usb([(0x0e41, 0x4159)]),
+    );
+    tab.device_info_open = true;
+    let ctx = egui::Context::default();
+    let input = || egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1120.0, 760.0),
+        )),
+        ..Default::default()
+    };
+    let _ = ctx.run(input(), |ctx| tab.show_device_info(ctx, None));
+    let output = ctx.run(input(), |ctx| tab.show_device_info(ctx, None));
+    let strings: Vec<_> = output
+        .shapes
+        .iter()
+        .filter_map(|item| match &item.shape {
+            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    for expected in [
+        "Device: Unavailable",
+        "Version: Unavailable",
+        "Interface: POD HD500X",
+    ] {
+        assert!(
+            strings.iter().any(|label| label == expected),
+            "missing {expected}: {strings:?}"
+        );
+    }
+}
+
+#[test]
 fn device_info_interface_art_loads_from_approved_assets() {
     use variax_workbench::workbench_hd_device_info::Interface;
     let ctx = egui::Context::default();
