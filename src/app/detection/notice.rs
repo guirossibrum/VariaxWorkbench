@@ -13,11 +13,13 @@ use line6_devices::{
 use std::time::Instant;
 #[cfg(feature = "usb")]
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::VecDeque,
     sync::{Arc, Mutex, Weak},
 };
 #[cfg(any(test, all(feature = "usb", target_os = "linux")))]
 use variax_workbench::midi::SysexDecoder;
+#[cfg(feature = "usb")]
+use variax_workbench::podxt_save_state::SaveState;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::editor) struct PodxtProgram {
@@ -72,17 +74,6 @@ impl std::fmt::Debug for PodxtSaveIngress {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PodxtSaveIngress").finish_non_exhaustive()
     }
-}
-
-#[cfg(feature = "usb")]
-#[derive(Debug, Default)]
-struct SaveState {
-    revision: u64,
-    last_gap: u64,
-    listener: Option<u64>,
-    slots: BTreeMap<u16, u64>,
-    follow: VecDeque<(Instant, FollowNotice)>,
-    follow_repaint: Option<egui::Context>,
 }
 
 // These proofs bind addressed bytes to an uninterrupted listener window.
@@ -192,7 +183,10 @@ impl PodxtSaveIngress {
 
     pub fn set_follow_repaint(&self, ctx: Option<&egui::Context>) {
         let mut state = self.state.lock().expect("PODxt save ingress");
-        state.follow_repaint = ctx.cloned();
+        let wake = ctx
+            .cloned()
+            .map(|ctx| Arc::new(move || ctx.request_repaint()) as Arc<dyn Fn() + Send + Sync>);
+        state.follow_wake = wake;
         if ctx.is_none() {
             state.follow.clear();
         }
@@ -251,20 +245,6 @@ impl PodxtSaveIngress {
 }
 
 #[cfg(feature = "usb")]
-impl SaveState {
-    fn observes(&self, window: u64) -> bool {
-        self.listener == Some(window) && self.last_gap == window
-    }
-
-    fn gap(&mut self, window: u64) {
-        if window == self.last_gap {
-            self.revision += 1;
-            self.last_gap = self.revision;
-        }
-    }
-}
-
-#[cfg(feature = "usb")]
 pub(in crate::editor) struct SaveListener {
     ingress: Arc<PodxtSaveIngress>,
     window: u64,
@@ -304,7 +284,7 @@ impl SaveListener {
             if !state.observes(self.window) {
                 return;
             }
-            let Some(repaint) = state.follow_repaint.clone() else {
+            let Some(repaint) = state.follow_wake.clone() else {
                 return;
             };
             if state.follow.len() == 1024 {
@@ -316,7 +296,7 @@ impl SaveListener {
             }
             repaint
         };
-        repaint.request_repaint();
+        repaint();
     }
 
     /// Capture the window and slot epoch before sending the addressed read.
