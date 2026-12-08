@@ -455,9 +455,18 @@ impl PodControl<'_> {
         let def = self.definition?;
         let fmt = self.format?;
         let [min, max] = self.display_range()?;
-        if !shown.is_finite() || !(min..=max).contains(&shown) {
+        if !shown.is_finite() {
             return None;
         }
+        // Line 6 Edit's percent parser clips the Volume Pedal Minimum
+        // input through L6ValueRange.DeNormalize(..., true).
+        let shown = if self.parameter.key == "VOL_PEDAL_MIN" {
+            shown.clamp(min, max)
+        } else if (min..=max).contains(&shown) {
+            shown
+        } else {
+            return None;
+        };
         let unit = ((shown - min) / (max - min)) as f32;
         let result = if def.format == "PERCENT" {
             if def.host_type == HostType::Int {
