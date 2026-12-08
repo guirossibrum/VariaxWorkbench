@@ -2483,7 +2483,7 @@ struct SyncEditor {
 impl FamilyTab for SyncEditor {
     fn begin_close(&mut self) {
         let mut state = self.state.borrow_mut();
-        if state.starts > 0 && !state.complete_library {
+        if state.starts > 0 && !state.complete_library && state.cancellations == 0 {
             state.cancellations += 1;
         }
     }
@@ -3791,6 +3791,7 @@ fn quitting_during_startup_stops_the_running_sync() {
         ..
     } = startup_rig_with_fake_downloads();
     assert_eq!(pod.borrow().starts, 1);
+    pod.borrow_mut().busy = true;
     pod.borrow_mut().close_blocked = true;
     app.request_close(&ctx);
     for _ in 0..4 {
@@ -3803,6 +3804,23 @@ fn quitting_during_startup_stops_the_running_sync() {
     assert!(app.permit_close);
     assert_eq!(pod.borrow().cancellations, 1);
     assert_eq!(guitar.borrow().starts, 0);
+}
+
+#[test]
+fn closing_a_tab_during_startup_does_not_stop_its_sync() {
+    let StartupRig {
+        ctx, mut app, pod, ..
+    } = startup_rig_with_fake_downloads();
+    let id = entries(&app)[0].1;
+    pod.borrow_mut().busy = true;
+    app.close_tab(id, &ctx);
+    frame(&ctx, &mut app, vec![]);
+    assert!(app.tabs.index(id).is_some());
+    assert_eq!(pod.borrow().cancellations, 0);
+    let guitar_id = entries(&app)[1].1;
+    app.close_tab(guitar_id, &ctx);
+    frame(&ctx, &mut app, vec![]);
+    assert!(app.tabs.index(guitar_id).is_some());
 }
 
 #[test]

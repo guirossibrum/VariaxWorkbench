@@ -739,6 +739,17 @@ impl Row {
 }
 
 impl ConnectionInventory {
+    pub(super) fn startup_sync_active(&self, key: &DeviceKey) -> bool {
+        self.rows.values().any(|row| {
+            row.startup
+                && row.current.as_ref() == Some(key)
+                && matches!(
+                    row.sync,
+                    Sync::Pending | Sync::Approved | Sync::Running(_) | Sync::RetryAt(_)
+                )
+        })
+    }
+
     pub(super) fn verified_devices(&self) -> impl Iterator<Item = &DetectedDevice> {
         self.devices
             .values()

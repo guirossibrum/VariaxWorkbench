@@ -724,7 +724,27 @@ impl Workbench {
             if !consider {
                 continue;
             }
+            let startup_sync = entry.device.as_ref().is_some_and(|device| {
+                self.connection_inventory
+                    .startup_sync_active(&device.device.key)
+            });
+            if startup_sync && matches!(request, CloseRequest::Tab(_)) {
+                self.tabs.active = Some(entry.id);
+                self.cancel_close();
+                return;
+            }
             if entry.editor.busy_for_close() || entry.editor.blocking_prompt() {
+                if startup_sync {
+                    if matches!(request, CloseRequest::Quit { .. })
+                        && !entry.editor.blocking_prompt()
+                    {
+                        entry.editor.cancel_connection_sync();
+                        continue;
+                    }
+                    self.tabs.active = Some(entry.id);
+                    self.cancel_close();
+                    return;
+                }
                 entry.editor.cancel_operation();
                 self.tabs.active = Some(entry.id);
                 self.cancel_close();
