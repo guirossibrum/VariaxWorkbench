@@ -113,9 +113,32 @@ fn quit_requires_consent_and_reports_independent_fixed_file_outcomes() {
         fs::read(output.join(BASELINE)).unwrap(),
         b"existing baseline"
     );
-    assert_eq!(fs::read(output.join(TUNINGS)).unwrap(), tunes);
+    let saved = fs::read(output.join(TUNINGS)).unwrap();
+    assert!(
+        variax_workbench::workbench_hd_tuning::UserTuningCollection::parse(&saved)
+            .unwrap()
+            .tunings
+            .is_empty()
+    );
     assert_eq!(fs::read(source.join(BASELINE)).unwrap(), baseline);
     assert_eq!(fs::read(source.join(TUNINGS)).unwrap(), tunes);
+    let alias = cli(
+        other.path(),
+        &["quit", ".", "--source-dir", source_root, "--yes"],
+    );
+    assert!(!alias.status.success());
+    assert_eq!(fs::read(source.join(TUNINGS)).unwrap(), tunes);
+    #[cfg(unix)]
+    {
+        let linked_root = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(&source, linked_root.path().join("workbench-hd")).unwrap();
+        let alias = cli(
+            linked_root.path(),
+            &["quit", ".", "--source-dir", source_root, "--yes"],
+        );
+        assert!(!alias.status.success());
+        assert_eq!(fs::read(source.join(TUNINGS)).unwrap(), tunes);
+    }
 }
 
 #[test]

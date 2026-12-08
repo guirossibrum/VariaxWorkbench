@@ -73,7 +73,8 @@ closure scope. Dated backup naming is tracked under #527.
 
 - **Active state and consent.** The session reads a validated cached
   `LastGuitarPresets.bun` and an existing validated `AltTunings.dat`
-  from the Workbench HD data folder. Missing sources are skipped. Factory
+  from its data folder. Missing sources are skipped unless an HD editor was
+  opened, in which case its empty user tuning list is offered for saving. Factory
   preview and tab drafts have their own state. Quit asks for consent and
   leaves `DontAsk` unused.
 - **Tuning collection.** The bounded codec reads `FORM/WBAT` with an exact
@@ -84,10 +85,10 @@ closure scope. Dated backup naming is tracked under #527.
   with zero-prefixed, four-byte-padded name headers.
 - **Fixed destinations.** After consent, the app attempts each available
   write independently in baseline-then-tuning order and displays both
-  results. Atomic non-overwriting creation preserves occupied files and
-  successful companion writes. Quit proceeds after acknowledgment with no
-  retry or rollback. Refreshing an occupied fixed path requires an approved
-  exception to #241.
+  results. The baseline uses atomic non-overwriting creation. The app's
+  tuning file uses checked atomic replacement, with a non-overwriting
+  preserved original, under the [#534 owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/534#issuecomment-7504632790).
+  Quit proceeds after acknowledgment with no retry or rollback.
 - **Dated backup.** The shared H13 caller reads the host calendar using
   `time` and `localtime_r` on Unix and `GetLocalTime` on Windows.
   It uses atomic non-overwriting publication and reports clock errors as

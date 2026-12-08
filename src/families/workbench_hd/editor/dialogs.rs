@@ -36,6 +36,15 @@ pub(super) fn navigate(editor: &mut WorkbenchHdTab, action: ViewAction, input: W
             editor.dialog = Some(Dialog::Levels);
         }
         ViewAction::Tunings => {
+            if editor.fake_tuning_link.is_none()
+                && let Some(user) = &editor.user_tuning_collection
+            {
+                let user = user.lock().expect("user tuning collection").tunings.clone();
+                editor.fake_tuning_link = Some((
+                    variax_workbench::workbench_hd_tuning::FakeTuningLink::new(vec![], None, false),
+                    user,
+                ));
+            }
             if let Some((link, user)) = editor.fake_tuning_link.take() {
                 editor.tuning_error = None;
                 editor.tuning_rename = None;
@@ -238,6 +247,12 @@ pub(super) fn strings(ui: &mut egui::Ui, editor: &mut WorkbenchHdTab) {
 }
 
 pub(super) fn show(ctx: &egui::Context, editor: &mut WorkbenchHdTab) {
+    if let (Some(session), Some(user)) = (&mut editor.fake_tunings, &editor.user_tuning_collection)
+        && let Ok(user) = user.lock()
+        && session.sync_user(&user.tunings)
+    {
+        editor.tuning_rename = None;
+    }
     let Some(dialog) = editor.dialog else { return };
     enum Choice {
         Close(WidgetInput),
@@ -361,7 +376,11 @@ pub(super) fn show(ctx: &egui::Context, editor: &mut WorkbenchHdTab) {
                         .expect("active fake")
                         .link()
                         .fixture_count();
-                    ui.label(format!("Offline simulation: {count} of 11 guitar tunings"));
+                    if count == 0 && editor.user_tuning_collection.is_some() {
+                        ui.label("User tunings available offline; guitar tunings unavailable.");
+                    } else {
+                        ui.label(format!("Offline simulation: {count} of 11 guitar tunings"));
+                    }
                 }
                 if let Some(error) = &tuning_error {
                     ui.label(error);
@@ -563,6 +582,10 @@ pub(super) fn show(ctx: &egui::Context, editor: &mut WorkbenchHdTab) {
         }
         Some(Choice::Tuning(action, input)) => {
             let close = matches!(&action, TuningAction::Close);
+            let modifies_user = matches!(
+                &action,
+                TuningAction::CopyToUser | TuningAction::RenameUser(_) | TuningAction::DeleteUsers
+            );
             let begin_rename = matches!(&action, TuningAction::BeginRename);
             let finish_rename = matches!(
                 &action,
@@ -571,6 +594,13 @@ pub(super) fn show(ctx: &egui::Context, editor: &mut WorkbenchHdTab) {
             if let Some(tunings) = editor.fake_tunings.as_mut() {
                 match tunings.apply(action, input, &Operation::begin(Endpoint::WorkbenchHd)) {
                     Ok(()) => {
+                        if modifies_user && let Some(user) = &editor.user_tuning_collection {
+                            let mut user = user.lock().expect("user tuning collection");
+                            if user.tunings != tunings.lists().user() {
+                                user.tunings = tunings.lists().user().to_vec();
+                                user.modified = true;
+                            }
+                        }
                         editor.tuning_error = None;
                         if begin_rename {
                             editor.tuning_rename = tunings

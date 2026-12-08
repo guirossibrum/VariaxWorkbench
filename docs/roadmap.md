@@ -179,9 +179,8 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
   model-specific labels and tables are available for subsequent integration.
   Original-app WBAT byte equivalence remains unverified. The owner accepted
   source-based synthetic verification for [#529 closure](https://github.com/guirossibrum/VariaxWorkbench/issues/529#issuecomment-7414734843).
-  [#534](https://github.com/guirossibrum/VariaxWorkbench/issues/534) retains
-  real user tuning collection and quit-session integration; the synthetic
-  tuning list does not load or publish `AltTunings.dat`. Pitch FX wire
+  [#534](https://github.com/guirossibrum/VariaxWorkbench/issues/534) tracks
+  native sends for the user tuning collection. Pitch FX wire
   exchanges have synthetic coverage; native device sends remain unverified.
   The disconnected shells do not send device messages.
   Live Workbench HD routes, guitar reply capacity and old-firmware `0x44`

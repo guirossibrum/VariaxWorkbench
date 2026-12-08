@@ -134,7 +134,8 @@ Earlier captures from floating windows using test presets with device discovery 
   with Undo, Redo and Revert, then save a new copy.
   Device Info shows unavailable fields until an HD connection is detected.
   The Strings view shows available preset values; its disconnected dialog
-  previews do not change guitar settings. The CLI can simulate String Levels
+  previews do not change guitar settings. User alternate tunings can be
+  edited offline and saved in the app's data folder on quit. The CLI can simulate String Levels,
   Alternate Tunings and Pitch FX without a device using `workbench-hd simulate-levels`,
   `workbench-hd simulate-tunings` and `workbench-hd simulate-pitch-fx`.
   A new tab lists the local factory bundle in read-only mode. Run

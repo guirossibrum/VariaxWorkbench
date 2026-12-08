@@ -56,6 +56,58 @@ fn simulated_level_dialog_uses_offline_frames_and_rejects_invalid_edits() {
 }
 
 #[test]
+fn tuning_collection_cli_preserves_source_and_refuses_existing_destination() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let initial = cli(
+        dir,
+        &[
+            "simulate-tunings",
+            "--guitar",
+            "0",
+            "--copy",
+            "--save-as",
+            "source.dat",
+            "--close",
+        ],
+    );
+    assert!(initial.status.success(), "{initial:?}");
+    let source = fs::read(dir.join("source.dat")).unwrap();
+    let edit = cli(
+        dir,
+        &[
+            "simulate-tunings",
+            "--source",
+            "source.dat",
+            "--user",
+            "0",
+            "--begin-rename",
+            "--rename",
+            "Custom",
+            "--save-as",
+            "edited.dat",
+            "--close",
+        ],
+    );
+    assert!(edit.status.success(), "{edit:?}");
+    assert!(String::from_utf8_lossy(&edit.stdout).contains("user\t0\tCustom"));
+    assert_eq!(fs::read(dir.join("source.dat")).unwrap(), source);
+    let collision = cli(
+        dir,
+        &[
+            "simulate-tunings",
+            "--source",
+            "source.dat",
+            "--save-as",
+            "source.dat",
+            "--close",
+        ],
+    );
+    assert!(!collision.status.success());
+    assert_eq!(fs::read(dir.join("source.dat")).unwrap(), source);
+}
+
+#[test]
 fn simulated_tuning_lists_use_local_multiselect_and_checked_fake_release() {
     let temp = tempfile::tempdir().unwrap();
     let output = success(cli(

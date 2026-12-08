@@ -5,8 +5,10 @@ use crate::shared::iff::{chunks, container, word};
 
 mod fake;
 mod lists;
+mod user_collection;
 pub use fake::{FakeTuningLink, FakeTuningSession, TuningAction};
 pub use lists::{OwnedTuning, SelectionMode, TuningLists, valid_dialog_name};
+pub use user_collection::{UserTuningCollection, decode_name, encode_name};
 
 const STRING_COUNT: usize = 6;
 const STRG_SIZE: usize = 8;
