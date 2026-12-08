@@ -202,6 +202,7 @@ impl Workbench {
                 startup_panel: options.tab,
             },
         );
+        app.wb2_quit_files = Some(wb2_quit_files);
         if let Some(path) = options.preset {
             app.shell_error = app.open_file(path).err();
         } else if options.tab.is_some() || options.screenshot.is_some() {
@@ -213,7 +214,6 @@ impl Workbench {
         app.screenshot = options.screenshot;
         // Apply the startup view only while opening the startup file or example.
         app.defaults.startup_panel = None;
-        app.wb2_quit_files = Some(wb2_quit_files);
         let operation = Operation::begin(variax_workbench::session_log::Endpoint::Workbench);
         match variax_workbench::workbench_hd_factory::load(
             &wb2_factory_path,
@@ -261,8 +261,11 @@ impl Workbench {
         if matches.next().is_some() {
             return Err("More than one editor recognizes this file.".into());
         }
-        self.tabs
-            .open(family, &self.defaults, TabSource::File(path, bytes))
+        let id = self
+            .tabs
+            .open(family, &self.defaults, TabSource::File(path, bytes))?;
+        self.attach_hd_user_collection(id);
+        Ok(id)
     }
 
     pub(super) fn request_open_file(&mut self, ctx: &egui::Context) -> bool {
@@ -421,8 +424,24 @@ impl Workbench {
         }
     }
 
+    fn attach_hd_user_collection(&mut self, id: TabId) {
+        let Some(user) = self.wb2_quit_files.as_ref().map(SessionFiles::user_tunings) else {
+            return;
+        };
+        let Some(index) = self.tabs.index(id) else {
+            return;
+        };
+        let editor = self.tabs.entries[index].editor.as_mut() as &mut dyn std::any::Any;
+        if let Some(editor) = editor.downcast_mut::<super::workbench_hd_panel::WorkbenchHdTab>() {
+            editor.set_user_tuning_collection(user);
+        }
+    }
+
     pub(super) fn new_tab(&mut self, family: &'static dyn ProductFamily) {
         let result = self.tabs.open(family, &self.defaults, TabSource::New);
+        if let Ok(id) = result {
+            self.attach_hd_user_collection(id);
+        }
         if let Ok(id) = result
             && let Some(names) = &self.wb2_factory_names
         {

@@ -67,6 +67,15 @@ impl ProductFamily for Family {
 }
 
 impl WorkbenchHdTab {
+    pub(in crate::editor) fn set_user_tuning_collection(
+        &mut self,
+        user: std::sync::Arc<
+            std::sync::Mutex<variax_workbench::workbench_hd_tuning::UserTuningCollection>,
+        >,
+    ) {
+        self.user_tuning_collection = Some(user);
+    }
+
     fn new(file: Option<Document>, drafts: Drafts) -> Self {
         Self {
             drafts,
@@ -89,6 +98,7 @@ impl WorkbenchHdTab {
             upload_factory: None,
             download: None,
             download_factory: None,
+            user_tuning_collection: None,
             fake_tuning_link: None,
             fake_tunings: None,
             tuning_rename: None,
@@ -133,6 +143,11 @@ pub(super) struct WorkbenchHdTab {
     download: Option<variax_workbench::workbench_hd_download::Download>,
     download_factory: Option<
         Box<dyn FnOnce() -> line6_devices::family::workbench_hd::worker::DownloadWorker + Send>,
+    >,
+    user_tuning_collection: Option<
+        std::sync::Arc<
+            std::sync::Mutex<variax_workbench::workbench_hd_tuning::UserTuningCollection>,
+        >,
     >,
     fake_tuning_link: Option<(
         variax_workbench::workbench_hd_tuning::FakeTuningLink,

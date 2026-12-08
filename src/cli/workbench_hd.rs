@@ -248,17 +248,34 @@ fn run_download(
 pub(super) fn simulate_tunings(mut args: &[OsString]) -> Result<(), CommandError> {
     use line6_devices::family::workbench_hd::dialog_frames;
     use variax_workbench::workbench_hd_tuning::{
-        FakeTuningLink, FakeTuningSession, SelectionMode, TuningAction, valid_dialog_name,
+        FakeTuningLink, FakeTuningSession, SelectionMode, TuningAction, UserTuningCollection,
+        valid_dialog_name,
     };
     let usage = || {
         CommandError::usage(
-            "Use simulate-tunings [--guitar INDEX | --user INDEX | --toggle-guitar INDEX | --toggle-user INDEX | --range-guitar INDEX | --range-user INDEX | --copy | --begin-rename | --rename NAME | --cancel-rename | --delete --confirm]... --close. Simulation only.",
+            "Use simulate-tunings [--source WBAT] [--save-as NEW_WBAT] [--guitar INDEX | --user INDEX | --toggle-guitar INDEX | --toggle-user INDEX | --range-guitar INDEX | --range-user INDEX | --copy | --begin-rename | --rename NAME | --cancel-rename | --delete --confirm]... --close. Simulation only.",
         )
     };
     let mut actions = Vec::new();
     let mut closed = false;
+    let mut source = None;
+    let mut destination = None;
     while let Some((first, tail)) = args.split_first() {
         match first.to_str() {
+            Some("--source" | "--save-as") => {
+                let [path, rest @ ..] = tail else {
+                    return Err(usage());
+                };
+                let slot = if first == "--source" {
+                    &mut source
+                } else {
+                    &mut destination
+                };
+                if slot.replace(PathBuf::from(path)).is_some() {
+                    return Err(usage());
+                }
+                args = rest;
+            }
             Some(
                 "--guitar" | "--user" | "--toggle-guitar" | "--toggle-user" | "--range-guitar"
                 | "--range-user",
@@ -340,9 +357,24 @@ pub(super) fn simulate_tunings(mut args: &[OsString]) -> Result<(), CommandError
         reply[6] = 0x1b;
         replies.push(Some(reply));
     }
+    let has_source = source.is_some();
+    let mut collection = if let Some(path) = source {
+        let bytes = open_candidate(&path, FILE_BYTES_CEILING)?;
+        UserTuningCollection::parse(&bytes)?
+    } else {
+        UserTuningCollection::default()
+    };
+    if collection.incomplete {
+        return Err(CommandError::refused(
+            "Tuning collection is incomplete; source was preserved.",
+        ));
+    }
     let _log = session_log::start(variax_workbench::output_paths::log());
     let operation = Operation::begin(Endpoint::WorkbenchHd);
-    let mut session = FakeTuningSession::open(FakeTuningLink::new(replies, None, false), vec![]);
+    let mut session = FakeTuningSession::open(
+        FakeTuningLink::new(replies, None, false),
+        collection.tunings.clone(),
+    );
     for action in actions {
         if let Err(error) = session.apply(action, WidgetInput::Other, &operation) {
             let release = if session.active() {
@@ -359,7 +391,15 @@ pub(super) fn simulate_tunings(mut args: &[OsString]) -> Result<(), CommandError
             .into());
         }
     }
-    outputln!("Synthetic only; checked fake release completed.")?;
+    if let Some(path) = destination {
+        collection.tunings = session.lists().user().to_vec();
+        collection.save_new(&path)?;
+    }
+    if has_source {
+        outputln!("Synthetic guitar only; checked fake release completed.")?;
+    } else {
+        outputln!("Synthetic only; checked fake release completed.")?;
+    }
     outputln!(
         "Synthetic fixture: {} of 11 guitar tunings.",
         session.link().fixture_count()

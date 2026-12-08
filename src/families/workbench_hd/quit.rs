@@ -4,6 +4,7 @@ use std::{
     fmt, fs,
     io::ErrorKind,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 
 use crate::{
@@ -11,7 +12,7 @@ use crate::{
     shared::{document, file::open_candidate},
 };
 
-use super::{bank_bundle::Wb2Bundle, preview::FILE_BYTES_CEILING, tuning::Wb2TuningCollection};
+use super::{bank_bundle::Wb2Bundle, preview::FILE_BYTES_CEILING, tuning::UserTuningCollection};
 
 pub const BASELINE: &str = "LastGuitarPresets.bun";
 pub const TUNINGS: &str = "AltTunings.dat";
@@ -35,6 +36,7 @@ pub struct SessionFiles {
     directory: PathBuf,
     baseline: Result<Option<Vec<u8>>, String>,
     tunings: Result<Option<Vec<u8>>, String>,
+    user_tunings: Arc<Mutex<UserTuningCollection>>,
 }
 
 impl SessionFiles {
@@ -42,23 +44,39 @@ impl SessionFiles {
     /// The factory preview and file-backed tab drafts have separate lifetimes.
     pub fn load(source_root: &Path, data_root: &Path) -> Self {
         let source = source_root.join("workbench-hd");
+        let tunings = read(&source.join(TUNINGS), |bytes| {
+            UserTuningCollection::parse(bytes).map(drop)
+        });
+        let collection = tunings
+            .as_ref()
+            .ok()
+            .and_then(|bytes| bytes.as_ref())
+            .and_then(|bytes| UserTuningCollection::parse(bytes).ok())
+            .unwrap_or_default();
         Self {
             directory: data_root.join("workbench-hd"),
             baseline: read(&source.join(BASELINE), |bytes| {
                 Wb2Bundle::parse(bytes).map(drop)
             }),
-            tunings: read(&source.join(TUNINGS), |bytes| {
-                Wb2TuningCollection::parse(bytes).map(drop)
-            }),
+            tunings,
+            user_tunings: Arc::new(Mutex::new(collection)),
         }
     }
 
+    pub fn user_tunings(&self) -> Arc<Mutex<UserTuningCollection>> {
+        Arc::clone(&self.user_tunings)
+    }
+
     pub fn has_input(&self) -> bool {
-        !matches!(self.baseline, Ok(None)) || !matches!(self.tunings, Ok(None))
+        !matches!(self.baseline, Ok(None))
+            || !matches!(self.tunings, Ok(None))
+            || self.user_tunings.lock().is_ok_and(|user| user.modified)
     }
 
     pub fn has_available(&self) -> bool {
-        matches!(self.baseline, Ok(Some(_))) || matches!(self.tunings, Ok(Some(_)))
+        matches!(self.baseline, Ok(Some(_)))
+            || matches!(self.tunings, Ok(Some(_)))
+            || self.user_tunings.lock().is_ok_and(|user| user.modified)
     }
 
     /// Consume the session snapshot so a quit decision cannot replay a write.
@@ -100,12 +118,21 @@ impl SessionFiles {
     }
 
     fn publish(self, mut save: impl FnMut(&Path, &[u8]) -> Result<(), String>) -> [FileOutcome; 2] {
+        let modified = self.user_tunings.lock().is_ok_and(|user| user.modified);
+        let tunings = match self.tunings {
+            Ok(None) if modified => Ok(Some(Vec::new())),
+            source => source,
+        };
         [
             publish(BASELINE, self.baseline, |bytes| {
                 save(&self.directory.join(BASELINE), bytes)
             }),
-            publish(TUNINGS, self.tunings, |bytes| {
-                let encoded = Wb2TuningCollection::parse(bytes)?.to_bytes()?;
+            publish(TUNINGS, tunings, |_bytes| {
+                let encoded = self
+                    .user_tunings
+                    .lock()
+                    .map_err(|_| "tuning collection is unavailable")?
+                    .to_bytes()?;
                 save(&self.directory.join(TUNINGS), &encoded)
             }),
         ]
