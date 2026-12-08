@@ -51,52 +51,12 @@ struct Work {
     run: Run,
 }
 
-#[derive(Clone, Debug)]
-pub(in crate::editor) struct ChannelGeneration {
-    attachment: AttachmentKey,
-    generation: u64,
-    owner: Arc<()>,
-}
-
-impl PartialEq for ChannelGeneration {
-    fn eq(&self, other: &Self) -> bool {
-        self.attachment == other.attachment
-            && self.generation == other.generation
-            && Arc::ptr_eq(&self.owner, &other.owner)
-    }
-}
-impl Eq for ChannelGeneration {}
-
-#[cfg(test)]
-impl ChannelGeneration {
-    pub(in crate::editor) fn for_test(attachment: AttachmentKey, generation: u64) -> Self {
-        let dispatch = Dispatch::default();
-        dispatch
-            .channel_generation
-            .store(generation, Ordering::Release);
-        dispatch.capture_owner_generation(&attachment)
-    }
-}
+pub(in crate::editor) use variax_workbench::podxt_ordered::ChannelGeneration;
 
 type Offer = (AttachmentKey, SyncSender<Work>);
 type WorkResult<T> = mpsc::Receiver<Option<Result<T, String>>>;
 
-/// A submitted retained exchange. Dropping this handle does not cancel work.
-pub(in crate::editor) struct RetainedCompletion<T>(WorkResult<T>);
-
-impl<T> RetainedCompletion<T> {
-    #[cfg(test)]
-    pub(in crate::editor) fn for_test() -> (Self, mpsc::Sender<Option<Result<T, String>>>) {
-        let (send, receive) = mpsc::channel();
-        (Self(receive), send)
-    }
-
-    pub(in crate::editor) fn try_result(
-        &self,
-    ) -> Result<Option<Result<T, String>>, mpsc::TryRecvError> {
-        self.0.try_recv()
-    }
-}
+pub(in crate::editor) use variax_workbench::podxt_ordered::RetainedCompletion;
 
 #[derive(PartialEq, Eq)]
 enum Retention {
@@ -105,12 +65,7 @@ enum Retention {
     Library,
 }
 
-pub(in crate::editor) enum AfterExchange<T> {
-    Retain(T),
-    RetainLibrary(T),
-    RecallSent(T, u8),
-    Release(T),
-}
+pub(in crate::editor) use variax_workbench::podxt_ordered::AfterExchange;
 
 #[derive(Debug, Default)]
 pub(in crate::editor) struct Dispatch {
@@ -252,11 +207,11 @@ impl Dispatch {
         &self,
         attachment: &AttachmentKey,
     ) -> ChannelGeneration {
-        ChannelGeneration {
-            attachment: attachment.clone(),
-            generation: self.channel_generation.load(Ordering::Acquire),
-            owner: Arc::clone(&self.channel_owner),
-        }
+        ChannelGeneration::new(
+            attachment.clone(),
+            self.channel_generation.load(Ordering::Acquire),
+            Arc::clone(&self.channel_owner),
+        )
     }
 
     /// Capture the current receiver epoch while its matching attachment is offered.
@@ -266,11 +221,11 @@ impl Dispatch {
     ) -> Option<ChannelGeneration> {
         let offer = self.offer.lock().expect("ordered PODxt offer");
         offer.as_ref().filter(|(key, _)| key == attachment)?;
-        Some(ChannelGeneration {
-            attachment: attachment.clone(),
-            generation: self.channel_generation.load(Ordering::Acquire),
-            owner: Arc::clone(&self.channel_owner),
-        })
+        Some(ChannelGeneration::new(
+            attachment.clone(),
+            self.channel_generation.load(Ordering::Acquire),
+            Arc::clone(&self.channel_owner),
+        ))
     }
 
     /// Queue work bound to a specific observed playing-channel epoch.
@@ -287,14 +242,14 @@ impl Dispatch {
         let mut offer = self.offer.lock().expect("ordered PODxt offer");
         if !offer
             .as_ref()
-            .is_some_and(|(key, _)| *key == guard.attachment)
+            .is_some_and(|(key, _)| guard.is_attachment(key))
         {
             return None;
         }
         work.channel_guard = Some(guard);
         let (_, send) = offer.take().expect("matching PODxt offer");
         send.try_send(work).ok()?;
-        Some(RetainedCompletion(receive))
+        Some(RetainedCompletion::from_receiver(receive))
     }
 
     /// Submit only to the currently offered matching receiver; completion is
@@ -339,7 +294,7 @@ impl Dispatch {
             }
             return None;
         }
-        Some(RetainedCompletion(receive))
+        Some(RetainedCompletion::from_receiver(receive))
     }
 
     pub(in crate::editor) fn submit_retained_for_download<T: Send + 'static>(
@@ -1075,10 +1030,11 @@ impl Receiver<'_> {
                 }
                 if let Some(guard) = &work.channel_guard {
                     let checked = self.drain_before_guarded_send(&mut session).and_then(|()| {
-                        if guard.attachment != *self.attachment
-                            || !Arc::ptr_eq(&guard.owner, &self.dispatch.channel_owner)
-                            || guard.generation
-                                != self.dispatch.channel_generation.load(Ordering::Acquire)
+                        if !guard.matches(
+                            self.attachment,
+                            self.dispatch.channel_generation.load(Ordering::Acquire),
+                            &self.dispatch.channel_owner,
+                        )
                         {
                             Err("The PODxt channel or controls changed before the queued edit was sent.".into())
                         } else {

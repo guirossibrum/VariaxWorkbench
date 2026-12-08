@@ -70,6 +70,9 @@ pub mod device_stream;
 pub mod podxt_notice;
 #[cfg(feature = "usb")]
 #[doc(hidden)]
+pub mod podxt_ordered;
+#[cfg(feature = "usb")]
+#[doc(hidden)]
 pub mod podxt_save_state;
 
 pub mod dsp;
