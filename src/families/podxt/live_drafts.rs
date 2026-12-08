@@ -12,6 +12,27 @@ use line6_devices::family::podxt::{
 };
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
+/// One Undo held behind an in-flight direct edit, bound to its observed state.
+/// The caller owns admission, cancellation, logging and receiver validation.
+pub struct PendingDirectUndo<Binding, Log> {
+    pub binding: Binding,
+    pub target: EditorBuffer,
+    pub previous_target: Option<EditorBuffer>,
+    pub history_revision: u64,
+    pub log: Log,
+}
+
+impl<Binding, Log> PendingDirectUndo<Binding, Log> {
+    /// A no-op edit falls back to the preceding completed Undo, if any.
+    pub fn target_after(&self, current: &EditorBuffer) -> Option<&EditorBuffer> {
+        if current.packs != self.target.packs || !same_tone(current, &self.target) {
+            Some(&self.target)
+        } else {
+            self.previous_target.as_ref()
+        }
+    }
+}
+
 pub fn stage_control(targets: &mut Vec<LiveTarget>, target: LiveTarget) {
     match targets
         .iter_mut()

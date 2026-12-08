@@ -156,13 +156,8 @@ enum DirectCompletion {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-struct PendingDirectUndo {
-    binding: DirectBinding,
-    target: podxt::EditorBuffer,
-    previous_target: Option<podxt::EditorBuffer>,
-    history_revision: u64,
-    log: CommandLog,
-}
+type PendingDirectUndo =
+    variax_workbench::podxt_live_drafts::PendingDirectUndo<DirectBinding, CommandLog>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum StagePanel {
@@ -2307,17 +2302,7 @@ impl LivePanel {
                 return;
             }
             self.editor.finish_history_gesture();
-            let changed_gesture = binding.buffer.packs != pending.target.packs
-                || !variax_workbench::podxt_live_actions::restore::same_tone(
-                    &binding.buffer,
-                    &pending.target,
-                );
-            let target = if changed_gesture {
-                Some(&pending.target)
-            } else {
-                pending.previous_target.as_ref()
-            };
-            let Some(target) = target else {
+            let Some(target) = pending.target_after(&binding.buffer) else {
                 pending.log.finish(Disposition::NoOp);
                 self.message = Some("Nothing to undo after the control change.".into());
                 return;

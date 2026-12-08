@@ -110,7 +110,15 @@ pub struct SaveListener<T: SaveOwner> {
 }
 
 impl<T: SaveOwner> SaveListener<T> {
-    pub fn new(ingress: Arc<T>, window: u64) -> Self {
+    /// Start a fresh attachment-scoped observation window.
+    pub fn begin(ingress: Arc<T>) -> Self {
+        let window = {
+            let mut state = ingress.save_state().lock().expect("PODxt save ingress");
+            state.revision += 1;
+            state.last_gap = state.revision;
+            state.listener = Some(state.last_gap);
+            state.last_gap
+        };
         Self { ingress, window }
     }
 
