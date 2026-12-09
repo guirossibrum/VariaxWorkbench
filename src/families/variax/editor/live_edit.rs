@@ -640,16 +640,6 @@ impl VariaxEditor {
     }
 
     pub(super) fn live_control_changed(&mut self, edit: EditorAction, trace: &Operation) {
-        if matches!(
-            edit,
-            EditorAction::ParameterSwitch {
-                slot: super::WIRING,
-                parameter: 0x200005,
-                ..
-            }
-        ) {
-            return;
-        }
         let tuning_values = matches!(
             edit,
             EditorAction::TuningShift { .. }
@@ -1663,6 +1653,7 @@ mod tests {
     struct Fake {
         attachment: Attachment,
         calls: Mutex<Vec<Call>>,
+        models: Mutex<Vec<Vec<u8>>>,
         result: PresetFile,
         cancelled: Option<mpsc::Sender<()>>,
     }
@@ -1676,6 +1667,7 @@ mod tests {
             cancel: &Arc<AtomicBool>,
         ) -> Result<Image, String> {
             assert!(attachment == &self.attachment);
+            self.models.lock().unwrap().push(model.as_bytes().to_vec());
             let call = match baseline {
                 Some(EditBaseline::Recalled(before)) => Call::Difference {
                     before: before.name().into(),
@@ -1749,6 +1741,7 @@ mod tests {
         let device = Arc::new(Fake {
             attachment: Attachment::verified(&tab).unwrap(),
             calls: Mutex::default(),
+            models: Mutex::default(),
             result: preset,
             cancelled,
         });
@@ -2097,61 +2090,87 @@ mod tests {
     }
 
     #[test]
-    fn save_tone_checkbox_backfills_without_live_device_commands() {
+    fn save_tone_checkbox_sends_same_switch_with_or_without_observation() {
         use super::super::WIRING;
         use egui::{Event, PointerButton, Pos2, Rect};
-        let (ctx, mut app) = app();
-        let editor = app.variax_mut();
-        editor.open_example();
-        let device = connect(editor, None);
-        assert!(editor.live_edit.ready(Action::Automatic));
-        editor.change(|preset| preset.set_parameter(WIRING, 0x200005, 0, 0));
-        editor.live_selection_followed();
-        editor.follow.test_tone_position(31, Instant::now());
-        let frame = |editor: &mut VariaxEditor, events| {
-            ctx.run(
-                egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(400., 200.))),
-                    events,
-                    ..Default::default()
-                },
-                |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        editor.boolean_control(ui, WIRING, 0x200005, "Save tone-knob position");
-                    });
-                },
-            )
-        };
-        let output = frame(editor, vec![]);
-        let pos = output
-            .shapes
-            .iter()
-            .find_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) if text.galley.text() == "Save tone-knob position" => {
-                    Some(text.galley.rect.translate(text.pos.to_vec2()).center())
-                }
-                _ => None,
-            })
-            .unwrap();
-        for pressed in [true, false] {
-            let _ = frame(
-                editor,
-                vec![
-                    Event::PointerMoved(pos),
-                    Event::PointerButton {
-                        pos,
-                        button: PointerButton::Primary,
-                        pressed,
-                        modifiers: Default::default(),
+        let run = |observed: bool| {
+            let (ctx, mut app) = app();
+            let editor = app.variax_mut();
+            editor.open_example();
+            let device = connect(editor, None);
+            assert!(editor.live_edit.ready(Action::Automatic));
+            editor.change(|preset| preset.set_parameter(WIRING, 0x200005, 0, 0));
+            editor.live_selection_followed();
+            let initial = editor.float(WIRING, 0x200004).unwrap();
+            if observed {
+                editor.follow.test_tone_position(31, Instant::now());
+            }
+            let frame = |editor: &mut VariaxEditor, events| {
+                ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(400., 200.))),
+                        events,
+                        ..Default::default()
                     },
-                ],
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            editor.boolean_control(ui, WIRING, 0x200005, "Save tone-knob position");
+                        });
+                    },
+                )
+            };
+            let output = frame(editor, vec![]);
+            let pos = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == "Save tone-knob position" => {
+                        Some(text.galley.rect.translate(text.pos.to_vec2()).center())
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            let click = |editor: &mut VariaxEditor| {
+                for pressed in [true, false] {
+                    let _ = frame(
+                        editor,
+                        vec![
+                            Event::PointerMoved(pos),
+                            Event::PointerButton {
+                                pos,
+                                button: PointerButton::Primary,
+                                pressed,
+                                modifiers: Default::default(),
+                            },
+                        ],
+                    );
+                }
+            };
+            click(editor);
+            assert_eq!(editor.integer(WIRING, 0x200005), Some(1));
+            assert_eq!(
+                editor.float(WIRING, 0x200004),
+                Some(if observed { 31.0 / 127.0 } else { initial })
             );
-        }
-        assert_eq!(editor.integer(WIRING, 0x200005), Some(1));
-        assert_eq!(editor.float(WIRING, 0x200004), Some(31.0 / 127.0));
-        editor.advance_edit_buffer();
-        assert!(editor.live_edit.queued.is_empty());
-        assert!(device.calls.lock().unwrap().is_empty());
+            complete(editor);
+            let models = device.models.lock().unwrap().clone();
+            assert_eq!(models.len(), 1);
+            let calls = std::mem::take(&mut *device.calls.lock().unwrap());
+            assert_eq!(calls.len(), 1);
+            // Unticking keeps the normal switch send and does not copy the observation.
+            click(editor);
+            assert_eq!(editor.integer(WIRING, 0x200005), Some(0));
+            assert_eq!(
+                editor.float(WIRING, 0x200004),
+                Some(if observed { 31.0 / 127.0 } else { initial })
+            );
+            complete(editor);
+            assert_eq!(device.calls.lock().unwrap().len(), 1);
+            (calls, models)
+        };
+        let without = run(false);
+        let with = run(true);
+        assert_eq!(with, without);
     }
 
     #[test]
