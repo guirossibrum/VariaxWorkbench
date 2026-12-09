@@ -3,7 +3,12 @@
 use std::path::{Path, PathBuf};
 
 pub fn rig_check_root() -> Option<PathBuf> {
-    root_for_platform(cfg!(windows), crate::variax_preferences::absolute_env)
+    let root = root_for_platform(cfg!(windows), crate::variax_preferences::absolute_env);
+    #[cfg(debug_assertions)]
+    if let Some(root) = &root {
+        crate::test_path_guard::check(&root.join("log"));
+    }
+    root
 }
 
 fn root_for_platform(windows: bool, absolute: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {

@@ -36,6 +36,7 @@ pub(crate) fn isolated_command(executable: &str, root: impl AsRef<Path>) -> Comm
         "test data must not escape the temporary directory through a symlink"
     );
     let mut command = Command::new(executable);
+    command.env("VARIAX_TEST_FIXTURE_ROOT", existing);
     // User-installed Git wrappers may depend on the real HOME. Prefer the
     // system Git when a CLI test inspects a temporary repository on Linux.
     #[cfg(target_os = "linux")]

@@ -174,11 +174,16 @@ pub fn export_current(destination: PathBuf) -> io::Result<Export> {
 
 /// Resolve the shared platform-local data directory for the session logs.
 pub fn default_data_root() -> Option<PathBuf> {
-    platform_data_root(|key| {
+    let root = platform_data_root(|key| {
         std::env::var_os(key)
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
-    })
+    });
+    #[cfg(debug_assertions)]
+    if let Some(root) = &root {
+        crate::test_path_guard::check(root);
+    }
+    root
 }
 
 fn platform_data_root(absolute: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
@@ -242,6 +247,10 @@ impl SessionLog {
         folder: Option<PathBuf>,
         receiver: Receiver<Message>,
     ) -> (Self, SessionGuard) {
+        #[cfg(test)]
+        if let Some(folder) = &folder {
+            crate::test_path_guard::check_unit_log(folder);
+        }
         let mut guard = SessionGuard {
             log: log.clone(),
             worker: None,
@@ -263,6 +272,7 @@ impl SessionLog {
     /// writer starts. The producer can saturate the queue deterministically.
     #[cfg(test)]
     pub(crate) fn capture_with_paused_writer(folder: &Path, produce: impl FnOnce(&Self)) {
+        crate::test_path_guard::check_unit_log(folder);
         let (log, receiver) = Self::channel(Some(folder.into()), Severity::Trace);
         produce(&log);
         thread::scope(|scope| {
