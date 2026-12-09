@@ -2472,6 +2472,8 @@ struct FakeSync {
     complete_library: bool,
     busy: bool,
     close_blocked: bool,
+    shared_presentation: bool,
+    sync_pending: bool,
 }
 
 struct SyncEditor {
@@ -2481,6 +2483,35 @@ struct SyncEditor {
 }
 
 impl FamilyTab for SyncEditor {
+    fn observe_sync_pending(&mut self, pending: bool) {
+        self.state.borrow_mut().sync_pending = pending;
+    }
+    fn sync_library_empty(&self) -> bool {
+        let state = self.state.borrow();
+        state.shared_presentation && !state.complete_library && state.gain == 0
+    }
+    fn sync_labels(&self) -> Option<tabs::SyncLabels> {
+        self.state
+            .borrow()
+            .shared_presentation
+            .then_some(if self.consent {
+                tabs::SyncLabels {
+                    resource: "guitar",
+                    library: "guitar library",
+                    cancel: "Cancel guitar read",
+                }
+            } else {
+                tabs::SyncLabels {
+                    resource: "PODxt Live",
+                    library: "library",
+                    cancel: "Cancel library read",
+                }
+            })
+    }
+
+    fn show_file_during_sync(&self) -> bool {
+        self.state.borrow().gain != 0
+    }
     fn begin_close(&mut self) {
         let mut state = self.state.borrow_mut();
         if state.starts > 0 && !state.complete_library && state.cancellations == 0 {
@@ -2498,6 +2529,13 @@ impl FamilyTab for SyncEditor {
 
     fn show(&mut self, ui: &mut egui::Ui, _: &mut EditorServices<'_>) {
         let mut state = self.state.borrow_mut();
+        if state.shared_presentation && !state.complete_library && state.gain == 0 {
+            ui.label("No Variax library is available");
+            ui.label("Follow paused while the rig is in use.");
+        }
+        if state.shared_presentation && !state.sync_pending {
+            ui.label("Download from guitar…");
+        }
         if ui.button("Increase test gain").clicked() {
             state.gain += 1;
         }
@@ -2517,7 +2555,11 @@ impl FamilyTab for SyncEditor {
         });
     }
     fn status(&self) -> (&str, Option<&str>) {
-        ("", None)
+        if self.state.borrow().shared_presentation {
+            ("Reconnecting…", None)
+        } else {
+            ("", None)
+        }
     }
     fn save_copy(&mut self, _: &egui::Context, _: &mut EditorServices<'_>) {}
 
@@ -2864,6 +2906,109 @@ fn startup_sync_queues_the_guitar_until_checked_release_while_independent_work_c
     app.connection_sync_action(connections::Action::Retry(guitar_attachment), &ctx);
     assert_eq!(guitar.borrow().starts, 1);
     assert_eq!(other.borrow().cancellations, 0);
+}
+
+#[test]
+fn shared_tab_loading_covers_both_families_and_queued_and_running_cancel() {
+    use tabs::SyncUpdate::{Finished, Reading, WaitingForRig};
+    let StartupRig {
+        ctx,
+        mut app,
+        pod,
+        guitar,
+        ..
+    } = startup_rig_with_fake_downloads();
+    pod.borrow_mut().shared_presentation = true;
+    guitar.borrow_mut().shared_presentation = true;
+    app.startup_connection = false;
+    app.connections.dismiss();
+    let pod_tab = entries(&app)
+        .into_iter()
+        .find(|(family, _, _)| *family == "podxt")
+        .unwrap()
+        .1;
+    let guitar_tab = entries(&app)
+        .into_iter()
+        .find(|(family, _, _)| *family == "variax")
+        .unwrap()
+        .1;
+    app.tabs.active = Some(pod_tab);
+    pod.borrow_mut().update = Some(WaitingForRig);
+    let waiting = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&waiting.shapes, "Waiting for PODxt Live sync…"));
+    assert!(has_label(&waiting.shapes, "Cancel library read"));
+    assert!(!has_label(&waiting.shapes, "Reconnecting…"));
+    assert!(!has_label(
+        &waiting.shapes,
+        "No Variax library is available"
+    ));
+    pod.borrow_mut().update = Some(Reading(26));
+    let reading = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&reading.shapes, "Reading library · 26/128"));
+    app.tabs.active = Some(guitar_tab);
+    let queued = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&queued.shapes, "Waiting for PODxt Live sync…"));
+    assert!(has_label(&queued.shapes, "Cancel guitar read"));
+    assert!(!has_label(&queued.shapes, "Download from guitar…"));
+    assert!(!has_label(
+        &queued.shapes,
+        "Follow paused while the rig is in use."
+    ));
+    click_sync_label(&ctx, &mut app, "Cancel guitar read");
+    app.tabs.active = Some(pod_tab);
+    click_sync_label(&ctx, &mut app, "Cancel library read");
+    assert_eq!(pod.borrow().cancellations, 1);
+    let stopping = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&stopping.shapes, "Stopping read…"));
+    pod.borrow_mut().update = Some(Finished(Err("Read cancelled".into())));
+    let failed = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(
+        &failed.shapes,
+        "Could not read the PODxt Live library"
+    ));
+    assert!(has_label(&failed.shapes, "Read cancelled"));
+    frame(&ctx, &mut app, vec![]);
+    assert_eq!(guitar.borrow().starts, 0);
+
+    let StartupRig {
+        ctx,
+        mut app,
+        pod,
+        guitar,
+        ..
+    } = startup_rig_with_fake_downloads();
+    pod.borrow_mut().shared_presentation = true;
+    guitar.borrow_mut().shared_presentation = true;
+    app.startup_connection = false;
+    app.connections.dismiss();
+    pod.borrow_mut().update = Some(Finished(Ok(())));
+    frame(&ctx, &mut app, vec![]);
+    frame(&ctx, &mut app, vec![]);
+    app.tabs.active = Some(
+        entries(&app)
+            .into_iter()
+            .find(|(family, _, _)| *family == "variax")
+            .unwrap()
+            .1,
+    );
+    guitar.borrow_mut().update = Some(Reading(19));
+    let reading = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&reading.shapes, "Reading guitar library · 19/60"));
+    assert!(has_label(&reading.shapes, "Cancel guitar read"));
+    guitar.borrow_mut().gain = 1; // Simulate an explicitly opened, edited offline file.
+    let file = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&file.shapes, "Reading guitar library · 19/60"));
+    assert!(has_label(&file.shapes, "Test gain 1"));
+    assert!(!has_label(&file.shapes, "Download from guitar…"));
+    click_sync_label(&ctx, &mut app, "Increase test gain");
+    assert_eq!(guitar.borrow().gain, 2);
+    click_sync_label(&ctx, &mut app, "Cancel guitar read");
+    assert_eq!(guitar.borrow().cancellations, 1);
+    let stopping = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&stopping.shapes, "Stopping read…"));
+    guitar.borrow_mut().update = Some(Finished(Err("Read cancelled".into())));
+    frame(&ctx, &mut app, vec![]);
+    assert_eq!(guitar.borrow().starts, 1);
 }
 
 fn visible_label_position(view: &egui::FullOutput, label: &str) -> Option<Pos2> {

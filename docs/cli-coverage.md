@@ -971,6 +971,10 @@ variax-workbench device download podxt --refresh --yes --output refreshed.l6b
   device state. `--retry-guitar` verifies the guitar connection.
   `--recover-driver` is explicit consent to recover an unbound Linux guitar
   interface before verification. Get Edit Buffer is available on Linux.
+- The shared device-tab Cancel control maps to `device download --skip` before
+  starting, or Ctrl+C during an active download. The active read stops through
+  the same family cleanup and checked-release path
+  ([#568](https://github.com/guirossibrum/VariaxWorkbench/issues/568)).
 - The PODxt editor reads the playing tone and its channel and packs with
   `--startup-tone`. The PODxt editor's initial refresh is `--startup-refresh`,
   and its manual refresh is `--refresh`. Both refresh modes read installed

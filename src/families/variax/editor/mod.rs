@@ -141,6 +141,7 @@ pub(super) struct VariaxEditor {
     pub(super) document: Option<EditorDocument>,
     source_path: Option<PathBuf>,
     opening_file: bool,
+    shared_sync_pending: bool,
     opened_candidate: Option<EditorDocument>,
     #[cfg(feature = "usb")]
     auditioned_open: Option<EditorDocument>,
@@ -265,6 +266,7 @@ impl VariaxEditor {
             document: None,
             source_path: None,
             opening_file: false,
+            shared_sync_pending: false,
             opened_candidate: None,
             #[cfg(feature = "usb")]
             auditioned_open: None,
@@ -487,6 +489,36 @@ impl VariaxEditor {
         }
     }
 
+    fn file_edit_during_sync(&self) -> bool {
+        #[cfg(feature = "usb")]
+        {
+            self.shared_sync_pending
+                && self.source_path.is_some()
+                && self.refresh.connection_read_active()
+                && !self.device_sync.busy()
+                && !self.live_edit.restoring_history()
+                && !self.live_edit.busy()
+                && {
+                    #[cfg(any(target_os = "linux", test))]
+                    {
+                        !self.string_volume.active()
+                    }
+                    #[cfg(not(any(target_os = "linux", test)))]
+                    {
+                        true
+                    }
+                }
+        }
+        #[cfg(not(feature = "usb"))]
+        {
+            false
+        }
+    }
+
+    fn file_read_blocked(&self) -> bool {
+        self.is_reading() && !self.file_edit_during_sync()
+    }
+
     pub(super) fn cancel_read(&mut self) {
         #[cfg(feature = "usb")]
         {
@@ -523,7 +555,7 @@ impl VariaxEditor {
         let event = EditorAction::CommandResult {
             command: action.into(),
         };
-        if self.busy() || self.pending.is_some() {
+        if (self.busy() && !self.file_edit_during_sync()) || self.pending.is_some() {
             trace.variax_editor(event, Disposition::Blocked);
             return;
         }
@@ -539,7 +571,7 @@ impl VariaxEditor {
         let preserve_selection =
             document.offline_history_preserves_selection(self.library_origin.is_some());
         #[cfg(feature = "usb")]
-        if self.restore_live_history(action, trace) {
+        if !self.file_edit_during_sync() && self.restore_live_history(action, trace) {
             return;
         }
 
@@ -769,7 +801,7 @@ impl VariaxEditor {
         services: &mut EditorServices<'_>,
         continue_after_save: bool,
     ) {
-        if self.is_reading() {
+        if self.file_read_blocked() {
             diagnostics::command_result(Command::SaveAs, Disposition::Blocked);
             return;
         }
@@ -862,7 +894,7 @@ impl VariaxEditor {
         services: &mut EditorServices<'_>,
         continue_after_save: bool,
     ) {
-        if self.is_reading() {
+        if self.file_read_blocked() {
             diagnostics::command_result(Command::Save, Disposition::Blocked);
             return;
         }
@@ -1012,7 +1044,7 @@ impl VariaxEditor {
         &mut self,
         change: impl FnOnce(&mut PresetFile) -> Result<(), String>,
     ) -> Disposition {
-        if self.is_reading() || self.pending.is_some() {
+        if self.file_read_blocked() || self.pending.is_some() {
             return Disposition::Blocked;
         }
         let Some(document) = &mut self.document else {
@@ -1036,7 +1068,7 @@ impl VariaxEditor {
     ) {
         trace.variax_editor(action, outcome);
         #[cfg(feature = "usb")]
-        if outcome == Disposition::Applied {
+        if outcome == Disposition::Applied && !self.file_edit_during_sync() {
             self.live_control_changed(action, trace);
         }
     }
@@ -1586,12 +1618,6 @@ impl VariaxEditor {
         if self.document.is_none() {
             self.device_edit_controls(ui);
             guitar_panel().show(ui, |ui| {
-                ui.heading("No Variax library is available");
-                if self.connection_status.is_some() {
-                    ui.label("No library has been downloaded on this connection.");
-                } else {
-                    ui.label("There is no recorded download or chosen factory firmware file.");
-                }
                 ui.horizontal_wrapped(|ui| {
                     #[cfg(feature = "usb")]
                     self.download_button(ui);
@@ -1628,7 +1654,7 @@ impl VariaxEditor {
             });
             return;
         }
-        let available = !self.is_reading() && !self.blocking_prompt();
+        let available = !self.file_read_blocked() && !self.blocking_prompt();
         if self
             .document
             .as_ref()
@@ -2245,6 +2271,26 @@ pub(super) enum OpenDestination {
 }
 
 impl FamilyTab for VariaxEditor {
+    fn observe_sync_pending(&mut self, pending: bool) {
+        self.shared_sync_pending = pending;
+    }
+    fn sync_library_empty(&self) -> bool {
+        self.document.is_none()
+    }
+    fn sync_labels(&self) -> Option<crate::editor::tabs::SyncLabels> {
+        Some(crate::editor::tabs::SyncLabels {
+            resource: "guitar",
+            library: "guitar library",
+            cancel: "Cancel guitar read",
+        })
+    }
+    fn show_file_during_sync(&self) -> bool {
+        self.source_path.is_some() || self.dirty()
+    }
+    #[cfg(feature = "usb")]
+    fn local_sync_phase(&self) -> Option<crate::editor::shell::sync_presentation::Phase> {
+        VariaxEditor::local_sync_phase(self)
+    }
     fn general_preferences_changed(&mut self) {
         use variax_workbench::variax_preferences::{EditorFamily, load, settings_path};
         if let Some(path) = &self.preferences_path
@@ -2498,6 +2544,12 @@ impl FamilyTab for VariaxEditor {
     fn menu_busy(&self) -> bool {
         self.shows_operation_progress()
     }
+    fn file_menu_busy(&self) -> bool {
+        self.menu_busy() && !self.file_edit_during_sync()
+    }
+    fn history_while_busy(&self, _action: HistoryAction) -> bool {
+        self.file_edit_during_sync()
+    }
     #[cfg(feature = "usb")]
     fn wait_for_live_send(&mut self) -> bool {
         if self.live_edit.background_send() {
@@ -2541,14 +2593,17 @@ impl FamilyTab for VariaxEditor {
         let save_as = super::shell::toolbar_command(ui, "Save As…", self.has_document()).clicked();
         self.new_file_menu(ui, services);
         #[cfg(feature = "usb")]
-        self.sync_button(ui);
-        #[cfg(feature = "usb")]
-        {
+        ui.add_enabled_ui(!self.is_reading() && !self.shared_sync_pending, |ui| {
+            self.sync_button(ui);
             self.open_download_button(ui);
             let ready = self.download_target_ready();
             if self.connection_status.is_some() {
                 let menu = ui.menu_button("Guitar actions", |ui| {
-                    if ready && self.document.is_some() && self.download_button(ui).clicked() {
+                    if ready
+                        && !self.shared_sync_pending
+                        && self.document.is_some()
+                        && self.download_button(ui).clicked()
+                    {
                         ui.close();
                     }
                     self.backup_bundle_button(ui, services);
@@ -2558,7 +2613,7 @@ impl FamilyTab for VariaxEditor {
                 });
                 diagnostics::button(&menu.response, Command::OpenGuitarMenu);
             }
-        }
+        });
         if save {
             Some(ShellAction::Save)
         } else {

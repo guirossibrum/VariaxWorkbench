@@ -25,6 +25,7 @@ pub(crate) mod fixture_admission;
 pub(crate) mod fixture_group;
 pub(super) use editor_chrome::{EditorChrome, LibrarianClicks, librarian_window_controls};
 mod session_log_panel;
+pub(in crate::editor) mod sync_presentation;
 pub(super) use connection_inventory::ConnectionInventory;
 pub(super) use device_check_stage::DeviceCheckStage;
 pub(super) use events::ShellInvocation;
@@ -1112,6 +1113,21 @@ impl Workbench {
             self.apply_device_event(tab, event);
         }
         self.poll_connection_sync(ctx);
+        for entry in &mut self.tabs.entries {
+            let pending = entry
+                .device
+                .as_ref()
+                .and_then(|device| {
+                    let labels = entry.editor.sync_labels()?;
+                    self.connection_inventory.tab_sync_phase(
+                        &self.connections,
+                        &device.device.key,
+                        labels,
+                    )
+                })
+                .is_some();
+            entry.editor.observe_sync_pending(pending);
+        }
         if self.startup_connection {
             self.shell_quit_input(ctx);
             let action = connections::show_startup(
@@ -1205,6 +1221,35 @@ impl Workbench {
                 ui.set_min_height(40.0);
                 self.tab_strip(ui, ctx);
             });
+        let active_sync = self
+            .tabs
+            .active
+            .and_then(|id| self.tabs.entries.iter().find(|entry| entry.id == id))
+            .and_then(|entry| {
+                let key = &entry.device.as_ref()?.device.key;
+                let labels = entry.editor.sync_labels()?;
+                let managed =
+                    self.connection_inventory
+                        .tab_sync_phase(&self.connections, key, labels);
+                let phase = managed.or_else(|| entry.editor.local_sync_phase())?;
+                Some((
+                    key.clone(),
+                    labels,
+                    phase,
+                    entry.editor.show_file_during_sync(),
+                    managed.is_some(),
+                ))
+            });
+        let active_sync_failure = self
+            .tabs
+            .active
+            .and_then(|id| self.tabs.entries.iter().find(|entry| entry.id == id))
+            .and_then(|entry| entry.device.as_ref())
+            .and_then(|device| {
+                self.connection_inventory
+                    .tab_read_failure(&self.connections, &device.device.key)
+            })
+            .map(str::to_owned);
         egui::TopBottomPanel::bottom("status")
             .resizable(false)
             .show_separator_line(false)
@@ -1287,7 +1332,7 @@ impl Workbench {
                             });
                         let mut cancelled_read = None;
                         self.with_active(|entry, _| {
-                            if entry.editor.shows_operation_progress() {
+                            if active_sync.is_none() && entry.editor.shows_operation_progress() {
                                 ui.spinner();
                                 status_line(ui, "Reading model settings…", theme::TEXT);
                                 if !startup_sync
@@ -1306,73 +1351,81 @@ impl Workbench {
                             );
                         }
                         if let Some(index) = self.tabs.active.and_then(|id| self.tabs.index(id)) {
-                            let attachment =
-                                self.tabs.entries[index].device.as_ref().and_then(|tab| {
-                                    self.connection_inventory
-                                        .guitar_retry_routes()
-                                        .find(|relay| {
-                                            relay.key.attachment == tab.device.key.attachment
-                                        })
-                                        .map(|relay| {
-                                            (relay.key.attachment.clone(), relay.refresh_guitar)
-                                        })
-                                });
-                            if let Some((attachment, can_retry)) = attachment
-                                && self.retry_guitar_button(ui, allow_refresh && can_retry)
-                            {
-                                guitar_refresh = Some(attachment);
-                            }
-                            let (status, error) = self.tabs.entries[index].editor.status();
-                            if !status.is_empty() {
-                                status_line(ui, status, theme::MUTED);
-                            }
-                            if let Some(error) = error {
-                                status_line(ui, error, theme::DANGER);
-                            }
-                            let entry = &self.tabs.entries[index];
-                            let variax = entry.family.info().id == "variax";
-                            if let Some(editor) = (entry.editor.as_ref() as &dyn std::any::Any)
-                                .downcast_ref::<VariaxEditor>()
-                            {
-                                status_line(ui, editor.guitar_connection_status(), theme::MUTED);
-                            }
-                            if let Some(device) = &entry.device {
-                                if !variax {
-                                    connection_chip(ui, &device.status());
-                                }
-                                if device.connection == tabs::Connection::Present
-                                    && device.reconnected_with_edits
-                                {
-                                    let status = if device.device.key.family_id == "podxt" {
-                                        tabs::PODXT_RECONNECTED_WITH_EDITS
-                                    } else {
-                                        tabs::RECONNECTED_WITH_EDITS
-                                    };
-                                    status_line(ui, status, theme::TEXT);
-                                }
-                                if device.connection == tabs::Connection::Present {
-                                    for notice in
-                                        [device.device.pod_warning, device.device.guitar_warning]
-                                            .into_iter()
-                                            .flatten()
-                                    {
-                                        status_line(ui, &notice.message(), theme::AMBER);
-                                    }
-                                }
-                                if !variax
-                                    && device.connection == tabs::Connection::Present
-                                    && let Some(status) = device.device.guitar_status.clone()
-                                {
-                                    let details = device.device.mac_identity_details.clone();
-                                    ui.horizontal_wrapped(|ui| {
-                                        status_line(ui, &status, theme::MUTED);
-                                        if let Some(details) = &details {
-                                            self.usb_details(ui, details);
-                                        }
+                            if active_sync.is_none() {
+                                let attachment =
+                                    self.tabs.entries[index].device.as_ref().and_then(|tab| {
+                                        self.connection_inventory
+                                            .guitar_retry_routes()
+                                            .find(|relay| {
+                                                relay.key.attachment == tab.device.key.attachment
+                                            })
+                                            .map(|relay| {
+                                                (relay.key.attachment.clone(), relay.refresh_guitar)
+                                            })
                                     });
+                                if let Some((attachment, can_retry)) = attachment
+                                    && self.retry_guitar_button(ui, allow_refresh && can_retry)
+                                {
+                                    guitar_refresh = Some(attachment);
                                 }
-                            } else if !variax {
-                                chrome::status_chip(ui, chrome::LinkState::NoDevice);
+                                let (status, error) = self.tabs.entries[index].editor.status();
+                                if !status.is_empty() {
+                                    status_line(ui, status, theme::MUTED);
+                                }
+                                if let Some(error) = error {
+                                    status_line(ui, error, theme::DANGER);
+                                }
+                                let entry = &self.tabs.entries[index];
+                                let variax = entry.family.info().id == "variax";
+                                if let Some(editor) = (entry.editor.as_ref() as &dyn std::any::Any)
+                                    .downcast_ref::<VariaxEditor>()
+                                {
+                                    status_line(
+                                        ui,
+                                        editor.guitar_connection_status(),
+                                        theme::MUTED,
+                                    );
+                                }
+                                if let Some(device) = &entry.device {
+                                    if !variax {
+                                        connection_chip(ui, &device.status());
+                                    }
+                                    if device.connection == tabs::Connection::Present
+                                        && device.reconnected_with_edits
+                                    {
+                                        let status = if device.device.key.family_id == "podxt" {
+                                            tabs::PODXT_RECONNECTED_WITH_EDITS
+                                        } else {
+                                            tabs::RECONNECTED_WITH_EDITS
+                                        };
+                                        status_line(ui, status, theme::TEXT);
+                                    }
+                                    if device.connection == tabs::Connection::Present {
+                                        for notice in [
+                                            device.device.pod_warning,
+                                            device.device.guitar_warning,
+                                        ]
+                                        .into_iter()
+                                        .flatten()
+                                        {
+                                            status_line(ui, &notice.message(), theme::AMBER);
+                                        }
+                                    }
+                                    if !variax
+                                        && device.connection == tabs::Connection::Present
+                                        && let Some(status) = device.device.guitar_status.clone()
+                                    {
+                                        let details = device.device.mac_identity_details.clone();
+                                        ui.horizontal_wrapped(|ui| {
+                                            status_line(ui, &status, theme::MUTED);
+                                            if let Some(details) = &details {
+                                                self.usb_details(ui, details);
+                                            }
+                                        });
+                                    }
+                                } else if !variax {
+                                    chrome::status_chip(ui, chrome::LinkState::NoDevice);
+                                }
                             }
                         } else if self
                             .connection_inventory
@@ -1383,10 +1436,13 @@ impl Workbench {
                             status_line(ui, "No file open", theme::MUTED);
                             chrome::status_chip(ui, chrome::LinkState::NoDevice);
                         }
-                        if let Some(notice) = variax_workbench::offline_device_notice() {
+                        if active_sync.is_none()
+                            && let Some(notice) = variax_workbench::offline_device_notice()
+                        {
                             status_line(ui, notice, theme::MUTED);
                         }
-                        if let Some(service) = &self.detection
+                        if active_sync.is_none()
+                            && let Some(service) = &self.detection
                             && self.detection_status.is_none()
                         {
                             // Reattachment waits for verified identity. Keep passive
@@ -1409,7 +1465,9 @@ impl Workbench {
                                 }
                             }
                         }
-                        if let Some(error) = &self.detection_status {
+                        if active_sync.is_none()
+                            && let Some(error) = &self.detection_status
+                        {
                             status_line(ui, error, theme::DANGER);
                         }
                     },
@@ -1457,12 +1515,31 @@ impl Workbench {
                 }
             });
         let closing = self.close_blocks_active_editor();
+        let mut cancel_sync = None;
         egui::CentralPanel::default().show(ctx, |ui| {
             if self.tabs.active.is_some() {
                 self.with_active(|entry, services| {
                     ui.push_id((entry.family.info().id, entry.id), |ui| {
                         ui.add_enabled_ui(!closing && !services.picker.is_open(), |ui| {
-                            entry.editor.show(ui, services)
+                            if let Some((key, labels, phase, show_file, managed)) = &active_sync {
+                                if sync_presentation::show(ui, *labels, *phase) {
+                                    cancel_sync = Some((key.clone(), *managed));
+                                }
+                                if *show_file {
+                                    entry.editor.show(ui, services);
+                                }
+                            } else {
+                                if entry.editor.sync_library_empty()
+                                    && let Some(labels) = entry.editor.sync_labels()
+                                {
+                                    sync_presentation::show_empty(
+                                        ui,
+                                        labels,
+                                        active_sync_failure.as_deref(),
+                                    );
+                                }
+                                entry.editor.show(ui, services);
+                            }
                         })
                     });
                 });
@@ -1470,6 +1547,18 @@ impl Workbench {
                 self.home_page(ui);
             }
         });
+        if let Some((key, managed)) = cancel_sync {
+            if managed {
+                self.cancel_tab_connection_sync(&key, ctx);
+            } else {
+                self.with_active(|entry, _| entry.editor.cancel_local_sync());
+                self.shell_button(
+                    ShellAction::CancelEditorRead,
+                    key.family_id,
+                    Disposition::Cancelled,
+                );
+            }
+        }
         self.poll_librarian_help(ctx);
         if self.help {
             let mut help_visible = true;
@@ -1567,7 +1656,7 @@ impl Workbench {
         self.with_active(|entry, services| {
             let enabled = allowed
                 && !services.picker.is_open()
-                && !entry.editor.menu_busy()
+                && !entry.editor.file_menu_busy()
                 && !entry.editor.blocking_prompt();
             toolbar_enabled_ui(ui, enabled, |ui| {
                 action = entry.editor.actions(ui, services)

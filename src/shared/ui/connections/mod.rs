@@ -404,6 +404,34 @@ impl Connections {
         }
     }
 
+    /// Snapshot the current read for the shared device-tab presentation.
+    pub fn read_progress(&self, read: Read) -> Option<(usize, usize, bool)> {
+        let row = self
+            .rows
+            .iter()
+            .find(|row| row.attachment == read.attachment)?;
+        match row.status {
+            Status::Reading {
+                read: active,
+                done,
+                total,
+            } if active == read => Some((done, total.get(), row.wait_reason.is_some())),
+            _ => None,
+        }
+    }
+
+    pub fn read_failure(&self, attachment: Attachment) -> Option<&str> {
+        match &self
+            .rows
+            .iter()
+            .find(|row| row.attachment == attachment)?
+            .status
+        {
+            Status::Failed(reason) => Some(reason),
+            _ => None,
+        }
+    }
+
     /// Success means the caller has accepted the full library result.
     /// A stall or cancellation can be reported as a failed read.
     pub fn finished(&mut self, read: Read, result: Result<(), String>) {

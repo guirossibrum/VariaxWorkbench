@@ -873,7 +873,7 @@ impl VariaxEditor {
             return;
         }
         #[cfg(feature = "usb")]
-        if self.refresh.busy() {
+        if self.refresh.busy() && !self.file_edit_during_sync() {
             return;
         }
         let invalid = variax_workbench::preset::legacy_text_issue(&edited, false).is_some();
@@ -883,7 +883,7 @@ impl VariaxEditor {
             }
             return;
         }
-        if self.is_reading() || self.pending.is_some() {
+        if self.file_read_blocked() || self.pending.is_some() {
             diagnostics::action(text_edit, Disposition::Blocked);
             return;
         }

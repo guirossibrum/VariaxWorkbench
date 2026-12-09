@@ -183,7 +183,7 @@ impl Workbench {
             self.with_active(|entry, services| {
                 if !entry.editor.can_save()
                     || services.picker.is_open()
-                    || entry.editor.menu_busy()
+                    || entry.editor.file_menu_busy()
                     || entry.editor.blocking_prompt()
                 {
                     return;

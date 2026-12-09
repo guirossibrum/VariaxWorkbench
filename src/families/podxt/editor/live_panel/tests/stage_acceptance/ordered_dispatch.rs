@@ -807,6 +807,42 @@ fn initial_refresh_waits_for_checked_release_and_stops_on_release_failure() {
 }
 
 #[test]
+fn cancelling_initial_sync_between_checked_sessions_releases_the_prompt() {
+    let folder = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let (mut app, _) = connected_fixture(&ctx);
+    let path = local_tone(folder.path());
+    app.podxt_mut()
+        .open_stage_startup_file(path.clone(), std::fs::read(path).unwrap())
+        .unwrap();
+    app.podxt_mut().pod_name = "Edited File".into();
+    assert_eq!(app.podxt_mut().apply_pod_name(), Disposition::Applied);
+    let mut script = startup_library(&valid_dump("Saved"), &valid_dump("Other"));
+    script.pop();
+    let panel = &mut app.podxt_mut().live;
+    panel.test_ordered_bank = true;
+    panel.initial_refresh = true;
+    let mut receiver = RetainedReceiver::start(panel, script, None);
+    panel
+        .start_connection_sync(&ctx, &diagnostics::operation(&ctx))
+        .unwrap();
+    receiver.closed.recv_timeout(WAIT).unwrap();
+    receiver.thread.take().unwrap().join().unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !app.podxt().stage_has_pending_document() {
+        assert!(Instant::now() < deadline);
+        stage_frame(&ctx, &mut app);
+    }
+    FamilyTab::cancel_connection_sync(app.podxt_mut());
+    assert!(!app.podxt().stage_has_pending_document());
+    assert!(!app.podxt().live.save_ingress.initial_refresh_decision());
+    assert!(matches!(
+        app.podxt_mut().live.connection_sync_update(),
+        Some(SyncUpdate::Finished(Err(_)))
+    ));
+}
+
+#[test]
 fn split_refresh_prompts_for_dirty_new_tone_but_not_clean_file() {
     for dirty in [false, true] {
         let folder = tempfile::tempdir().unwrap();

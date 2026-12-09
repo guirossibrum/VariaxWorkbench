@@ -30,6 +30,7 @@ struct Row {
     attempts: u32,
     podxt_wait: Option<PodxtWait>,
     interrupted: Option<Operation>,
+    cancel_requested: bool,
 }
 
 enum PodxtWait {
@@ -57,6 +58,40 @@ pub(in crate::editor) struct ConnectionInventory {
 }
 
 impl Workbench {
+    pub(super) fn cancel_tab_connection_sync(&mut self, key: &DeviceKey, ctx: &egui::Context) {
+        let Some(row) = self.connection_inventory.rows.get_mut(&row_key(key)) else {
+            return;
+        };
+        if row.current.as_ref() != Some(key) {
+            return;
+        }
+        match row.sync {
+            Sync::Pending | Sync::Approved | Sync::RetryAt(_) => {
+                self.connections.skip(row.attachment, "Download cancelled");
+                row.finish_podxt_wait(ConnectionReason::UserCancelled);
+                row.trace = None;
+                row.sync = Sync::Skipped;
+            }
+            Sync::Running(_) if !row.cancel_requested => {
+                if let Some(entry) = self.tabs.entries.iter_mut().find(|entry| {
+                    entry
+                        .device
+                        .as_ref()
+                        .is_some_and(|device| &device.device.key == key)
+                }) {
+                    row.cancel_requested = true;
+                    entry.editor.cancel_connection_sync();
+                }
+            }
+            _ => return,
+        }
+        self.shell_button(
+            ShellAction::CancelEditorRead,
+            key.family_id,
+            Disposition::Cancelled,
+        );
+        ctx.request_repaint();
+    }
     pub(super) fn reconcile_connection_inventory(&mut self, detected: &[DetectedDevice]) {
         let Some(service) = &self.detection else {
             return;
@@ -428,6 +463,7 @@ impl Workbench {
                         row.record_sync(ConnectionOutcome::Started);
                         match entry.editor.start_connection_sync(ctx, &trace) {
                             Ok(()) => {
+                                row.cancel_requested = false;
                                 row.admit_podxt_wait();
                                 self.connections.waiting_for_rig(read, PODXT_SYNC_RESOURCE);
                                 row.sync = Sync::Running(read);
@@ -639,6 +675,18 @@ impl Row {
         verified: bool,
         ctx: &egui::Context,
     ) {
+        if self.cancel_requested && matches!(update, SyncUpdate::Retry(_)) {
+            self.record_sync_reason(
+                ConnectionOutcome::Cancelled,
+                ConnectionReason::UserCancelled,
+            );
+            self.finish_podxt_wait(ConnectionReason::UserCancelled);
+            self.trace = None;
+            connections.finished(read, Err("Read cancelled.".into()));
+            self.sync = Sync::Settled;
+            self.cancel_requested = false;
+            return;
+        }
         match update {
             SyncUpdate::WaitingForRig => connections.waiting_for_rig(read, PODXT_SYNC_RESOURCE),
             SyncUpdate::Reading(count) => connections.progress(read, count),
@@ -744,6 +792,44 @@ impl Row {
 }
 
 impl ConnectionInventory {
+    pub(super) fn tab_read_failure<'a>(
+        &self,
+        connections: &'a Connections,
+        key: &DeviceKey,
+    ) -> Option<&'a str> {
+        let row = self.rows.get(&row_key(key))?;
+        (row.current.as_ref() == Some(key))
+            .then(|| connections.read_failure(row.attachment))
+            .flatten()
+    }
+    pub(super) fn tab_sync_phase(
+        &self,
+        connections: &Connections,
+        key: &DeviceKey,
+        labels: super::tabs::SyncLabels,
+    ) -> Option<super::sync_presentation::Phase> {
+        use super::sync_presentation::Phase;
+        let row = self.rows.get(&row_key(key))?;
+        if row.current.as_ref() != Some(key) {
+            return None;
+        }
+        if row.cancel_requested && matches!(row.sync, Sync::Running(_)) {
+            return Some(Phase::Cancelling);
+        }
+        let resource = if key.podxt_upstream().is_some() {
+            "PODxt Live"
+        } else {
+            labels.resource
+        };
+        match row.sync {
+            Sync::Pending | Sync::Approved | Sync::RetryAt(_) => Some(Phase::Waiting { resource }),
+            Sync::Running(read) => match connections.read_progress(read) {
+                Some((done, total, false)) => Some(Phase::Reading { done, total }),
+                _ => Some(Phase::Waiting { resource }),
+            },
+            _ => None,
+        }
+    }
     pub(super) fn startup_sync_active(&self, key: &DeviceKey) -> bool {
         self.rows.values().any(|row| {
             row.startup
@@ -853,8 +939,10 @@ impl ConnectionInventory {
                 attempts: 0,
                 podxt_wait: None,
                 interrupted: None,
+                cancel_requested: false,
             });
             if row.current.as_ref() != Some(&key) {
+                row.cancel_requested = false;
                 row.attachment.generation += 1;
                 connections.arrived(
                     row.attachment,

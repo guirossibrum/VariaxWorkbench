@@ -334,6 +334,12 @@ impl Refresh {
         self.worker.is_some()
     }
 
+    pub(super) fn connection_read_active(&self) -> bool {
+        self.worker
+            .as_ref()
+            .is_some_and(|worker| worker.acquired.is_some())
+    }
+
     pub(super) fn confirming(&self) -> bool {
         self.confirmation.is_some()
     }
@@ -665,7 +671,7 @@ impl VariaxEditor {
                         match result {
                             Ok(()) => {
                                 editor.error = None;
-                                editor.status = "Reading guitar backup bundle…".into();
+                                editor.status.clear();
                                 Disposition::Queued
                             }
                             Err(error) => {
@@ -721,7 +727,7 @@ impl VariaxEditor {
         }) {
             Ok(()) => {
                 self.error = None;
-                self.status = "Reading guitar library…".into();
+                self.status.clear();
             }
             Err(error) => self.error = Some(error),
         }
@@ -896,7 +902,7 @@ impl VariaxEditor {
             },
         )?;
         self.error = None;
-        self.status = "Reading guitar library…".into();
+        self.status.clear();
         Ok(())
     }
 
@@ -916,6 +922,25 @@ impl VariaxEditor {
                 SyncUpdate::Reading(worker.progress.load(Ordering::Relaxed))
             } else {
                 SyncUpdate::WaitingForRig
+            }
+        })
+    }
+
+    pub(super) fn local_sync_phase(
+        &self,
+    ) -> Option<crate::editor::shell::sync_presentation::Phase> {
+        use crate::editor::shell::sync_presentation::Phase;
+        let worker = self
+            .refresh
+            .worker
+            .as_ref()
+            .filter(|worker| worker.acquired.is_none())?;
+        Some(if worker.stop.load(Ordering::Acquire) {
+            Phase::Cancelling
+        } else {
+            Phase::Reading {
+                done: worker.progress.load(Ordering::Relaxed),
+                total: variax::Preset::all().count(),
             }
         })
     }
@@ -945,13 +970,7 @@ impl VariaxEditor {
         };
         if !worker.thread.is_finished() {
             if self.refresh.accepts(&worker.attempt) {
-                if worker.stop.load(Ordering::Relaxed) {
-                    self.status = "Stopping guitar refresh and releasing the bridge…".into();
-                } else {
-                    let completed = worker.progress.load(Ordering::Relaxed);
-                    let total = variax::Preset::all().count();
-                    self.status = format!("Reading guitar library · {completed}/{total} presets");
-                }
+                self.status.clear();
             }
             ctx.request_repaint_after(Duration::from_millis(80));
             return;
@@ -2350,7 +2369,13 @@ pub(super) mod tests {
         editor.poll(&ctx);
         assert!(editor.refresh.busy());
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
-        while !editor.status.contains("19/60") {
+        while !matches!(
+            editor.local_sync_phase(),
+            Some(crate::editor::shell::sync_presentation::Phase::Reading {
+                done: 19,
+                total: 60
+            })
+        ) {
             editor.poll(&ctx);
             assert!(std::time::Instant::now() < deadline);
             std::thread::yield_now();
@@ -2691,6 +2716,46 @@ pub(super) mod tests {
         );
         assert_eq!(editor.document.as_ref().unwrap().as_bytes(), bytes);
         assert!(editor.has_current_guitar_library());
+    }
+
+    #[test]
+    fn open_file_can_be_edited_and_saved_during_connection_read() {
+        let (ctx, mut app) = app();
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("offline.vwb");
+        let document =
+            EditorDocument::from_bundle(BundleFile::new_default_bundle().unwrap(), path.clone())
+                .unwrap();
+        std::fs::write(&path, document.as_bytes()).unwrap();
+        let editor = app.variax_mut();
+        editor.load(&path);
+        attach(editor);
+        editor.start_refresh(complete_capture, false, diagnostics::begin(), false);
+        editor.refresh.worker.as_mut().unwrap().acquired = Some(Arc::new(AtomicBool::new(true)));
+        editor.observe_sync_pending(true);
+        assert!(editor.is_reading());
+        assert!(editor.menu_busy());
+        assert!(!editor.file_menu_busy());
+        assert!(!editor.sync_ready(super::super::device_sync::Action::WriteSelected));
+        editor.change(|preset| preset.rename("Edited offline"));
+        assert!(editor.dirty());
+        editor.undo();
+        editor.redo();
+        assert!(editor.dirty());
+        app.test_action(|editor: &mut VariaxEditor, services| {
+            editor.save_file(&ctx, services, false);
+        });
+        assert_eq!(
+            EditorDocument::open(&path).unwrap().preset().name(),
+            "Edited offline"
+        );
+        let editor = app.variax_mut();
+        wait_for_completion(editor, &ctx);
+        assert_eq!(editor.source_path(), Some(path.as_path()));
+        assert_eq!(
+            editor.document.as_ref().unwrap().preset().name(),
+            "Edited offline"
+        );
     }
 
     #[test]
