@@ -90,6 +90,7 @@ enum Status {
 enum LibraryStatus {
     Checked,
     Reused,
+    Reconnected,
     EarlierAttachment,
 }
 
@@ -100,6 +101,7 @@ struct Row {
     presence_uncertain: bool,
     wait_reason: Option<&'static str>,
     reconnected: bool,
+    reconnecting_guitar: bool,
     offer_guitar_editor: bool,
     offer_identity_retry: bool,
     shown: bool,
@@ -170,6 +172,7 @@ impl Connections {
             self.mark_disconnected(index);
         }
         self.open();
+        let reconnecting_guitar = existing.is_some() && device.upstream.is_some();
         let row = Row {
             attachment,
             device,
@@ -177,6 +180,7 @@ impl Connections {
             presence_uncertain: false,
             wait_reason: None,
             reconnected: existing.is_some(),
+            reconnecting_guitar,
             offer_guitar_editor: false,
             offer_identity_retry: false,
             shown: true,
@@ -195,7 +199,49 @@ impl Connections {
     /// availability is uncertain. Keep its library result and generation.
     pub fn presence_uncertain(&mut self, attachment: Attachment) {
         if let Some(row) = self.row_mut(attachment) {
+            if row.device.upstream.is_some() && matches!(row.status, Status::Complete(_)) {
+                row.reconnecting_guitar = true;
+            }
             row.presence_uncertain = true;
+            self.close_at = None;
+        }
+    }
+
+    pub fn guitar_reconnecting(&mut self, attachment: Attachment) {
+        if let Some(row) = self.row_mut(attachment) {
+            row.reconnecting_guitar = true;
+        }
+    }
+
+    pub fn guitar_reconnect_not_confirmed(&mut self, attachment: Attachment) {
+        if let Some(row) = self.row_mut(attachment) {
+            row.reconnecting_guitar = false;
+        }
+    }
+
+    pub fn guitar_reconnect_failed(&mut self, attachment: Attachment, reason: String) {
+        if let Some(row) = self.row_mut(attachment) {
+            row.reconnecting_guitar = false;
+            row.status = Status::Failed(reason);
+            row.wait_reason = None;
+            self.hidden = false;
+        }
+    }
+
+    pub fn same_guitar_reconnected(&mut self, attachment: Attachment) {
+        if let Some(row) = self.row_mut(attachment) {
+            row.reconnecting_guitar = false;
+            row.reconnected = false;
+            row.presence_uncertain = false;
+            row.status = Status::Complete(LibraryStatus::Reconnected);
+            row.wait_reason = None;
+            self.completed_read |= self.visible;
+        }
+        if self.shown_rows().all(|row| {
+            !row.presence_uncertain
+                && matches!(row.status, Status::Complete(_) | Status::Unsupported)
+        }) {
+            self.manual_close = false;
             self.close_at = None;
         }
     }
@@ -311,6 +357,7 @@ impl Connections {
 
     /// Preserve the session library after a verified return on a new attachment.
     pub fn library_retained(&mut self, attachment: Attachment) {
+        self.guitar_reconnect_not_confirmed(attachment);
         self.checked_library(attachment, LibraryStatus::EarlierAttachment);
     }
 

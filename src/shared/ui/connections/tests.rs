@@ -396,6 +396,58 @@ fn text_shape(output: &egui::FullOutput, expected: &str) -> Rect {
 }
 
 #[test]
+fn same_guitar_reconnect_is_calm_and_auto_dismisses_after_verification() {
+    fn contains(shape: &egui::Shape, needle: &str) -> bool {
+        match shape {
+            egui::Shape::Text(text) => text.galley.text().contains(needle),
+            egui::Shape::Vec(shapes) => shapes.iter().any(|shape| contains(shape, needle)),
+            _ => false,
+        }
+    }
+    let mut screen = Screen::new();
+    screen.connections.detection(Detection::Complete);
+    screen.connections.arrived(POD, pod());
+    screen.connections.verified(POD, Verification::Verified);
+    screen.connections.library_already_checked(POD);
+    screen.connections.arrived(GUITAR, guitar(Some(POD)));
+    screen.connections.verified(GUITAR, Verification::Verified);
+    screen.connections.library_already_checked(GUITAR);
+    screen.connections.dismiss();
+    screen.connections.disconnected(GUITAR);
+    let returned = Attachment {
+        generation: GUITAR.generation + 1,
+        ..GUITAR
+    };
+    screen.connections.arrived(returned, guitar(Some(POD)));
+    screen.draw(vec![]);
+    let waiting = screen.draw(vec![]);
+    text_shape(&waiting, "Guitar reconnecting…");
+    assert!(
+        !waiting
+            .shapes
+            .iter()
+            .any(|shape| contains(&shape.shape, "unverified")
+                || contains(&shape.shape, "Retry")
+                || contains(&shape.shape, "Download from guitar"))
+    );
+    screen
+        .connections
+        .verified(returned, Verification::Verified);
+    screen.connections.same_guitar_reconnected(returned);
+    let connected = screen.draw(vec![]);
+    assert!(
+        !connected
+            .shapes
+            .iter()
+            .any(|shape| contains(&shape.shape, "unverified")
+                || contains(&shape.shape, "Download from guitar"))
+    );
+    screen.now += COMPLETE_PAUSE + Duration::from_millis(1);
+    screen.draw(vec![]);
+    assert!(!screen.connections.visible);
+}
+
+#[test]
 fn startup_no_device_offline_action_and_distinct_detection_errors_render() {
     let mut screen = Screen::new();
     screen.connections.detection(Detection::Checking);

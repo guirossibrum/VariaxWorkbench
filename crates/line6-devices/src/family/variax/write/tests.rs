@@ -1022,6 +1022,52 @@ mod editor_library {
         script.push((vec![0xf7], packets(&bank_reply(b"Bank"))));
     }
 
+    #[test]
+    fn reconnect_identification_reads_only_the_working_buffer_and_current_bank() {
+        use crate::family::variax::{
+            BankName, PresetMetadata,
+            backup::LoadedVariax,
+            editor_library::{StartupSelection, identify_reconnected},
+        };
+        let mut raw = [0; 192];
+        raw[..5].copy_from_slice(b"Sound");
+        let starting = PresetMetadata::from_bytes(raw).unwrap();
+        let position = Preset::new(2, 3).unwrap();
+        let library = LoadedVariax {
+            original: None,
+            presets: vec![(position, starting)],
+            bank_names: vec![(
+                2,
+                BankName {
+                    name: "Bank".into(),
+                    reply: Vec::new(),
+                },
+            )],
+        };
+        let mut first = [0; 96];
+        first[..5].copy_from_slice(b"Sound");
+        let mut script = vec![
+            (FIRST_BLOCK.to_vec(), packets(&encode_reply(&first))),
+            (SECOND_BLOCK.to_vec(), packets(&encode_reply(&[0; 96]))),
+        ];
+        read_start_bank(&mut script);
+        let mut quiet = Quiet;
+        let mut session = Session::new(
+            Fake::from_bytes(Path::VariaxViaPodxt, script),
+            &AllowAll,
+            &mut quiet,
+        );
+        assert_eq!(
+            identify_reconnected(&mut session, &library, &|| false).unwrap(),
+            StartupSelection::Bank {
+                bank: 2,
+                matches: 1,
+                slot: Some(position)
+            }
+        );
+        session.link.assert_finished();
+    }
+
     fn play_buffer(script: &mut Script, program: &Program<'_>) {
         for chunk in full(program).chunks(BRIDGE_CHUNK) {
             append(script, chunk);

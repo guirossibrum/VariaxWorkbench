@@ -1259,6 +1259,9 @@ impl VariaxEditor {
         if available {
             self.follow.start_if_ready(ctx, Instant::now());
         }
+        if self.reconnect.pending() {
+            return;
+        }
         if self.is_reading()
             || self.live_edit.busy()
             || self.live_edit.selecting()

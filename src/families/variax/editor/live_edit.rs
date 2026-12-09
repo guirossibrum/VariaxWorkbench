@@ -1050,6 +1050,13 @@ impl VariaxEditor {
             .as_mut()
             .ok_or("The guitar library was closed.")?
             .select(bank, slot)?;
+        if selection.physical
+            && self.connected_library_attachment().is_some()
+            && self.has_current_guitar_library()
+        {
+            self.reconnect
+                .remember_program(Preset::new(bank as u8, slot as u8));
+        }
         selection.trace.variax_editor(
             EditorAction::Selection {
                 old: previous.map(Into::into),
@@ -1499,6 +1506,12 @@ impl VariaxEditor {
             }
             match result.and_then(|image| self.apply_selection(&selection).map(|()| image)) {
                 Ok(image) => {
+                    if image.is_none() && release.is_ok() {
+                        self.reconnect.remember_program(Preset::new(
+                            selection.position.0 as u8,
+                            selection.position.1 as u8,
+                        ));
+                    }
                     record(&work.trace, work.action, Disposition::Applied);
                     self.status = if let Some(image) = image {
                         self.live_edit.sent = work.model.map(|model| (model, image));
@@ -1660,6 +1673,108 @@ mod tests {
     use super::*;
     use crate::editor::tests::app;
     use std::sync::{Mutex, mpsc};
+
+    #[test]
+    fn reconnect_four_cases_and_unknown_use_the_fake_device_without_losing_drafts() {
+        use crate::editor::tabs::ReconnectProgress;
+        use line6_devices::family::variax::editor_library::StartupSelection;
+        use variax_workbench::session_log::{Endpoint, Operation, SessionLog, Severity};
+
+        for (guitar_changed, app_changed, dirty, unknown, expected_case) in [
+            (false, false, false, false, "unchanged"),
+            (true, false, false, false, "guitar_changed"),
+            (false, true, false, false, "app_changed_clean"),
+            (false, true, true, false, "app_changed_dirty"),
+            (true, true, true, false, "both_changed"),
+            (false, true, true, true, "program_unknown"),
+        ] {
+            let folder = tempfile::tempdir().unwrap();
+            let (log, guard) =
+                SessionLog::open_lossless_for_test(Some(folder.path().to_owned()), Severity::Trace);
+            let trace = Operation::with_log(&log, Endpoint::Variax);
+            let (ctx, mut app) = app();
+            let editor = app.variax_mut();
+            editor.open_example();
+            let device = connect(editor, None);
+            super::super::refresh::tests::download(editor, &ctx);
+            let old = Preset::new(3, 2).unwrap();
+            let other = Preset::new(3, 3).unwrap();
+            let app_slot = Preset::new(3, 1).unwrap();
+            editor.document.as_mut().unwrap().select(3, 2).unwrap();
+            editor.reconnect.remember_program(Some(old));
+            editor.observe_device(None);
+            if app_changed {
+                let document = editor.document.as_mut().unwrap();
+                document.select(3, 1).unwrap();
+                if dirty {
+                    document
+                        .apply(|model| model.rename("Offline draft"))
+                        .unwrap();
+                }
+            }
+            let tab = super::super::refresh::tests::verified_tab();
+            editor.observe_device(Some(&tab));
+            let current = if guitar_changed { other } else { old };
+            editor.reconnect.inject_result(if unknown {
+                StartupSelection::Unknown
+            } else {
+                StartupSelection::Bank {
+                    bank: 3,
+                    matches: 1,
+                    slot: Some(current),
+                }
+            });
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                match editor.poll_same_guitar_reconnect(&ctx, &trace) {
+                    ReconnectProgress::Waiting => {
+                        assert!(Instant::now() < deadline);
+                        std::thread::yield_now();
+                    }
+                    ReconnectProgress::Complete => break,
+                    ReconnectProgress::Failed(error) => panic!("{expected_case}: {error}"),
+                }
+            }
+            complete(editor);
+            let expected_selection = if guitar_changed {
+                (3, 3)
+            } else if app_changed {
+                (3, 1)
+            } else {
+                (3, 2)
+            };
+            assert_eq!(
+                editor.document.as_ref().unwrap().selection(),
+                Some(expected_selection),
+                "{expected_case}"
+            );
+            let calls = device.calls.lock().unwrap();
+            if app_changed && !guitar_changed && !unknown {
+                if dirty {
+                    assert_eq!(*calls, [Call::Full("Offline draft".into())]);
+                } else {
+                    assert_eq!(*calls, [Call::Program(app_slot)]);
+                }
+            } else {
+                assert!(calls.is_empty(), "{expected_case}: {calls:?}");
+            }
+            if guitar_changed && app_changed && dirty {
+                assert!(editor.document.as_ref().unwrap().slot_is_unsent(3, 1));
+                assert_eq!(
+                    editor.document.as_ref().unwrap().banks().unwrap()[3].presets()[1].name(),
+                    "Offline draft"
+                );
+            }
+            drop(calls);
+            drop(guard);
+            let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+            assert!(
+                text.contains(&format!("\"case\":\"{expected_case}\"")),
+                "{text}"
+            );
+            assert!(!text.contains("Offline draft"));
+        }
+    }
 
     #[derive(Debug, PartialEq)]
     enum Call {

@@ -3498,6 +3498,33 @@ fn startup_rig_with_fake_downloads() -> StartupRig {
 }
 
 #[test]
+fn guitar_reconnect_identity_requires_the_same_host_model_and_firmware() {
+    let StartupRig {
+        mut app, guitar, ..
+    } = startup_rig_with_fake_downloads();
+    guitar.borrow_mut().complete_library = true;
+    let index = app
+        .tabs
+        .entries
+        .iter()
+        .position(|entry| entry.family.info().id == "variax")
+        .unwrap();
+    let entry = &mut app.tabs.entries[index];
+    entry.remember_connection_library();
+    let original = entry.device.as_ref().unwrap().device.clone();
+    assert!(entry.same_guitar_identity(&original));
+    let mut host_replaced = original.clone();
+    host_replaced.key.attachment.generation += 1;
+    assert!(!entry.same_guitar_identity(&host_replaced));
+    let mut firmware_changed = original.clone();
+    firmware_changed.support = DeviceSupport::Verified("4.00");
+    assert!(!entry.same_guitar_identity(&firmware_changed));
+    let mut model_changed = original.clone();
+    model_changed.model = "Other Variax";
+    assert!(!entry.same_guitar_identity(&model_changed));
+}
+
+#[test]
 fn edit_offline_keeps_both_startup_downloads_running_in_either_order() {
     use tabs::SyncUpdate::Finished;
     for pod_finished in [false, true] {
@@ -4822,12 +4849,12 @@ fn linux_watcher_downloads_once_then_reuses_the_library_on_vdi_and_usb_return() 
     source.guitar(relay.clone());
     tick(&ctx, &mut app);
     let returned = frame(&ctx, &mut app, vec![]);
-    assert!(has_label(&returned.shapes, "Reconnected after disconnect"));
-    assert!(has_label(
+    assert!(!has_label(&returned.shapes, "Reconnected after disconnect"));
+    assert!(!has_label(
         &returned.shapes,
         "Earlier session library · source guitar unverified"
     ));
-    assert!(has_label(
+    assert!(!has_label(
         &returned.shapes,
         "To read the current guitar, choose Download from guitar… in Guitar actions."
     ));
