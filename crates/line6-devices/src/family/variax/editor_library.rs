@@ -241,90 +241,6 @@ pub fn identify_startup(
     }
 }
 
-#[cfg(test)]
-mod startup_selection_tests {
-    use super::*;
-
-    fn metadata(byte: u8) -> PresetMetadata {
-        let mut raw = [0; 192];
-        raw[30] = byte;
-        PresetMetadata::from_bytes(raw).unwrap()
-    }
-
-    fn library() -> LoadedVariax {
-        LoadedVariax {
-            original: None,
-            presets: (0..5)
-                .map(|slot| (Preset::new(2, slot).unwrap(), metadata(slot)))
-                .collect(),
-            bank_names: vec![(
-                2,
-                BankName {
-                    name: "Bank".into(),
-                    reply: Vec::new(),
-                },
-            )],
-        }
-    }
-
-    #[test]
-    fn identifies_unique_ambiguous_edited_and_missing_banks() {
-        let mut library = library();
-        let mut current = metadata(3);
-        current.raw[61..64].copy_from_slice(&[1, 2, 3]);
-        assert_eq!(
-            identify_startup(Some("Bank"), &current, &library),
-            StartupSelection::Bank {
-                bank: 2,
-                matches: 1,
-                slot: Preset::new(2, 3),
-            }
-        );
-        library.presets[4].1 = metadata(3);
-        assert_eq!(
-            identify_startup(Some("Bank"), &current, &library),
-            StartupSelection::Bank {
-                bank: 2,
-                matches: 2,
-                slot: None,
-            }
-        );
-        current.raw[64] = 1;
-        assert_eq!(
-            identify_startup(Some("Bank"), &current, &library),
-            StartupSelection::Bank {
-                bank: 2,
-                matches: 0,
-                slot: None,
-            }
-        );
-        assert_eq!(
-            identify_startup(None, &current, &library),
-            StartupSelection::Unknown
-        );
-        assert_eq!(
-            identify_startup(Some("Other"), &current, &library),
-            StartupSelection::Unknown
-        );
-        library.bank_names.push((
-            3,
-            BankName {
-                name: "Bank".into(),
-                reply: Vec::new(),
-            },
-        ));
-        assert_eq!(
-            identify_startup(Some("Bank"), &current, &library),
-            StartupSelection::DuplicateBank
-        );
-        library.bank_names[0].1.name = "Written".into();
-        assert!(matches!(
-            identify_startup(Some("Written"), &current, &library),
-            StartupSelection::Bank { bank: 2, .. }
-        ));
-    }
-}
-
 /// Refresh a newly connected guitar. The starting metadata supplies the
 /// working model and name. Only a bank-boundary stop sends the name-based PC.
 pub fn download_on_connect<L: Link>(
@@ -450,5 +366,89 @@ pub(super) fn with_refresh_dsp<L: Link, T>(
                 Err(error) => format!("{error} {cleanup}"),
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod startup_selection_tests {
+    use super::*;
+
+    fn metadata(byte: u8) -> PresetMetadata {
+        let mut raw = [0; 192];
+        raw[30] = byte;
+        PresetMetadata::from_bytes(raw).unwrap()
+    }
+
+    fn library() -> LoadedVariax {
+        LoadedVariax {
+            original: None,
+            presets: (0..5)
+                .map(|slot| (Preset::new(2, slot).unwrap(), metadata(slot)))
+                .collect(),
+            bank_names: vec![(
+                2,
+                BankName {
+                    name: "Bank".into(),
+                    reply: Vec::new(),
+                },
+            )],
+        }
+    }
+
+    #[test]
+    fn identifies_unique_ambiguous_edited_and_missing_banks() {
+        let mut library = library();
+        let mut current = metadata(3);
+        current.raw[61..64].copy_from_slice(&[1, 2, 3]);
+        assert_eq!(
+            identify_startup(Some("Bank"), &current, &library),
+            StartupSelection::Bank {
+                bank: 2,
+                matches: 1,
+                slot: Preset::new(2, 3),
+            }
+        );
+        library.presets[4].1 = metadata(3);
+        assert_eq!(
+            identify_startup(Some("Bank"), &current, &library),
+            StartupSelection::Bank {
+                bank: 2,
+                matches: 2,
+                slot: None,
+            }
+        );
+        current.raw[64] = 1;
+        assert_eq!(
+            identify_startup(Some("Bank"), &current, &library),
+            StartupSelection::Bank {
+                bank: 2,
+                matches: 0,
+                slot: None,
+            }
+        );
+        assert_eq!(
+            identify_startup(None, &current, &library),
+            StartupSelection::Unknown
+        );
+        assert_eq!(
+            identify_startup(Some("Other"), &current, &library),
+            StartupSelection::Unknown
+        );
+        library.bank_names.push((
+            3,
+            BankName {
+                name: "Bank".into(),
+                reply: Vec::new(),
+            },
+        ));
+        assert_eq!(
+            identify_startup(Some("Bank"), &current, &library),
+            StartupSelection::DuplicateBank
+        );
+        library.bank_names[0].1.name = "Written".into();
+        assert!(matches!(
+            identify_startup(Some("Written"), &current, &library),
+            StartupSelection::Bank { bank: 2, .. }
+        ));
     }
 }
