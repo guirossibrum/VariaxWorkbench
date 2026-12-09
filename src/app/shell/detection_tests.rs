@@ -3868,13 +3868,17 @@ fn disconnected_completed_startup_card_is_rejected() {
 #[test]
 fn startup_silent_guitar_preflight_withdraws_proof_and_recovers_after_return() {
     use tabs::{SyncRetry, SyncUpdate};
+    use variax_workbench::session_log::{SessionLog, Severity};
+    let folder = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().to_owned()), Severity::Trace);
     let StartupRig {
         ctx,
         mut app,
         source,
         pod,
         guitar,
-    } = startup_rig_with_fake_downloads();
+    } = startup_rig_with_log(Some(log.clone()));
     let relay = app.detection.as_ref().unwrap().attachment_key("8-2.1");
     let pod_tab = entries(&app)[0].1;
     assert_eq!(guitar.borrow().starts, 0);
@@ -3906,6 +3910,29 @@ fn startup_silent_guitar_preflight_withdraws_proof_and_recovers_after_return() {
     guitar.borrow_mut().update = Some(SyncUpdate::Finished(Ok(())));
     frame(&ctx, &mut app, vec![]);
     assert!(guitar.borrow().complete_library);
+    drop(app);
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let records = connection_records(&text);
+    let warning = records
+        .iter()
+        .find(|record| {
+            record["stage"] == "sweep"
+                && record["outcome"] == "unverified"
+                && record["reason"] == "identity_silent"
+        })
+        .unwrap();
+    let recovered = records
+        .iter()
+        .find(|record| {
+            record["stage"] == "sweep"
+                && record["outcome"] == "recovered"
+                && record["caused_by"] == warning["operation"]
+        })
+        .unwrap();
+    assert_eq!(warning["severity"], "WARN");
+    assert_eq!(recovered["severity"], "INFO");
+    assert!(!text.contains("8-2.1"));
 }
 
 #[test]
@@ -4183,6 +4210,59 @@ fn retry_verifying_the_first_guitar_after_startup_closes_downloads_automatically
     assert!(!has_label(&completed.shapes, "Download"));
     assert_eq!(app.tabs.active, pod_tab);
     assert_eq!(pod.borrow().starts, 1);
+}
+
+#[test]
+fn user_retry_keeps_public_error_and_links_successful_recovery() {
+    use tabs::SyncUpdate::Finished;
+    use variax_workbench::session_log::{SessionLog, Severity};
+    for level in [Severity::Trace, Severity::Error] {
+        let folder = tempfile::tempdir().unwrap();
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(folder.path().to_owned()), level);
+        let StartupRig {
+            ctx,
+            mut app,
+            pod,
+            guitar,
+            ..
+        } = startup_rig_with_log(Some(log.clone()));
+        pod.borrow_mut().update = Some(Finished(Ok(())));
+        frame(&ctx, &mut app, vec![]);
+        frame(&ctx, &mut app, vec![]);
+        guitar.borrow_mut().update = Some(Finished(Err("private failure marker".into())));
+        frame(&ctx, &mut app, vec![]);
+        let attachment = app
+            .connection_inventory
+            .attachment_for_test("8-2.1", "variax");
+        app.connection_sync_action(connections::Action::Retry(attachment), &ctx);
+        frame(&ctx, &mut app, vec![]);
+        assert_eq!(guitar.borrow().starts, 2);
+        guitar.borrow_mut().update = Some(Finished(Ok(())));
+        frame(&ctx, &mut app, vec![]);
+        drop(app);
+        drop(guard);
+        let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let rows = connection_records(&text);
+        let error = rows
+            .iter()
+            .find(|row| {
+                row["stage"] == "sweep" && row["outcome"] == "failed" && row["severity"] == "ERROR"
+            })
+            .unwrap();
+        let recovered = rows
+            .iter()
+            .find(|row| row["outcome"] == "recovered" && row["recovers"] == error["operation"])
+            .unwrap();
+        assert_eq!(recovered["severity"], "INFO");
+        if level == Severity::Trace {
+            assert!(rows.iter().any(|row| row["outcome"] == "retry_scheduled"
+                && row["reason"] == "user_retry"
+                && row["caused_by"] == error["operation"]));
+        }
+        assert!(!text.contains("private failure marker"));
+        assert!(!text.contains("8-2.1"));
+    }
 }
 
 #[cfg(all(feature = "usb", target_os = "linux"))]

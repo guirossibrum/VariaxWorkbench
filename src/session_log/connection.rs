@@ -126,6 +126,7 @@ pub enum ConnectionReason {
     PostRefreshPlaybackFailed,
     StaleAttempt,
     UserCancelled,
+    UserRetry,
     ApplicationQuit,
     TabClosed,
     GuitarDriverUnbound,
@@ -207,6 +208,7 @@ impl Operation {
                 outcome: ConnectionOutcome::CleanupFailed,
                 reason: Some(trigger),
                 cleanup_cause: Some(cause),
+                recovers: None,
                 retry: None,
                 caused_by: None,
             },
@@ -235,14 +237,26 @@ impl Operation {
         interrupted: &Operation,
     ) {
         if let Some(cause) = self.related_operation(interrupted) {
-            self.record_connection(
+            let public_error = interrupted
+                .public_error
+                .load(std::sync::atomic::Ordering::Acquire);
+            let event = Event::Connection {
                 route,
                 stage,
-                ConnectionOutcome::Recovered,
-                None,
-                None,
-                Some(cause),
-            );
+                outcome: ConnectionOutcome::Recovered,
+                reason: None,
+                cleanup_cause: None,
+                recovers: public_error.then_some(cause),
+                retry: None,
+                caused_by: (!public_error).then_some(cause),
+            };
+            if public_error {
+                if let Some(sink) = &self.sink {
+                    sink.record_linked_recovery(self.endpoint, Some(self.id), self.parent, event);
+                }
+            } else {
+                self.record(Severity::Info, event);
+            }
         }
     }
 
@@ -314,6 +328,7 @@ impl Operation {
                 outcome,
                 reason,
                 cleanup_cause: None,
+                recovers: None,
                 retry,
                 caused_by,
             },
