@@ -33,6 +33,7 @@ pub(crate) struct PodxtSaveIngress {
     state: Mutex<SaveState>,
     initial_refresh_decision: AtomicBool,
     trace: variax_workbench::session_log::Operation,
+    receiver_gap: Mutex<Option<variax_workbench::session_log::PodxtSaveGapCause>>,
     #[cfg(test)]
     trace_override: Mutex<Option<variax_workbench::session_log::Operation>>,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -48,6 +49,7 @@ impl Default for PodxtSaveIngress {
             trace: variax_workbench::session_log::Operation::begin(
                 variax_workbench::session_log::Endpoint::Podxt,
             ),
+            receiver_gap: Mutex::default(),
             #[cfg(test)]
             trace_override: Mutex::default(),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -87,6 +89,23 @@ impl SaveOwner for PodxtSaveIngress {
 
 #[cfg(feature = "usb")]
 impl PodxtSaveIngress {
+    pub fn receiver_gap_start(&self, cause: variax_workbench::session_log::PodxtSaveGapCause) {
+        use variax_workbench::session_log::PodxtSaveGapPhase;
+        let mut gap = self.receiver_gap.lock().expect("PODxt receiver gap");
+        if gap.is_none() {
+            *gap = Some(cause);
+            self.trace()
+                .podxt_save_gap(PodxtSaveGapPhase::Started, cause);
+        }
+    }
+
+    pub fn receiver_gap_end(&self) {
+        use variax_workbench::session_log::PodxtSaveGapPhase;
+        if let Some(cause) = self.receiver_gap.lock().expect("PODxt receiver gap").take() {
+            self.trace().podxt_save_gap(PodxtSaveGapPhase::Ended, cause);
+        }
+    }
+
     pub fn set_initial_refresh_decision(&self, pending: bool) {
         self.initial_refresh_decision
             .store(pending, Ordering::Release);
@@ -328,6 +347,32 @@ pub(super) fn read_notices(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "usb")]
+    #[test]
+    fn receiver_gap_trace_preserves_cause_until_verified_reopen() {
+        use variax_workbench::session_log::{PodxtSaveGapCause, SessionLog, Severity};
+        let root = tempfile::tempdir().unwrap();
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(root.path().into()), Severity::Trace);
+        let ingress = Arc::new(PodxtSaveIngress::default());
+        ingress.use_session_log(&log);
+        ingress.receiver_gap_start(PodxtSaveGapCause::ForegroundYield);
+        ingress.receiver_gap_start(PodxtSaveGapCause::ListenerStopped);
+        ingress.receiver_gap_end();
+        ingress.receiver_gap_end();
+        drop(guard);
+        let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let events: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .filter(|row: &serde_json::Value| row["category"] == "podxt_save_gap")
+            .collect();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0]["phase"], "started");
+        assert_eq!(events[1]["phase"], "ended");
+        assert!(events.iter().all(|row| row["cause"] == "foreground_yield"));
+    }
 
     #[cfg(feature = "usb")]
     #[test]
