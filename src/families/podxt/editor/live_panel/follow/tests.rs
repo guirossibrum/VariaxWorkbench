@@ -306,6 +306,137 @@ fn ordered_physical_save_waits_and_refreshes_the_addressed_name() {
     });
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn ordered_save_during_guitar_check_waits_then_clears_matching_draft() {
+    use line6_devices::session::{Link, Path};
+    struct Gated<'a> {
+        inner: FakeLink<'a>,
+        active: &'a AtomicBool,
+    }
+    impl Link for Gated<'_> {
+        fn path(&self) -> Path {
+            self.inner.path()
+        }
+        fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+            self.inner.write(bytes)
+        }
+        fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+            if !self.active.load(Ordering::Acquire) {
+                std::thread::yield_now();
+                return Ok(None);
+            }
+            self.inner.read(wait)
+        }
+        fn check_receive_continuity(&mut self) -> Result<(), String> {
+            self.inner.check_receive_continuity()
+        }
+        fn elapsed(&self) -> Duration {
+            self.inner.elapsed()
+        }
+        fn pause(&mut self, duration: Duration) {
+            self.inner.pause(duration);
+        }
+    }
+    let ctx = egui::Context::default();
+    let (app, _) = connected_fixture(&ctx);
+    let mut panel = LivePanel::default();
+    assert!(panel.set_device(app.tabs.entries[0].device.as_ref()));
+    let original = buffer("Playing", 0);
+    panel.editor.accept_follow(original.clone());
+    panel.accept_editor_read(original.clone(), &ctx);
+    panel.initial_refresh = false;
+    let mut edited = original.clone();
+    edited.tone.raw[39 + usize::from(podxt::Control::Drive.cc())] ^= 1;
+    panel.editor.accept_follow_edit(edited.clone(), true);
+    panel.update_playing(edited.clone());
+    assert!(panel.channel_draft(edited.channel).is_some());
+    let endpoint = panel.device.clone().unwrap();
+    let ingress = Arc::clone(&panel.save_ingress);
+    panel.editor.ordered_ingress = Some(Arc::clone(&ingress));
+    let pending = Arc::clone(&panel.editor.reply_pending);
+    let stop = AtomicBool::new(false);
+    let active = AtomicBool::new(false);
+    let writes = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let receiver = scope.spawn(|| {
+            let held = Cell::new(true);
+            let clock = Cell::new(Duration::ZERO);
+            let sent = Cell::new(0);
+            let slot = edited.channel;
+            let link = Gated {
+                inner: FakeLink {
+                    held: &held,
+                    time: &clock,
+                    writes: &sent,
+                    script: [(PodxtRequest::Stored(slot), edited.tone.raw.clone())].into(),
+                    reply: Some(vec![0xf0, 0, 1, 0x0c, 3, 0x24, 1, slot.index() as u8, 0xf7]),
+                },
+                active: &active,
+            };
+            detection::ordered::run_fixture_with_companion(
+                &endpoint.attachment,
+                &ingress,
+                &pending,
+                link,
+                || stop.load(Ordering::Acquire),
+                |link| {
+                    writes.store(link.inner.writes.get(), Ordering::Release);
+                    Ok(())
+                },
+                detection::ordered::Companion {
+                    serve: |cancelled: &dyn Fn() -> bool| {
+                        active.store(true, Ordering::Release);
+                        while !cancelled() {
+                            std::thread::yield_now();
+                        }
+                        Ok(())
+                    },
+                    stop: || {},
+                    presence: |_| {},
+                },
+            )
+            .unwrap();
+        });
+        struct Stop<'a>(&'a AtomicBool);
+        impl Drop for Stop<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        let guard = Stop(&stop);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            panel.follow_notices.extend(ingress.take_follow());
+            if !panel.follow_notices.is_empty() {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "save notice did not arrive during guitar check"
+            );
+            std::thread::yield_now();
+        }
+        assert!(active.load(Ordering::Acquire));
+        let at = panel.follow_notices.front().unwrap().0;
+        let due = at + Duration::from_millis(2500);
+        panel.poll_follow_at(&ctx, due - Duration::from_millis(1));
+        assert!(panel.follow_read.is_none());
+        assert!(panel.channel_draft(edited.channel).is_some());
+        panel.poll_follow_at(&ctx, due);
+        assert!(panel.follow_read.is_some());
+        while panel.follow_read.is_some() && Instant::now() < deadline {
+            panel.poll_follow_at(&ctx, due);
+            std::thread::yield_now();
+        }
+        assert!(panel.follow_read.is_none());
+        assert!(panel.channel_draft(edited.channel).is_none());
+        drop(guard);
+        receiver.join().unwrap();
+        assert_eq!(writes.load(Ordering::Acquire), 1);
+    });
+}
+
 #[test]
 fn physical_controls_mark_local_drafts_and_a_tone_save_synchronizes_the_destination() {
     let ctx = egui::Context::default();
