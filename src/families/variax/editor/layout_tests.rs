@@ -1702,6 +1702,17 @@ fn twelve_string_mix_and_detune_stay_in_the_tuning_band_at_both_densities() {
                     "{size:?} at {pixels_per_point}x: {label} outside {tuning:?}"
                 );
             }
+            let widgets = &app.variax().tuning_widgets;
+            for (left, right) in [
+                ("Low E shift", "Low E mix"),
+                ("Low E shift", "Low E detune"),
+                ("Low E mix", "Low E detune"),
+            ] {
+                assert!(
+                    !widgets[left].intersects(widgets[right]),
+                    "{left} overlaps {right}"
+                );
+            }
 
             let original = app.variax().document.as_ref().unwrap().as_bytes().to_vec();
             let widgets = &app.variax().tuning_widgets;
