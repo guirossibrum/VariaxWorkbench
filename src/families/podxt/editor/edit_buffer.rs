@@ -500,6 +500,33 @@ impl PodxtEditor {
         };
         self.live.patch_prompt = false;
         let choice = log.child(action).with_input(input);
+        if matches!(action, PodxtAction::SaveBeforeGetEditBuffer)
+            && (self.stage.path.is_none() || self.pod_selected.is_none())
+        {
+            let continuation_ctx = ctx.clone();
+            let index = self.pod_selected;
+            self.queue_pod_copy(
+                ctx,
+                services,
+                index,
+                false,
+                None,
+                move |editor, _, outcome| {
+                    choice.finish(outcome);
+                    if let Err(error) = editor.finish_get(
+                        &continuation_ctx,
+                        incoming,
+                        &outgoing,
+                        outcome == Disposition::Applied,
+                        log.clone(),
+                    ) {
+                        editor.edit_buffer_error(error);
+                        log.result(false);
+                    }
+                },
+            );
+            return;
+        }
         let outcome = match action {
             PodxtAction::SaveBeforeGetEditBuffer => {
                 if let (Some(path), Some(index)) = (self.stage.path.as_deref(), self.pod_selected) {
@@ -516,9 +543,7 @@ impl PodxtEditor {
                         }
                     }
                 } else {
-                    self.pod_selected.map_or(Disposition::Blocked, |index| {
-                        self.write_pod_copy(services, index)
-                    })
+                    unreachable!("unnamed saves use the asynchronous picker")
                 }
             }
             PodxtAction::DiscardBeforeGetEditBuffer => Disposition::Applied,

@@ -6,6 +6,41 @@ use crate::rig_check::steps::RunData;
 use crate::rig_check::testing::Script;
 use eframe::egui::{Event, Key, Modifiers, Pos2, RawInput, Rect};
 
+#[test]
+fn pending_report_save_keeps_rendering_and_finishes_on_a_later_frame() {
+    let ctx = egui::Context::default();
+    let mut wizard = Wizard::default();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("report.txt");
+    let result = path.clone();
+    let ready = std::rc::Rc::new(std::cell::Cell::new(false));
+    let completion = ready.clone();
+    assert!(wizard.picker.start(
+        RigPickerAction::Save {
+            log: None,
+            report: "report content".into()
+        },
+        || {
+            Box::pin(std::future::poll_fn(move |_| {
+                if completion.get() {
+                    std::task::Poll::Ready(Some(result.clone()))
+                } else {
+                    std::task::Poll::Pending
+                }
+            }))
+        }
+    ));
+    for _ in 0..3 {
+        frame(&ctx, &mut wizard, vec![]);
+    }
+    assert!(wizard.picker.is_open());
+    assert!(!path.exists());
+    ready.set(true);
+    frame(&ctx, &mut wizard, vec![]);
+    assert!(!wizard.picker.is_open());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "report content");
+}
+
 fn frame(ctx: &egui::Context, wizard: &mut Wizard, events: Vec<Event>) -> Vec<String> {
     let input = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1180.0, 800.0))),
@@ -1513,7 +1548,14 @@ fn both_report_open_buttons_log_success_and_resume_logs_the_selected_plan() {
                 },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        mode = launch.show(ui, Some(&active), |_| Some(report.clone()));
+                        let mut selected = None;
+                        mode = launch.show(ui, Some(&active), |_, log, control| {
+                            selected = Some((log, control));
+                            true
+                        });
+                        if let Some((log, control)) = selected {
+                            launch.picked(Some(report.clone()), log.as_ref(), control);
+                        }
                     });
                 },
             )
@@ -1733,7 +1775,18 @@ fn report_picker_frames_record_cancel_and_parse_failure_without_private_paths() 
     let mut show = |events, result: Option<PathBuf>| {
         ctx.run(input(events), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                assert!(launch.show(ui, Some(&active), |_| result.clone()).is_none());
+                let mut selected = None;
+                assert!(
+                    launch
+                        .show(ui, Some(&active), |_, log, control| {
+                            selected = Some((log, control));
+                            true
+                        })
+                        .is_none()
+                );
+                if let Some((log, control)) = selected {
+                    launch.picked(result.clone(), log.as_ref(), control);
+                }
             });
         })
     };

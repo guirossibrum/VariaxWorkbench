@@ -180,6 +180,10 @@ Editors and CLI:
   shared picker and matching CLI commands. Save As preserves the source and
   publishes a new file atomically. Synthetic tests cover lossless parameter
   patches, retry after failed publication and typed action logs ([#527](https://github.com/guirossibrum/VariaxWorkbench/issues/527)).
+- File and folder dialogs use a shared non-blocking picker across the shell,
+  family editors and Rig Check. Fake picker tests cover pending results and
+  cancellation; the 60-second Hyprland and native platform checks remain
+  pending ([#584](https://github.com/guirossibrum/VariaxWorkbench/issues/584)).
 - Workbench HD Upload All samples the host-local calendar once and uses the
   statically traced Windows and macOS 2.15 basename rules. Fake-transport tests
   cover reopened backup bytes, local date rollover, repeated local time,

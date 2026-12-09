@@ -4,6 +4,51 @@ use super::super::tests::{
 use super::*;
 use variax_workbench::recording::ClockSelection;
 
+#[test]
+fn pod_save_waits_for_picker_and_cancel_keeps_the_document() {
+    let (ctx, mut app) = app();
+    app.select_test_editor::<PodxtEditor>();
+    let original = sample_pod_tone();
+    let index = app
+        .podxt_mut()
+        .pod_library
+        .import_bytes(original.clone())
+        .unwrap();
+    let ready = std::rc::Rc::new(std::cell::Cell::new(false));
+    let completion = ready.clone();
+    app.dialogs = Box::new(FakeDialogs {
+        next_picker: Some(Box::pin(std::future::poll_fn(move |_| {
+            if completion.get() {
+                std::task::Poll::Ready(None)
+            } else {
+                std::task::Poll::Pending
+            }
+        }))),
+        ..Default::default()
+    });
+    app.test_action(|editor: &mut PodxtEditor, services| {
+        editor.queue_pod_copy(&ctx, services, Some(index), false, None, |_, _, _| {});
+    });
+    app.poll_picker(&ctx);
+    assert!(app.picker.is_open());
+    let before = app.frame_count;
+    for _ in 0..3 {
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.render(ctx));
+    }
+    assert!(app.frame_count >= before + 3);
+    ready.set(true);
+    app.poll_picker(&ctx);
+    assert!(!app.picker.is_open());
+    assert_eq!(
+        app.podxt().pod_message,
+        "Save cancelled. No file was written."
+    );
+    assert_eq!(
+        app.podxt().pod_library.tone(index).unwrap().as_bytes(),
+        original
+    );
+}
+
 type CloseLog = (
     tempfile::TempDir,
     variax_workbench::session_log::SessionLog,

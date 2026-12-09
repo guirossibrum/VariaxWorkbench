@@ -80,6 +80,7 @@ trait FileDialogs {
     fn save_aiff(&mut self, suggested: &str) -> Option<PathBuf>;
     #[cfg(test)]
     fn open_pod_tone(&mut self) -> Option<PathBuf>;
+    #[cfg(test)]
     fn save_pod_tone(&mut self, suggested: &str) -> Option<PathBuf>;
     #[cfg(test)]
     fn pick_folder(&mut self) -> Option<PathBuf>;
@@ -95,13 +96,6 @@ struct NativeDialogs;
 impl FileDialogs for NativeDialogs {
     fn start_picker(&mut self, request: PickRequest) -> PickFuture {
         request.native()
-    }
-
-    fn save_pod_tone(&mut self, suggested: &str) -> Option<PathBuf> {
-        #[cfg(target_os = "macos")]
-        return variax_workbench::macos_dialog::Dialog::Save(suggested.to_owned()).select();
-        #[cfg(not(target_os = "macos"))]
-        rfd::FileDialog::new().set_file_name(suggested).save_file()
     }
 }
 
@@ -153,6 +147,9 @@ impl FileDialogs for FakeDialogs {
             PickRequest::OpenTone => self.open_pod_tone(),
             PickRequest::SaveTone { name } => self.save_pod_tone(&name),
             PickRequest::Folder => self.pick_folder(),
+            PickRequest::OpenRigReport(_) | PickRequest::SaveRigReport => {
+                unreachable!("Rig Check owns its picker")
+            }
         };
         Box::pin(std::future::ready(path))
     }
@@ -2337,7 +2334,12 @@ impl Workbench {
         self.poll_picker(&ctx);
     }
     fn write_hd_copy(&mut self, index: usize) -> bool {
-        self.test_action(|editor: &mut HdEditor, services| editor.write_hd_copy(services, index))
+        let ctx = egui::Context::default();
+        self.test_action(|editor: &mut HdEditor, services| {
+            editor.write_hd_copy(&ctx, services, index)
+        });
+        self.poll_picker(&ctx);
+        self.hd().hd_message.starts_with("Saved a new offline copy")
     }
 }
 

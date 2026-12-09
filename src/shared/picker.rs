@@ -42,6 +42,10 @@ pub(super) enum PickRequest {
         name: String,
     },
     Folder,
+    #[allow(dead_code)]
+    OpenRigReport(PathBuf),
+    #[allow(dead_code)]
+    SaveRigReport,
 }
 
 #[cfg(not(test))]
@@ -51,6 +55,7 @@ impl PickRequest {
         let directory = match self {
             Self::SaveSessionLog => output_paths::log_exports(),
             Self::SaveDeviceCheckReport { .. } => output_paths::device_check_reports(),
+            Self::SaveRigReport => output_paths::report_copies(),
             Self::SaveWorkbenchFile { .. } | Self::SaveTone { .. } | Self::SaveAudio { .. } => {
                 output_paths::file_copies()
             }
@@ -130,6 +135,15 @@ impl PickRequest {
             }
             Self::OpenTone => file_path(dialog.pick_file()),
             Self::SaveTone { name } => file_path(dialog.set_file_name(name).save_file()),
+            Self::OpenRigReport(dir) => file_path(
+                dialog
+                    .set_directory(dir)
+                    .add_filter("Rig Check reports", &["txt"])
+                    .pick_file(),
+            ),
+            Self::SaveRigReport => {
+                file_path(dialog.set_file_name("rig-check-report.txt").save_file())
+            }
         }
     }
 }
@@ -154,12 +168,22 @@ impl PickRequest {
                 Dialog::save_in("workbench-session-log.jsonl".into(), directory)
             }
             Self::SaveDeviceCheckReport { name } => Dialog::save_in(name, directory),
+            Self::SaveRigReport => Dialog::save_in("rig-check-report.txt".into(), directory),
             Self::SaveAudio { name, aiff } => Dialog::save_in(
                 name_with_extension(name, if aiff { "aiff" } else { "wav" }),
                 directory,
             ),
             Self::SaveTone { name } => Dialog::save_in(name_with_extension(name, "l6t"), directory),
             Self::OpenWorkbenchFile(Some(home)) => Dialog::OpenIn(home),
+            Self::OpenRigReport(home) => {
+                if std::fs::create_dir_all(&home).is_ok()
+                    && let Ok(home) = home.canonicalize()
+                {
+                    Dialog::OpenIn(home)
+                } else {
+                    Dialog::Open
+                }
+            }
             Self::OpenEditorFile(_)
             | Self::OpenWorkbenchFile(None)
             | Self::OpenWav
