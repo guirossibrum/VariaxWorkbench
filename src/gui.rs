@@ -78,6 +78,7 @@ trait FileDialogs {
     fn save_wav(&mut self, suggested: &str) -> Option<PathBuf>;
     #[cfg(test)]
     fn save_aiff(&mut self, suggested: &str) -> Option<PathBuf>;
+    #[cfg(test)]
     fn open_pod_tone(&mut self) -> Option<PathBuf>;
     fn save_pod_tone(&mut self, suggested: &str) -> Option<PathBuf>;
     #[cfg(test)]
@@ -96,12 +97,6 @@ impl FileDialogs for NativeDialogs {
         request.native()
     }
 
-    fn open_pod_tone(&mut self) -> Option<PathBuf> {
-        #[cfg(target_os = "macos")]
-        return variax_workbench::macos_dialog::Dialog::Open.select();
-        #[cfg(not(target_os = "macos"))]
-        rfd::FileDialog::new().pick_file()
-    }
     fn save_pod_tone(&mut self, suggested: &str) -> Option<PathBuf> {
         #[cfg(target_os = "macos")]
         return variax_workbench::macos_dialog::Dialog::Save(suggested.to_owned()).select();
@@ -2330,10 +2325,16 @@ impl Workbench {
         });
     }
     fn load_pod_tone(&mut self) {
-        self.test_action(PodxtEditor::load_pod_tone);
+        let ctx = egui::Context::default();
+        self.test_action(|editor: &mut PodxtEditor, services| editor.load_pod_tone(&ctx, services));
+        self.poll_picker(&ctx);
     }
     fn load_hd_editor_file(&mut self) {
-        self.test_action(HdEditor::load_hd_editor_file);
+        let ctx = egui::Context::default();
+        self.test_action(|editor: &mut HdEditor, services| {
+            editor.load_hd_editor_file(&ctx, services)
+        });
+        self.poll_picker(&ctx);
     }
     fn write_hd_copy(&mut self, index: usize) -> bool {
         self.test_action(|editor: &mut HdEditor, services| editor.write_hd_copy(services, index))

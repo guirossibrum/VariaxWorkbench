@@ -2383,6 +2383,7 @@ fn offline_pod_tone_window_does_not_open_a_device_or_edit_the_guitar() {
         ..Default::default()
     });
     click_pod(&context, &mut app, "load-pod");
+    recording_frame(&context, &mut app, vec![]);
     assert!(app.podxt().pod_visible.contains("L6AS"));
     assert!(app.podxt().pod_visible.contains("11110002"));
     assert!(app.podxt().pod_visible.contains("22220003"));
@@ -3288,6 +3289,7 @@ fn offline_pod_bundle_window_navigates_edits_saves_and_guards_quit() {
 
     click_pod(&context, &mut app, "open-pod");
     click_pod(&context, &mut app, "load-pod");
+    recording_frame(&context, &mut app, vec![]);
     assert_eq!(app.podxt().pod_bundle.as_ref().unwrap().bank_count(), 2);
     assert_eq!(app.podxt().pod_library.len(), 2);
     assert_eq!(
@@ -7790,4 +7792,33 @@ fn file_editor_loads_remembered_pack_mask_without_device_access() {
     let mut reopened = PodxtEditor::new();
     reopened.initialize_stage(Some(path));
     assert_eq!(reopened.parameter_panel.packs, 8);
+}
+#[test]
+fn pod_load_waits_for_picker_without_blocking_frames() {
+    let (ctx, mut app) = app();
+    app.select_test_editor::<PodxtEditor>();
+    let ready = std::rc::Rc::new(std::cell::Cell::new(false));
+    let completion = ready.clone();
+    app.dialogs = Box::new(FakeDialogs {
+        next_picker: Some(Box::pin(std::future::poll_fn(move |_| {
+            if completion.get() {
+                std::task::Poll::Ready(None)
+            } else {
+                std::task::Poll::Pending
+            }
+        }))),
+        ..Default::default()
+    });
+    app.test_action(|editor: &mut PodxtEditor, services| editor.load_pod_tone(&ctx, services));
+    app.poll_picker(&ctx);
+    assert!(app.picker.is_open());
+    let before = app.frame_count;
+    for _ in 0..3 {
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.render(ctx));
+    }
+    assert!(app.frame_count >= before + 3);
+    ready.set(true);
+    app.poll_picker(&ctx);
+    assert!(!app.picker.is_open());
+    assert_eq!(app.podxt().pod_message, "Load cancelled. No file was read.");
 }

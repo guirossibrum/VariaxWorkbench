@@ -210,7 +210,7 @@ impl HdEditor {
 
     pub(super) fn show_hd_panel(&mut self, services: &mut EditorServices<'_>, ui: &mut egui::Ui) {
         if let Some(input) = self.hd_button(ui, "load-hd-file", "Open HD Edit file…") {
-            self.open_hd_file(services, input);
+            self.open_hd_file(ui.ctx(), services, input);
         }
         let selected_enable = self.hd_selected.and_then(|index| {
             let slot = pod_preset::HdFxSlot::new(self.hd_effect_slot).ok()?;
@@ -2174,11 +2174,20 @@ impl HdEditor {
     }
 
     #[cfg(test)]
-    pub(super) fn load_hd_editor_file(&mut self, services: &mut EditorServices<'_>) {
-        self.open_hd_file(services, WidgetInput::Other);
+    pub(super) fn load_hd_editor_file(
+        &mut self,
+        ctx: &egui::Context,
+        services: &mut EditorServices<'_>,
+    ) {
+        self.open_hd_file(ctx, services, WidgetInput::Other);
     }
 
-    fn open_hd_file(&mut self, services: &mut EditorServices<'_>, input: WidgetInput) {
+    fn open_hd_file(
+        &mut self,
+        ctx: &egui::Context,
+        services: &mut EditorServices<'_>,
+        input: WidgetInput,
+    ) {
         let command = Hd500xFileCommand::Open;
         let operation = self.log_operation();
         record_hd_file(
@@ -2188,45 +2197,74 @@ impl HdEditor {
             Hd500xFilePhase::Requested,
             Disposition::Accepted,
         );
-        let Some(path) = services.dialogs.open_pod_tone() else {
+        let completion = operation.clone();
+        let discarded = operation.clone();
+        let started = services.request_picker_with_discard::<Self>(
+            ctx,
+            crate::editor::PickRequest::OpenTone,
+            move |editor, path, _| {
+                let operation = completion;
+                let Some(path) = path else {
+                    record_hd_file(
+                        &operation,
+                        input,
+                        command,
+                        Hd500xFilePhase::Picker,
+                        Disposition::Cancelled,
+                    );
+                    editor.hd_message = "Load cancelled. No file was read.".into();
+                    return;
+                };
+                record_hd_file(
+                    &operation,
+                    input,
+                    command,
+                    Hd500xFilePhase::Picker,
+                    Disposition::Accepted,
+                );
+                let bytes =
+                    pod_preset::read_regular_hd_editor_file(pod_preset::path_facts(&path), || {
+                        pod_preset::open_regular_file(&path)
+                    });
+                let result = bytes.and_then(|bytes| {
+                    editor
+                        .import_hd_bytes(bytes)
+                        .map_err(pod_preset::ToneError::format)
+                });
+                record_hd_file(
+                    &operation,
+                    input,
+                    command,
+                    Hd500xFilePhase::Completed,
+                    if result.is_ok() {
+                        Disposition::Applied
+                    } else {
+                        Disposition::Failed
+                    },
+                );
+                operation.finished(result.is_ok());
+                if let Err(error) = result {
+                    editor.hd_message = error.detail();
+                }
+            },
+            move || {
+                record_hd_file(
+                    &discarded,
+                    input,
+                    command,
+                    Hd500xFilePhase::Picker,
+                    Disposition::Cancelled,
+                )
+            },
+        );
+        if !started {
             record_hd_file(
                 &operation,
                 input,
                 command,
                 Hd500xFilePhase::Picker,
-                Disposition::Cancelled,
+                Disposition::Blocked,
             );
-            self.hd_message = "Load cancelled. No file was read.".into();
-            return;
-        };
-        record_hd_file(
-            &operation,
-            input,
-            command,
-            Hd500xFilePhase::Picker,
-            Disposition::Accepted,
-        );
-        let bytes = pod_preset::read_regular_hd_editor_file(pod_preset::path_facts(&path), || {
-            pod_preset::open_regular_file(&path)
-        });
-        let result = bytes.and_then(|bytes| {
-            self.import_hd_bytes(bytes)
-                .map_err(pod_preset::ToneError::format)
-        });
-        record_hd_file(
-            &operation,
-            input,
-            command,
-            Hd500xFilePhase::Completed,
-            if result.is_ok() {
-                Disposition::Applied
-            } else {
-                Disposition::Failed
-            },
-        );
-        operation.finished(result.is_ok());
-        if let Err(error) = result {
-            self.hd_message = error.detail();
         }
     }
 

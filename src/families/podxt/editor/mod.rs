@@ -1061,7 +1061,7 @@ impl PodxtEditor {
                 let mut membership_action = None;
                 ui.horizontal(|ui| {
                     if self.pod_button(ui, "load-pod", "Load tone or bank…") {
-                        self.load_pod_tone(services);
+                        self.load_pod_tone(ui.ctx(), services);
                     }
                     if self.pod_button(ui, "apply-pod-name", "Apply name") {
                         self.apply_pod_name();
@@ -3418,12 +3418,19 @@ impl PodxtEditor {
         }
     }
 
-    pub(super) fn load_pod_tone(&mut self, services: &mut EditorServices<'_>) {
-        let Some(path) = services.dialogs.open_pod_tone() else {
-            self.pod_message = "Load cancelled. No file was read.".into();
-            return;
-        };
-        self.open_stage_file(&path);
+    pub(super) fn load_pod_tone(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>) {
+        services.request_picker_with_discard::<Self>(
+            ctx,
+            crate::editor::PickRequest::OpenTone,
+            |editor, path, _| {
+                if let Some(path) = path {
+                    editor.open_stage_file(&path);
+                } else {
+                    editor.pod_message = "Load cancelled. No file was read.".into();
+                }
+            },
+            || {},
+        );
     }
 
     fn open_stage_file(&mut self, path: &Path) {

@@ -5,6 +5,36 @@ use variax_workbench::hd_editor::{
     PendingHdType13Choice, PendingHdType19Choice,
 };
 
+#[test]
+fn hd_open_waits_for_picker_without_blocking_frames() {
+    let (ctx, mut app) = app();
+    app.select_test_editor::<HdEditor>();
+    let ready = std::rc::Rc::new(std::cell::Cell::new(false));
+    let completion = ready.clone();
+    app.dialogs = Box::new(FakeDialogs {
+        next_picker: Some(Box::pin(std::future::poll_fn(move |_| {
+            if completion.get() {
+                std::task::Poll::Ready(None)
+            } else {
+                std::task::Poll::Pending
+            }
+        }))),
+        ..Default::default()
+    });
+    app.test_action(|editor: &mut HdEditor, services| editor.load_hd_editor_file(&ctx, services));
+    app.poll_picker(&ctx);
+    assert!(app.picker.is_open());
+    let before = app.frame_count;
+    for _ in 0..3 {
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.render(ctx));
+    }
+    assert!(app.frame_count >= before + 3);
+    ready.set(true);
+    app.poll_picker(&ctx);
+    assert!(!app.picker.is_open());
+    assert_eq!(app.hd().hd_message, "Load cancelled. No file was read.");
+}
+
 fn app() -> (egui::Context, Workbench) {
     let (ctx, mut app) = super::super::tests::app();
     let active = app.tabs.active;
