@@ -1163,3 +1163,29 @@ fn room_level_gui_clips_typed_percentages_to_original_endpoints() {
         assert_eq!(gui.bits(0, "ROOM_LEVEL"), Some(expected.to_bits()));
     }
 }
+
+#[test]
+fn effect_percent_gui_clips_typed_values_to_original_endpoints() {
+    for (block, key, enabled) in [
+        (Block::Stomp, "STOMP_PARAM2", "STOMP_ENABLE"),
+        (Block::Mod, "MOD_PARAM2", "MOD_ENABLE"),
+        (Block::Delay, "DELAY_PARAM2", "DELAY_ENABLE"),
+        (Block::Reverb, "REVERB_MIX", "REVERB_ENABLE"),
+    ] {
+        for (input, expected) in [("125", 1.0_f32), ("-25", 0.0_f32)] {
+            let mut tone = PodTone::new_podxt_tone("Effect percent").unwrap();
+            tone.set_table_parameter(enabled, 1).unwrap();
+            tone.set_table_parameter(key, 0.5_f32.to_bits()).unwrap();
+            let mut gui = StageGui::new(VIEWPORTS[0], vec![tone]);
+            gui.app.podxt_mut().stage.block = block;
+            gui.frame(vec![]);
+            let dial = gui.app.podxt().pod_buttons["stage-fx-percent"].center();
+            gui.frame(vec![Event::PointerMoved(dial), pointer(dial, true)]);
+            gui.frame(vec![pointer(dial, false)]);
+            gui.key(Key::Enter);
+            gui.frame(vec![Event::Text(input.into())]);
+            gui.key(Key::Enter);
+            assert_eq!(gui.bits(0, key), Some(expected.to_bits()), "{key} {input}");
+        }
+    }
+}

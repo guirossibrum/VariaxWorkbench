@@ -470,7 +470,11 @@ impl PodControl<'_> {
                 | "PRESENCE"
                 | "CHANVOL"
                 | "ROOM_LEVEL"
-        ) {
+        ) || (def.format == "PERCENT"
+            && matches!(
+                self.parameter.block.as_str(),
+                "stomp" | "mod" | "delay" | "reverb"
+            )) {
             shown.clamp(min, max)
         } else if (min..=max).contains(&shown) {
             shown
