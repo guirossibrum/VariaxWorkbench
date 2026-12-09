@@ -4037,6 +4037,40 @@ impl PodxtEditor {
 }
 
 impl FamilyTab for PodxtEditor {
+    fn sync_library_empty(&self) -> bool {
+        #[cfg(feature = "usb")]
+        {
+            self.live.connected()
+                && !self.live.has_session_library()
+                && !self.show_file_during_sync()
+        }
+        #[cfg(not(feature = "usb"))]
+        {
+            false
+        }
+    }
+    fn sync_labels(&self) -> Option<tabs::SyncLabels> {
+        Some(tabs::SyncLabels {
+            resource: "PODxt Live",
+            library: "library",
+            cancel: "Cancel library read",
+        })
+    }
+    fn show_file_during_sync(&self) -> bool {
+        self.stage.path.is_some() || self.pod_dirty() || self.pod_has_staged_edit()
+    }
+    #[cfg(feature = "usb")]
+    fn local_sync_phase(&self) -> Option<crate::editor::shell::sync_presentation::Phase> {
+        self.live.local_sync_phase()
+    }
+    #[cfg(feature = "usb")]
+    fn cancel_local_sync(&mut self) {
+        self.live.cancel_local_sync();
+    }
+    #[cfg(feature = "usb")]
+    fn observe_sync_pending(&mut self, pending: bool) {
+        self.live.observe_sync_pending(pending);
+    }
     fn general_preferences_changed(&mut self) {
         self.load_general_preferences();
     }
@@ -4118,7 +4152,10 @@ impl FamilyTab for PodxtEditor {
     fn history_while_busy(&self, action: HistoryAction) -> bool {
         #[cfg(feature = "usb")]
         {
-            self.stage_is_current() && self.live.pending_direct_undo_available(action)
+            (self.stage_is_current() && self.live.pending_direct_undo_available(action))
+                || (!self.stage_is_current()
+                    && self.stage.path.is_some()
+                    && self.live.file_edit_during_sync())
         }
         #[cfg(not(feature = "usb"))]
         {
@@ -4271,6 +4308,13 @@ impl FamilyTab for PodxtEditor {
         self.live.menu_busy()
     }
     #[cfg(feature = "usb")]
+    fn file_menu_busy(&self) -> bool {
+        self.live.menu_busy()
+            && !(self.stage.path.is_some()
+                && !self.stage_is_current()
+                && self.live.file_edit_during_sync())
+    }
+    #[cfg(feature = "usb")]
     fn wait_for_live_send(&mut self) -> bool {
         self.live.wait_for_live_send()
     }
@@ -4304,7 +4348,9 @@ impl FamilyTab for PodxtEditor {
     }
     #[cfg(feature = "usb")]
     fn cancel_connection_sync(&mut self) {
-        self.live.cancel_connection_sync();
+        if self.live.cancel_connection_sync() {
+            self.cancel_initial_refresh_decision();
+        }
     }
     fn poll(&mut self, _ctx: &egui::Context) {
         let pointer_released = !_ctx.input(|input| input.pointer.any_down());

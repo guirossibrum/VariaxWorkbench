@@ -786,6 +786,19 @@ impl PodxtEditor {
     }
 
     #[cfg(feature = "usb")]
+    pub(super) fn cancel_initial_refresh_decision(&mut self) {
+        self.stage.initial_refresh_attachment = None;
+        self.stage.initial_refresh_decision = None;
+        self.stage.pending_initial_refresh = false;
+        if matches!(
+            self.stage.pending_filename,
+            Some((StageSave::InitialRefresh, _))
+        ) {
+            self.stage.pending_filename = None;
+        }
+    }
+
+    #[cfg(feature = "usb")]
     pub(super) fn advance_initial_refresh(&mut self, ctx: &egui::Context) {
         use variax_workbench::podxt_initial_refresh::Next;
         let Some(decision) = self.stage.initial_refresh_decision.as_mut() else {
@@ -1230,11 +1243,9 @@ impl PodxtEditor {
                     Ok(Some((tone, packs))) => Some((CURRENT_STAGE, tone, packs)),
                     Ok(None) => {
                         self.stage_connection(ui, true);
-                        ui.label(
-                            self.live
-                                .pending_reply_message()
-                                .unwrap_or("Reading the playing tone…"),
-                        );
+                        if let Some(message) = self.live.pending_reply_message() {
+                            ui.label(message);
+                        }
                         if self.live.draft_counts() != (0, 0) {
                             self.stage_side_library(ui, true);
                         }
@@ -1318,10 +1329,10 @@ impl PodxtEditor {
         ui.horizontal_wrapped(|ui| {
             ui.menu_button("File actions", |ui| {
                 #[cfg(feature = "usb")]
-                {
+                ui.add_enabled_ui(!self.live.menu_busy(), |ui| {
                     self.edit_buffer_menu(ui);
                     self.patch_transfer_commands(ui);
-                }
+                });
                 if ui
                     .button("Open file editor")
                     .podxt_clicked(PodxtAction::OpenFileEditor)
@@ -2657,7 +2668,7 @@ impl PodxtEditor {
         }
     }
 
-    fn edit_stage_value(
+    pub(super) fn edit_stage_value(
         &mut self,
         index: usize,
         row: &PodControl<'_>,

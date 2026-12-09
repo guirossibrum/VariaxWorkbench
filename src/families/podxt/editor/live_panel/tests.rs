@@ -10,6 +10,61 @@ fn refresh_program_snapshot_distinguishes_missing_result_from_no_program() {
     snapshot.apply(ReadUpdate::RefreshProgram(Some(channel)), Instant::now());
     assert_eq!(snapshot.refresh_program, Some(Some(channel)));
 }
+
+#[test]
+fn open_pod_file_can_be_edited_and_saved_during_connection_read() {
+    let ctx = egui::Context::default();
+    let (mut app, _) = connected_fixture(&ctx);
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Offline.l6t");
+    let tone = pod_preset::PodTone::new_podxt_tone("Offline").unwrap();
+    let original = tone.into_bytes();
+    std::fs::write(&path, &original).unwrap();
+    let editor = app.podxt_mut();
+    editor
+        .open_stage_startup_file(path.clone(), original.clone())
+        .unwrap();
+    editor.live.worker = Some(Worker {
+        command: ReadCommand::RefreshProgram,
+        log: None,
+        device: editor.live.device.clone().unwrap(),
+        stop: Arc::new(AtomicBool::new(false)),
+        snapshot: Arc::new(Mutex::new(Snapshot::default())),
+        acquired: Some(Arc::new(AtomicBool::new(true))),
+        thread: None,
+    });
+    editor.live.shared_sync_pending = true;
+    assert!(editor.menu_busy());
+    assert!(!editor.file_menu_busy());
+    editor
+        .live
+        .start(ReadCommand::Current, &ctx, PodxtCommandInput::Other);
+    assert_eq!(
+        editor.live.worker.as_ref().unwrap().command,
+        ReadCommand::RefreshProgram
+    );
+    assert!(
+        editor
+            .live
+            .message
+            .as_deref()
+            .unwrap()
+            .contains("unavailable")
+    );
+    let rows = editor.pod_library.tone(0).unwrap().table_controls(0);
+    let row = rows
+        .iter()
+        .find(|row| row.parameter.key == "DELAY_PREPOST")
+        .unwrap();
+    editor.edit_stage_value(0, row, if row.bits == Some(0) { 1 } else { 0 });
+    assert!(editor.pod_dirty());
+    assert!(editor.history_while_busy(variax_workbench::HistoryAction::Undo));
+    app.test_action(|editor: &mut PodxtEditor, services| {
+        editor.save_stage_command(&ctx, services, false);
+    });
+    assert_ne!(std::fs::read(&path).unwrap(), original);
+    assert!(app.podxt().menu_busy());
+}
 use crate::editor::detection::{PresenceSource, SimulatedGuitar, SimulatedJob, SimulatedOutcome};
 use crate::editor::tests::recording_frame;
 use line6_devices::family::podxt::{EDIT_BUFFER_LEN, PodxtRequest, StoredTone};

@@ -99,6 +99,7 @@ pub(super) struct LivePanel {
     historical_playing: Option<podxt::EditorBuffer>,
     show_values: bool,
     initial_refresh: bool,
+    shared_sync_pending: bool,
     initial_program_ready: Option<Option<Location>>,
     confirm_refresh: Option<CommandLog>,
     sync_result: Option<SyncUpdate>,
@@ -541,6 +542,31 @@ impl LivePanel {
         self.foreground_menu_busy()
     }
 
+    pub(super) fn file_edit_during_sync(&self) -> bool {
+        self.shared_sync_pending
+            && self
+                .worker
+                .as_ref()
+                .is_some_and(|worker| worker.acquired.is_some() && requires_library(worker.command))
+            && !self.direct_busy()
+            && !self.editor.menu_busy()
+            && !self.editor.background_send()
+            && !self.store.busy()
+            && self.patch_job.is_none()
+            && !self.patch_prompt
+            && !self.locker.busy()
+            && {
+                #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+                {
+                    self.follow_read.is_none()
+                }
+                #[cfg(not(any(test, target_os = "linux", target_os = "macos")))]
+                {
+                    true
+                }
+            }
+    }
+
     pub(super) fn busy_for_close(&self) -> bool {
         self.foreground_menu_busy() || self.editor.background_send()
     }
@@ -590,6 +616,34 @@ impl LivePanel {
             || self.editor.shows_read_progress()
             || self.store.busy()
             || self.locker.busy()
+    }
+
+    pub(super) fn local_sync_phase(
+        &self,
+    ) -> Option<crate::editor::shell::sync_presentation::Phase> {
+        use crate::editor::shell::sync_presentation::Phase;
+        let worker = self
+            .worker
+            .as_ref()
+            .filter(|worker| worker.acquired.is_none() && requires_library(worker.command))?;
+        Some(if worker.stop.load(Ordering::Acquire) {
+            Phase::Cancelling
+        } else {
+            Phase::Reading {
+                done: worker.library_progress().unwrap_or(0),
+                total: library_total(worker.command),
+            }
+        })
+    }
+
+    pub(super) fn cancel_local_sync(&self) {
+        if let Some(worker) = self
+            .worker
+            .as_ref()
+            .filter(|worker| worker.acquired.is_none() && requires_library(worker.command))
+        {
+            worker.cancel_action(PodxtAction::CancelLibraryRead, None);
+        }
     }
 
     pub(super) fn begin_close(&mut self) {
@@ -1171,12 +1225,21 @@ impl LivePanel {
         })
     }
 
-    pub(super) fn cancel_connection_sync(&self) {
+    /// Returns true when there is no in-flight link left to release.
+    pub(super) fn cancel_connection_sync(&mut self) -> bool {
         if let Some(worker) = &self.worker
             && worker.acquired.is_some()
         {
             worker.cancel_action(PodxtAction::CancelLibraryRead, None);
+            return false;
         }
+        if self.patch_job.is_some() {
+            self.stop_patch();
+            return false;
+        }
+        self.initial_program_ready = None;
+        self.initial_refresh_failed("PODxt Live read cancelled.".into());
+        true
     }
 
     fn update_playing(&mut self, buffer: podxt::EditorBuffer) {
@@ -2090,6 +2153,9 @@ impl LivePanel {
     }
 
     fn refresh_button(&mut self, ui: &mut egui::Ui, enabled: bool) {
+        if self.shared_sync_pending {
+            return;
+        }
         let command = self.refresh_command();
         let button = ui
             .add_enabled(
@@ -2127,6 +2193,16 @@ impl LivePanel {
                 log.finish(Disposition::Cancelled);
             }
         }
+    }
+
+    pub(super) fn observe_sync_pending(&mut self, pending: bool) {
+        if pending
+            && !self.shared_sync_pending
+            && let Some(log) = self.confirm_refresh.take()
+        {
+            log.finish(Disposition::Cancelled);
+        }
+        self.shared_sync_pending = pending;
     }
 
     fn can_refresh_current(&self) -> bool {
@@ -3069,16 +3145,6 @@ impl LivePanel {
         if self.snapshot.tuner_mode {
             ui.weak("Tuner active on POD");
         }
-        if let Some(worker) = &self.worker
-            && requires_library(worker.command)
-            && let Some(count) = worker.library_progress()
-        {
-            let total = library_total(worker.command);
-            ui.weak(format!("Reading library · {count}/{total}"));
-            if ui.button("Cancel library read").clicked() {
-                worker.cancel_action(PodxtAction::CancelLibraryRead, None);
-            }
-        }
         self.editor.status(ui);
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if self.pending_direct_undo().is_some() {
@@ -3213,27 +3279,6 @@ impl LivePanel {
                     .send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
             }
             self.recall(slot, ui.ctx());
-        }
-        if let Some(worker) = &self.worker
-            && requires_library(worker.command)
-        {
-            let count = worker.library_progress().unwrap_or(0);
-            let total = library_total(worker.command);
-            let label = if matches!(worker.command, ReadCommand::Refresh { .. }) {
-                "Refreshing library"
-            } else {
-                "Reading full library"
-            };
-            ui.weak(format!("{label} · {count}/{total}"));
-            if ui
-                .add_enabled(
-                    !worker.stop.load(Ordering::Acquire),
-                    egui::Button::new("Cancel library read"),
-                )
-                .podxt_cancelled(PodxtAction::CancelLibraryRead)
-            {
-                worker.stop.store(true, Ordering::Release);
-            }
         }
         if let Some(message) = &self.message {
             ui.weak(message);

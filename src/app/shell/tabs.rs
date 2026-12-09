@@ -217,6 +217,13 @@ impl SyncRetry {
 pub(super) const PODXT_SYNC_RESOURCE: &str = "the PODxt Live connection";
 
 #[derive(Clone, Copy)]
+pub(super) struct SyncLabels {
+    pub resource: &'static str,
+    pub library: &'static str,
+    pub cancel: &'static str,
+}
+
+#[derive(Clone, Copy)]
 pub(super) enum EditorWindow {
     Editor,
     ShowLibrarian,
@@ -224,6 +231,22 @@ pub(super) enum EditorWindow {
 }
 
 pub(super) trait FamilyTab: std::any::Any {
+    fn sync_labels(&self) -> Option<SyncLabels> {
+        None
+    }
+    fn sync_library_empty(&self) -> bool {
+        false
+    }
+    fn show_file_during_sync(&self) -> bool {
+        false
+    }
+    fn local_sync_phase(&self) -> Option<crate::editor::shell::sync_presentation::Phase> {
+        None
+    }
+    fn cancel_local_sync(&mut self) {
+        self.cancel_operation();
+    }
+    fn observe_sync_pending(&mut self, _pending: bool) {}
     fn general_preferences_changed(&mut self) {}
 
     fn editor_window(&mut self, _ctx: &egui::Context, _window: EditorWindow) -> bool {
@@ -323,6 +346,10 @@ pub(super) trait FamilyTab: std::any::Any {
     /// Foreground work that blocks editor commands. Live sends still hold the device busy.
     fn menu_busy(&self) -> bool {
         self.busy()
+    }
+    /// Foreground work that blocks local file commands.
+    fn file_menu_busy(&self) -> bool {
+        self.menu_busy()
     }
     fn wait_for_live_send(&mut self) -> bool {
         false

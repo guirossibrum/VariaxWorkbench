@@ -37,6 +37,7 @@ src/app/shell/mod.rs start_card Sense::click
 src/app/shell/mod.rs toolbar_command Button::new
 src/app/shell/mod.rs Workbench::wb2_quit_dialog button_input*2
 src/app/shell/session_log_panel.rs SessionLogPanel::show Button::new*2 clicked*2 open(&mut)
+src/app/shell/sync_presentation.rs show button button_input
 src/families/hd500x/editor/logging.rs HdEditor::record_hd_menu button_input
 src/families/hd500x/editor/logging.rs HdEditor::record_hd_slider dragged
 src/families/hd500x/editor/logging.rs hd_option button_input selectable_value
@@ -58,8 +59,7 @@ src/families/podxt/editor/live_panel.rs LivePanel::device_check_panel Button::se
 src/families/podxt/editor/live_panel.rs LivePanel::refresh_button Button::new button*2 click_input should_close
 src/families/podxt/editor/live_panel.rs LivePanel::show_advanced Button::new*2 click_input*2 collapsing
 src/families/podxt/editor/live_panel.rs LivePanel::show_current_store Button::new
-src/families/podxt/editor/live_panel.rs LivePanel::show_locker Button::new
-src/families/podxt/editor/live_panel.rs LivePanel::stage_status button*2 clicked
+src/families/podxt/editor/live_panel.rs LivePanel::stage_status button
 src/families/podxt/editor/live_panel.rs LivePanel::toolbar Button::new*3 button click_input*2
 src/families/podxt/editor/live_panel.rs LivePanel::tuner_command Button::new click_input
 src/families/podxt/editor/live_panel.rs LivePanel::tuner_shortcut consume_shortcut
