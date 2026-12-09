@@ -20,6 +20,7 @@ struct Fake {
     elapsed: Duration,
     writes: Arc<AtomicUsize>,
     wait_after: Option<usize>,
+    wait_gate: Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
 }
 
 impl Link for Fake {
@@ -50,8 +51,12 @@ impl Link for Fake {
         Ok(())
     }
     fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
-        if self.wait_after == Some(self.writes.load(Ordering::SeqCst)) && self.inbox.is_empty() {
-            std::thread::sleep(Duration::from_millis(1));
+        if self.wait_after == Some(self.writes.load(Ordering::SeqCst))
+            && self.inbox.is_empty()
+            && let Some((entered, resume)) = self.wait_gate.take()
+        {
+            entered.send(()).unwrap();
+            resume.recv().unwrap();
         }
         self.elapsed += wait.min(Duration::from_millis(4));
         Ok(self.inbox.pop_front())
@@ -70,6 +75,7 @@ fn fake(writes: Arc<AtomicUsize>, wait_after: Option<usize>) -> Fake {
         elapsed: Duration::ZERO,
         writes,
         wait_after,
+        wait_gate: None,
     }
 }
 
@@ -119,21 +125,17 @@ fn cancellation_during_wait_finishes_unverified_after_release() {
     let writes = Arc::new(AtomicUsize::new(0));
     let released = Arc::new(AtomicUsize::new(0));
     let release_count = Arc::clone(&released);
-    let worker = DownloadWorker::start(
-        fake(Arc::clone(&writes), Some(4)),
-        Policy,
-        0x0223_0000,
-        move |_| {
-            release_count.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        },
-    );
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while writes.load(Ordering::SeqCst) < 4 {
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::yield_now();
-    }
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+    let mut link = fake(Arc::clone(&writes), Some(4));
+    link.wait_gate = Some((entered_tx, resume_rx));
+    let worker = DownloadWorker::start(link, Policy, 0x0223_0000, move |_| {
+        release_count.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    });
+    entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(worker.cancel(), Message::CancelRequested);
+    resume_tx.send(()).unwrap();
     assert_eq!(
         worker
             .receiver
