@@ -434,10 +434,11 @@ impl Refresh {
                 worker_trace.observe_device(|| read(&attachment, &worker_stop, &worker_progress))
             })
             .map_err(|error| {
-                attempt.trace.connection(
+                attempt.trace.connection_reason(
                     route,
                     ConnectionStage::Publication,
                     ConnectionOutcome::Failed,
+                    ConnectionReason::SpawnRefused,
                 );
                 format!("Could not start Variax Refresh: {error}")
             })?;
@@ -1140,7 +1141,12 @@ impl VariaxEditor {
                 return Err(failure);
             }
             Err(failure) => {
-                publish(ConnectionOutcome::Failed);
+                attempt.trace.connection_reason(
+                    attempt.route,
+                    ConnectionStage::Publication,
+                    ConnectionOutcome::Failed,
+                    ConnectionReason::PublicationFailed,
+                );
                 self.error = Some(failure.message.clone());
                 self.status = "Guitar refresh did not complete. The open document was kept.".into();
                 return Err(failure);
@@ -3096,6 +3102,11 @@ pub(super) mod tests {
 
     #[test]
     fn a_failed_or_cancelled_refresh_keeps_the_existing_document_and_history() {
+        use variax_workbench::session_log::{Endpoint, SessionLog, Severity};
+        let folder = tempfile::tempdir().unwrap();
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(folder.path().to_owned()), Severity::Trace);
+        let trace = Operation::with_log(&log, Endpoint::Variax);
         let (ctx, mut app) = app();
         let editor = app.variax_mut();
         editor.change(|preset| preset.rename("Keep this"));
@@ -3106,7 +3117,7 @@ pub(super) mod tests {
             progress.store(19, Ordering::Relaxed);
             Err("Missing preset reply after 19 slots.".into())
         };
-        editor.request_refresh(partial, diagnostics::begin(), false);
+        editor.request_refresh(partial, trace, false);
         editor.confirm_refresh(Some(true), WidgetInput::Other);
         wait_for_completion(editor, &ctx);
         assert_eq!(
@@ -3137,5 +3148,16 @@ pub(super) mod tests {
         assert!(editor.refresh.attachment.is_none());
         attach(editor);
         assert!(editor.refresh.attachment.is_some());
+        drop(guard);
+        let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let rows: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert!(rows.iter().any(|row| row["stage"] == "publication"
+            && row["outcome"] == "failed"
+            && row["reason"] == "publication_failed"
+            && row["severity"] == "ERROR"));
+        assert!(!text.contains("Missing preset reply after 19 slots"));
     }
 }

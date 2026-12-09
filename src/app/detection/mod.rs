@@ -2245,7 +2245,12 @@ impl DetectionService {
                     Outcome::ListenerCleanupFailed | Outcome::PodIdentityReleaseFailed
                 )
             {
-                diagnostics::record(&trace, &job, ConnectionOutcome::CleanupFailed);
+                diagnostics::reason(
+                    &trace,
+                    &job,
+                    ConnectionOutcome::CleanupFailed,
+                    ConnectionReason::CleanupFailed,
+                );
             }
         }
         match outcome {
@@ -2268,7 +2273,12 @@ impl DetectionService {
             }
             Outcome::ListenerCleanupFailed => {
                 if !revoked && !quitting {
-                    diagnostics::record(&trace, &job, ConnectionOutcome::CleanupFailed);
+                    diagnostics::reason(
+                        &trace,
+                        &job,
+                        ConnectionOutcome::CleanupFailed,
+                        ConnectionReason::CleanupFailed,
+                    );
                 }
                 if let Some(bridge) = self.bridge_mut(&job.attachment) {
                     // No automatic exchange may follow an unchecked listener release.

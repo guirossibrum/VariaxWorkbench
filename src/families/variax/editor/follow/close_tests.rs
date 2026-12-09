@@ -562,6 +562,12 @@ fn exercise_close(case: CloseCase) {
         rows[1]["outcome"],
         if fail { "cleanup_failed" } else { "verified" }
     );
+    if fail {
+        assert_eq!(rows[1]["cleanup_cause"], "release_unconfirmed");
+        assert_eq!(rows[1]["reason"], reason);
+    } else {
+        assert!(rows[1].get("cleanup_cause").is_none());
+    }
 }
 
 #[test]

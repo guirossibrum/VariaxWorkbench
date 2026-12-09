@@ -1212,6 +1212,7 @@ fn failed_podxt_release_keeps_the_worker_route_and_suspends_detection() {
     ]) {
         assert_eq!(event["route"], route);
         assert_eq!(event["endpoint"], "podxt");
+        assert_eq!(event["reason"], "cleanup_failed");
     }
     assert!(!text.contains("1-1"));
 }
