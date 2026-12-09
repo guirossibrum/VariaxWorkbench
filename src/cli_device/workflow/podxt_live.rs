@@ -3,8 +3,10 @@
 use super::{Failure, State, Trace};
 use crate::{
     attachment_key::AttachmentKey,
-    hardware_gates::PodxtEditorWrite,
-    podxt_ordered::{AfterExchange, ChannelGeneration, RetainedLifecycle, StandaloneIngress},
+    hardware_gates::{Gate, PodxtEditorWrite, run_if_unlocked},
+    podxt_ordered::{
+        AfterExchange, ChannelGeneration, RetainedCompletion, RetainedLifecycle, StandaloneIngress,
+    },
 };
 use line6_devices::{
     family::podxt::{EditorBuffer, controls::direct_edit},
@@ -20,6 +22,7 @@ use std::{
 };
 
 /// The current playing buffer and the sole ordered route for one Live session.
+#[derive(Clone)]
 pub(in crate::cli_device) struct LiveHandle {
     pub initial: EditorBuffer,
     pub generation: Option<ChannelGeneration>,
@@ -29,14 +32,18 @@ pub(in crate::cli_device) struct LiveHandle {
 }
 
 impl LiveHandle {
-    /// Submit a direct edit only against the generation of its observed buffer.
-    pub fn submit<T: Send + 'static>(
+    pub fn mark_pending_reply(&self) {
+        self.ingress.pending_reply.store(true, Ordering::Release);
+    }
+    /// Start an edit without blocking the input loop while the receiver sends it.
+    pub fn start<T: Send + 'static>(
         &self,
         generation: ChannelGeneration,
         run: impl FnOnce(&mut Session<'_, &mut dyn Link>) -> Result<T, String> + Send + 'static,
-    ) -> Result<T, Failure> {
+    ) -> Result<LiveTicket<T>, Failure> {
         direct_edit::admission().map_err(Failure::refused)?;
         PodxtEditorWrite::run(|| {
+            let ingress = Arc::clone(&self.ingress);
             let ticket = self
                 .ingress
                 .ordered
@@ -44,37 +51,186 @@ impl LiveHandle {
                     generation.clone(),
                     PodxtEditorWrite,
                     Some(self.trace.clone()),
-                    move |session, _| run(session).map(AfterExchange::Retain),
+                    move |session, _| {
+                        run_if_unlocked(Gate::OsDiscovery, || {
+                            run_if_unlocked(Gate::CurrentSettingsRead, || {
+                                if ingress.pending_reply.load(Ordering::Acquire) {
+                                    return Err("An earlier PODxt reply may still be pending. Reconnect the PODxt Live.".into());
+                                }
+                                run(session).map(AfterExchange::Retain)
+                            })
+                        })
+                    },
                 )
                 .ok_or_else(|| "The retained PODxt receiver is unavailable.".to_string())?;
-            loop {
-                match ticket.try_result() {
-                    Err(mpsc::TryRecvError::Empty) => std::thread::sleep(Duration::from_millis(10)),
-                    Err(mpsc::TryRecvError::Disconnected) | Ok(None) => {
-                        return Err("The retained PODxt receiver stopped before completion.".into());
-                    }
-                    Ok(Some(result)) => {
-                        let value = result?;
-                        if self
-                            .ingress
-                            .ordered
-                            .channel_generation(&self.attachment)
-                            .as_ref()
-                            != Some(&generation)
-                        {
-                            return Err(
-                                "The PODxt channel or attachment changed before completion.".into(),
-                            );
-                        }
-                        return Ok(value);
-                    }
-                }
-            }
+            Ok(LiveTicket {
+                ticket,
+                generation,
+                ingress: Arc::clone(&self.ingress),
+                attachment: self.attachment.clone(),
+            })
         })
         .map_err(|detail| Failure {
             state: State::Incomplete,
             detail,
         })
+    }
+
+    /// Submit a direct edit only against the generation of its observed buffer.
+    pub fn submit<T: Send + 'static>(
+        &self,
+        generation: ChannelGeneration,
+        run: impl FnOnce(&mut Session<'_, &mut dyn Link>) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, Failure> {
+        let ticket = self.start(generation, run)?;
+        loop {
+            if let Some(result) = ticket.poll() {
+                return result;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// The GUI's synchronous path when the initial buffer has stale provenance.
+    pub fn submit_synchronous<T: Send + 'static>(
+        &self,
+        run: impl FnOnce(&mut Session<'_, &mut dyn Link>) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, Failure> {
+        direct_edit::admission().map_err(Failure::refused)?;
+        PodxtEditorWrite::run(|| {
+            let ingress = Arc::clone(&self.ingress);
+            self.ingress
+                .ordered
+                .submit_retained(
+                    &self.attachment,
+                    PodxtEditorWrite,
+                    Some(self.trace.clone()),
+                    Duration::ZERO,
+                    || false,
+                    move |session, _| {
+                        run_if_unlocked(Gate::OsDiscovery, || {
+                            run_if_unlocked(Gate::CurrentSettingsRead, || {
+                                if ingress.pending_reply.load(Ordering::Acquire) {
+                                    return Err("An earlier PODxt reply may still be pending. Reconnect the PODxt Live.".into());
+                                }
+                                run(session).map(AfterExchange::Retain)
+                            })
+                        })
+                    },
+                )
+                .unwrap_or_else(|| Err("The retained PODxt receiver is unavailable.".into()))
+        })
+        .map_err(|detail| Failure {
+            state: State::Incomplete,
+            detail,
+        })
+    }
+}
+
+pub(in crate::cli_device) struct LiveTicket<T> {
+    ticket: RetainedCompletion<T>,
+    generation: ChannelGeneration,
+    ingress: Arc<StandaloneIngress>,
+    attachment: AttachmentKey,
+}
+
+impl<T> LiveTicket<T> {
+    pub fn poll(&self) -> Option<Result<T, Failure>> {
+        let result = match self.ticket.try_result() {
+            Err(mpsc::TryRecvError::Empty) => return None,
+            Err(mpsc::TryRecvError::Disconnected) | Ok(None) => {
+                Err("The retained PODxt receiver stopped before completion.".to_string())
+            }
+            Ok(Some(result)) => result.and_then(|value| {
+                if self
+                    .ingress
+                    .ordered
+                    .channel_generation(&self.attachment)
+                    .as_ref()
+                    == Some(&self.generation)
+                {
+                    Ok(value)
+                } else {
+                    Err("The PODxt channel or attachment changed before completion.".into())
+                }
+            }),
+        };
+        Some(result.map_err(|detail| Failure {
+            state: State::Incomplete,
+            detail,
+        }))
+    }
+}
+
+/// Own the lease and receiver on a worker until the CLI leaves Live mode.
+#[cfg(not(test))]
+pub(in crate::cli_device) struct NativeLiveManager {
+    pub handle: LiveHandle,
+    pub location: super::Location,
+    stop: mpsc::Sender<()>,
+    worker: Option<std::thread::JoinHandle<Result<(), Failure>>>,
+}
+
+#[cfg(not(test))]
+impl NativeLiveManager {
+    pub fn open(unit: Option<&str>, trace: &Trace) -> Result<Self, Failure> {
+        let unit = unit.map(str::to_owned);
+        let trace = trace.clone();
+        let (ready, receive) = mpsc::sync_channel(1);
+        let (stop, stopped) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            super::podxt_session::with_live_session(
+                unit.as_deref(),
+                &trace,
+                crate::cli_device::system_inventory,
+                &crate::cli_device::native::Native,
+                |handle, location| {
+                    ready
+                        .send((handle.clone(), location))
+                        .map_err(|_| Failure::refused("The Live caller stopped."))?;
+                    let _ = stopped.recv();
+                    Ok(())
+                },
+            )
+        });
+        match receive.recv() {
+            Ok((handle, location)) => Ok(Self {
+                handle,
+                location,
+                stop,
+                worker: Some(worker),
+            }),
+            Err(_) => match worker.join() {
+                Ok(Err(error)) => Err(error),
+                _ => Err(Failure::refused(
+                    "The retained PODxt session could not start.",
+                )),
+            },
+        }
+    }
+
+    pub fn close(mut self) -> Result<(), Failure> {
+        let _ = self.stop.send(());
+        self.worker
+            .take()
+            .expect("Live worker exists")
+            .join()
+            .unwrap_or_else(|_| {
+                Err(Failure {
+                    state: State::Incomplete,
+                    detail: "The retained PODxt session worker panicked.".into(),
+                })
+            })
+    }
+}
+
+#[cfg(not(test))]
+impl Drop for NativeLiveManager {
+    fn drop(&mut self) {
+        let _ = self.stop.send(());
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
     }
 }
 

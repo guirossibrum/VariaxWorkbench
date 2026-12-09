@@ -271,8 +271,53 @@ pub fn run(args: &[OsString]) -> Result<(), super::CommandError> {
         _ => return Err(usage()),
     };
     let _guard = session_log::start(crate::output_paths::log());
+    #[cfg(all(not(test), feature = "usb", target_os = "linux"))]
+    let mut retained: Option<super::workflow::podxt_live::NativeLiveManager> = None;
     let mut execute = |session: &mut Session, send: Send<'_>, trace: &Operation| {
         super::require_native_devices().map_err(|error| blocked(error.detail))?;
+        #[cfg(all(not(test), feature = "usb", target_os = "linux"))]
+        {
+            use super::workflow::{podxt_live::NativeLiveManager, podxt_session as workflow};
+            let failure = |failure: super::workflow::Failure| (Disposition::Failed, failure.detail);
+            if matches!(send, Send::EnterLive) {
+                if let Some(old) = retained.take() {
+                    old.close().map_err(failure)?;
+                }
+                let live = NativeLiveManager::open(unit, trace).map_err(failure)?;
+                let message =
+                    workflow::accept_live_initial(session, live.location.clone(), &live.handle);
+                retained = Some(live);
+                return Ok(message);
+            }
+            if matches!(send, Send::Direct(_) | Send::History(_))
+                && let Some(live) = retained.as_ref()
+            {
+                let (before, transaction) =
+                    workflow::prepare_live_direct(session, send).map_err(failure)?;
+                let amp_defaults = !session.keep_amp_settings;
+                let handle = live.handle.clone();
+                let run = move |session: &mut line6_devices::session::Session<
+                    '_,
+                    &mut dyn line6_devices::session::Link,
+                >| {
+                    let mut outstanding = false;
+                    let result = transaction.send(session, amp_defaults, &mut outstanding);
+                    if outstanding {
+                        handle.mark_pending_reply();
+                    }
+                    result
+                };
+                let after = match live.handle.generation.clone() {
+                    Some(generation) => live.handle.submit(generation, run),
+                    None => live.handle.submit_synchronous(run),
+                }
+                .map_err(failure)?;
+                return Ok(workflow::accept_live_direct(session, send, before, after));
+            }
+            if let Some(live) = retained.take() {
+                live.close().map_err(failure)?;
+            }
+        }
         #[cfg(all(
             not(test),
             feature = "usb",
@@ -302,11 +347,19 @@ pub fn run(args: &[OsString]) -> Result<(), super::CommandError> {
     let trace = Operation::begin(Endpoint::Podxt);
     let output = io::stdout().lock();
     let errors = io::stderr().lock();
-    if let Some(input) = script {
+    let result = if let Some(input) = script {
         session.run(input, output, errors, &trace, &mut execute)
     } else {
         session.run(io::stdin().lock(), output, errors, &trace, &mut execute)
+    };
+    #[cfg(all(not(test), feature = "usb", target_os = "linux"))]
+    {
+        drop(execute);
+        if let Some(live) = retained.take() {
+            live.close().map_err(|failure| failure.detail)?;
+        }
     }
+    result
 }
 
 impl Session {

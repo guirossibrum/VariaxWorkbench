@@ -38,10 +38,15 @@ use crate::session_log::{
 type MidiSession<'a, 'link> = Session<'a, &'link mut dyn Link>;
 type Complete = Box<dyn FnOnce(CompletionBoundary)>;
 type InitialHook<'a> = &'a mut dyn FnMut(&mut MidiSession<'_, '_>) -> Result<(), String>;
+type InitialReady<'a> = &'a mut dyn FnMut() -> Result<(), String>;
 type PumpOptions<'a, 'b, 'c, Idle> = (
     Option<&'a dyn Fn(Notice)>,
     Idle,
-    Option<(InitialHook<'b>, &'c mut Option<String>)>,
+    Option<(
+        InitialHook<'b>,
+        Option<InitialReady<'b>>,
+        &'c mut Option<String>,
+    )>,
 );
 type Run<O> = Box<
     dyn FnOnce(
@@ -906,6 +911,28 @@ impl<O: SaveOwner + 'static> ReceiverFor<'_, O> {
         finish: impl FnOnce(L) -> Result<(), String>,
         initial: Option<InitialHook<'_>>,
     ) -> Result<(), String> {
+        self.run_unaccompanied_with_ready(
+            link,
+            cancelled,
+            yield_requested,
+            revalidate,
+            finish,
+            initial,
+            None,
+        )
+    }
+
+    /// Run a callback after the initial exchange has returned, before the offer.
+    pub fn run_unaccompanied_with_ready<'a, L: Link>(
+        self,
+        link: L,
+        cancelled: impl Fn() -> bool,
+        yield_requested: impl Fn() -> bool,
+        revalidate: impl Fn() -> Result<(), String>,
+        finish: impl FnOnce(L) -> Result<(), String>,
+        initial: Option<InitialHook<'a>>,
+        ready: Option<InitialReady<'a>>,
+    ) -> Result<(), String> {
         let owner = self.dispatch.own_receiver(self.attachment);
         let requested = || owner.close.requested.load(Ordering::Acquire);
         let complete = |result: Result<(), String>| {
@@ -929,7 +956,7 @@ impl<O: SaveOwner + 'static> ReceiverFor<'_, O> {
             (
                 None,
                 || Ok(false),
-                initial.map(|hook| (hook, &mut initial_error)),
+                initial.map(|hook| (hook, ready, &mut initial_error)),
             ),
         );
         let result = match (initial_error, release) {
@@ -1080,10 +1107,24 @@ impl<O: SaveOwner + 'static> ReceiverFor<'_, O> {
         self.dispatch
             .channel_generation
             .fetch_add(1, Ordering::AcqRel);
-        if let Some((hook, initial_error)) = initial {
+        let has_initial = initial.is_some();
+        if let Some((hook, ready, initial_error)) = initial {
             observe.passive.set(false);
             let result = hook(&mut session);
             observe.passive.set(true);
+            let result = result.and_then(|()| {
+                if stopping()
+                    || !self.saves.covers_stream()
+                    || self.pending_reply.load(Ordering::Acquire)
+                {
+                    return Err("The retained PODxt receiver stopped before readiness.".into());
+                }
+                self.dispatch.advertise(self.attachment, &send);
+                match ready {
+                    Some(ready) => ready(),
+                    None => Ok(()),
+                }
+            });
             if let Err(error) = result {
                 session.receive_gap();
                 self.dispatch.withdraw();
@@ -1097,7 +1138,10 @@ impl<O: SaveOwner + 'static> ReceiverFor<'_, O> {
                 );
             }
         }
-        if !stopping() && self.saves.covers_stream() && !self.pending_reply.load(Ordering::Acquire)
+        if !has_initial
+            && !stopping()
+            && self.saves.covers_stream()
+            && !self.pending_reply.load(Ordering::Acquire)
         {
             self.dispatch.advertise(self.attachment, &send);
         }
