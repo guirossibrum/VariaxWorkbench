@@ -640,6 +640,16 @@ impl VariaxEditor {
     }
 
     pub(super) fn live_control_changed(&mut self, edit: EditorAction, trace: &Operation) {
+        if matches!(
+            edit,
+            EditorAction::ParameterSwitch {
+                slot: super::WIRING,
+                parameter: 0x200005,
+                ..
+            }
+        ) {
+            return;
+        }
         let tuning_values = matches!(
             edit,
             EditorAction::TuningShift { .. }
@@ -2084,6 +2094,64 @@ mod tests {
                 assert_eq!(counts("coalesce"), 0);
             }
         }
+    }
+
+    #[test]
+    fn save_tone_checkbox_backfills_without_live_device_commands() {
+        use super::super::WIRING;
+        use egui::{Event, PointerButton, Pos2, Rect};
+        let (ctx, mut app) = app();
+        let editor = app.variax_mut();
+        editor.open_example();
+        let device = connect(editor, None);
+        assert!(editor.live_edit.ready(Action::Automatic));
+        editor.change(|preset| preset.set_parameter(WIRING, 0x200005, 0, 0));
+        editor.live_selection_followed();
+        editor.follow.test_tone_position(31, Instant::now());
+        let frame = |editor: &mut VariaxEditor, events| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(400., 200.))),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        editor.boolean_control(ui, WIRING, 0x200005, "Save tone-knob position");
+                    });
+                },
+            )
+        };
+        let output = frame(editor, vec![]);
+        let pos = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Save tone-knob position" => {
+                    Some(text.galley.rect.translate(text.pos.to_vec2()).center())
+                }
+                _ => None,
+            })
+            .unwrap();
+        for pressed in [true, false] {
+            let _ = frame(
+                editor,
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ],
+            );
+        }
+        assert_eq!(editor.integer(WIRING, 0x200005), Some(1));
+        assert_eq!(editor.float(WIRING, 0x200004), Some(31.0 / 127.0));
+        editor.advance_edit_buffer();
+        assert!(editor.live_edit.queued.is_empty());
+        assert!(device.calls.lock().unwrap().is_empty());
     }
 
     #[test]
