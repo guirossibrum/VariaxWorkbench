@@ -33,10 +33,19 @@ pub(crate) struct PodxtSaveIngress {
     state: Mutex<SaveState>,
     initial_refresh_decision: AtomicBool,
     trace: variax_workbench::session_log::Operation,
+    receiver_gap: Mutex<ReceiverGap>,
     #[cfg(test)]
     trace_override: Mutex<Option<variax_workbench::session_log::Operation>>,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub ordered: super::ordered::Dispatch,
+}
+
+#[cfg(feature = "usb")]
+#[derive(Default)]
+struct ReceiverGap {
+    cause: Option<variax_workbench::session_log::PodxtSaveGapCause>,
+    invalidated: bool,
+    generation: u64,
 }
 
 #[cfg(feature = "usb")]
@@ -48,6 +57,7 @@ impl Default for PodxtSaveIngress {
             trace: variax_workbench::session_log::Operation::begin(
                 variax_workbench::session_log::Endpoint::Podxt,
             ),
+            receiver_gap: Mutex::default(),
             #[cfg(test)]
             trace_override: Mutex::default(),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -87,6 +97,35 @@ impl SaveOwner for PodxtSaveIngress {
 
 #[cfg(feature = "usb")]
 impl PodxtSaveIngress {
+    pub fn receiver_gap_start(&self, cause: variax_workbench::session_log::PodxtSaveGapCause) {
+        use variax_workbench::session_log::PodxtSaveGapPhase;
+        let mut gap = self.receiver_gap.lock().expect("PODxt receiver gap");
+        if !gap.invalidated && gap.cause.is_none() {
+            gap.cause = Some(cause);
+            self.trace()
+                .podxt_save_gap(PodxtSaveGapPhase::Started, cause);
+        }
+    }
+
+    pub fn receiver_gap_generation(&self) -> u64 {
+        self.receiver_gap
+            .lock()
+            .expect("PODxt receiver gap")
+            .generation
+    }
+
+    pub fn receiver_gap_end(&self, generation: u64) {
+        use variax_workbench::session_log::PodxtSaveGapPhase;
+        let mut gap = self.receiver_gap.lock().expect("PODxt receiver gap");
+        if gap.generation != generation {
+            return;
+        }
+        gap.invalidated = false;
+        if let Some(cause) = gap.cause.take() {
+            self.trace().podxt_save_gap(PodxtSaveGapPhase::Ended, cause);
+        }
+    }
+
     pub fn set_initial_refresh_decision(&self, pending: bool) {
         self.initial_refresh_decision
             .store(pending, Ordering::Release);
@@ -142,6 +181,16 @@ impl PodxtSaveIngress {
     }
 
     pub fn interrupt(&self) {
+        {
+            use variax_workbench::session_log::PodxtSaveGapPhase;
+            let mut gap = self.receiver_gap.lock().expect("PODxt receiver gap");
+            gap.invalidated = true;
+            gap.generation = gap.generation.wrapping_add(1);
+            if let Some(cause) = gap.cause.take() {
+                self.trace()
+                    .podxt_save_gap(PodxtSaveGapPhase::AttachmentInvalidated, cause);
+            }
+        }
         {
             let mut state = self.state.lock().expect("PODxt save ingress");
             state.follow.clear();
@@ -328,6 +377,64 @@ pub(super) fn read_notices(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "usb")]
+    #[test]
+    fn receiver_gap_trace_preserves_cause_until_verified_reopen() {
+        use variax_workbench::session_log::{PodxtSaveGapCause, SessionLog, Severity};
+        let root = tempfile::tempdir().unwrap();
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(root.path().into()), Severity::Trace);
+        let ingress = Arc::new(PodxtSaveIngress::default());
+        ingress.use_session_log(&log);
+        ingress.receiver_gap_start(PodxtSaveGapCause::ForegroundYield);
+        ingress.receiver_gap_start(PodxtSaveGapCause::ListenerStopped);
+        let generation = ingress.receiver_gap_generation();
+        ingress.receiver_gap_end(generation);
+        ingress.receiver_gap_end(generation);
+        drop(guard);
+        let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let events: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .filter(|row: &serde_json::Value| row["category"] == "podxt_save_gap")
+            .collect();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0]["phase"], "started");
+        assert_eq!(events[1]["phase"], "ended");
+        assert!(events.iter().all(|row| row["cause"] == "foreground_yield"));
+    }
+
+    #[cfg(feature = "usb")]
+    #[test]
+    fn replaced_receiver_terminates_open_gap_without_claiming_reopen() {
+        use variax_workbench::session_log::{PodxtSaveGapCause, SessionLog, Severity};
+        let root = tempfile::tempdir().unwrap();
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(root.path().into()), Severity::Trace);
+        let old = Arc::new(PodxtSaveIngress::default());
+        old.use_session_log(&log);
+        let old_generation = old.receiver_gap_generation();
+        old.receiver_gap_start(PodxtSaveGapCause::ForegroundYield);
+        old.interrupt();
+        // An old worker can finish after invalidation; it must not reopen the gap.
+        old.receiver_gap_end(old_generation);
+        old.receiver_gap_start(PodxtSaveGapCause::ListenerStopped);
+        let replacement = Arc::new(PodxtSaveIngress::default());
+        replacement.use_session_log(&log);
+        replacement.receiver_gap_end(replacement.receiver_gap_generation());
+        drop(guard);
+        let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let events: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .filter(|row: &serde_json::Value| row["category"] == "podxt_save_gap")
+            .collect();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0]["phase"], "started");
+        assert_eq!(events[1]["phase"], "attachment_invalidated");
+        assert!(events.iter().all(|row| row["cause"] == "foreground_yield"));
+    }
 
     #[cfg(feature = "usb")]
     #[test]

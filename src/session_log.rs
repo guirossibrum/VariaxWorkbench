@@ -814,6 +814,21 @@ pub enum PodxtSaveNotificationPhase {
 
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
+pub enum PodxtSaveGapCause {
+    ForegroundYield,
+    ListenerStopped,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PodxtSaveGapPhase {
+    Started,
+    Ended,
+    AttachmentInvalidated,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
 enum PodxtSaveBoundary {
     ObserverBookkeeping,
 }
@@ -1048,6 +1063,10 @@ enum Event {
         boundary: PodxtSaveBoundary,
         bank: &'static str,
         slot_index: u16,
+    },
+    PodxtSaveGap {
+        phase: PodxtSaveGapPhase,
+        cause: PodxtSaveGapCause,
     },
     PodxtSaveSelection {
         target: PodxtChannel,
@@ -1496,6 +1515,10 @@ impl Operation {
                 slot_index: slot.index(),
             },
         );
+    }
+
+    pub fn podxt_save_gap(&self, phase: PodxtSaveGapPhase, cause: PodxtSaveGapCause) {
+        self.record(Severity::Trace, Event::PodxtSaveGap { phase, cause });
     }
 
     /// Link a selection operation to the same attachment's save observer.
