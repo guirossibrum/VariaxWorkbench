@@ -12367,3 +12367,45 @@ fn remaining_numeric_domains_clip_and_map_source_ranges() {
         assert!((control.displayed(bits).unwrap() - (min + max) / 2.0).abs() < 0.00001);
     }
 }
+
+#[test]
+fn missing_models_and_records_use_source_sentinels_and_preserve_edits() {
+    // L6SharcToneParamMap.GetModelForGroup/GetModelParamForGroup and
+    // L6Model.FindParam(create=true) create absent objects for PODxt.
+    for (key, bits, slot, expected_model) in [
+        ("DRIVE", 0.5_f32.to_bits(), 0x0003_0000, u32::MAX),
+        ("MIC_MODEL", 1, 0x0003_0001, u32::MAX),
+        ("COMP_GAIN", 0.5_f32.to_bits(), 0x0005_0000, 0x020b_0001),
+        ("EQ_GAIN1", 0.5_f32.to_bits(), 0x0003_0004, 0x020c_0002),
+        ("WAH_POSITION", 0.5_f32.to_bits(), 0x0002_0002, 0x0206_0000),
+        (
+            "VOL_PEDAL_LEVEL",
+            0.5_f32.to_bits(),
+            0x0002_0001,
+            0x0207_0000,
+        ),
+        ("MOD_SPEED", 0.5_f32.to_bits(), 0x0002_0004, u32::MAX),
+        ("DELAY_TIME", 0.5_f32.to_bits(), 0x0002_0005, u32::MAX),
+        ("REVERB_MIX", 0.5_f32.to_bits(), 0x0002_0006, u32::MAX),
+    ] {
+        let mut tone = table_test_tone();
+        assert_eq!(tone.editor_control(key, 15).unwrap().bits, None, "{key}");
+        tone.set_table_parameter(key, bits)
+            .unwrap_or_else(|error| panic!("{key}: {}", error.detail()));
+        assert_eq!(
+            tone.editor_control(key, 15).unwrap().bits,
+            Some(bits),
+            "{key}"
+        );
+        assert_eq!(
+            tone.models
+                .iter()
+                .find(|model| model.slot == slot)
+                .unwrap()
+                .model_id,
+            expected_model,
+            "{key}"
+        );
+        assert_eq!(PodTone::parse(tone.as_bytes().to_vec()).unwrap(), tone);
+    }
+}

@@ -2637,3 +2637,39 @@ fn remaining_numeric_domains_cli_clip_and_preserve_source() {
         }
     }
 }
+
+#[test]
+fn cli_edit_creates_missing_model_and_parameter_with_source_sentinel() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("empty-patch.l6t");
+    let output = temp.path().join("edited.l6t");
+    let mut bytes = PodTone::new_podxt_tone("Empty patch").unwrap().into_bytes();
+    let patch = bytes.windows(4).position(|part| part == b"PATC").unwrap();
+    let length = u32::from_be_bytes(bytes[patch - 4..patch].try_into().unwrap()) as usize;
+    let removed = length - 4;
+    bytes.drain(patch + 4..patch + length);
+    bytes[patch - 4..patch].copy_from_slice(&4_u32.to_be_bytes());
+    let root = u32::from_be_bytes(bytes[4..8].try_into().unwrap());
+    bytes[4..8].copy_from_slice(&(root - removed as u32).to_be_bytes());
+    let tone = PodTone::parse(bytes.clone()).unwrap();
+    assert_eq!(tone.editor_control("DRIVE", 15).unwrap().bits, None);
+    fs::write(&source, &bytes).unwrap();
+    success(cli([
+        "edit",
+        source.to_str().unwrap(),
+        output.to_str().unwrap(),
+        "--set",
+        "DRIVE",
+        "50",
+    ]));
+    let edited = PodTone::parse(fs::read(output).unwrap()).unwrap();
+    assert_eq!(
+        edited.editor_control("DRIVE", 15).unwrap().bits,
+        Some(0.5_f32.to_bits())
+    );
+    assert_eq!(
+        edited.editor_control("AMP_MODEL", 15).unwrap().bits,
+        Some(u32::MAX)
+    );
+    assert_eq!(fs::read(source).unwrap(), bytes);
+}

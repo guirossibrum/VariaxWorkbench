@@ -827,22 +827,15 @@ impl PodTone {
             (id, false)
         } else {
             match slot {
-                0x0003_0000 => (0x0002_0000, true),  // GetAmpModel
-                0x0003_0001 => (0x0102_0000, true),  // GetCabModel
+                0x0003_0000 => (u32::MAX, true),     // GetAmpModel
+                0x0003_0001 => (u32::MAX, true),     // GetCabModel
                 0x0001_0000 => (0x3e70_0000, true),  // GetSystemModel
                 0x0002_0001 => (0x0207_0000, true),  // GetVolPedalModel
                 0x0002_0002 => (0x0206_0000, false), // GetWahPedalModel
-                _ => {
-                    let catalog = row.catalog.as_deref().unwrap_or(&row.block);
-                    let Some(first) = pod_parameter_table()
-                        .catalog
-                        .iter()
-                        .find(|m| m.block == catalog)
-                    else {
-                        return Err(ToneError::format("No model is selected for this block"));
-                    };
-                    (first.id, matches!(catalog, "amp" | "cab"))
+                0x0002_0003..=0x0002_0006 => {
+                    (u32::MAX, false) // GetStompModel / GetModModel / GetDelayModel / GetReverbModel
                 }
+                _ => return Err(ToneError::format("No model is selected for this block")),
             }
         };
         let mut minf = Vec::from(id.to_be_bytes());
