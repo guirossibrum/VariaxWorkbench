@@ -69,6 +69,7 @@ fn listen_on(
         path: path.into(),
         address,
     };
+    let gap_generation = ingress.receiver_gap_generation();
     let cancelled = || cancel.load(Ordering::Acquire);
     let listening = std::cell::Cell::new(false);
     let report_yield = diagnostics::listener_yield(trace, job, || rig.yield_requested());
@@ -124,7 +125,7 @@ fn listen_on(
             Outcome::MacListenerUnavailable(error)
         };
     }
-    ingress.receiver_gap_end();
+    ingress.receiver_gap_end(gap_generation);
     listening.set(true);
     let saves = ingress.begin();
     let receiver = Receiver {

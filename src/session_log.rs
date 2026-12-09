@@ -824,6 +824,7 @@ pub enum PodxtSaveGapCause {
 pub enum PodxtSaveGapPhase {
     Started,
     Ended,
+    AttachmentInvalidated,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]

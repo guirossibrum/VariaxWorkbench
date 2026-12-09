@@ -160,6 +160,7 @@ fn listen_on(
     if let Some((ingress, pending_reply, companion)) = verified
         && !pending_reply.load(Ordering::Acquire)
     {
+        let gap_generation = ingress.receiver_gap_generation();
         let saves = ingress.begin();
         match ScopedRawMidiLink::open_attachment_borrowed(&selected, rig.rig(), stopping) {
             Ok(mut link) => {
@@ -176,7 +177,7 @@ fn listen_on(
                     }
                     return Some(Vec::new());
                 }
-                ingress.receiver_gap_end();
+                ingress.receiver_gap_end(gap_generation);
                 listening.set(true);
                 let receiver = Receiver {
                     attachment: &job.attachment,
