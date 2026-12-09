@@ -34,13 +34,30 @@ impl StandaloneIngress {
     /// completion is published only after that finalizer returns.
     pub fn run_retained<L: Link>(
         self: &Arc<Self>,
-        attachment: &AttachmentKey,
+        identity: (
+            &AttachmentKey,
+            &line6_devices::family::podxt::VerifiedEditorIdentity,
+        ),
         link: L,
         cancelled: impl Fn() -> bool,
         yield_requested: impl Fn() -> bool,
         revalidate: impl Fn() -> Result<(), String>,
         finish: impl FnOnce(L) -> Result<(), String>,
     ) -> Result<(), String> {
+        let (attachment, proof) = identity;
+        if !proof.is_for(attachment) {
+            let start = std::time::Instant::now();
+            let result = finish(link);
+            self.trace.checked_release(result.is_ok(), start.elapsed());
+            if let Err(error) = result {
+                self.pending_reply
+                    .store(true, std::sync::atomic::Ordering::Release);
+                return Err(format!(
+                    "The PODxt attachment changed after identity verification. Checked release failed: {error}"
+                ));
+            }
+            return Err("The PODxt attachment changed after identity verification.".into());
+        }
         let saves = self.begin();
         let receiver = ReceiverFor {
             attachment,
@@ -83,6 +100,117 @@ mod tests {
     use super::*;
     use crate::session_log::Endpoint;
 
+    fn verified(
+        attachment: &AttachmentKey,
+    ) -> line6_devices::family::podxt::VerifiedEditorIdentity {
+        use line6_devices::{
+            gate::{GatePolicy, Operation as GateOperation},
+            session::{Link, Path, Quiet, Session},
+        };
+        use std::time::Duration;
+        struct Policy;
+        impl GatePolicy for Policy {
+            fn allows(&self, _: GateOperation) -> bool {
+                true
+            }
+        }
+        struct IdentityWire {
+            pending: bool,
+            now: Duration,
+        }
+        impl Link for IdentityWire {
+            fn path(&self) -> Path {
+                Path::PodxtMidi
+            }
+            fn write(&mut self, _: &[u8]) -> Result<(), String> {
+                self.pending = true;
+                Ok(())
+            }
+            fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+                self.now += wait;
+                Ok(std::mem::take(&mut self.pending).then(crate::identity_stage::bridge_reply))
+            }
+            fn elapsed(&self) -> Duration {
+                self.now
+            }
+            fn pause(&mut self, wait: Duration) {
+                self.now += wait;
+            }
+        }
+        let mut quiet = Quiet;
+        let mut session = Session::new(
+            IdentityWire {
+                pending: false,
+                now: Duration::ZERO,
+            },
+            &Policy,
+            &mut quiet,
+        );
+        line6_devices::family::podxt::verify_editor_identity(
+            &mut session,
+            attachment.clone(),
+            || false,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn stale_identity_never_offers_a_receiver() {
+        use line6_devices::session::{Link, Path};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Duration;
+        struct NoIo;
+        impl Link for NoIo {
+            fn path(&self) -> Path {
+                Path::PodxtMidi
+            }
+            fn write(&mut self, _: &[u8]) -> Result<(), String> {
+                panic!("stale proof must not write")
+            }
+            fn read(&mut self, _: Duration) -> Result<Option<Vec<u8>>, String> {
+                panic!("stale proof must not read")
+            }
+            fn elapsed(&self) -> Duration {
+                Duration::ZERO
+            }
+            fn pause(&mut self, _: Duration) {
+                panic!("stale proof must not wait")
+            }
+        }
+        let ingress = Arc::new(StandaloneIngress::new(Operation::begin(Endpoint::Podxt)));
+        let original = AttachmentKey {
+            path: "fake".into(),
+            address: Some(1),
+            generation: 1,
+            registry_id: None,
+            standalone_variax: false,
+        };
+        assert!(!ingress.ordered.ready(&original));
+        let proof = verified(&original);
+        assert!(!ingress.ordered.ready(&original));
+        let replacement = AttachmentKey {
+            generation: 2,
+            ..original.clone()
+        };
+        let closes = AtomicUsize::new(0);
+        let error = ingress
+            .run_retained(
+                (&replacement, &proof),
+                NoIo,
+                || false,
+                || false,
+                || Ok(()),
+                |_| {
+                    closes.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                },
+            )
+            .unwrap_err();
+        assert!(error.contains("attachment changed"));
+        assert_eq!(closes.load(Ordering::SeqCst), 1);
+        assert!(!ingress.ordered.ready(&replacement));
+    }
+
     #[test]
     fn pre_cancelled_retained_route_reports_failed_close() {
         use line6_devices::session::{Link, Path};
@@ -115,9 +243,10 @@ mod tests {
             registry_id: None,
             standalone_variax: false,
         };
+        let proof = verified(&attachment);
         let closes = AtomicUsize::new(0);
         let result = ingress.run_retained(
-            &attachment,
+            (&attachment, &proof),
             NoIo,
             || true,
             || false,
@@ -182,6 +311,7 @@ mod tests {
             registry_id: None,
             standalone_variax: false,
         };
+        let proof = verified(&attachment);
         let (ready, wait_ready) = mpsc::channel();
         let (closing, wait_closing) = mpsc::channel();
         let (allow_close, wait_close) = mpsc::channel();
@@ -190,7 +320,7 @@ mod tests {
             let attachment = attachment.clone();
             move || {
                 ingress.run_retained(
-                    &attachment,
+                    (&attachment, &proof),
                     Idle(Some(ready)),
                     || false,
                     || false,

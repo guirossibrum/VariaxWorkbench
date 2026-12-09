@@ -610,18 +610,25 @@ impl GatePolicy for ReceiverIdentity {
     }
 }
 
-pub fn verify_receiver(link: &mut dyn Link, cancelled: impl Fn() -> bool) -> Result<(), String> {
+pub fn verify_receiver(
+    link: &mut dyn Link,
+    attachment: &AttachmentKey,
+    cancelled: impl Fn() -> bool,
+) -> Result<line6_devices::family::podxt::VerifiedEditorIdentity, String> {
     if cancelled() {
         return Err("PODxt connection cancelled.".into());
     }
     let mut quiet = Quiet;
     let mut session = Session::new(link, &ReceiverIdentity, &mut quiet);
-    session.require_expected_sysex();
-    line6_devices::family::podxt::identify_podxt_live(&mut session)?;
+    let proof = line6_devices::family::podxt::verify_editor_identity(
+        &mut session,
+        attachment.clone(),
+        || false,
+    )?;
     if cancelled() {
         return Err("PODxt connection cancelled.".into());
     }
-    Ok(())
+    Ok(proof)
 }
 
 // Limit the descriptor to ordinary editor operations. Each exchange's
@@ -1869,7 +1876,7 @@ mod tests {
                         identity: None,
                         now: Duration::ZERO,
                     };
-                    verify_receiver(&mut wire, || false).unwrap();
+                    verify_receiver(&mut wire, &key, || false).unwrap();
                     assert_eq!(wire.now, Duration::from_millis(200));
                     run_fixture_with_companion(
                         &key,

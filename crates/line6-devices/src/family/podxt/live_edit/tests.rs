@@ -85,6 +85,56 @@ fn change(setting: Setting, value: u16) -> LiveTarget {
 }
 
 #[test]
+fn verified_identity_reads_once_and_rejects_a_stale_attachment() {
+    let original = buffer(&[(13, 42)]);
+    let mut script = begin(&original.tone);
+    script.extend([packs(4), channel(17)]);
+    let mut log = Quiet;
+    let mut session = Session::new(
+        Fake::from_bytes(Path::PodxtMidi, script),
+        &AllowAll,
+        &mut log,
+    );
+    let attachment = crate::attachment_key::AttachmentKey {
+        path: "fake".into(),
+        address: Some(1),
+        generation: 1,
+        registry_id: None,
+        standalone_variax: false,
+    };
+    let replacement = crate::attachment_key::AttachmentKey {
+        generation: 2,
+        ..attachment.clone()
+    };
+    let proof = verify_editor_identity(&mut session, attachment.clone(), || false).unwrap();
+    let mut outstanding = false;
+    assert!(
+        get_editor_buffer_after_identity(
+            &mut session,
+            &replacement,
+            &proof,
+            || false,
+            &mut outstanding,
+        )
+        .unwrap_err()
+        .contains("attachment changed")
+    );
+    assert!(!outstanding);
+    let actual = get_editor_buffer_after_identity(
+        &mut session,
+        &attachment,
+        &proof,
+        || false,
+        &mut outstanding,
+    )
+    .unwrap();
+    assert_eq!(actual.channel, original.channel);
+    assert_eq!(actual.packs, original.packs);
+    assert_eq!(actual.tone, original.tone);
+    session.link.assert_finished();
+}
+
+#[test]
 fn get_snapshots_before_any_writes_and_requires_live_301() {
     let original = buffer(&[(13, 42)]);
     let mut script = begin(&original.tone);
