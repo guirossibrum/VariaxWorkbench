@@ -12087,12 +12087,12 @@ fn volume_minimum_percent_text_matches_source_clipping_without_mutating_other_re
     for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         assert!(control.bits_from_display(invalid).is_none());
     }
-    assert!(
+    assert_eq!(
         original
             .editor_control("VOL_PEDAL_LEVEL", 0)
             .unwrap()
-            .bits_from_display(125.0)
-            .is_none()
+            .bits_from_display(125.0),
+        Some(1.0_f32.to_bits())
     );
 }
 
@@ -12126,12 +12126,12 @@ fn amp_percent_text_clips_finite_inputs_and_preserves_other_records() {
             assert!(control.bits_from_display(invalid).is_none());
         }
     }
-    assert!(
+    assert_eq!(
         original
             .editor_control("VOL_PEDAL_LEVEL", 0)
             .unwrap()
-            .bits_from_display(125.0)
-            .is_none()
+            .bits_from_display(125.0),
+        Some(1.0_f32.to_bits())
     );
 }
 
@@ -12166,12 +12166,12 @@ fn room_level_percent_text_clips_finite_inputs_and_preserves_other_records() {
     for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         assert!(control.bits_from_display(invalid).is_none());
     }
-    assert!(
+    assert_eq!(
         original
             .editor_control("VOL_PEDAL_LEVEL", 0)
             .unwrap()
-            .bits_from_display(125.0)
-            .is_none()
+            .bits_from_display(125.0),
+        Some(1.0_f32.to_bits())
     );
 }
 
@@ -12323,5 +12323,47 @@ fn compressor_db_ranges_clip_and_map_like_original_editor() {
             assert_eq!(edited.editor_control(key, 15).unwrap().bits, Some(bits));
         }
         assert!(control.bits_from_display(f64::NAN).is_none());
+    }
+}
+
+#[test]
+fn remaining_numeric_domains_clip_and_map_source_ranges() {
+    let tone = PodTone::new_podxt_tone("Domain ranges").unwrap();
+    for key in [
+        "MOD_SPEED",
+        "DELAY_TIME",
+        "EQ_FREQ1",
+        "EQ_FREQ2",
+        "EQ_FREQ3",
+        "EQ_FREQ4",
+        "EQ_GAIN1",
+        "EQ_GAIN2",
+        "EQ_GAIN3",
+        "EQ_GAIN4",
+        "WAH_POSITION",
+        "VOL_PEDAL_LEVEL",
+    ] {
+        let control = tone.editor_control(key, 15).unwrap();
+        let [min, max] = control.display_range().unwrap();
+        for (input, expected) in [(min - 100.0, 0.0_f32), (max + 100.0, 1.0_f32)] {
+            let bits = control.bits_from_display(input).unwrap();
+            assert_eq!(bits, expected.to_bits(), "{key} {input}");
+            let mut edited = tone.clone();
+            edited.set_table_parameter(key, bits).unwrap();
+            assert_eq!(edited.editor_control(key, 15).unwrap().bits, Some(bits));
+            let displayed = control.displayed(bits).unwrap();
+            assert!(
+                (displayed - if expected == 0.0 { min } else { max }).abs() < 0.001,
+                "{key} {displayed}"
+            );
+        }
+        assert!(control.bits_from_display(f64::NAN).is_none());
+    }
+    for key in ["MOD_SPEED", "DELAY_TIME", "EQ_GAIN1"] {
+        let control = tone.editor_control(key, 15).unwrap();
+        let [min, max] = control.display_range().unwrap();
+        let bits = control.bits_from_display((min + max) / 2.0).unwrap();
+        assert!((f32::from_bits(bits) - 0.5).abs() < 1e-6, "{key}");
+        assert!((control.displayed(bits).unwrap() - (min + max) / 2.0).abs() < 0.00001);
     }
 }

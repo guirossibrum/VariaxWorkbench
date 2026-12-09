@@ -2596,3 +2596,44 @@ fn compressor_db_cli_clips_to_original_ranges() {
         assert_eq!(fs::read(&input).unwrap(), before);
     }
 }
+
+#[test]
+fn remaining_numeric_domains_cli_clip_and_preserve_source() {
+    let temp = tempfile::tempdir().unwrap();
+    let input = temp.path().join("input.l6t");
+    success(cli(["new-tone", input.to_str().unwrap()]));
+    let before = fs::read(&input).unwrap();
+    for key in [
+        "MOD_SPEED",
+        "DELAY_TIME",
+        "EQ_FREQ1",
+        "EQ_FREQ2",
+        "EQ_FREQ3",
+        "EQ_FREQ4",
+        "EQ_GAIN1",
+        "EQ_GAIN2",
+        "EQ_GAIN3",
+        "EQ_GAIN4",
+        "WAH_POSITION",
+        "VOL_PEDAL_LEVEL",
+    ] {
+        for (value, expected) in [("-1000", 0.0_f32), ("100000", 1.0_f32)] {
+            let output = temp.path().join(format!("{key}-{value}.l6t"));
+            success(cli([
+                "edit",
+                input.to_str().unwrap(),
+                output.to_str().unwrap(),
+                "--set",
+                key,
+                value,
+            ]));
+            let tone = PodTone::parse(fs::read(output).unwrap()).unwrap();
+            assert_eq!(
+                tone.editor_control(key, 15).unwrap().bits,
+                Some(expected.to_bits()),
+                "{key} {value}"
+            );
+            assert_eq!(fs::read(&input).unwrap(), before);
+        }
+    }
+}

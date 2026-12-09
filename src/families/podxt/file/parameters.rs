@@ -458,8 +458,8 @@ impl PodControl<'_> {
         if !shown.is_finite() {
             return None;
         }
-        // Percent fields use L6ValueRange.DeNormalize; compressor dB fields
-        // use L6RangeFormat.TranslateFromDisplayedValue with clipping enabled.
+        // Percent fields use L6ValueRange.DeNormalize. Range and table
+        // formats clip in their TranslateFromDisplayedValue methods.
         let shown = if matches!(
             self.parameter.key.as_str(),
             "VOL_PEDAL_MIN"
@@ -472,11 +472,15 @@ impl PodControl<'_> {
                 | "PRESENCE"
                 | "CHANVOL"
                 | "ROOM_LEVEL"
-        ) || (def.format == "PERCENT"
-            && matches!(
-                self.parameter.block.as_str(),
-                "stomp" | "mod" | "delay" | "reverb"
-            )) {
+        ) || matches!(
+            def.format.as_str(),
+            "MODSPEED" | "DELAYTIME" | "POST_EQ_GAIN"
+        ) || fmt.nine_points_hz.is_some()
+            || (def.format == "PERCENT"
+                && matches!(
+                    self.parameter.block.as_str(),
+                    "stomp" | "mod" | "delay" | "reverb" | "wah" | "volume pedal"
+                )) {
             shown.clamp(min, max)
         } else if (min..=max).contains(&shown) {
             shown
@@ -502,7 +506,13 @@ impl PodControl<'_> {
         } else if let Some([a, b]) = fmt.display_range
             && def.host_range == [0.0, 1.0]
         {
-            ((shown - f64::from(a)) / f64::from(b - a)) as f32
+            if shown <= f64::from(a) {
+                0.0
+            } else if shown >= f64::from(b) {
+                1.0
+            } else {
+                ((shown - f64::from(a)) / f64::from(b - a)) as f32
+            }
         } else {
             shown as f32
         };

@@ -2610,6 +2610,27 @@ impl PodxtEditor {
                                 output.response.rect,
                             );
                         }
+                        #[cfg(test)]
+                        if matches!(
+                            row.parameter.key.as_str(),
+                            "MOD_SPEED"
+                                | "DELAY_TIME"
+                                | "EQ_FREQ1"
+                                | "EQ_GAIN1"
+                                | "WAH_POSITION"
+                                | "VOL_PEDAL_LEVEL"
+                        ) {
+                            self.pod_buttons.insert(
+                                if row.parameter.key == "EQ_FREQ1" {
+                                    "stage-domain-eq-freq"
+                                } else if row.parameter.key == "EQ_GAIN1" {
+                                    "stage-domain-eq-gain"
+                                } else {
+                                    "stage-domain-slice"
+                                },
+                                output.response.rect,
+                            );
+                        }
                         let streaming = self.streams_stage_drags(index);
                         if stage_drag_active(&output.response) {
                             self.parameter_panel.slider = Some((index, selector, current));
