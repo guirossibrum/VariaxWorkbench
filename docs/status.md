@@ -293,6 +293,10 @@ Editors and CLI:
 - macOS Variax Follow retries a silent startup identity on the held PODxt
   link. Scripted checks cover verification, live editing and preset selection
   on that link (#511). Hardware verification is pending.
+- Fake Variax Follow tests cover three selector events 60 ms apart, listener
+  yield and an in-flight selection, including the rendered model, slot, body
+  art and panel. The owner-reported Build 1064 mismatch still needs a physical
+  retest ([#315](https://github.com/guirossibrum/VariaxWorkbench/issues/315)).
 - Variax String Volume read, temporary edit and store (#206, #461).
 - Variax tuning edits send live only while Alternate Tuning is on (#459).
   One fake PODxt fixture verifies that shared Write to Device and Sync uploads
