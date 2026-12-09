@@ -10,6 +10,7 @@ use eframe::egui::{
     self, Align2, CornerRadius, FontId, Margin, Pos2, Rect, RichText, Sense, Stroke, Vec2, vec2,
 };
 
+use eframe::egui::emath::GuiRounding;
 use eframe::egui::text::{CCursor, CCursorRange};
 
 use crate::session_log::{
@@ -84,6 +85,7 @@ pub enum TuningEvent {
 pub struct TuningPanel<'a> {
     rows: &'a [TuningRow<'a>],
     row_height: f32,
+    original_band: bool,
     twelve_string: Option<&'a [TwelveStringRow]>,
     enabled: bool,
     interactive: bool,
@@ -99,6 +101,7 @@ impl<'a> TuningPanel<'a> {
         Self {
             rows,
             row_height: TARGET,
+            original_band: false,
             twelve_string: None,
             enabled: false,
             interactive: true,
@@ -113,6 +116,12 @@ impl<'a> TuningPanel<'a> {
     /// Fit the string rows in a short tuning band while keeping the tool buttons full size.
     pub fn compact_rows(mut self) -> Self {
         self.row_height = 26.0;
+        self
+    }
+
+    /// Use the compact original-style six-string band.
+    pub fn original_band(mut self) -> Self {
+        self.original_band = true;
         self
     }
 
@@ -156,6 +165,9 @@ impl<'a> TuningPanel<'a> {
     }
 
     pub fn show(self, ui: &mut egui::Ui) -> TuningOutput {
+        if self.original_band {
+            return self.show_original_band(ui);
+        }
         let frame = egui::Frame::new()
             .fill(PANEL)
             .stroke(Stroke::new(1.0_f32, LINE))
@@ -293,6 +305,195 @@ struct TablePaint {
 }
 
 impl TuningPanel<'_> {
+    fn show_original_band(&self, ui: &mut egui::Ui) -> TuningOutput {
+        use super::editor_layout::tuning_band_layout;
+        let mut band = tuning_band_layout(ui.available_rect_before_wrap(), false);
+        let snap = |rect: Rect| rect.round_to_pixels(ui.ctx().pixels_per_point());
+        band.band = snap(band.band);
+        band.enable = snap(band.enable);
+        band.presets = snap(band.presets);
+        band.flat = snap(band.flat);
+        band.sharp = snap(band.sharp);
+        band.reset = snap(band.reset);
+        band.fretboard = snap(band.fretboard);
+        band.rows = band.rows.map(snap);
+        band.string_labels = band.string_labels.map(snap);
+        band.shift_labels = band.shift_labels.map(snap);
+        band.note_labels = band.note_labels.map(snap);
+        let pixels_per_point = ui.ctx().pixels_per_point();
+        band.row_centres = band
+            .row_centres
+            .map(|y| (y * pixels_per_point).round() / pixels_per_point);
+        ui.allocate_exact_size(band.band.size(), Sense::hover());
+        let mut events = Vec::new();
+        let button = |ui: &mut egui::Ui, rect: Rect, text: &str, enabled: bool, selected: bool| {
+            ui.add_enabled_ui(enabled, |ui| {
+                ui.spacing_mut().interact_size = Vec2::ZERO;
+                ui.spacing_mut().button_padding = Vec2::ZERO;
+                ui.put(
+                    rect,
+                    egui::Button::new(RichText::new(text).size(10.0 * band.scale))
+                        .selected(selected),
+                )
+            })
+            .inner
+        };
+        let enable = button(ui, band.enable, "Enable", self.interactive, self.enabled);
+        if let Some(input) = button_input(&enable) {
+            events.push(TuningEvent::Enable);
+            record(
+                ui,
+                SharedWidget::TuningEnable {
+                    old: self.enabled,
+                    new: !self.enabled,
+                },
+                input,
+            );
+        }
+        let presets = button(
+            ui,
+            band.presets,
+            "Presets",
+            self.interactive && self.presets_enabled,
+            false,
+        );
+        if let Some(input) = button_input(&presets) {
+            events.push(TuningEvent::Presets);
+            record(ui, SharedWidget::TuningPresets, input);
+        }
+        let flat = button(
+            ui,
+            band.flat,
+            "♭",
+            self.interactive && self.transpose_enabled,
+            false,
+        );
+        if let Some(input) = button_input(&flat) {
+            events.push(TuningEvent::FlattenAll);
+            record(ui, SharedWidget::TuningFlatten, input);
+        }
+        let sharp = button(
+            ui,
+            band.sharp,
+            "♯",
+            self.interactive && self.transpose_enabled,
+            false,
+        );
+        if let Some(input) = button_input(&sharp) {
+            events.push(TuningEvent::SharpenAll);
+            record(ui, SharedWidget::TuningSharpen, input);
+        }
+        let reset = button(
+            ui,
+            band.reset,
+            "Reset",
+            self.interactive && self.reset_enabled,
+            false,
+        );
+        if let Some(input) = button_input(&reset) {
+            events.push(TuningEvent::Reset);
+            record(ui, SharedWidget::TuningReset, input);
+        }
+        let texture_id = egui::Id::new("variax-original-fretboard");
+        let cached = ui
+            .ctx()
+            .data(|data| data.get_temp::<egui::TextureHandle>(texture_id));
+        let texture = cached.unwrap_or_else(|| {
+            let image =
+                image::load_from_memory(include_bytes!("../../../assets/ui/variax/fretboard.png"))
+                    .expect("bundled fretboard image")
+                    .to_rgba8();
+            let size = [image.width() as usize, image.height() as usize];
+            let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
+            let texture = ui.ctx().load_texture(
+                "variax-original-fretboard",
+                color,
+                egui::TextureOptions::LINEAR,
+            );
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(texture_id, texture.clone()));
+            texture
+        });
+        ui.painter().image(
+            texture.id(),
+            band.fretboard,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            egui::Color32::WHITE,
+        );
+        let mut rows = Vec::new();
+        for (index, row) in self.rows.iter().take(6).enumerate() {
+            let font = FontId::proportional(8.0 * band.scale);
+            ui.painter().text(
+                band.string_labels[index].center(),
+                Align2::CENTER_CENTER,
+                row.name,
+                font.clone(),
+                TEXT,
+            );
+            ui.painter().text(
+                band.note_labels[index].center(),
+                Align2::CENTER_CENTER,
+                row.note,
+                font,
+                TEXT,
+            );
+            let rect = band.shift_labels[index];
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt(("shift", row.id))
+                    .max_rect(rect),
+            );
+            child.spacing_mut().interact_size = rect.size();
+            child.spacing_mut().button_padding = Vec2::ZERO;
+            child.style_mut().override_font_id = Some(FontId::proportional(8.0 * band.scale));
+            let shift_text = row.shift.to_string();
+            let (shift_cell, value) = value_cell(
+                &mut child,
+                rect.width(),
+                Some(f64::from(row.shift)),
+                CellFormat::Shift(&shift_text),
+                TuningString::from_index(row.id),
+                self.interactive,
+            );
+            if let Some(value) = value {
+                events.push(TuningEvent::Shift {
+                    id: row.id,
+                    semitones: value as i32,
+                });
+            }
+            let laid = LaidRow {
+                id: row.id,
+                y: band.row_centres[index],
+                low: false,
+                shift_cell,
+                mix_cell: None,
+                detune_cell: None,
+            };
+            if let Some(input) = lane_input(ui, self, &laid, band.fretboard, band.rows[index]) {
+                events.extend(input);
+            }
+            rows.push(TuningRowGeom {
+                id: row.id,
+                y: laid.y,
+                lane: band.rows[index],
+                shift_cell,
+                mix_cell: None,
+                detune_cell: None,
+            });
+        }
+        TuningOutput {
+            events,
+            enable: enable.rect,
+            presets: presets.rect,
+            lock: Rect::NOTHING,
+            reset: reset.rect,
+            flat: flat.rect,
+            sharp: sharp.rect,
+            neck: band.fretboard,
+            rows,
+        }
+    }
+
     fn table(&self, ui: &mut egui::Ui) -> TableInner {
         let mut events = Vec::new();
         let tools = ui.horizontal(|ui| {
@@ -598,7 +799,7 @@ fn value_cell(
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.spacing_mut().interact_size = vec2(width, height);
-                ui.spacing_mut().button_padding.x = 8.0;
+                ui.spacing_mut().button_padding.x = if width < 40.0 { 0.0 } else { 8.0 };
                 ui.style_mut().drag_value_text_style = egui::TextStyle::Body;
                 let id = ui.next_auto_id();
                 let editing = interactive && ui.memory(|memory| memory.has_focus(id));
@@ -619,7 +820,7 @@ fn value_cell(
                 );
                 // DragValue selects the compact label on click. Extend that
                 // selection to the longer text shown on entry.
-                if matches!(format, CellFormat::Detune)
+                if matches!(format, CellFormat::Detune | CellFormat::Shift(_))
                     && !editing
                     && response.has_focus()
                     && let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), response.id)
@@ -868,15 +1069,20 @@ fn lane_input(
     // non-zero shift is not left on 0 by paint_neck.
     if let Some(item) = stored {
         let painter = ui.painter();
+        let radius = if panel.original_band {
+            4.0 * neck.height() / 76.0
+        } else {
+            7.0
+        };
         painter.circle(
             marker_center(neck, row.y, item.shift.clamp(SEMITONE_MIN, SEMITONE_MAX)),
-            7.0,
+            radius,
             AMBER,
             Stroke::new(2.0_f32, INK),
         );
         painter.circle_stroke(
             marker_center(neck, row.y, item.shift.clamp(SEMITONE_MIN, SEMITONE_MAX)),
-            8.0,
+            radius + 1.0,
             Stroke::new(1.0_f32, FOCUS),
         );
     }

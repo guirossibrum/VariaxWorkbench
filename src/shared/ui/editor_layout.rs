@@ -73,10 +73,16 @@ pub fn tuning_band_layout(available: Rect, twelve_string: bool) -> TuningBandLay
             rect(119.0, 33.0 + centres[i] - 5.0, 708.0, 10.0)
                 .intersect(rect(119.0, 33.0, 708.0, 76.0))
         }),
-        string_labels: std::array::from_fn(|i| rect(69.0, label_y[i], 16.0, 10.0)),
+        string_labels: std::array::from_fn(|i| {
+            if twelve_string {
+                rect(69.0, label_y[i], 16.0, 10.0)
+            } else {
+                rect(40.0, label_y[i], 45.0, 10.0)
+            }
+        }),
         shift_labels: std::array::from_fn(|i| rect(85.0, label_y[i], 18.0, 10.0)),
         note_labels: std::array::from_fn(|i| rect(103.0, label_y[i], 16.0, 10.0)),
-        reset: rect(84.0, 104.0, 11.0, 11.0),
+        reset: rect(84.0, 110.0, 35.0, 11.0),
         twelve_string: twelve_string.then(|| rect(0.0, 37.0, 69.0, 85.0)),
         twelve_rows: twelve_string
             .then(|| std::array::from_fn(|i| rect(0.0, label_y[i], 69.0, 10.0))),
@@ -181,7 +187,17 @@ pub fn bottom_band_regions(workspace: Rect, art: Vec2, twelve_string: bool) -> E
     let gap = COLUMN_GAP.min(workspace.height() * 0.25);
     let usable_height = workspace.height() - gap;
     let upper_minimum = MIN_UPPER_ROW_HEIGHT.min(usable_height * 0.5);
-    let tuning_height = BOTTOM_TUNING_HEIGHT.min(usable_height - upper_minimum);
+    let desired_height = if twelve_string {
+        BOTTOM_TUNING_HEIGHT
+    } else {
+        let available = Rect::from_min_size(
+            workspace.min,
+            vec2(workspace.width(), usable_height - upper_minimum),
+        );
+        let band = tuning_band_layout(available, false);
+        band.status.bottom() - available.top() + 24.0
+    };
+    let tuning_height = desired_height.min(usable_height - upper_minimum);
     let tuning = Rect::from_min_max(
         Pos2::new(workspace.left(), workspace.bottom() - tuning_height),
         workspace.max,
