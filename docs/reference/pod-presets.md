@@ -69,22 +69,30 @@ The listed operations are offline, target PODxt Live, and edit only supported
 existing records. “Partial” means broader model-specific records, noncanonical
 inputs, or other host behavior remain unresolved; it is not a hardware claim.
 The generic editor selectors use the remembered pack mask. Companion values
-after model changes await the firmware companion catalogue; the editor keeps
-existing parameter words until that catalogue is verified.
+after model changes await the firmware companion catalogue. The editor preserves
+matching controls and marks other neutral fallback values as unknown; those
+fallbacks are not verified firmware defaults.
+For PODxt, `L6SharcToneParamMap.GetModelForGroup` and
+`GetModelParamForGroup` request creation of missing models and parameters;
+`GetSingleSlotModel` / `GetDualSlotModel` use the unset model ID for an absent
+amp, cabinet or effect, and `L6Model.FindParam` creates a zero-valued record.
+The offline editor creates missing records on an explicit edit, preserving the
+unset model ID until model selection. Opaque or ambiguous records remain
+uneditable. Source initialization on read is not yet reproduced.
 
 | Domain | Line 6 Edit 3.06 source | Offline status and remaining scope |
 | --- | --- | --- |
-| Amp | `L6PODxtParamMap.GetAmpModelList`; `L6SharcToneParamMap.GetAmpParam` / `GetAmpParamDef`; `L6SharcTonePercentFormat.FromString`; `L6ValueRange.DeNormalize` | Partial: model selection and six existing percent records; finite typed percent inputs clip to 0–100 in GUI and CLI. Missing-slot creation, nonfinite input and companion defaults remain pending. |
-| Cab | `L6PODxtParamMap.GetCabModelList`; `L6SharcToneParamMap.GetCabParam` / `GetCabParamDef` and `GetAIRParam` / `GetAIRParamDef`; `L6SharcTonePercentFormat.FromString`; `L6ValueRange.DeNormalize` | Partial: existing model selection and room level; finite typed room percentages clip to 0–100 in GUI and CLI. Model creation, nonfinite input and companion defaults remain pending. |
+| Amp | `L6PODxtParamMap.GetAmpModelList`; `L6SharcToneParamMap.GetAmpParam` / `GetAmpParamDef`; `L6SharcTonePercentFormat.FromString`; `L6ValueRange.DeNormalize` | Partial: model selection and six existing percent records; finite typed percent inputs clip to 0–100 in GUI and CLI. Missing-slot and record edits are covered; nonfinite input, source initialization on read and companion defaults remain pending. |
+| Cab | `L6PODxtParamMap.GetCabModelList`; `L6SharcToneParamMap.GetCabParam` / `GetCabParamDef` and `GetAIRParam` / `GetAIRParamDef`; `L6SharcTonePercentFormat.FromString`; `L6ValueRange.DeNormalize` | Partial: existing model selection and room level; finite typed room percentages clip to 0–100 in GUI and CLI. Missing-model and record edits are covered; nonfinite input, source initialization on read and companion defaults remain pending. |
 | Mic | `L6SharcToneParamMap.GetCabParamDef`; `L6SharcToneEditor.SetupMicPanel` | Partial: existing ordinal selection and cab-specific labels; missing or ambiguous record repair pending. |
 | Stomp | `L6PODxtParamMap.GetStompModelList`; `L6SharcToneParamMap.SetupStompLayouts` / `GetFXParamDef`; `L6SharcTonePercentFormat.FromString` | Partial: existing model, percent controls, SYNWAVE, Harmony and Whammy; finite typed percent inputs clip to 0–100; other records and model companions need evidence. |
 | Mod | `L6SharcToneParamMap.SetupModLayouts` / `GetFXParamDef`; `L6SharcTonePercentFormat.FromString`; `L6AX3ParamFormats.Init`; `L6RangeFormat.TranslateFromDisplayedValue` / `TranslateToDisplayedValue` | Partial: existing model, speed/note, mix and mapped controls; speed clips to 0.1–15 Hz and finite typed percent inputs clip to 0–100; P5 has no Live layout, companions pending. |
 | Delay | `L6SharcToneParamMap.SetupDelayLayouts` / `GetFXParamDef`; `L6SharcTonePercentFormat.FromString`; `L6AX3ParamFormats.Init`; `L6RangeFormat.TranslateFromDisplayedValue` / `TranslateToDisplayedValue` | Partial: existing model, time/note, mix, mapped controls and HEADS/BITS; time clips to 20–2000 ms and finite typed percent inputs clip to 0–100; P5 has no Live layout, companions pending. |
 | Reverb | `L6SharcToneParamMap.SetupReverbLayouts` / `GetFXParamDef`; `L6SharcTonePercentFormat.FromString` | Partial: existing model, mix and mapped decay/tone/predelay; finite typed percent inputs clip to 0–100; absent records and companions pending. |
-| Compressor | `L6SharcToneParamMap.GetCompParam` / `GetCompParamDef`; `L6AX3ParamDefs.Init`; `L6AX3ParamFormats.Init`; `L6RangeFormat.TranslateFromDisplayedValue` / `TranslateToDisplayedValue`; `L6SimpleFormat.FromString` | Partial: existing gain and threshold use the original 0–16 dB and -63–0 dB mappings, including finite typed endpoint clipping; missing-record creation and hardware behavior pending. |
-| EQ | `L6SharcToneParamMap.GetEQParam` / `GetEQParamDef`; `L6AX3ParamFormats.Init`; `L6NinePointTableFormat.TranslateFromDisplayedValue` / `TranslateToDisplayedValue`; `L6RangeFormat.TranslateFromDisplayedValue` / `TranslateToDisplayedValue` | Partial: four existing bands and reset; typed frequencies clip to each band’s source table and gains to -12.8–12.6 dB; missing records, other device models and hardware behavior pending. |
-| Wah | `L6SharcToneParamMap.GetWahPedalParam` / `GetWahPedalParamDef`; `L6SharcTonePercentFormat.FromString` | Partial: existing model, position and enable; typed position clips to 0–100; missing records and companion defaults pending. |
-| Volume pedal | `L6SharcToneParamMap.GetVolPedalParam` / `GetVolPedalParamDef`; `L6SharcTonePercentFormat.FromString`; `L6ValueRange.DeNormalize` | Partial: existing level, minimum and pre/post; finite typed level and minimum percentages clip to 0–100 in GUI and CLI. Missing-record creation and nonfinite input remain outside this edit. |
+| Compressor | `L6SharcToneParamMap.GetCompParam` / `GetCompParamDef`; `L6AX3ParamDefs.Init`; `L6AX3ParamFormats.Init`; `L6RangeFormat.TranslateFromDisplayedValue` / `TranslateToDisplayedValue`; `L6SimpleFormat.FromString` | Partial: existing gain and threshold use the original 0–16 dB and -63–0 dB mappings, including finite typed endpoint clipping; missing-record edits are covered; source initialization on read and hardware behavior pending. |
+| EQ | `L6SharcToneParamMap.GetEQParam` / `GetEQParamDef`; `L6AX3ParamFormats.Init`; `L6NinePointTableFormat.TranslateFromDisplayedValue` / `TranslateToDisplayedValue`; `L6RangeFormat.TranslateFromDisplayedValue` / `TranslateToDisplayedValue` | Partial: four existing bands and reset; typed frequencies clip to each band’s source table and gains to -12.8–12.6 dB; missing-record edits are covered; source initialization on read, other device models and hardware behavior pending. |
+| Wah | `L6SharcToneParamMap.GetWahPedalParam` / `GetWahPedalParamDef`; `L6SharcTonePercentFormat.FromString` | Partial: existing model, position and enable; typed position clips to 0–100; missing-record edits are covered; source initialization on read and companion defaults pending. |
+| Volume pedal | `L6SharcToneParamMap.GetVolPedalParam` / `GetVolPedalParamDef`; `L6SharcTonePercentFormat.FromString`; `L6ValueRange.DeNormalize` | Partial: existing level, minimum and pre/post; finite typed level and minimum percentages clip to 0–100 in GUI and CLI. Missing-record edits are covered; source initialization on read and nonfinite input remain pending. |
 
 ## What this librarian does
 
