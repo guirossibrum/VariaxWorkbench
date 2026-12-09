@@ -65,7 +65,8 @@ enum CapturePlayback {
     CheckedReturn(Restore),
     EditorRefresh(Option<variax::Preset>),
     ConnectionRefresh {
-        name_match: Option<variax::Preset>,
+        selection: variax::editor_library::StartupSelection,
+        starting: Box<variax::PresetMetadata>,
         bank_names: usize,
         playback_failure: Option<PlaybackFailure>,
     },
@@ -195,7 +196,12 @@ impl DocumentView {
 
 struct DownloadedLibrary {
     bundle: BundleFile,
-    position: (usize, usize),
+    position: Option<(usize, usize)>,
+    working: Option<(
+        Option<usize>,
+        variax_workbench::preset::PresetFile,
+        Option<u8>,
+    )>,
     captured_at: SystemTime,
     attachment: DeviceKey,
     provenance: CompletedVariaxFetch,
@@ -205,7 +211,13 @@ impl DownloadedLibrary {
     fn document(&self) -> Result<EditorDocument, String> {
         let mut document =
             EditorDocument::from_bundle(self.bundle.clone(), "Downloaded Variax library".into())?;
-        document.select(self.position.0, self.position.1)?;
+        if let Some((bank, preset, matches)) = &self.working {
+            document.show_working_buffer(*bank, preset.clone(), *matches)?;
+        } else if let Some((bank, slot)) = self.position {
+            document.select(bank, slot)?;
+        } else {
+            return Err("The download has no working buffer or selected slot.".into());
+        }
         Ok(document)
     }
 
@@ -965,6 +977,25 @@ impl VariaxEditor {
         self.refresh.warning.take()
     }
 
+    pub(super) fn remember_sent_bank_names(&mut self, banks: &[u8]) -> Result<(), String> {
+        let Some(download) = &mut self.refresh.latest_download else {
+            return Ok(());
+        };
+        let Some(document) = &self.document else {
+            return Ok(());
+        };
+        for bank in banks {
+            let index = usize::from(*bank);
+            let name = &document
+                .banks()
+                .and_then(|banks| banks.get(index))
+                .ok_or("Bank is no longer in the open library.")?
+                .name;
+            download.bundle = download.bundle.with_renamed_bank(index, name)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn poll_refresh(&mut self, ctx: &egui::Context) {
         let Some(worker) = &self.refresh.worker else {
             return;
@@ -1051,6 +1082,7 @@ impl VariaxEditor {
             return Err("The guitar disconnected during download.".into());
         }
         let mut playback_warning = None;
+        let mut startup = None;
         let mut bank_name_count = variax::BANKS.len();
         let result = result.and_then(|capture| {
             if let Some(diagnostic) = capture.diagnostic() {
@@ -1065,9 +1097,11 @@ impl VariaxEditor {
                 }
                 CapturePlayback::EditorRefresh(position) => (position, false),
                 CapturePlayback::ConnectionRefresh {
-                    name_match, bank_names, playback_failure
+                    selection, starting, bank_names, playback_failure
                 } => {
                     bank_name_count = bank_names;
+                    attempt.trace.variax_startup_selection(selection);
+                    startup = Some((selection, starting));
                     if let Some(failure) = playback_failure {
                         let (reason, message) = match failure {
                             PlaybackFailure::Recall(_) => (
@@ -1087,7 +1121,7 @@ impl VariaxEditor {
                         );
                         playback_warning = Some(message);
                     }
-                    (name_match, false)
+                    (None, false)
                 }
                 CapturePlayback::BackupSaved => return Ok(None),
             };
@@ -1115,19 +1149,44 @@ impl VariaxEditor {
         }
         let result = result.and_then(|capture| {
             let (bundle, position, stored_preset_recalled) = capture.expect("library capture");
-            let position = position.map_or((0, 0), |to| {
-                (usize::from(to.bank()), usize::from(to.slot()))
-            });
-            let mut document =
-                EditorDocument::from_bundle(bundle.clone(), "Downloaded Variax library".into())?;
-            document.select(position.0, position.1)?;
+            let mut position = position.map(|to| (usize::from(to.bank()), usize::from(to.slot())));
+            let working = if let Some((selection, starting)) = startup {
+                use variax::editor_library::StartupSelection;
+                match selection {
+                    StartupSelection::Bank {
+                        slot: Some(slot), ..
+                    } => {
+                        position = Some((usize::from(slot.bank()), usize::from(slot.slot())));
+                        None
+                    }
+                    other => {
+                        let (bank, matches) = match other {
+                            StartupSelection::Bank { bank, matches, .. } => {
+                                (Some(usize::from(bank)), Some(matches))
+                            }
+                            _ => (None, None),
+                        };
+                        let metadata = variax_workbench::PresetMetadata::from_bytes(starting.raw)?;
+                        let preset = variax_workbench::preset::PresetFile::from_metadata(
+                            &metadata,
+                            0x0007_0004,
+                            0x0310_0000,
+                        )?;
+                        Some((bank, preset, matches))
+                    }
+                }
+            } else {
+                None
+            };
             let download = DownloadedLibrary {
                 bundle,
                 position,
+                working,
                 captured_at: SystemTime::now(),
                 attachment: attempt.attachment,
                 provenance: attempt.trace.complete_variax_fetch(attempt.route),
             };
+            let document = download.document()?;
             Ok((download, document, stored_preset_recalled))
         });
         let (download, document, stored_preset_recalled) = match result {
@@ -1618,7 +1677,8 @@ fn read_connection_exchange<L: line6_devices::session::Link>(
             BundleFile::from_editor_variax(&completed.library, "").map(|bundle| Capture {
                 bundle,
                 playback: CapturePlayback::ConnectionRefresh {
-                    name_match: completed.name_match,
+                    selection: completed.startup_selection,
+                    starting: Box::new(completed.starting),
                     bank_names: completed.library.bank_names.len(),
                     playback_failure: completed.playback_failure,
                 },
@@ -1850,13 +1910,152 @@ pub(super) mod tests {
         });
     }
 
+    static FRAME_READ_RELEASED: AtomicBool = AtomicBool::new(false);
+
+    pub(in crate::editor) fn release_frame_read() {
+        FRAME_READ_RELEASED.store(true, Ordering::Release);
+    }
+
+    pub(in crate::editor) fn reset_frame_read() {
+        FRAME_READ_RELEASED.store(false, Ordering::Release);
+    }
+
+    pub(in crate::editor::variax_panel) fn use_held_startup_frame_fixture(
+        editor: &mut VariaxEditor,
+        mode: u8,
+    ) {
+        fn wait(stop: &AtomicBool, progress: &AtomicUsize) -> Result<(), ReadFailure> {
+            progress.store(17, Ordering::Relaxed);
+            while !FRAME_READ_RELEASED.load(Ordering::Acquire) {
+                if stop.load(Ordering::Acquire) {
+                    return Err("read cancelled".into());
+                }
+                std::thread::park_timeout(Duration::from_millis(1));
+            }
+            Ok(())
+        }
+        fn unique(_: &Attachment, stop: &AtomicBool, progress: &AtomicUsize) -> ReadResult {
+            wait(stop, progress)?;
+            edited_startup_capture(&[85], stop, progress)
+        }
+        fn edited(_: &Attachment, stop: &AtomicBool, progress: &AtomicUsize) -> ReadResult {
+            wait(stop, progress)?;
+            edited_startup_capture(&[], stop, progress)
+        }
+        editor.refresh.auto_source = Some(if mode == 1 { unique } else { edited });
+    }
+
     #[test]
-    fn startup_refresh_publishes_with_zero_one_or_several_name_matches() {
-        verify_startup_refresh(|_, stop, progress| edited_startup_capture(&[], stop, progress));
-        verify_startup_refresh(|_, stop, progress| edited_startup_capture(&[85], stop, progress));
-        verify_startup_refresh(|_, stop, progress| {
-            edited_startup_capture(&[85, 58], stop, progress)
-        });
+    fn startup_refresh_publishes_the_final_selection_once() {
+        verify_startup_refresh(
+            |_, stop, progress| edited_startup_capture(&[], stop, progress),
+            0,
+        );
+        verify_startup_refresh(
+            |_, stop, progress| edited_startup_capture(&[85], stop, progress),
+            1,
+        );
+        verify_startup_refresh(
+            |_, stop, progress| edited_startup_capture(&[85, 86], stop, progress),
+            2,
+        );
+    }
+
+    #[test]
+    fn startup_with_missing_or_duplicate_bank_keeps_the_working_buffer_unselected() {
+        for duplicate in [false, true] {
+            let (ctx, mut app) = app();
+            let editor = app.variax_mut();
+            editor.document = None;
+            editor.source_path = None;
+            editor.observe_device(Some(&verified_tab()));
+            let read: ReadLibrary = if duplicate {
+                |_, stop, progress| special_startup_capture(true, stop, progress)
+            } else {
+                |_, stop, progress| special_startup_capture(false, stop, progress)
+            };
+            editor.refresh.auto_source = Some(read);
+            editor.start_connection_sync(&diagnostics::begin()).unwrap();
+            wait_for_completion(editor, &ctx);
+            let document = editor.document.as_ref().unwrap();
+            assert_eq!(document.selection(), None);
+            assert!(document.selected_bank().is_none());
+            assert_eq!(document.preset().name(), "Preset 85");
+        }
+    }
+
+    fn special_startup_capture(
+        duplicate: bool,
+        stop: &AtomicBool,
+        progress: &AtomicUsize,
+    ) -> ReadResult {
+        let input = paired_sweep_fixture::Input::startup(None);
+        let input = if duplicate {
+            input.with_duplicate_bank()
+        } else {
+            input.without_starting_bank()
+        };
+        let (result, failed) = read_connection_exchange(
+            input,
+            progress,
+            &|| stop.load(Ordering::Acquire),
+            None,
+            |link| {
+                link.finish(|identity, programs, banks| {
+                    assert_eq!((identity, programs, banks), (1, 60, 12))
+                })
+            },
+        );
+        assert!(!failed);
+        result
+    }
+
+    #[test]
+    fn startup_selection_is_resolved_before_publication_using_fake_transport() {
+        use variax::editor_library::StartupSelection;
+        let cases = [
+            (paired_sweep_fixture::Input::startup(Some(&[])), 0, false),
+            (paired_sweep_fixture::Input::startup(Some(&[85])), 1, false),
+            (
+                paired_sweep_fixture::Input::startup(Some(&[85, 86])),
+                2,
+                false,
+            ),
+            (
+                paired_sweep_fixture::Input::startup(None).without_starting_bank(),
+                0,
+                true,
+            ),
+            (
+                paired_sweep_fixture::Input::startup(None).with_duplicate_bank(),
+                0,
+                true,
+            ),
+        ];
+        for (input, matches, unknown) in cases {
+            let (result, failed) =
+                read_connection_exchange(input, &AtomicUsize::new(0), &|| false, None, |link| {
+                    link.finish(|identity, programs, banks| {
+                        assert_eq!((identity, programs, banks), (1, 60, 12))
+                    })
+                });
+            assert!(!failed);
+            let capture = result.unwrap();
+            let CapturePlayback::ConnectionRefresh { selection, .. } = capture.playback else {
+                panic!("startup capture")
+            };
+            if unknown {
+                assert!(matches!(
+                    selection,
+                    StartupSelection::Unknown | StartupSelection::DuplicateBank
+                ));
+            } else {
+                assert!(
+                    matches!(selection, StartupSelection::Bank { matches: count, slot, .. } if count == matches && slot.is_some() == (matches == 1)),
+                    "expected {matches}, got {selection:?}"
+                );
+            }
+        }
     }
 
     fn edited_startup_capture(
@@ -1879,7 +2078,7 @@ pub(super) mod tests {
         capture
     }
 
-    fn verify_startup_refresh(read: ReadLibrary) {
+    fn verify_startup_refresh(read: ReadLibrary, matches: u8) {
         use variax_workbench::session_log::{Endpoint, SessionLog, Severity};
 
         let (ctx, mut app) = app();
@@ -1893,7 +2092,23 @@ pub(super) mod tests {
         editor.refresh.auto_source = Some(read);
         let trace = Operation::with_log(&log, Endpoint::Variax);
         editor.start_connection_sync(&trace).unwrap();
-        wait_for_completion(editor, &ctx);
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        let mut visible = None;
+        let mut changes = 0;
+        while editor.refresh.busy() {
+            editor.poll_refresh(&ctx);
+            let selection = editor
+                .document
+                .as_ref()
+                .map(|document| document.selection());
+            if selection != visible {
+                changes += 1;
+                visible = selection;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert_eq!(changes, 1, "the final editor state is published once");
 
         assert!(matches!(
             editor.connection_sync_update(),
@@ -1912,6 +2127,18 @@ pub(super) mod tests {
         );
         assert!(editor.error.is_none());
         assert!(editor.has_current_guitar_library());
+        let document = editor.document.as_ref().unwrap();
+        assert_eq!(
+            document.selection().is_some(),
+            matches == 1,
+            "expected {matches}, got {:?}",
+            document.selection()
+        );
+        assert!(document.selected_bank().is_some());
+        assert_eq!(
+            document.working_matches(),
+            (matches != 1).then_some(matches)
+        );
         assert!(!editor.live_edit.has_recalled_baseline());
         assert!(matches!(
             editor.take_refresh_warning(),
@@ -1920,6 +2147,8 @@ pub(super) mod tests {
 
         drop(guard);
         let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+        assert!(text.contains("variax_startup_selection"));
+        assert!(text.contains(&format!("\"matches\":{matches}")));
         assert!(
             text.lines()
                 .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
@@ -2632,6 +2861,29 @@ pub(super) mod tests {
             second.device.key
         );
         assert!(editor.status.contains("ready to open"));
+    }
+
+    #[test]
+    fn submitted_bank_name_updates_the_retained_library() {
+        let (ctx, mut app) = app();
+        let editor = app.variax_mut();
+        attach(editor);
+        download(editor, &ctx);
+        let doc = editor.document.as_mut().unwrap();
+        let bank = doc.selection().unwrap().0;
+        doc.rename_selected_bank("Written name").unwrap();
+        editor.remember_sent_bank_names(&[bank as u8]).unwrap();
+        assert_eq!(
+            editor
+                .refresh
+                .latest_download
+                .as_ref()
+                .unwrap()
+                .bundle
+                .banks()[bank]
+                .name,
+            "Written name"
+        );
     }
 
     #[test]

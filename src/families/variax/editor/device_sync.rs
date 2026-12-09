@@ -868,6 +868,12 @@ impl VariaxEditor {
             self.device_sync.electric_preview = report.electric_read;
         }
         self.device_sync.unsafe_store |= report.store_unknown || report.bank_store_unknown;
+        if action.writes()
+            && let Err(error) = self.remember_sent_bank_names(&report.sent_banks)
+        {
+            self.error = Some(error);
+            return;
+        }
         let count = report.verified.len();
         let names = report.bank_names.len();
         if (count != 0 || names != 0)

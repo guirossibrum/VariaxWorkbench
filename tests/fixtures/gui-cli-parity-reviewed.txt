@@ -153,7 +153,7 @@ src/families/variax/editor/diagnostics.rs modal_dismissal button_input clicked s
 src/families/variax/editor/factory_selector.rs VariaxEditor::factory_selector_reference Popup::from_toggle_button_response button key_pressed
 src/families/variax/editor/follow.rs Follow::dsp_overload_dialog button button_input
 src/families/variax/editor/follow.rs Follow::show Checkbox::new Popup::menu Sense::click button changed
-src/families/variax/editor/guitar.rs VariaxEditor::bank_strip Button::new*2 Button::selectable ComboBox::from_id_salt button button_input*4 context_menu secondary_clicked
+src/families/variax/editor/guitar.rs VariaxEditor::bank_strip Button::new*2 Button::selectable ComboBox::from_id_salt button button_input*5 context_menu secondary_clicked
 src/families/variax/editor/guitar.rs VariaxEditor::limited_text changed*2
 src/families/variax/editor/guitar.rs VariaxEditor::metadata_field TextEdit::multiline TextEdit::singleline changed
 src/families/variax/editor/guitar.rs VariaxEditor::model_details Button::new*2 TextEdit::singleline

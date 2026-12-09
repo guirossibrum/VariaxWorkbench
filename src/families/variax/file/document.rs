@@ -40,6 +40,10 @@ struct SelectedBundle {
     file: Arc<BundleFile>,
     bank: usize,
     preset: usize,
+    bank_selected: bool,
+    slot_selected: bool,
+    working_buffer: bool,
+    working_matches: Option<u8>,
 }
 
 #[derive(Clone)]
@@ -52,6 +56,13 @@ struct DocumentState {
 impl DocumentState {
     fn same_contents(&self, other: &Self) -> bool {
         self.bytes() == other.bytes()
+            && self.bundle.as_ref().map(|bundle| bundle.file.as_bytes())
+                == other.bundle.as_ref().map(|bundle| bundle.file.as_bytes())
+            && self.bundle.as_ref().is_none_or(|bundle| {
+                bundle.slot_selected
+                    || self.preset.as_ref().map(PresetFile::as_bytes)
+                        == other.preset.as_ref().map(PresetFile::as_bytes)
+            })
             && self.pasted_positions == other.pasted_positions
             && self.buffers.same_contents(&other.buffers)
     }
@@ -69,6 +80,10 @@ impl DocumentState {
             .ok_or("bank/preset selection is out of range")?;
         bundle.bank = bank;
         bundle.preset = preset;
+        bundle.bank_selected = true;
+        bundle.slot_selected = true;
+        bundle.working_buffer = false;
+        bundle.working_matches = None;
         self.preset = Some(next.clone());
         Ok(())
     }
@@ -76,7 +91,15 @@ impl DocumentState {
     fn bytes(&self) -> &[u8] {
         self.bundle.as_ref().map_or_else(
             || self.preset.as_ref().expect("standalone model").as_bytes(),
-            |b| b.file.as_bytes(),
+            |b| {
+                if b.working_buffer
+                    && let Some(preset) = &self.preset
+                {
+                    preset.as_bytes()
+                } else {
+                    b.file.as_bytes()
+                }
+            },
         )
     }
 
@@ -191,6 +214,10 @@ impl EditorDocument {
                     file: Arc::new(file),
                     bank,
                     preset: 0,
+                    bank_selected: true,
+                    slot_selected: true,
+                    working_buffer: false,
+                    working_matches: None,
                 }),
                 buffers: SlotBuffers::default(),
                 pasted_positions: BTreeSet::new(),
@@ -268,21 +295,78 @@ impl EditorDocument {
         let bundle = self.state.bundle.as_mut().expect("selected bundle");
         bundle.bank = bank;
         bundle.preset = 0;
+        bundle.bank_selected = true;
+        bundle.slot_selected = false;
+        bundle.working_buffer = false;
+        bundle.working_matches = None;
         self.state.preset = None;
         Ok(())
     }
     pub fn selection(&self) -> Option<(usize, usize)> {
         self.selected_preset()?;
-        self.state.bundle.as_ref().map(|b| (b.bank, b.preset))
+        self.state
+            .bundle
+            .as_ref()
+            .filter(|b| b.slot_selected)
+            .map(|b| (b.bank, b.preset))
     }
 
     pub fn selected_bank(&self) -> Option<(usize, &Bank)> {
         let bundle = self.state.bundle.as_ref()?;
+        if !bundle.bank_selected {
+            return None;
+        }
         Some((bundle.bank, &bundle.file.banks()[bundle.bank]))
+    }
+
+    /// Present the captured working buffer without claiming it belongs to a slot.
+    pub fn working_matches(&self) -> Option<u8> {
+        self.state.bundle.as_ref()?.working_matches
+    }
+
+    pub fn has_unassigned_working_buffer(&self) -> bool {
+        self.state
+            .bundle
+            .as_ref()
+            .is_some_and(|bundle| bundle.working_buffer)
+    }
+
+    pub fn discard_unassigned_working_changes(&mut self) {
+        if self.has_unassigned_working_buffer() {
+            self.saved = self.state.clone();
+        }
+    }
+
+    pub fn show_working_buffer(
+        &mut self,
+        bank: Option<usize>,
+        preset: PresetFile,
+        matches: Option<u8>,
+    ) -> Result<(), String> {
+        let bundle = self
+            .state
+            .bundle
+            .as_mut()
+            .ok_or("document is an individual preset")?;
+        if let Some(bank) = bank {
+            if bank >= bundle.file.banks().len() {
+                return Err("bank selection is out of range".into());
+            }
+            bundle.bank = bank;
+        }
+        bundle.bank_selected = bank.is_some();
+        bundle.slot_selected = false;
+        bundle.working_buffer = true;
+        bundle.working_matches = matches;
+        self.state.preset = Some(preset);
+        self.saved = self.state.clone();
+        self.history = History::new(self.state.clone());
+        Ok(())
     }
     pub fn extension(&self) -> &'static str {
         match &self.state.bundle {
             None => "vwm",
+            Some(b) if b.working_buffer => "vwm",
             Some(b) if b.file.fixed => "vwb",
             Some(_) => "l6c",
         }
@@ -291,10 +375,23 @@ impl EditorDocument {
     /// Browsing does not edit the file or clear redo. An invalid selection is
     /// rejected before even ending an active gesture.
     pub fn select(&mut self, bank: usize, preset: usize) -> Result<(), String> {
+        let working_buffer = self
+            .state
+            .bundle
+            .as_ref()
+            .is_some_and(|bundle| bundle.working_buffer)
+            && self.state.preset.is_some();
+        if working_buffer && self.is_dirty() {
+            return Err("Save the working buffer before selecting a library slot.".into());
+        }
         let mut selected = self.state.clone();
         selected.select(bank, preset)?;
         self.end_gesture();
         self.state = selected;
+        if working_buffer {
+            self.saved.select(bank, preset)?;
+            self.history = History::new(self.state.clone());
+        }
         Ok(())
     }
 
@@ -532,6 +629,8 @@ impl EditorDocument {
         let bundle = next.bundle.as_mut().expect("selected folder");
         bundle.file = Arc::new(file);
         bundle.preset = slot;
+        bundle.slot_selected = true;
+        bundle.working_buffer = false;
         next.preset = Some(model);
         self.commit_state(next);
         Ok(())
@@ -647,7 +746,10 @@ impl EditorDocument {
                 .selection()
                 .is_some_and(|position| next.pasted_positions.insert(position));
         if changed || marked {
-            if changed && let Some(bundle) = &mut next.bundle {
+            if changed
+                && let Some(bundle) = &mut next.bundle
+                && bundle.slot_selected
+            {
                 bundle.file = Arc::new(
                     bundle
                         .file
@@ -909,6 +1011,33 @@ fn validate_slot_model(model: &PresetFile) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unslotted_working_buffer_saves_as_a_model_without_replacing_a_library_slot() {
+        let folder = tempfile::tempdir().unwrap();
+        let bundle = BundleFile::new_default_bundle().unwrap();
+        let original = bundle.as_bytes().to_vec();
+        let mut doc = EditorDocument::from_bundle(bundle, PathBuf::new()).unwrap();
+        let working = doc.preset().clone();
+        doc.show_working_buffer(Some(2), working, Some(0)).unwrap();
+        assert_eq!(doc.selection(), None);
+        assert_eq!(doc.selected_bank().unwrap().0, 2);
+        assert!(!doc.is_dirty());
+        doc.apply(|model| model.rename("Working edit")).unwrap();
+        assert!(doc.is_dirty());
+        assert_eq!(doc.bundle().unwrap().as_bytes(), original);
+        let path = folder.path().join("working.vwm");
+        doc.save_as(&path).unwrap();
+        assert_eq!(
+            EditorDocument::open(&path).unwrap().preset().name(),
+            "Working edit"
+        );
+        assert!(!doc.is_dirty());
+        doc.select(2, 1).unwrap();
+        assert_eq!(doc.selection(), Some((2, 1)));
+        assert!(!doc.is_dirty());
+        assert_eq!(doc.bundle().unwrap().as_bytes(), original);
+    }
 
     #[test]
     fn guitar_read_store_and_sync_reset_the_original_to_verified_rows() {

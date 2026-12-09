@@ -255,6 +255,30 @@ pub(super) struct VariaxEditor {
 }
 
 impl VariaxEditor {
+    #[cfg(all(test, feature = "usb"))]
+    pub(in crate::editor) fn test_reset_held_startup() {
+        refresh::tests::reset_frame_read();
+    }
+
+    #[cfg(all(test, feature = "usb"))]
+    pub(in crate::editor) fn test_release_held_startup() {
+        refresh::tests::release_frame_read();
+    }
+
+    #[cfg(all(test, feature = "usb"))]
+    pub(in crate::editor) fn test_bank_slot_rects(&self) -> Vec<(usize, Rect)> {
+        self.bank_slots
+            .iter()
+            .map(|(slot, rect)| (*slot, *rect))
+            .collect()
+    }
+
+    #[cfg(all(test, feature = "usb"))]
+    pub(in crate::editor) fn test_empty_device_editor(&mut self) {
+        self.document = None;
+        self.source_path = None;
+        self.library_origin = None;
+    }
     #[cfg(all(test, feature = "usb", target_os = "linux"))]
     pub(in crate::editor) fn fixture_selection(&self) -> Option<(usize, usize)> {
         self.document.as_ref()?.selection()
@@ -764,9 +788,9 @@ impl VariaxEditor {
     fn ask_save_needed(&self) -> bool {
         variax_workbench::session_patch::follow_standalone_needs_save(
             self.dirty(),
-            self.document
-                .as_ref()
-                .is_none_or(|document| document.banks().is_some()),
+            self.document.as_ref().is_none_or(|document| {
+                document.banks().is_some() && !document.has_unassigned_working_buffer()
+            }),
         )
     }
 
@@ -2047,6 +2071,7 @@ impl VariaxEditor {
         let closing = matches!(self.pending, Some(GuitarPending::Quit));
         let saving_patch = closing
             || matches!(self.pending, Some(GuitarPending::Open(_)))
+            || matches!(self.pending, Some(GuitarPending::Select(..)))
             || self.waiting_for_follow_save()
             || self
                 .new_file
@@ -2057,7 +2082,16 @@ impl VariaxEditor {
             ui.label(bundle_close_message(!bundle.fixed));
         } else {
             let filename = self.source_path.as_deref().and_then(Path::file_name);
-            ui.label(ask_save_message(filename, "Model"));
+            let patch = if self
+                .document
+                .as_ref()
+                .is_some_and(EditorDocument::has_unassigned_working_buffer)
+            {
+                "tone"
+            } else {
+                "Model"
+            };
+            ui.label(ask_save_message(filename, patch));
         }
         if let Some(error) = &self.error {
             ui.label(error);
@@ -2108,6 +2142,9 @@ impl VariaxEditor {
                     {
                         return;
                     }
+                }
+                if let Some(document) = &mut self.document {
+                    document.discard_unassigned_working_changes();
                 }
                 self.continue_pending(ctx, services);
             }
@@ -2176,6 +2213,11 @@ impl VariaxEditor {
             let trace = self.pending_trace.take().unwrap_or_else(diagnostics::begin);
             Self::with_operation(&trace, || self.cancel_follow_selection(position));
         }
+        #[cfg(feature = "usb")]
+        if let Some(GuitarPending::Select(position, _)) = self.pending {
+            let trace = self.pending_trace.take().unwrap_or_else(diagnostics::begin);
+            Self::with_operation(&trace, || self.cancel_follow_selection(position));
+        }
         if matches!(self.pending, Some(GuitarPending::Quit)) {
             services.close = CloseResult::Cancelled;
         }
@@ -2207,6 +2249,15 @@ impl VariaxEditor {
             self.create_pending_file();
             return;
         }
+        if (matches!(self.pending, Some(GuitarPending::Select(..)))
+            || self.waiting_for_follow_save())
+            && self
+                .document
+                .as_ref()
+                .is_some_and(EditorDocument::has_unassigned_working_buffer)
+        {
+            self.source_path = None;
+        }
         match self.pending.take() {
             Some(GuitarPending::Open(OpenDestination::File)) => {
                 if let Some(document) = self.opened_candidate.take() {
@@ -2223,6 +2274,10 @@ impl VariaxEditor {
             Some(GuitarPending::Open(OpenDestination::Download)) => self.open_download(),
             #[cfg(feature = "usb")]
             Some(GuitarPending::Open(OpenDestination::EditBuffer)) => self.accept_get_edit_buffer(),
+            Some(GuitarPending::Select(position, input)) => {
+                let trace = diagnostics::begin();
+                self.select_library_position(None, Some(position), Some(input), "", true, &trace);
+            }
             #[cfg(feature = "usb")]
             Some(GuitarPending::Follow(position)) => self.continue_follow_selection(position),
             #[cfg(test)]
@@ -2246,6 +2301,7 @@ impl Drop for VariaxEditor {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum GuitarPending {
     Open(OpenDestination),
+    Select((usize, usize), WidgetInput),
     #[cfg(feature = "usb")]
     Follow((usize, usize)),
     #[cfg(test)]
@@ -2462,6 +2518,14 @@ impl FamilyTab for VariaxEditor {
             self.observe_follow(ctx);
             #[cfg(test)]
             if ctx
+                .data(|data| data.get_temp::<u8>(egui::Id::new("test-held-startup-frame")))
+                .is_some()
+            {
+                let mode = ctx
+                    .data(|data| data.get_temp::<u8>(egui::Id::new("test-held-startup-frame")))
+                    .unwrap();
+                refresh::tests::use_held_startup_frame_fixture(self, mode);
+            } else if ctx
                 .data(|data| {
                     data.get_temp::<bool>(egui::Id::new("test-shell-variax-checked-startup"))
                 })

@@ -1,5 +1,56 @@
 use super::super::tests::{app, click_prompt, prompt_frame, recording_frame};
 use super::*;
+use variax_workbench::bundle::BundleFile;
+
+#[test]
+fn unslotted_working_buffer_asks_before_selecting_a_library_slot() {
+    for choice in ["cancel", "discard", "save"] {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("Working edit.vwm");
+        let (ctx, mut app) = app();
+        app.dialogs = Box::new(FakeDialogs {
+            save: [Some(path.clone())].into(),
+            ..Default::default()
+        });
+        let editor = app.variax_mut();
+        let mut document =
+            EditorDocument::from_bundle(BundleFile::new_default_bundle().unwrap(), PathBuf::new())
+                .unwrap();
+        let preset = document.preset().clone();
+        document
+            .show_working_buffer(Some(2), preset, Some(0))
+            .unwrap();
+        editor.document = Some(document);
+        editor.source_path = None;
+        editor.change(|preset| preset.rename("Working edit"));
+        assert_eq!(
+            editor.select_library_position(
+                None,
+                Some((2, 1)),
+                Some(WidgetInput::Pointer),
+                "",
+                false,
+                &diagnostics::begin()
+            ),
+            Disposition::Queued
+        );
+        assert!(matches!(
+            editor.pending,
+            Some(GuitarPending::Select((2, 1), _))
+        ));
+        click_prompt(&ctx, &mut app, choice);
+        let document = app.variax().document.as_ref().unwrap();
+        if choice == "cancel" {
+            assert_eq!(document.selection(), None);
+            assert!(document.is_dirty());
+            assert_eq!(document.preset().name(), "Working edit");
+        } else {
+            assert_eq!(document.selection(), Some((2, 1)));
+            assert!(!document.is_dirty());
+        }
+        assert_eq!(path.exists(), choice == "save");
+    }
+}
 
 #[test]
 fn dirty_open_validates_first_and_named_ask_save_keeps_the_draft_on_failure() {

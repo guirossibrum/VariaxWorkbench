@@ -789,6 +789,14 @@ impl VariaxEditor {
         &mut self,
         position: (usize, usize),
     ) -> Result<(), String> {
+        if self
+            .document
+            .as_ref()
+            .is_some_and(|document| document.has_unassigned_working_buffer() && document.is_dirty())
+        {
+            self.pend(super::GuitarPending::Follow(position));
+            return Ok(());
+        }
         // Workbench's OnMIDIPatchChange enters SetCurrentPatch and asks
         // about the active standalone patch before adopting a device slot.
         match variax_workbench::session_patch::follow_physical_selection_decision(
@@ -809,11 +817,18 @@ impl VariaxEditor {
     }
 
     pub(super) fn continue_follow_selection(&mut self, position: (usize, usize)) {
-        if self.parked_follow_library().is_some() {
+        let parked = self.parked_follow_library().is_some();
+        if parked {
             self.restore_parked_library();
-            if let Err(error) = self.resume_follow_selection(position) {
-                self.error = Some(error);
-            }
+        }
+        if (parked
+            || self
+                .document
+                .as_ref()
+                .is_some_and(|document| document.has_unassigned_working_buffer()))
+            && let Err(error) = self.resume_follow_selection(position)
+        {
+            self.error = Some(error);
         }
     }
 
@@ -825,7 +840,13 @@ impl VariaxEditor {
             physical: true,
         };
         self.record_selection(&selection, Disposition::Cancelled);
-        if self.parked_follow_library().is_some() && self.live_edit.ready(Action::FollowReplay) {
+        if (self.parked_follow_library().is_some()
+            || self
+                .document
+                .as_ref()
+                .is_some_and(|document| document.has_unassigned_working_buffer()))
+            && self.live_edit.ready(Action::FollowReplay)
+        {
             // AskSave cancellation sends the retained working buffer after
             // the guitar has already moved. Leave the open document selected.
             let save_error = self.error.take();
@@ -2263,6 +2284,39 @@ mod tests {
         assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == origin_name)));
         let rect = app.variax().bank_slots[&origin.1];
         assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(rectangle) if rectangle.rect == rect && rectangle.fill == egui::Color32::from_rgb(60, 39, 18))));
+    }
+
+    #[test]
+    fn physical_selection_of_an_unslotted_edited_buffer_asks_and_cancel_restores_it() {
+        use crate::editor::tests::click_prompt;
+        let (ctx, mut app) = app();
+        let editor = app.variax_mut();
+        editor.open_example();
+        let device = connect(editor, None);
+        super::super::refresh::tests::download(editor, &ctx);
+        let document = editor.document.as_mut().unwrap();
+        let working = document.preset().clone();
+        document
+            .show_working_buffer(Some(2), working, Some(0))
+            .unwrap();
+        editor.change(|preset| preset.rename("Working edit"));
+        editor.follow_physical_selection((2, 1)).unwrap();
+        assert_eq!(
+            editor.pending,
+            Some(super::super::GuitarPending::Follow((2, 1)))
+        );
+        click_prompt(&ctx, &mut app, "cancel");
+        let editor = app.variax_mut();
+        complete(editor);
+        assert_eq!(editor.document.as_ref().unwrap().selection(), None);
+        assert_eq!(
+            editor.document.as_ref().unwrap().preset().name(),
+            "Working edit"
+        );
+        assert_eq!(
+            *device.calls.lock().unwrap(),
+            [Call::Full("Working edit".into())]
+        );
     }
 
     #[test]

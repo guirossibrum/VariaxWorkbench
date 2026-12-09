@@ -962,9 +962,21 @@ pub(crate) enum WindowSource {
     Hyprland,
 }
 
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VariaxStartupBankMatch {
+    Missing,
+    Duplicate,
+    Unique,
+}
+
 #[derive(Clone, Copy, Serialize)]
 #[serde(tag = "category", rename_all = "snake_case")]
 enum Event {
+    VariaxStartupSelection {
+        bank_match: VariaxStartupBankMatch,
+        matches: Option<u8>,
+    },
     #[cfg(feature = "gui")]
     Window {
         event: WindowEvent,
@@ -1299,6 +1311,27 @@ impl Operation {
             Control::VariaxEditor,
             UiAction::VariaxEditor { action },
             disposition,
+        );
+    }
+
+    pub fn variax_startup_selection(
+        &self,
+        selection: line6_devices::family::variax::editor_library::StartupSelection,
+    ) {
+        use line6_devices::family::variax::editor_library::StartupSelection;
+        let (bank_match, matches) = match selection {
+            StartupSelection::Unknown => (VariaxStartupBankMatch::Missing, None),
+            StartupSelection::DuplicateBank => (VariaxStartupBankMatch::Duplicate, None),
+            StartupSelection::Bank { matches, .. } => {
+                (VariaxStartupBankMatch::Unique, Some(matches))
+            }
+        };
+        self.record(
+            Severity::Info,
+            Event::VariaxStartupSelection {
+                bank_match,
+                matches,
+            },
         );
     }
 

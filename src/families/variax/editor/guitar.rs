@@ -270,6 +270,25 @@ impl VariaxEditor {
         allow_device_selection: bool,
         selection_trace: &Operation,
     ) -> Disposition {
+        if let Some(position) = next
+            && previous.is_none()
+            && self.document.as_ref().is_some_and(|document| {
+                document.has_unassigned_working_buffer() && document.is_dirty()
+            })
+        {
+            let input = selection_input.unwrap_or(WidgetInput::Other);
+            selection_trace.variax_editor(
+                EditorAction::Selection {
+                    old: None,
+                    new: position.into(),
+                    input,
+                },
+                Disposition::Queued,
+            );
+            self.pend(super::GuitarPending::Select(position, input));
+            self.pending_trace = Some(selection_trace.clone());
+            return Disposition::Queued;
+        }
         #[cfg(not(feature = "usb"))]
         let _ = allow_device_selection;
         #[cfg(feature = "usb")]
@@ -347,7 +366,10 @@ impl VariaxEditor {
             .document
             .as_ref()
             .and_then(|document| {
-                let (bank, _) = document.selection()?;
+                let bank = document
+                    .selection()
+                    .map(|(bank, _)| bank)
+                    .or_else(|| document.selected_bank().map(|(bank, _)| bank))?;
                 Some(
                     document.banks()?[bank]
                         .presets()
@@ -572,7 +594,41 @@ impl VariaxEditor {
                 }
                 .show(ui);
             } else {
-                if let Some(path) = &self.source_path
+                if let Some((bank_index, bank)) = document.selected_bank() {
+                    let state = if document.working_matches() == Some(0) {
+                        "edited"
+                    } else {
+                        "slot ambiguous"
+                    };
+                    ui.strong(format!("Editing bank: {} · {state}", bank.name));
+                    ui.label("Move the selector to identify a slot.");
+                    ui.add_enabled_ui(available, |ui| {
+                        for (index, (preset, thumbnail)) in
+                            bank.presets().iter().zip(&artwork).enumerate()
+                        {
+                            let response = bank_slot(
+                                ui,
+                                index + 1,
+                                preset.name(),
+                                thumbnail.as_ref(),
+                                false,
+                                document.slot_is_dirty(bank_index, index),
+                                document.slot_is_unsent(bank_index, index),
+                            );
+                            #[cfg(test)]
+                            self.bank_slots.insert(index, response.rect);
+                            if let Some(input) =
+                                variax_workbench::ui::interaction::button_input(&response)
+                            {
+                                next = Some((bank_index, index));
+                                selection_input = Some(input);
+                            }
+                        }
+                    });
+                } else if document.banks().is_some() {
+                    ui.strong("Editing working buffer");
+                    ui.label("Current bank or slot is unknown. Move the selector to identify it.");
+                } else if let Some(path) = &self.source_path
                     && let Some(filename) = path.file_name()
                 {
                     ui.strong(format!(

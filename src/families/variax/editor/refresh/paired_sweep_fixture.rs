@@ -17,6 +17,9 @@ pub(super) struct Input {
     startup: bool,
     programs: Vec<u8>,
     banks: usize,
+    starting_bank_read: bool,
+    starting_bank_missing: bool,
+    duplicate_bank: bool,
     reply: Option<Vec<u8>>,
     elapsed: Duration,
     session: bool,
@@ -39,6 +42,9 @@ impl Default for Input {
             startup: false,
             programs: Vec::new(),
             banks: 0,
+            starting_bank_read: false,
+            starting_bank_missing: false,
+            duplicate_bank: false,
             reply: None,
             elapsed: Duration::ZERO,
             session: false,
@@ -70,6 +76,16 @@ impl Input {
 
     pub(super) fn on_connect(mut self) -> Self {
         self.startup = true;
+        self
+    }
+
+    pub(super) fn without_starting_bank(mut self) -> Self {
+        self.starting_bank_missing = true;
+        self
+    }
+
+    pub(super) fn with_duplicate_bank(mut self) -> Self {
+        self.duplicate_bank = true;
         self
     }
 
@@ -109,6 +125,12 @@ impl Input {
         if second {
             raw[95] = self.preset;
             if self.starting_name_matches.is_some() && self.programs.is_empty() {
+                raw[95] = 0x7f;
+            }
+            if self
+                .starting_name_matches
+                .is_some_and(|matches| matches.contains(&self.preset))
+            {
                 raw[95] = 0x7f;
             }
         } else {
@@ -206,11 +228,30 @@ impl Link for Input {
             [0xf7] if std::mem::take(&mut self.dsp_terminator_pending) => {}
             [0xf7] => {
                 let mut reply = vec![0xf0, 0, 1, 0x0c, 7, 4, 0x6d];
-                reply.extend(BANKS[self.banks].as_bytes());
+                let starting = self.startup && !self.starting_bank_read;
+                let bank = if starting {
+                    self.starting_bank_read = true;
+                    Preset::all()
+                        .find(|preset| preset.program_number() == ORIGINAL)
+                        .unwrap()
+                        .bank() as usize
+                } else {
+                    let bank = self.banks;
+                    self.banks += 1;
+                    bank
+                };
+                if starting && self.starting_bank_missing {
+                    return Ok(());
+                }
+                let duplicate = self.duplicate_bank && bank == 0 && !starting;
+                let selected_bank = Preset::all()
+                    .find(|preset| preset.program_number() == ORIGINAL)
+                    .unwrap()
+                    .bank() as usize;
+                reply.extend(BANKS[if duplicate { selected_bank } else { bank }].as_bytes());
                 reply.resize(25, 0);
                 reply.push(0xf7);
                 self.reply = Some(reply);
-                self.banks += 1;
             }
             _ => panic!("unexpected interface-1 sweep output {bytes:?}"),
         }

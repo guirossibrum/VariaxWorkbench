@@ -744,6 +744,12 @@ fn every_stream_event_matches_schema_one() {
             read: 12,
             total: 60,
         },
+        Event::StartupSelection {
+            bank_match: "unique",
+            matches: Some(1),
+            bank: Some(2),
+            slot: Some(3),
+        },
         Event::CurrentTone {
             name: "Test tone".into(),
         },
@@ -939,6 +945,7 @@ fn variax_follow_without_backup_downloads_library_before_draft_replay() {
     );
     let trace = Trace::with_log(&session_log, Endpoint::Workbench);
     let baseline_progress = Cell::new(0);
+    let startup_reported = Cell::new(false);
     let result = fake
         .with_link(
             &(),
@@ -954,6 +961,9 @@ fn variax_follow_without_backup_downloads_library_before_draft_replay() {
                     |event| {
                         if let Event::BaselineProgress { read, total: 60 } = event {
                             baseline_progress.set(read);
+                        }
+                        if matches!(event, Event::StartupSelection { .. }) {
+                            startup_reported.set(true);
                         }
                         if matches!(event, Event::Preset { slot, .. } if slot == target.slot() + 1)
                         {
@@ -981,9 +991,11 @@ fn variax_follow_without_backup_downloads_library_before_draft_replay() {
     assert!(fake.released.get());
     assert!(!drafts.needs_baseline_download());
     assert_eq!(baseline_progress.get(), 60);
+    assert!(startup_reported.get());
     drop(session_guard);
 
     let log_text = std::fs::read_to_string(session_log.status().path.unwrap()).unwrap();
+    assert!(log_text.contains("variax_startup_selection"));
     let log_rows: Vec<Value> = log_text
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
@@ -1011,7 +1023,7 @@ fn variax_follow_without_backup_downloads_library_before_draft_replay() {
             .iter()
             .filter(|bytes| bytes.as_slice() == [0x6d])
             .count(),
-        12
+        13
     );
     let program = expected_draft.program().unwrap();
     let mut replay = vec![0xf0, 0, 1, 0x0c, 7, 0, 0x43, 4, 4, 4, 0, 0, 0];

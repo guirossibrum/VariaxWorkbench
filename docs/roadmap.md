@@ -43,6 +43,7 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
   guitar verification and reopens the earlier session library without a second sweep.
 
 - [ ] [#421](https://github.com/guirossibrum/VariaxWorkbench/issues/421) tracks hardware startup sync with an edited Variax buffer. Refresh playback is enabled under #463. Verify that normal startup restores the edited working model and that a bank-boundary stop follows the name-based Program Change and buffer restore sequence.
+- [ ] [#571](https://github.com/guirossibrum/VariaxWorkbench/issues/571) requires owner hardware verification of the startup bank-name request and settings match on supported routes, including reconnect, duplicate names, edited buffers and later selector notices.
 
 - [ ] [#420](https://github.com/guirossibrum/VariaxWorkbench/issues/420) awaits
   the owner’s Linux quit and relaunch on the same USB attachment, plus tab close

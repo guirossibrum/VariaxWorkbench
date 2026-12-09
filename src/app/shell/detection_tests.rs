@@ -4115,6 +4115,123 @@ fn enable_frame_guitar_reader(ctx: &egui::Context) {
 }
 
 #[cfg(feature = "usb")]
+#[test]
+fn startup_guitar_frames_show_only_the_final_unique_or_unslotted_model() {
+    struct ReleaseOnDrop;
+    impl Drop for ReleaseOnDrop {
+        fn drop(&mut self) {
+            VariaxEditor::test_release_held_startup();
+        }
+    }
+
+    for unique in [true, false] {
+        VariaxEditor::test_reset_held_startup();
+        let _release = ReleaseOnDrop;
+        let StartupRig {
+            ctx, mut app, pod, ..
+        } = startup_rig_with_fake_downloads();
+        ctx.data_mut(|data| {
+            data.insert_temp(
+                egui::Id::new("test-held-startup-frame"),
+                if unique { 1_u8 } else { 2_u8 },
+            )
+        });
+        let guitar_id = entries(&app)
+            .into_iter()
+            .find(|(family, _, _)| *family == "variax")
+            .unwrap()
+            .1;
+        let index = app.tabs.index(guitar_id).unwrap();
+        app.tabs.entries[index].editor = app.tabs.entries[index]
+            .family
+            .open(&app.defaults, tabs::TabSource::New)
+            .unwrap();
+        app.variax_mut().test_empty_device_editor();
+        pod.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Ok(())));
+        app.apply_connection_action(Some(connections::Action::EditOffline), &ctx);
+        app.tabs.active = Some(guitar_id);
+        app.connections.dismiss();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let output = frame(&ctx, &mut app, vec![]);
+            assert!(!has_label(&output.shapes, "Edited model"));
+            assert!(!has_label(&output.shapes, "Model"));
+            assert!(!has_label(&output.shapes, "Author"));
+            assert!(!has_label(&output.shapes, "Body type"));
+            assert!(app.variax().test_bank_slot_rects().is_empty());
+            if has_label(&output.shapes, "Reading guitar library · 17/60") {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the held startup read did not begin"
+            );
+            std::thread::yield_now();
+        }
+        // Keep painting while the fake transport is held, before publishing anything.
+        for _ in 0..3 {
+            let held = frame(&ctx, &mut app, vec![]);
+            assert!(has_label(&held.shapes, "Reading guitar library · 17/60"));
+            assert!(!has_label(&held.shapes, "Edited model"));
+            assert!(!has_label(&held.shapes, "Model"));
+            assert!(!has_label(&held.shapes, "Body type"));
+            assert!(app.variax().test_bank_slot_rects().is_empty());
+        }
+        VariaxEditor::test_release_held_startup();
+        let mut rendered = Vec::new();
+        loop {
+            let output = frame(&ctx, &mut app, vec![]);
+            let slots = app.variax().test_bank_slot_rects();
+            if !slots.is_empty() {
+                let selected: Vec<_> = slots.iter().filter_map(|(slot, rect)| {
+                    output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(painted) if painted.rect == *rect && painted.fill == egui::Color32::from_rgb(60, 39, 18))).then_some(*slot)
+                }).collect();
+                assert!(
+                    has_label(&output.shapes, "Edited model"),
+                    "texts: {:?}",
+                    output
+                        .shapes
+                        .iter()
+                        .filter_map(|shape| match &shape.shape {
+                            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                );
+                assert!(has_label(&output.shapes, "Model"));
+                assert!(has_label(&output.shapes, "Author"));
+                assert!(has_label(&output.shapes, "Body type"));
+                if unique {
+                    assert_eq!(selected, [4]);
+                    assert!(!has_label(
+                        &output.shapes,
+                        "Move the selector to identify a slot."
+                    ));
+                } else {
+                    assert!(selected.is_empty());
+                    assert!(has_label(&output.shapes, "Editing bank: Chime · edited"));
+                    assert!(has_label(
+                        &output.shapes,
+                        "Move the selector to identify a slot."
+                    ));
+                }
+                rendered.push(selected);
+                if rendered.len() == 3 {
+                    break;
+                }
+            } else {
+                assert!(!has_label(&output.shapes, "Edited model"));
+                assert!(!has_label(&output.shapes, "Model"));
+                assert!(!has_label(&output.shapes, "Body type"));
+            }
+            assert!(Instant::now() < deadline, "the final editor did not paint");
+            std::thread::yield_now();
+        }
+        assert!(rendered.windows(2).all(|pair| pair[0] == pair[1]));
+    }
+}
+
+#[cfg(feature = "usb")]
 fn finish_frame_guitar_download(ctx: &egui::Context, app: &mut Workbench) {
     let id = app.test_editor_id::<VariaxEditor>();
     let deadline = Instant::now() + Duration::from_secs(5);
