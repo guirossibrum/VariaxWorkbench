@@ -89,6 +89,7 @@ pub use families::podxt::current_store as podxt_current_store;
 pub mod podxt_inspection;
 #[doc(hidden)]
 pub use families::podxt::edit_buffer as podxt_edit_buffer;
+pub use families::podxt::initial_refresh as podxt_initial_refresh;
 #[doc(hidden)]
 pub use families::podxt::live_actions as podxt_live_actions;
 #[doc(hidden)]

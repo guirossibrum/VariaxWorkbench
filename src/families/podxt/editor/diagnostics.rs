@@ -329,7 +329,9 @@ pub(super) fn read_action(command: line6_devices::family::podxt::ReadCommand) ->
         ReadCommand::Current => PodxtAction::ReadDiagnosticTone,
         ReadCommand::Library => PodxtAction::ReadLibrary,
         ReadCommand::ToneBank => PodxtAction::RefreshToneBank,
-        ReadCommand::Refresh { .. } => PodxtAction::RefreshLibrary,
+        ReadCommand::Refresh { .. }
+        | ReadCommand::RefreshProgram
+        | ReadCommand::RefreshEdited { .. } => PodxtAction::RefreshLibrary,
         ReadCommand::Packs => PodxtAction::ReadDiagnosticPacks,
         ReadCommand::Globals => PodxtAction::ReadDiagnosticGlobals,
         ReadCommand::Tuner => PodxtAction::OpenTuner,

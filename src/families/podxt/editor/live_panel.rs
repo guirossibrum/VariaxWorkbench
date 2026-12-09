@@ -54,6 +54,7 @@ pub(super) struct LivePanel {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     receiver_close: Option<Arc<detection::ordered::ReceiverClose>>,
     worker: Option<Worker>,
+    close_worker_release: Option<Result<(), String>>,
     patch_job: Option<PatchJob>,
     patch_models: Option<(Location, pod_preset::PodTone)>,
     pub(super) patch_prompt: bool,
@@ -252,6 +253,7 @@ impl Snapshot {
             ReadUpdate::RefreshSelection { channel, edited } => {
                 self.refresh_selection = Some((channel, edited));
             }
+            ReadUpdate::RefreshProgram(_) => {}
             ReadUpdate::Packs(packs) => self.packs = Some(packs),
             ReadUpdate::Globals(values) => self.globals = Some(values),
             ReadUpdate::Tuner(pair) => {
@@ -307,7 +309,10 @@ impl Snapshot {
 fn requires_library(command: ReadCommand) -> bool {
     matches!(
         command,
-        ReadCommand::Library | ReadCommand::ToneBank | ReadCommand::Refresh { .. }
+        ReadCommand::Library
+            | ReadCommand::ToneBank
+            | ReadCommand::Refresh { .. }
+            | ReadCommand::RefreshProgram
     )
 }
 
@@ -331,10 +336,12 @@ fn platform_read(
 fn library_total(command: ReadCommand) -> usize {
     match command {
         ReadCommand::ToneBank => usize::from(BankKind::Tones.size()),
-        ReadCommand::Library | ReadCommand::Refresh { .. } => BankKind::ALL
-            .into_iter()
-            .map(|bank| usize::from(bank.size()))
-            .sum(),
+        ReadCommand::Library | ReadCommand::Refresh { .. } | ReadCommand::RefreshProgram => {
+            BankKind::ALL
+                .into_iter()
+                .map(|bank| usize::from(bank.size()))
+                .sum()
+        }
         _ => 0,
     }
 }
@@ -574,6 +581,7 @@ impl LivePanel {
     }
 
     pub(super) fn begin_close(&mut self) {
+        self.close_worker_release = None;
         self.follow.pause();
         if let Some(worker) = &self.worker {
             worker.stop.store(true, Ordering::Release);
@@ -596,6 +604,40 @@ impl LivePanel {
     }
 
     pub(super) fn poll_close(&mut self) -> std::task::Poll<tabs::CloseRelease> {
+        if let Some(worker) = &self.worker {
+            if worker
+                .thread
+                .as_ref()
+                .is_some_and(|thread| !thread.is_finished())
+            {
+                return std::task::Poll::Pending;
+            }
+            let mut worker = self.worker.take().expect("checked worker");
+            let joined = worker.thread.take().expect("worker thread").join();
+            let cleanup_failed = worker
+                .snapshot
+                .lock()
+                .expect("snapshot mutex")
+                .cleanup_failed;
+            if let Some(log) = &worker.log {
+                let disposition = match &joined {
+                    Ok(result)
+                        if !cleanup_failed && (result.is_ok() || tuner::read_cancelled(result)) =>
+                    {
+                        Disposition::Cancelled
+                    }
+                    _ => Disposition::Failed,
+                };
+                log.finish(disposition);
+            }
+            self.close_worker_release = Some(if joined.is_err() {
+                Err("The PODxt reader stopped unexpectedly.".into())
+            } else if cleanup_failed {
+                Err("PODxt download release could not be verified.".into())
+            } else {
+                Ok(())
+            });
+        }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         let receiver_release = match &self.receiver_close {
             Some(close) => match close.result() {
@@ -636,16 +678,27 @@ impl LivePanel {
             };
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             let result = result.and(receiver_release.unwrap_or(Ok(())));
-            return std::task::Poll::Ready(tabs::CloseRelease::Checked(result));
+            return std::task::Poll::Ready(tabs::CloseRelease::Checked(
+                result.and(self.close_worker_release.clone().unwrap_or(Ok(()))),
+            ));
         }
         if let tabs::CloseRelease::Checked(result) = follow_release {
-            return std::task::Poll::Ready(tabs::CloseRelease::Checked(result));
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            let result = result.and(receiver_release.unwrap_or(Ok(())));
+            return std::task::Poll::Ready(tabs::CloseRelease::Checked(
+                result.and(self.close_worker_release.clone().unwrap_or(Ok(()))),
+            ));
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if let Some(result) = receiver_release {
-            return std::task::Poll::Ready(tabs::CloseRelease::Checked(result));
+            return std::task::Poll::Ready(tabs::CloseRelease::Checked(
+                result.and(self.close_worker_release.clone().unwrap_or(Ok(()))),
+            ));
         }
-        std::task::Poll::Ready(tabs::CloseRelease::Idle)
+        std::task::Poll::Ready(match &self.close_worker_release {
+            Some(result) => tabs::CloseRelease::Checked(result.clone()),
+            None => tabs::CloseRelease::Idle,
+        })
     }
 
     pub(super) fn cancel(&mut self) {

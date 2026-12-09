@@ -124,6 +124,7 @@ struct RetainedWire<'a> {
     mac_interrupt_ingress: bool,
     draft_frames: VecDeque<Vec<u8>>,
     fail_library_write: bool,
+    hold_first_write: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
 }
 
 impl Link for RetainedWire<'_> {
@@ -141,6 +142,10 @@ impl Link for RetainedWire<'_> {
     }
 
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+        if let Some((started, resume)) = self.hold_first_write.take() {
+            started.send(()).unwrap();
+            resume.recv_timeout(WAIT).unwrap();
+        }
         if self.fail_library_write {
             return Err("private scripted library failure".into());
         }
@@ -358,6 +363,30 @@ impl RetainedReceiver {
         draft_frames: VecDeque<Vec<u8>>,
         cleanup: Option<(mpsc::Sender<()>, mpsc::Receiver<()>, bool)>,
     ) -> Self {
+        let fail_library_write = cleanup.is_some();
+        Self::start_worker_controlled(
+            panel,
+            script,
+            acknowledge,
+            fixture,
+            draft_frames,
+            cleanup,
+            None,
+            fail_library_write,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_worker_controlled(
+        panel: &LivePanel,
+        script: Requests,
+        acknowledge: Option<HeldSend>,
+        fixture: ReceiverFixture,
+        draft_frames: VecDeque<Vec<u8>>,
+        cleanup: Option<(mpsc::Sender<()>, mpsc::Receiver<()>, bool)>,
+        hold_first_write: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
+        fail_library_write: bool,
+    ) -> Self {
         let endpoint = panel.device.clone().unwrap();
         let mac_interrupt_ingress = endpoint.attachment.usb_registry_id().is_some();
         let ingress = Arc::clone(&panel.save_ingress);
@@ -376,7 +405,7 @@ impl RetainedReceiver {
             let time = Cell::new(Duration::ZERO);
             let writes = Cell::new(0);
             let expected = script.len();
-            let fail_library_write = cleanup.is_some();
+            let allow_partial = hold_first_write.is_some();
             let link = RetainedWire {
                 link: FakeLink {
                     held: &held,
@@ -393,9 +422,12 @@ impl RetainedReceiver {
                 mac_interrupt_ingress,
                 draft_frames,
                 fail_library_write,
+                hold_first_write,
             };
             let finish = |wire: RetainedWire<'_>| {
-                assert_eq!(writes.get(), expected);
+                if !allow_partial {
+                    assert_eq!(writes.get(), expected);
+                }
                 assert!(wire.draft_frames.is_empty());
                 drop(wire);
                 held.set(false);
@@ -1110,6 +1142,64 @@ fn startup_library_failure_waits_for_checked_cleanup_before_painting() {
         assert!(rows[release]["unix_ms"].as_u64() <= rows[failed]["unix_ms"].as_u64());
         assert!(rows[failed]["unix_ms"].as_u64() <= rows[card]["unix_ms"].as_u64());
         assert!(!text.contains("private scripted"));
+    }
+}
+
+#[test]
+fn quit_during_startup_waits_for_real_editor_scripted_release() {
+    let root = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut app = startup_app(&ctx, Some(root.path().join("preferences")));
+    app.startup_connection = true;
+    let presence = Presence::default();
+    presence.attached.set(true);
+    app.detection = Some(DetectionService::new(Box::new(presence.clone())));
+    render_stage(&ctx, &mut app, vec![]);
+    app.podxt_mut().live.test_ordered_bank = true;
+    presence.identified.set(true);
+    app.next_detection = Instant::now();
+    let deadline = Instant::now() + WAIT;
+    while app.podxt().live.device.is_none() {
+        assert!(Instant::now() < deadline);
+        render_stage(&ctx, &mut app, vec![]);
+    }
+    let (started, waiting) = mpsc::channel();
+    let (resume, allowed) = mpsc::channel();
+    let (request_started, request_waiting) = mpsc::channel();
+    let (resume_request, request_allowed) = mpsc::channel();
+    let saved = valid_dump("Saved tone");
+    let other = valid_dump("Other saved tone");
+    let mut script = startup_library(&saved, &other);
+    script.truncate(1);
+    let mut receiver = RetainedReceiver::start_worker_controlled(
+        &app.podxt().live,
+        script,
+        None,
+        ReceiverFixture::Idle(Box::new(|| Ok(false))),
+        VecDeque::new(),
+        Some((started, allowed, false)),
+        Some((request_started, request_allowed)),
+        false,
+    );
+    request_waiting.recv_timeout(WAIT).unwrap();
+    app.request_close(&ctx);
+    render_stage(&ctx, &mut app, vec![]);
+    assert!(!app.permit_close, "Quit must wait for the active read");
+    resume_request.send(()).unwrap();
+    waiting.recv_timeout(WAIT).unwrap();
+    render_stage(&ctx, &mut app, vec![]);
+    assert!(!app.permit_close, "Quit must wait for checked release");
+    resume.send(()).unwrap();
+    receiver.closed.recv_timeout(WAIT).unwrap();
+    receiver.thread.take().unwrap().join().unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !app.permit_close {
+        assert!(
+            Instant::now() < deadline,
+            "Quit did not complete after release"
+        );
+        render_stage(&ctx, &mut app, vec![]);
+        std::thread::yield_now();
     }
 }
 
