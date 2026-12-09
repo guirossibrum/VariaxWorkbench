@@ -50,6 +50,7 @@ const REPAINT_WHILE_READING: Duration = Duration::from_millis(80);
 #[derive(Default)]
 pub(super) struct LivePanel {
     device: Option<detection::DeviceKey>,
+    attachment_generation: u64,
     device_tab: bool,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     receiver_close: Option<Arc<detection::ordered::ReceiverClose>>,
@@ -77,6 +78,8 @@ pub(super) struct LivePanel {
     recall_observer: Option<recall_cache::Observer>,
     #[cfg(all(test, target_os = "linux"))]
     test_ordered_bank: bool,
+    #[cfg(test)]
+    test_patch_capture: Option<Arc<Mutex<Vec<podxt::TonePayload>>>>,
     resume_live: bool,
     reconnect_source: Option<detection::DeviceKey>,
     reconnect_read_pending: bool,
@@ -96,8 +99,10 @@ pub(super) struct LivePanel {
     historical_playing: Option<podxt::EditorBuffer>,
     show_values: bool,
     initial_refresh: bool,
+    initial_program_ready: Option<Option<Location>>,
     confirm_refresh: Option<CommandLog>,
     sync_result: Option<SyncUpdate>,
+    sync_active: bool,
     pub(super) live_editing: bool,
     advanced_edits: bool,
     panel: Option<StagePanel>,
@@ -217,6 +222,7 @@ struct Snapshot {
     library: std::collections::BTreeMap<u16, EditBuffer>,
     library_count: Option<usize>,
     library_save_baseline: u64,
+    refresh_program: Option<Option<Location>>,
     refresh_selection: Option<(Location, Option<EditBuffer>)>,
     recall_bank: Option<Arc<recall_cache::Bank>>,
     packs: Option<Packs>,
@@ -253,7 +259,7 @@ impl Snapshot {
             ReadUpdate::RefreshSelection { channel, edited } => {
                 self.refresh_selection = Some((channel, edited));
             }
-            ReadUpdate::RefreshProgram(_) => {}
+            ReadUpdate::RefreshProgram(program) => self.refresh_program = Some(program),
             ReadUpdate::Packs(packs) => self.packs = Some(packs),
             ReadUpdate::Globals(values) => self.globals = Some(values),
             ReadUpdate::Tuner(pair) => {
@@ -409,6 +415,8 @@ impl LivePanel {
             return false;
         }
         self.tuner.detach();
+        self.attachment_generation = self.attachment_generation.wrapping_add(1);
+        self.save_ingress.set_initial_refresh_decision(false);
         self.cancel();
         self.editor.detach_attachment();
         self.patch_models = None;
@@ -439,8 +447,12 @@ impl LivePanel {
                 key.is_some_and(|key| source != key && source.same_session_route(key));
             self.reconnect_source = None;
         }
+        let interrupted_wait =
+            self.sync_active && self.worker.is_none() && self.patch_job.is_none();
         self.initial_refresh = self.device.is_some();
-        self.sync_result = None;
+        self.initial_program_ready = None;
+        self.sync_result = interrupted_wait
+            .then(|| SyncUpdate::Finished(Err("Device verification was lost.".into())));
         self.live_editing = false;
         self.live_since = None;
         self.linux_program_seen = None;
@@ -581,6 +593,7 @@ impl LivePanel {
     }
 
     pub(super) fn begin_close(&mut self) {
+        self.save_ingress.set_initial_refresh_decision(false);
         self.close_worker_release = None;
         self.follow.pause();
         if let Some(worker) = &self.worker {
@@ -787,6 +800,7 @@ impl LivePanel {
         if requires_library(command) {
             previous.cleanup_failed = false;
             previous.library_count = None;
+            previous.refresh_program = None;
             previous.refresh_selection = None;
             previous.library_save_baseline = self.save_ingress.revision();
         }
@@ -828,6 +842,58 @@ impl LivePanel {
                         }
                     }
                 };
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                if matches!(command, ReadCommand::RefreshEdited { .. }) {
+                    let stop = Arc::clone(&worker_stop);
+                    let pending = Arc::clone(&reply_pending);
+                    let acquired = worker_acquired.clone();
+                    let cleanup_failed = Arc::new(AtomicBool::new(false));
+                    let publish_edited = publish();
+                    let result = ingress.ordered.submit_retained_for_download(
+                        &endpoint.attachment,
+                        variax_workbench::device_stream::PodxtEditorReadPolicy(command),
+                        Some(operation.clone()),
+                        Duration::from_secs(2),
+                        (
+                            || worker_stop.load(Ordering::Acquire),
+                            Arc::clone(&cleanup_failed),
+                        ),
+                        move |session, listener| {
+                            let cancelled = || stop.load(Ordering::Acquire);
+                            hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
+                                hardware_gates::run_if_unlocked(Gate::CurrentSettingsRead, || {
+                                    check_session_admission(cancelled, &pending)?;
+                                    if let Some(acquired) = acquired {
+                                        acquired.store(true, Ordering::Release);
+                                    }
+                                    track_reply(&pending, |outstanding| {
+                                        podxt::read_library_on_verified_session(
+                                            session,
+                                            command,
+                                            cancelled,
+                                            outstanding,
+                                            publish_edited,
+                                            |notice| {
+                                                if !matches!(notice, podxt::FollowNotice::Save(_)) {
+                                                    listener.observe_follow(notice, Instant::now());
+                                                }
+                                            },
+                                        )
+                                    })?;
+                                    Ok(detection::ordered::AfterExchange::Release(()))
+                                })
+                            })
+                        },
+                    );
+                    if let Some(result) = result {
+                        worker_snapshot
+                            .lock()
+                            .expect("snapshot mutex")
+                            .cleanup_failed = cleanup_failed.load(Ordering::Acquire);
+                        repaint.request_repaint();
+                        return result;
+                    }
+                }
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 if requires_library(command) {
                     let bank_ingress = Arc::clone(&ingress);
@@ -880,22 +946,36 @@ impl LivePanel {
                                             )
                                         })?;
                                         let mut captured = captured.lock().expect("snapshot mutex");
-                                        if !pending.load(Ordering::Acquire) {
+                                        if command == ReadCommand::RefreshProgram {
+                                            bank_ingress.set_initial_refresh_decision(true);
+                                        }
+                                        if command != ReadCommand::RefreshProgram
+                                            && !pending.load(Ordering::Acquire)
+                                        {
                                             captured.recall_bank =
                                                 bank.and_then(|bank| bank.finish(&captured));
                                         }
                                         use detection::ordered::AfterExchange;
-                                        Ok(if captured.recall_bank.is_some() {
-                                            AfterExchange::RetainLibrary(())
-                                        } else {
-                                            AfterExchange::Release(())
-                                        })
+                                        Ok(
+                                            if command != ReadCommand::RefreshProgram
+                                                && captured.recall_bank.is_some()
+                                            {
+                                                AfterExchange::RetainLibrary(())
+                                            } else {
+                                                AfterExchange::Release(())
+                                            },
+                                        )
                                     })
                                 })
                             })
                         },
                     );
                     if let Some(result) = ordered {
+                        if command == ReadCommand::RefreshProgram
+                            && (result.is_err() || cleanup_failed.load(Ordering::Acquire))
+                        {
+                            ingress.set_initial_refresh_decision(false);
+                        }
                         worker_snapshot
                             .lock()
                             .expect("snapshot mutex")
@@ -923,6 +1003,10 @@ impl LivePanel {
                     return script.run(&worker_stop, &reply_pending, operation, publish());
                 }
                 let mut cleanup_failed = false;
+                #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+                if command == ReadCommand::RefreshProgram {
+                    ingress.set_initial_refresh_decision(true);
+                }
                 let result = platform_read(
                     &endpoint,
                     command,
@@ -936,6 +1020,10 @@ impl LivePanel {
                     .lock()
                     .expect("snapshot mutex")
                     .cleanup_failed = cleanup_failed;
+                #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+                if command == ReadCommand::RefreshProgram && (result.is_err() || cleanup_failed) {
+                    ingress.set_initial_refresh_decision(false);
+                }
                 result
             });
         let thread = thread.map_err(|error| {
@@ -958,7 +1046,10 @@ impl LivePanel {
     fn admitted(&self, command: ReadCommand) -> bool {
         let available = platform_available();
         #[cfg(all(test, target_os = "linux"))]
-        let available = available || self.test_ordered_bank && requires_library(command);
+        let available = available
+            || self.test_ordered_bank
+                && (requires_library(command)
+                    || matches!(command, ReadCommand::RefreshEdited { .. }));
         #[cfg(test)]
         let available = available || command == ReadCommand::Tuner && self.test_tuner.is_some();
         available
@@ -968,9 +1059,44 @@ impl LivePanel {
     }
 
     fn refresh_command(&self) -> ReadCommand {
-        ReadCommand::Refresh {
-            initial: self.initial_refresh,
+        if self.initial_refresh {
+            ReadCommand::RefreshProgram
+        } else {
+            ReadCommand::Refresh { initial: false }
         }
+    }
+
+    pub(super) fn take_initial_program(&mut self) -> Option<Option<Location>> {
+        self.initial_program_ready.take()
+    }
+
+    pub(super) fn attachment_generation(&self) -> u64 {
+        self.attachment_generation
+    }
+
+    pub(super) fn continue_initial_refresh(&mut self, channel: Location, ctx: &egui::Context) {
+        self.save_ingress.set_initial_refresh_decision(false);
+        let log = CommandLog::begin(ctx, PodxtAction::RefreshLibrary);
+        if let Err(error) = self.queue_read(ReadCommand::RefreshEdited { channel }, ctx, true, &log)
+        {
+            self.initial_refresh_failed(error);
+        }
+    }
+
+    pub(super) fn initial_refresh_failed(&mut self, error: String) {
+        self.save_ingress.set_initial_refresh_decision(false);
+        self.initial_refresh = false;
+        self.sync_result = Some(SyncUpdate::Finished(Err(error)));
+    }
+
+    pub(super) fn finish_initial_refresh_without_program(&mut self) {
+        self.save_ingress.set_initial_refresh_decision(false);
+        self.initial_refresh = false;
+        self.sync_result = Some(SyncUpdate::Finished(Ok(())));
+    }
+
+    pub(super) fn allow_initial_refresh_send(&self) {
+        self.save_ingress.set_initial_refresh_decision(false);
     }
 
     pub(super) fn has_session_library(&self) -> bool {
@@ -1005,23 +1131,40 @@ impl LivePanel {
         trace: &TraceOperation,
     ) -> Result<(), String> {
         self.sync_result = None;
+        self.sync_active = true;
         let log = CommandLog {
             operation: trace.clone(),
             action: PodxtAction::RefreshLibrary,
             input: None,
         };
-        self.queue_read(self.refresh_command(), ctx, true, &log)
+        let result = self.queue_read(self.refresh_command(), ctx, true, &log);
+        if result.is_err() {
+            self.sync_active = false;
+        }
+        result
     }
 
     pub(super) fn connection_sync_update(&mut self) -> Option<SyncUpdate> {
         if let Some(result) = self.sync_result.take() {
+            if matches!(
+                result,
+                SyncUpdate::Finished(_) | SyncUpdate::CleanupFailed(_)
+            ) {
+                self.sync_active = false;
+            }
             return Some(result);
         }
         let worker = self.worker.as_ref()?;
         let acquired = worker.acquired.as_deref()?;
         (self.device.as_ref() == Some(&worker.device)).then(|| {
             if acquired.load(Ordering::Acquire) {
-                SyncUpdate::Reading(worker.library_progress().unwrap_or(0))
+                SyncUpdate::Reading(worker.library_progress().unwrap_or_else(|| {
+                    if matches!(worker.command, ReadCommand::RefreshEdited { .. }) {
+                        library_total(ReadCommand::RefreshProgram)
+                    } else {
+                        0
+                    }
+                }))
             } else {
                 SyncUpdate::WaitingForRig
             }
@@ -1074,6 +1217,14 @@ impl LivePanel {
 
     pub(super) fn take_playing_reveal(&mut self) -> bool {
         std::mem::take(&mut self.reveal_playing)
+    }
+
+    pub(super) fn activate_refreshed_playing(&mut self, ctx: &egui::Context) {
+        self.live_editing = true;
+        self.live_since = Some(Instant::now());
+        self.save_ingress.set_follow_repaint(Some(ctx));
+        self.editor.set_live(true);
+        ctx.request_repaint();
     }
 
     fn cancel_pending_follow(&mut self) {
@@ -1512,6 +1663,7 @@ impl LivePanel {
         };
         if self.device.as_ref() == Some(&worker.device)
             && worker.command != ReadCommand::Tuner
+            && !matches!(worker.command, ReadCommand::RefreshEdited { .. })
             && !requires_library(worker.command)
         {
             self.snapshot = worker.snapshot.lock().expect("snapshot mutex").clone();
@@ -1604,12 +1756,23 @@ impl LivePanel {
                 self.snapshot.library.append(&mut captured.library);
                 self.snapshot.library_count = Some(count);
                 self.snapshot.recall_bank = captured.recall_bank.take();
+                if command == ReadCommand::RefreshProgram && !captured.cleanup_failed {
+                    self.snapshot.packs = captured.packs;
+                    self.initial_program_ready = Some(
+                        captured
+                            .refresh_program
+                            .ok_or_else(|| "PODxt program result was missing.".to_string())?,
+                    );
+                }
                 if let ReadCommand::Refresh { initial } = command {
                     self.accept_refresh(&mut captured, initial, worker.acquired.is_some(), ctx);
                     self.initial_refresh = false;
                 }
                 Ok(())
             });
+            if command == ReadCommand::RefreshProgram && result.is_err() {
+                self.save_ingress.set_initial_refresh_decision(false);
+            }
             if let Some(log) = &worker.log {
                 if cancelled {
                     log.finish(Disposition::Cancelled);
@@ -1623,16 +1786,18 @@ impl LivePanel {
                     .lock()
                     .expect("snapshot mutex")
                     .cleanup_failed;
-                self.sync_result = Some(if cleanup_failed {
-                    SyncUpdate::CleanupFailed(
-                        result
-                            .clone()
-                            .err()
-                            .unwrap_or_else(|| "PODxt release failed.".into()),
-                    )
-                } else {
-                    SyncUpdate::Finished(result.clone())
-                });
+                if command != ReadCommand::RefreshProgram || cleanup_failed || result.is_err() {
+                    self.sync_result = Some(if cleanup_failed {
+                        SyncUpdate::CleanupFailed(
+                            result
+                                .clone()
+                                .err()
+                                .unwrap_or_else(|| "PODxt release failed.".into()),
+                        )
+                    } else {
+                        SyncUpdate::Finished(result.clone())
+                    });
+                }
             }
             self.message = Some(match result {
                 Ok(()) if saved_during_download => {
@@ -1648,6 +1813,42 @@ impl LivePanel {
                 }
                 Ok(()) => format!("Library read complete. {count} entries."),
                 Err(error) => error,
+            });
+        } else if matches!(command, ReadCommand::RefreshEdited { .. }) {
+            let cleanup_failed = worker
+                .snapshot
+                .lock()
+                .expect("snapshot mutex")
+                .cleanup_failed;
+            let result = if stopped {
+                Err("PODxt Live read cancelled.".into())
+            } else {
+                result
+            };
+            let result = result.and_then(|()| {
+                if cleanup_failed {
+                    return Err("PODxt release failed.".into());
+                }
+                let mut captured = worker.snapshot.lock().expect("snapshot mutex");
+                if captured.refresh_selection.is_none() {
+                    return Err("PODxt edited-state result was missing.".into());
+                }
+                self.accept_refresh(&mut captured, true, true, ctx);
+                Ok(())
+            });
+            self.initial_refresh = false;
+            if let Some(log) = &worker.log {
+                log.result(result.is_ok());
+            }
+            self.sync_result = Some(if cleanup_failed {
+                SyncUpdate::CleanupFailed(
+                    result
+                        .clone()
+                        .err()
+                        .unwrap_or_else(|| "PODxt release failed.".into()),
+                )
+            } else {
+                SyncUpdate::Finished(result)
             });
         } else {
             if let Some(log) = &worker.log {

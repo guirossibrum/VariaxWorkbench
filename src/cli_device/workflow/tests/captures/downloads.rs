@@ -19,6 +19,7 @@ fn download(
         &Trace::begin(Endpoint::Workbench),
         || Ok(inventory()),
         backend,
+        None,
         |event| {
             report(event.state, event.read, event.total);
             Ok(())
@@ -71,19 +72,20 @@ fn podxt_startup_refresh_keeps_saved_library_and_separate_edited_copy() {
             Some(vec![0xf0, 0, 1, 0x0c, 3, 0x0e, 0x0a, 0, 0xf7]),
         )])
         .chain(podxt::Location::all(&BankKind::ALL).map(|slot| stored(slot, Some(tone_reply()))))
-        .chain([
-            (
-                PodxtRequest::QueryGlobal(Global::CurrentChannel).bytes(),
-                Some(vec![0xf0, 0, 1, 0x0c, 3, 0x56, 17, 0, 0, 1, 1, 0xf7]),
-            ),
-            (
-                PodxtRequest::QueryGlobal(Global::Edited).bytes(),
-                Some(vec![0xf0, 0, 1, 0x0c, 3, 0x56, 28, 0, 0, 0, 1, 0xf7]),
-            ),
-            (PodxtRequest::EditBuffer.bytes(), Some(edited.clone())),
-        ])
+        .chain([(
+            PodxtRequest::QueryGlobal(Global::CurrentChannel).bytes(),
+            Some(vec![0xf0, 0, 1, 0x0c, 3, 0x56, 17, 0, 0, 1, 1, 0xf7]),
+        )])
         .collect();
-    let backend = CaptureBackend::new(vec![pod(script)]);
+    let continuation = vec![
+        pod_identity(),
+        (
+            PodxtRequest::QueryGlobal(Global::Edited).bytes(),
+            Some(vec![0xf0, 0, 1, 0x0c, 3, 0x56, 28, 0, 0, 0, 1, 0xf7]),
+        ),
+        (PodxtRequest::EditBuffer.bytes(), Some(edited.clone())),
+    ];
+    let backend = CaptureBackend::new(vec![pod(script), pod(continuation)]);
     let result = download(
         &mut Downloads::default(),
         &["podxt", "--startup-refresh", "--yes"],
@@ -92,7 +94,7 @@ fn podxt_startup_refresh_keeps_saved_library_and_separate_edited_copy() {
         |_, read, total| assert!(read <= total && total == 299),
     )
     .unwrap();
-    backend.assert_finished(1);
+    backend.assert_finished(2);
     let capture = result.download.unwrap();
     assert_eq!(capture.selection, Some((0, usize::from(channel.index()))));
     let saved = crate::pod_preset::podxt_tone_from_dump(
@@ -110,6 +112,171 @@ fn podxt_startup_refresh_keeps_saved_library_and_separate_edited_copy() {
     let library = PodBundleLibrary::parse(capture.bytes).unwrap();
     assert_eq!(library.entry_count(), 299);
     assert_eq!(library.bank_count(), 3);
+}
+
+#[test]
+fn startup_refresh_decides_after_release_and_before_edited_state() {
+    use crate::cli_device::download::InitialRefreshDocument;
+    use crate::podxt_initial_refresh::Choice;
+    use podxt::Global;
+
+    for choice in [
+        None,
+        Some(Choice::Save),
+        Some(Choice::Discard),
+        Some(Choice::Cancel),
+    ] {
+        let first: Vec<_> = std::iter::once(pod_identity())
+            .chain([(
+                PodxtRequest::InstalledPacks.bytes(),
+                Some(vec![0xf0, 0, 1, 0x0c, 3, 0x0e, 0x0a, 0, 0xf7]),
+            )])
+            .chain(
+                podxt::Location::all(&BankKind::ALL).map(|slot| stored(slot, Some(tone_reply()))),
+            )
+            .chain([(
+                PodxtRequest::QueryGlobal(Global::CurrentChannel).bytes(),
+                Some(vec![0xf0, 0, 1, 0x0c, 3, 0x56, 17, 0, 0, 1, 1, 0xf7]),
+            )])
+            .collect();
+        let mut scripts = vec![pod(first)];
+        if choice == Some(Choice::Cancel) {
+            scripts.push(pod(vec![pod_identity(), (tone_reply(), None)]));
+        }
+        if choice.is_some() {
+            scripts.push(pod(vec![
+                pod_identity(),
+                (
+                    PodxtRequest::QueryGlobal(Global::Edited).bytes(),
+                    Some(vec![0xf0, 0, 1, 0x0c, 3, 0x56, 28, 0, 0, 0, 0, 0xf7]),
+                ),
+            ]));
+        }
+        let backend = CaptureBackend::new(scripts);
+        let mut args = vec![
+            OsString::from("podxt"),
+            OsString::from("--startup-refresh"),
+            OsString::from("--yes"),
+        ];
+        if let Some(choice) = choice {
+            args.extend([
+                OsString::from("--if-dirty"),
+                OsString::from(match choice {
+                    Choice::Save => "save",
+                    Choice::Discard => "discard",
+                    Choice::Cancel => "cancel",
+                }),
+            ]);
+        }
+        let request = Request::parse(&args).unwrap();
+        let invoked = Cell::new(0);
+        let mut resolve = |received, _: Option<&std::path::Path>| {
+            assert_eq!(
+                backend.state.closed.get(),
+                1,
+                "the decision must follow checked release"
+            );
+            assert_eq!(Some(received), choice);
+            invoked.set(invoked.get() + 1);
+            let payload = (received == Choice::Cancel).then(|| {
+                podxt::TonePayload::from_dump(&podxt::EditBuffer::parse(tone_reply()).unwrap())
+                    .unwrap()
+            });
+            Ok((received != Choice::Cancel, payload, None))
+        };
+        let result = crate::cli_device::workflow::downloads::run(
+            &mut Downloads::default(),
+            &request,
+            &Trace::begin(Endpoint::Workbench),
+            || Ok(fixture()),
+            &backend,
+            Some(InitialRefreshDocument {
+                dirty: true,
+                resolve: &mut resolve,
+            }),
+            |_| Ok(()),
+        );
+        if choice.is_none() {
+            assert!(matches!(result, Err(error) if error.to_string().contains("--if-dirty")));
+            assert_eq!(invoked.get(), 0);
+            backend.assert_finished(1);
+        } else {
+            let capture = result.unwrap().download.unwrap();
+            assert_eq!(capture.selection, Some((0, 17)));
+            assert_eq!(invoked.get(), 1);
+            backend.assert_finished(if choice == Some(Choice::Cancel) { 3 } else { 2 });
+        }
+    }
+}
+
+#[test]
+fn startup_refresh_does_not_ask_or_continue_when_first_release_fails() {
+    use crate::cli_device::download::InitialRefreshDocument;
+    let script = std::iter::once(pod_identity())
+        .chain([(
+            PodxtRequest::InstalledPacks.bytes(),
+            Some(vec![0xf0, 0, 1, 0x0c, 3, 0x0e, 0x0a, 0, 0xf7]),
+        )])
+        .chain(podxt::Location::all(&BankKind::ALL).map(|slot| stored(slot, Some(tone_reply()))))
+        .chain([(
+            PodxtRequest::QueryGlobal(podxt::Global::CurrentChannel).bytes(),
+            Some(vec![0xf0, 0, 1, 0x0c, 3, 0x56, 17, 0, 0, 1, 1, 0xf7]),
+        )])
+        .collect();
+    let mut backend = CaptureBackend::new(vec![pod(script)]);
+    backend.state.release_fails = Some(ProductProfile::PodxtLive);
+    let args = [
+        "podxt",
+        "--startup-refresh",
+        "--yes",
+        "--if-dirty",
+        "discard",
+    ]
+    .map(OsString::from);
+    let request = Request::parse(&args).unwrap();
+    let mut resolve = |_, _: Option<&std::path::Path>| -> Result<_, String> {
+        panic!("decision must not run after failed release")
+    };
+    let result = crate::cli_device::workflow::downloads::run(
+        &mut Downloads::default(),
+        &request,
+        &Trace::begin(Endpoint::Workbench),
+        || Ok(fixture()),
+        &backend,
+        Some(InitialRefreshDocument {
+            dirty: true,
+            resolve: &mut resolve,
+        }),
+        |_| Ok(()),
+    );
+    assert!(result.is_err());
+    backend.assert_finished(1);
+}
+
+#[test]
+fn startup_refresh_does_not_reopen_after_the_attachment_disappears() {
+    let script = std::iter::once(pod_identity())
+        .chain([(
+            PodxtRequest::InstalledPacks.bytes(),
+            Some(vec![0xf0, 0, 1, 0x0c, 3, 0x0e, 0x0a, 0, 0xf7]),
+        )])
+        .chain(podxt::Location::all(&BankKind::ALL).map(|slot| stored(slot, Some(tone_reply()))))
+        .chain([(
+            PodxtRequest::QueryGlobal(podxt::Global::CurrentChannel).bytes(),
+            Some(vec![0xf0, 0, 1, 0x0c, 3, 0x56, 17, 0, 0, 1, 1, 0xf7]),
+        )])
+        .collect();
+    let mut backend = CaptureBackend::new(vec![pod(script)]);
+    backend.detach_after_release = Some(1);
+    let result = download(
+        &mut Downloads::default(),
+        &["podxt", "--startup-refresh", "--yes"],
+        &backend,
+        fixture,
+        |_, _, _| {},
+    );
+    assert!(result.is_err());
+    backend.assert_finished(1);
 }
 
 #[test]
@@ -131,6 +298,7 @@ fn closed_stdout_stops_the_download_and_checks_release() {
             &Trace::begin(Endpoint::Workbench),
             || Ok(fixture()),
             &backend,
+            None,
             |event| {
                 if event.read == 1 {
                     event.write(
@@ -448,6 +616,7 @@ fn edit_buffer_matches_on_linux_and_macos_after_both_metadata_spans_and_release(
                 Some(root.path()),
                 &backend,
                 DownloadTerminal {
+                    initial: None,
                     input: Some(&mut input),
                     errors: &mut errors,
                 },
@@ -514,6 +683,7 @@ fn standalone_download_uses_the_shared_decision_for_the_verified_attachment() {
         &trace,
         || Ok(fixture()),
         &backend,
+        None,
         |_| Ok(()),
     )
     .unwrap();
@@ -589,6 +759,7 @@ fn session_download_resolves_script_choices_without_consuming_input_or_losing_ca
             &trace,
             || Ok(fixture()),
             &backend,
+            None,
             |progress| progress.write(request.family, true, &mut json),
         )
         .unwrap();
@@ -603,6 +774,7 @@ fn session_download_resolves_script_choices_without_consuming_input_or_losing_ca
             Some(root.path()),
             &backend,
             DownloadTerminal {
+                initial: None,
                 input: Some(&mut input),
                 errors: &mut errors,
             },
@@ -672,6 +844,7 @@ fn injected_command_uses_real_consent_download_and_backup_orchestration() {
                 false,
                 (
                     DownloadTerminal {
+                        initial: None,
                         input: None,
                         errors: &mut errors,
                     },
@@ -779,6 +952,7 @@ fn injected_command_uses_real_consent_download_and_backup_orchestration() {
             false,
             (
                 DownloadTerminal {
+                    initial: None,
                     input: None,
                     errors: &mut errors,
                 },
@@ -888,6 +1062,7 @@ fn injected_command_distinguishes_cancellation_from_ordinary_read_failure() {
             false,
             (
                 DownloadTerminal {
+                    initial: None,
                     input: None,
                     errors: &mut errors,
                 },
@@ -990,6 +1165,7 @@ fn injected_clean_cancellation_after_reply_does_not_quarantine_resource() {
         false,
         (
             DownloadTerminal {
+                initial: None,
                 input: None,
                 errors: &mut errors,
             },
@@ -1144,6 +1320,7 @@ mod group_fixture_tests {
             false,
             (
                 DownloadTerminal {
+                    initial: None,
                     input: None,
                     errors: &mut errors,
                 },

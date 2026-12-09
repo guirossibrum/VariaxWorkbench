@@ -1,4 +1,15 @@
 use super::*;
+
+#[test]
+fn refresh_program_snapshot_distinguishes_missing_result_from_no_program() {
+    let mut snapshot = Snapshot::default();
+    assert_eq!(snapshot.refresh_program, None);
+    snapshot.apply(ReadUpdate::RefreshProgram(None), Instant::now());
+    assert_eq!(snapshot.refresh_program, Some(None));
+    let channel = Location::new(BankKind::Tones, 17).unwrap();
+    snapshot.apply(ReadUpdate::RefreshProgram(Some(channel)), Instant::now());
+    assert_eq!(snapshot.refresh_program, Some(Some(channel)));
+}
 use crate::editor::detection::{PresenceSource, SimulatedGuitar, SimulatedJob, SimulatedOutcome};
 use crate::editor::tests::recording_frame;
 use line6_devices::family::podxt::{EDIT_BUFFER_LEN, PodxtRequest, StoredTone};
@@ -579,18 +590,12 @@ fn initial_refresh_rearms_for_an_attachment_without_a_complete_session_library()
     let mut panel = LivePanel::default();
     assert!(!panel.initial_refresh);
     assert!(panel.set_device(device));
-    assert_eq!(
-        panel.refresh_command(),
-        ReadCommand::Refresh { initial: true }
-    );
+    assert_eq!(panel.refresh_command(), ReadCommand::RefreshProgram);
     assert!(!panel.set_device(device));
     panel.set_device(None);
     assert!(!panel.initial_refresh);
     assert!(panel.set_device(device));
-    assert_eq!(
-        panel.refresh_command(),
-        ReadCommand::Refresh { initial: true }
-    );
+    assert_eq!(panel.refresh_command(), ReadCommand::RefreshProgram);
 }
 
 #[test]

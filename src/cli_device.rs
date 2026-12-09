@@ -34,7 +34,8 @@ mod string_volume;
 pub use string_volume::print_help as print_string_volume_help;
 pub mod locker;
 pub use download::{
-    Download, DownloadExecution, DownloadOutcome, DownloadTerminal, Downloads, print_download_help,
+    Download, DownloadExecution, DownloadOutcome, DownloadTerminal, Downloads,
+    InitialRefreshDocument, InitialRefreshResult, print_download_help,
 };
 mod podxt_edit;
 mod podxt_session;

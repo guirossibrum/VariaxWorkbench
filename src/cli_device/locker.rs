@@ -220,6 +220,7 @@ impl Locker {
             editor,
             trace,
             DownloadTerminal {
+                initial: None,
                 input: None,
                 errors: &mut std::io::stderr(),
             },
@@ -231,7 +232,7 @@ impl Locker {
         args: &[String],
         editor: impl FnOnce() -> Result<PodTone, String>,
         trace: &Operation,
-        terminal: DownloadTerminal<'_>,
+        terminal: DownloadTerminal<'_, '_>,
     ) -> Result<Output, String> {
         if let [command, args @ ..] = args
             && command == "apply-setup"
@@ -915,7 +916,7 @@ impl Locker {
         &mut self,
         command: ReadSlots<'_>,
         _: &Operation,
-        _: DownloadTerminal<'_>,
+        _: DownloadTerminal<'_, '_>,
     ) -> Result<String, String> {
         let ReadRequest {
             slots,

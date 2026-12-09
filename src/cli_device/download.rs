@@ -52,6 +52,8 @@ pub(super) struct Request {
     pub(super) playing_model: Option<PathBuf>,
     pub(super) playing_slot: Option<line6_devices::family::variax::Preset>,
     edited_output: Option<PathBuf>,
+    pub(super) initial_choice: Option<crate::podxt_initial_refresh::Choice>,
+    pub(super) initial_save_as: Option<PathBuf>,
 }
 
 impl Request {
@@ -81,6 +83,8 @@ impl Request {
             playing_model: None,
             playing_slot: None,
             edited_output: None,
+            initial_choice: None,
+            initial_save_as: None,
         };
         let mut kind = None;
         let mut args = args.iter();
@@ -93,6 +97,24 @@ impl Request {
                     };
                 }
                 Some("--json") if !request.json => request.json = true,
+                Some("--if-dirty") if request.initial_choice.is_none() => {
+                    request.initial_choice = Some(match args.next().and_then(|arg| arg.to_str()) {
+                        Some("save") => crate::podxt_initial_refresh::Choice::Save,
+                        Some("discard") => crate::podxt_initial_refresh::Choice::Discard,
+                        Some("cancel") => crate::podxt_initial_refresh::Choice::Cancel,
+                        _ => return Err(usage()),
+                    });
+                }
+                Some("--dirty-save-as") if request.initial_save_as.is_none() => {
+                    request.initial_save_as = Some(
+                        args.next()
+                            .filter(|path| {
+                                !path.is_empty() && !path.as_encoded_bytes().starts_with(b"-")
+                            })
+                            .ok_or_else(usage)?
+                            .into(),
+                    );
+                }
                 Some("--retry") if !request.retry => request.retry = true,
                 Some("--unit") if request.unit.is_none() => {
                     request.unit = Some(
@@ -182,6 +204,13 @@ impl Request {
         request.kind = kind.unwrap_or(default_kind);
         let transfer = matches!(request.kind, Kind::VariaxRefresh | Kind::VariaxBackupBundle);
         if (!transfer && (request.playing_model.is_some() || request.playing_slot.is_some()))
+            || ((request.initial_choice.is_some() || request.initial_save_as.is_some())
+                && !matches!(request.kind, Kind::PodxtRefresh { initial: true }))
+            || (request.initial_save_as.is_some()
+                && request.initial_choice != Some(crate::podxt_initial_refresh::Choice::Save))
+            || (request.initial_save_as.is_some()
+                && (request.initial_save_as == request.output
+                    || request.initial_save_as == request.edited_output))
             || (request.kind == Kind::VariaxBackupBundle
                 && request.choice == Choice::Yes
                 && request.output.is_none())
@@ -194,6 +223,8 @@ impl Request {
                     || request.choice != Choice::Yes))
             || (request.choice == Choice::Skip
                 && (request.retry
+                    || request.initial_choice.is_some()
+                    || request.initial_save_as.is_some()
                     || request.output.is_some()
                     || request.playing_model.is_some()
                     || request.playing_slot.is_some()))
@@ -299,15 +330,32 @@ pub(super) fn shell(trace: &Operation, id: ShellAction, disposition: Disposition
 
 pub fn print_download_help() -> Result<(), CommandError> {
     outputln!(
-        "{}\nProvide --output FILE for a standalone capture, or use device download within session and open-downloaded FAMILY.\nPODxt --startup-refresh reads the saved bundle and imports a working-buffer copy only if edited. Use --edited-output FILE to export that copy. --refresh reads the saved bundle.\nVariax library reads select presets and verify return to the original. --retry retries only preflight misses after checked release.\n--recover-driver explicitly allows Linux guitar-interface recovery before verification.\n--skip exits before discovery. Ctrl+C stops an active read and allows checked release.",
+        "{}\nProvide --output FILE for a standalone capture, or use device download within session and open-downloaded FAMILY.\nPODxt --startup-refresh reads the saved bundle and imports a working-buffer copy only if edited. If the active PODxt file is dirty, supply --if-dirty save|discard|cancel; save can use --dirty-save-as FILE. Cancel sends the open buffer before the edited-state read. Use --edited-output FILE to export the working copy. --refresh reads the saved bundle.\nVariax library reads select presets and verify return to the original. --retry retries only preflight misses after checked release.\n--recover-driver explicitly allows Linux guitar-interface recovery before verification.\n--skip exits before discovery. Ctrl+C stops an active read and allows checked release.",
         WorkbenchCommand::DeviceDownload.spec().usage()
     )?;
     Ok(())
 }
 
-pub struct DownloadTerminal<'a> {
+pub struct DownloadTerminal<'a, 'd> {
     pub input: Option<&'a mut dyn BufRead>,
     pub errors: &'a mut dyn Write,
+    pub initial: Option<InitialRefreshDocument<'d>>,
+}
+
+pub type InitialRefreshResult = Result<
+    (
+        bool,
+        Option<line6_devices::family::podxt::TonePayload>,
+        Option<String>,
+    ),
+    String,
+>;
+pub type InitialRefreshResolver<'a> = dyn FnMut(crate::podxt_initial_refresh::Choice, Option<&std::path::Path>) -> InitialRefreshResult
+    + 'a;
+
+pub struct InitialRefreshDocument<'a> {
+    pub dirty: bool,
+    pub resolve: &'a mut InitialRefreshResolver<'a>,
 }
 
 pub struct DownloadOutcome {
@@ -337,6 +385,7 @@ pub(super) fn standalone(args: &[OsString]) -> Result<(), CommandError> {
             &mut io::stdout().lock(),
             true,
             DownloadTerminal {
+                initial: None,
                 input: interactive.then_some(&mut input),
                 errors: &mut stderr.lock(),
             },
@@ -352,7 +401,7 @@ impl Downloads {
         args: &[String],
         root: &Operation,
         output: &mut impl Write,
-        terminal: DownloadTerminal<'_>,
+        terminal: DownloadTerminal<'_, '_>,
     ) -> Result<DownloadOutcome, CommandError> {
         let args = args.iter().map(OsString::from).collect::<Vec<_>>();
         self.execute(&args, root, output, false, terminal)
@@ -364,7 +413,7 @@ impl Downloads {
         root: &Operation,
         output: &mut impl Write,
         standalone: bool,
-        terminal: DownloadTerminal<'_>,
+        terminal: DownloadTerminal<'_, '_>,
     ) -> Result<DownloadOutcome, CommandError> {
         self.execute_with(
             args,
@@ -419,7 +468,7 @@ impl Downloads {
         output: &mut W,
         standalone: bool,
         (terminal, available): (
-            DownloadTerminal<'_>,
+            DownloadTerminal<'_, '_>,
             impl FnOnce() -> Result<(), CommandError>,
         ),
         run: impl FnOnce(
@@ -428,7 +477,7 @@ impl Downloads {
             &Operation,
             &mut W,
             Option<&super::startup_backup::Choice>,
-            DownloadTerminal<'_>,
+            DownloadTerminal<'_, '_>,
         ) -> Result<DownloadOutcome, CommandError>,
     ) -> Result<DownloadOutcome, CommandError> {
         let (args, startup_choice) = super::startup_backup::extract_choice(args)?;
@@ -456,7 +505,7 @@ impl Downloads {
         output: &mut W,
         (standalone, startup_choice): (bool, Option<&super::startup_backup::Choice>),
         (terminal, available): (
-            DownloadTerminal<'_>,
+            DownloadTerminal<'_, '_>,
             impl FnOnce() -> Result<(), CommandError>,
         ),
         run: impl FnOnce(
@@ -465,7 +514,7 @@ impl Downloads {
             &Operation,
             &mut W,
             Option<&super::startup_backup::Choice>,
-            DownloadTerminal<'_>,
+            DownloadTerminal<'_, '_>,
         ) -> Result<DownloadOutcome, CommandError>,
     ) -> Result<DownloadOutcome, CommandError> {
         let emit = |progress: Progress<'_>, output: &mut _| {
@@ -519,7 +568,7 @@ impl Downloads {
         trace: &Operation,
         output: &mut impl Write,
         startup_choice: Option<&super::startup_backup::Choice>,
-        terminal: DownloadTerminal<'_>,
+        mut terminal: DownloadTerminal<'_, '_>,
         (inventory, backend, root): (
             impl FnOnce() -> Result<Vec<super::Bridge>, String>,
             &B,
@@ -535,6 +584,7 @@ impl Downloads {
             trace,
             inventory,
             backend,
+            terminal.initial.take(),
             |progress| emit(progress, output),
         )?;
         if request.kind != Kind::VariaxBackupBundle
@@ -601,7 +651,7 @@ pub(super) fn finish_completed<B: super::workflow::Backend>(
     decision: Option<&super::startup_backup::Choice>,
     root: Option<&std::path::Path>,
     backend: &B,
-    terminal: DownloadTerminal<'_>,
+    terminal: DownloadTerminal<'_, '_>,
 ) -> DownloadOutcome {
     use super::startup_backup;
     let mut input = if request.json { None } else { terminal.input };
@@ -631,6 +681,50 @@ pub(super) fn finish_completed<B: super::workflow::Backend>(
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    #[test]
+    fn initial_refresh_dirty_choice_is_explicit_and_scoped() {
+        use crate::podxt_initial_refresh::Choice;
+        for (word, choice) in [
+            ("save", Choice::Save),
+            ("discard", Choice::Discard),
+            ("cancel", Choice::Cancel),
+        ] {
+            let args =
+                ["podxt", "--startup-refresh", "--yes", "--if-dirty", word].map(OsString::from);
+            assert_eq!(Request::parse(&args).unwrap().initial_choice, Some(choice));
+        }
+        for args in [
+            vec!["podxt", "--refresh", "--yes", "--if-dirty", "discard"],
+            vec![
+                "podxt",
+                "--startup-refresh",
+                "--yes",
+                "--if-dirty",
+                "unknown",
+            ],
+            vec![
+                "podxt",
+                "--startup-refresh",
+                "--yes",
+                "--dirty-save-as",
+                "tone.l6t",
+            ],
+            vec![
+                "podxt",
+                "--startup-refresh",
+                "--yes",
+                "--if-dirty",
+                "cancel",
+                "--dirty-save-as",
+                "tone.l6t",
+            ],
+        ] {
+            assert!(
+                Request::parse(&args.into_iter().map(OsString::from).collect::<Vec<_>>()).is_err()
+            );
+        }
+    }
 
     #[test]
     fn progress_and_terminal_records_match_schema_one() {

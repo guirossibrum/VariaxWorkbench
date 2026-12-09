@@ -2527,6 +2527,9 @@ impl DetectionService {
         }
         let attachment = &self.attachments[&key.path];
         let ingress = Arc::clone(&attachment.podxt_saves);
+        if ingress.initial_refresh_decision() {
+            return true;
+        }
         let pending = Arc::clone(&attachment.podxt_reply_pending);
         let companion = Arc::clone(
             &attachment

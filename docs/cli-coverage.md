@@ -977,7 +977,13 @@ variax-workbench device download podxt --refresh --yes --output refreshed.l6b
   packs and all 299 stored tones and setups. The initial mode selects the
   playing channel from the post-refresh globals and reads the working buffer
   only when the edited flag is set. `--edited-output` saves that copy separately
-  if the device provides it. The bundle keeps the stored slot. The default
+  if the device provides it. The bundle keeps the stored slot.
+  With a dirty PODxt file in a session, `--if-dirty save|discard|cancel` chooses
+  what happens after the checked program read. `--dirty-save-as FILE` supplies
+  a new non-overwriting path for Save. Without a choice, the command stops
+  before the edited-state read. Cancel sends the open buffer first and leaves
+  the file selected ([#568](https://github.com/guirossibrum/VariaxWorkbench/issues/568)).
+  The default
   legacy PODxt download reads 128 saved channels
   as a collection. `--library` reads all 299 tones and setups in device order
   into a fixed bank. Reconnect the PODxt before retrying if a reply may still

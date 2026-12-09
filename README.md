@@ -80,6 +80,8 @@ Earlier captures from floating windows using test presets with device discovery 
   On supported routes, read Variax settings or the PODxt Live current tone,
   back up either library, download editor libraries, and review or confirm
   PODxt Live channel recall.
+  PODxt startup refresh can resolve a dirty session file before reading the
+  device's edited state.
   Read PODxt Live diagnostic globals, installed packs, and the current tone.
   Review the playing PODxt tone for storage and verify a library backup.
   Preview or explicitly edit PODxt Live controls with checked read-back. Use

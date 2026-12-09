@@ -32,7 +32,7 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 ## Verified offline, hardware still pending
 
 - Entering the editor offline during startup leaves device downloads running; a scripted PODxt transport and simulated Variax reader cover both timing orders and library publication. Shell tests cover the absence of a startup Cancel control. Owner hardware verification remains pending ([#568](https://github.com/guirossibrum/VariaxWorkbench/issues/568)).
-- PODxt first-refresh protocol primitives can read the program and edited state in separate checked sessions; a shared decision model covers save, discard, and cancel. These primitives are not yet wired into the GUI or CLI ([#568](https://github.com/guirossibrum/VariaxWorkbench/issues/568)).
+- PODxt first refresh reads the program and edited state in separate checked sessions, with the save decision between them. The GUI and CLI support save, discard and cancel; Cancel sends the open tone before the edited-state read. Scripted tests cover both GUI edit timings and the CLI link order. Physical verification is pending ([#568](https://github.com/guirossibrum/VariaxWorkbench/issues/568)).
 
 - First-launch backup decision records preserve a Workbench HD Skip alongside
   Variax and PODxt choices. HD backup verification and the dialog integration

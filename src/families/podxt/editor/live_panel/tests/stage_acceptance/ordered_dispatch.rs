@@ -285,13 +285,7 @@ fn edit_offline_preserves_paired_scripted_startup_in_both_orders() {
                 &ctx,
             );
         }
-        let receiver =
-            RetainedReceiver::start(&app.podxt().live, startup_library(&saved, &other), None);
-        while app.podxt().live.snapshot.complete_tone_bank().is_none() || app.podxt().live.busy() {
-            assert!(Instant::now() < deadline, "PODxt library did not finish");
-            render_stage(&ctx, &mut app, vec![]);
-            std::thread::yield_now();
-        }
+        finish_split_shell_startup(&ctx, &mut app, &saved, &other);
         if pod_finished {
             assert!(
                 !app.tabs
@@ -321,7 +315,6 @@ fn edit_offline_preserves_paired_scripted_startup_in_both_orders() {
         assert!(app.podxt().live.pending_reply_message().is_none());
         assert!(app.podxt().live.device_ready());
         assert!(app.podxt().live.live_editing);
-        receiver.finish();
     }
 }
 
@@ -586,7 +579,321 @@ fn startup_library(a: &EditBuffer, b: &EditBuffer) -> Requests {
         .collect()
 }
 
-fn download_startup_bank(
+fn finish_split_shell_startup(
+    ctx: &egui::Context,
+    app: &mut Workbench,
+    a: &EditBuffer,
+    b: &EditBuffer,
+) {
+    let mut first_script = startup_library(a, b);
+    let second_request = first_script.pop().unwrap();
+    let mut first = RetainedReceiver::start(&app.podxt().live, first_script, None);
+    let deadline = Instant::now() + WAIT;
+    while first.closed.try_recv().is_err() {
+        assert!(
+            Instant::now() < deadline,
+            "first startup receiver did not release"
+        );
+        render_stage(ctx, app, vec![]);
+        std::thread::yield_now();
+    }
+    first.thread.take().unwrap().join().unwrap();
+    let mut second = RetainedReceiver::start(&app.podxt().live, vec![second_request], None);
+    while second.closed.try_recv().is_err() {
+        assert!(
+            Instant::now() < deadline,
+            "continuation receiver did not release"
+        );
+        render_stage(ctx, app, vec![]);
+        std::thread::yield_now();
+    }
+    second.thread.take().unwrap().join().unwrap();
+    while app.podxt().live.busy() || app.podxt().live.initial_refresh {
+        assert!(
+            Instant::now() < deadline,
+            "startup continuation did not finish"
+        );
+        render_stage(ctx, app, vec![]);
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn split_program_read_releases_ordered_receiver_before_completion() {
+    let ctx = egui::Context::default();
+    let (mut app, _) = connected_fixture(&ctx);
+    let saved = valid_dump("Saved tone");
+    let other = valid_dump("Other saved tone");
+    let mut script = startup_library(&saved, &other);
+    script.pop(); // Global 28 belongs to the later continuation.
+    let panel = &mut app.podxt_mut().live;
+    panel.test_ordered_bank = true;
+    let mut receiver = RetainedReceiver::start(panel, script, None);
+    let log = CommandLog::begin(&ctx, PodxtAction::RefreshLibrary);
+    panel
+        .queue_read(ReadCommand::RefreshProgram, &ctx, true, &log)
+        .unwrap();
+    receiver.closed.recv_timeout(WAIT).unwrap();
+    receiver.thread.take().unwrap().join().unwrap();
+    let deadline = Instant::now() + WAIT;
+    while panel
+        .worker
+        .as_ref()
+        .is_some_and(|worker| !worker.thread.as_ref().unwrap().is_finished())
+    {
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    let snapshot = panel.worker.as_ref().unwrap().snapshot.lock().unwrap();
+    assert_eq!(snapshot.refresh_program, Some(Some(recall_pair().0)));
+}
+
+#[test]
+fn initial_refresh_decides_after_release_and_continues_after_each_choice() {
+    for edit_before_read in [false, true] {
+        for choice in ["Yes", "No", "Cancel"] {
+            let folder = tempfile::tempdir().unwrap();
+            let ctx = egui::Context::default();
+            let (mut app, _) = connected_fixture(&ctx);
+            app.podxt_mut().table_view_in_test = true;
+            let path = local_tone(folder.path());
+            let original = std::fs::read(&path).unwrap();
+            app.podxt_mut()
+                .open_stage_startup_file(path.clone(), original.clone())
+                .unwrap();
+            let edit = |app: &mut Workbench| {
+                app.podxt_mut().pod_name = "Edited File".into();
+                assert_eq!(app.podxt_mut().apply_pod_name(), Disposition::Applied);
+            };
+            if edit_before_read {
+                edit(&mut app);
+            }
+            let saved = valid_dump("Saved tone");
+            let other = valid_dump("Other saved tone");
+            let mut first_script = startup_library(&saved, &other);
+            let edited_request = first_script.pop().unwrap();
+            let panel = &mut app.podxt_mut().live;
+            panel.test_ordered_bank = true;
+            panel.initial_refresh = true;
+            let mut first = RetainedReceiver::start(panel, first_script, None);
+            panel
+                .start_connection_sync(&ctx, &diagnostics::operation(&ctx))
+                .unwrap();
+            first.closed.recv_timeout(WAIT).unwrap();
+            first.thread.take().unwrap().join().unwrap();
+            if !edit_before_read {
+                edit(&mut app);
+            }
+            let sent = Arc::new(Mutex::new(Vec::new()));
+            app.podxt_mut().live.test_patch_capture = Some(Arc::clone(&sent));
+            let deadline = Instant::now() + WAIT;
+            while !app.podxt().stage_has_pending_document() {
+                assert!(Instant::now() < deadline, "save decision did not appear");
+                stage_frame(&ctx, &mut app);
+                std::thread::yield_now();
+            }
+            assert!(!app.podxt().stage_is_current());
+            assert!(app.podxt().live.save_ingress.initial_refresh_decision());
+            assert!(app.podxt_mut().live.connection_sync_update().is_none());
+            let mut observed_channel = app.podxt().live.playing_channel();
+            let mut selection_changes = 0;
+            click_text(&ctx, &mut app, choice);
+            if choice == "Yes" {
+                stage_frame(&ctx, &mut app);
+                click_text(&ctx, &mut app, "Keep name");
+            }
+            let deadline = Instant::now() + WAIT;
+            if choice == "Cancel" {
+                while sent.lock().unwrap().is_empty() {
+                    assert!(
+                        app.podxt().live.worker.is_none(),
+                        "edited-state read started before the buffer send"
+                    );
+                    assert!(Instant::now() < deadline, "buffer send did not start");
+                    stage_frame(&ctx, &mut app);
+                    std::thread::yield_now();
+                }
+            }
+            let mut second = RetainedReceiver::start(&app.podxt().live, vec![edited_request], None);
+            loop {
+                stage_frame(&ctx, &mut app);
+                let channel = app.podxt().live.playing_channel();
+                if channel != observed_channel {
+                    selection_changes += 1;
+                    observed_channel = channel;
+                }
+                if let Some(update) = app.podxt_mut().live.connection_sync_update() {
+                    match update {
+                        SyncUpdate::Finished(Ok(())) => break,
+                        SyncUpdate::WaitingForRig | SyncUpdate::Reading(_) => {}
+                        _ => panic!("continuation failed for {choice}"),
+                    }
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "continuation did not finish for {choice}"
+                );
+                std::thread::yield_now();
+            }
+            second.closed.recv_timeout(WAIT).unwrap();
+            second.thread.take().unwrap().join().unwrap();
+            assert_eq!(app.podxt().live.playing_channel(), Some(recall_pair().0));
+            assert!(!app.podxt().live.save_ingress.initial_refresh_decision());
+            assert!(selection_changes <= 1);
+            assert_eq!(app.podxt().stage_is_current(), choice != "Cancel");
+            assert_eq!(sent.lock().unwrap().len(), usize::from(choice == "Cancel"));
+            assert_eq!(std::fs::read(path).unwrap() == original, choice != "Yes");
+        }
+    }
+}
+
+#[test]
+fn initial_refresh_waits_for_checked_release_and_stops_on_release_failure() {
+    let folder = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let (mut app, _) = connected_fixture(&ctx);
+    let path = local_tone(folder.path());
+    app.podxt_mut()
+        .open_stage_startup_file(path.clone(), std::fs::read(path).unwrap())
+        .unwrap();
+    app.podxt_mut().pod_name = "Edited File".into();
+    assert_eq!(app.podxt_mut().apply_pod_name(), Disposition::Applied);
+    let mut script = startup_library(&valid_dump("Saved"), &valid_dump("Other"));
+    script.pop();
+    let (started, waiting) = mpsc::channel();
+    let (resume, allowed) = mpsc::channel();
+    let panel = &mut app.podxt_mut().live;
+    panel.test_ordered_bank = true;
+    panel.initial_refresh = true;
+    let mut receiver = RetainedReceiver::start_worker_controlled(
+        panel,
+        script,
+        None,
+        ReceiverFixture::Idle(Box::new(|| Ok(false))),
+        VecDeque::new(),
+        Some((started, allowed, true)),
+        None,
+        false,
+    );
+    panel
+        .start_connection_sync(&ctx, &diagnostics::operation(&ctx))
+        .unwrap();
+    waiting.recv_timeout(WAIT).unwrap();
+    stage_frame(&ctx, &mut app);
+    assert!(!app.podxt().stage_has_pending_document());
+    assert!(
+        app.podxt_mut()
+            .live
+            .connection_sync_update()
+            .is_some_and(|update| matches!(update, SyncUpdate::Reading(_)))
+    );
+    resume.send(()).unwrap();
+    receiver.closed.recv_timeout(WAIT).unwrap();
+    receiver.thread.take().unwrap().join().unwrap();
+    let deadline = Instant::now() + WAIT;
+    loop {
+        stage_frame(&ctx, &mut app);
+        if let Some(update) = app.podxt_mut().live.connection_sync_update()
+            && matches!(update, SyncUpdate::CleanupFailed(_))
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert!(!app.podxt().stage_has_pending_document());
+    assert!(app.podxt().live.initial_program_ready.is_none());
+    assert!(!app.podxt().live.save_ingress.initial_refresh_decision());
+}
+
+#[test]
+fn split_refresh_prompts_for_dirty_new_tone_but_not_clean_file() {
+    for dirty in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let (mut app, _) = connected_fixture(&ctx);
+        let path = local_tone(folder.path());
+        let bytes = std::fs::read(&path).unwrap();
+        if dirty {
+            app.podxt_mut().open_stage_document(bytes);
+            app.podxt_mut().pod_name = "Dirty new tone".into();
+            assert_eq!(app.podxt_mut().apply_pod_name(), Disposition::Applied);
+        } else {
+            app.podxt_mut()
+                .open_stage_startup_file(path, bytes)
+                .unwrap();
+        }
+        let mut script = startup_library(&valid_dump("Saved"), &valid_dump("Other"));
+        let continuation = script.pop().unwrap();
+        let panel = &mut app.podxt_mut().live;
+        panel.test_ordered_bank = true;
+        panel.initial_refresh = true;
+        let mut first = RetainedReceiver::start(panel, script, None);
+        panel
+            .start_connection_sync(&ctx, &diagnostics::operation(&ctx))
+            .unwrap();
+        first.closed.recv_timeout(WAIT).unwrap();
+        first.thread.take().unwrap().join().unwrap();
+        let mut second = RetainedReceiver::start(&app.podxt().live, vec![continuation], None);
+        let deadline = Instant::now() + WAIT;
+        if dirty {
+            while !app.podxt().stage_has_pending_document() {
+                assert!(Instant::now() < deadline);
+                stage_frame(&ctx, &mut app);
+            }
+            click_text(&ctx, &mut app, "No");
+        }
+        while app.podxt().live.initial_refresh {
+            assert!(Instant::now() < deadline);
+            stage_frame(&ctx, &mut app);
+            if !dirty {
+                assert!(!app.podxt().stage_has_pending_document());
+            }
+            std::thread::yield_now();
+        }
+        second.closed.recv_timeout(WAIT).unwrap();
+        second.thread.take().unwrap().join().unwrap();
+        assert!(app.podxt().stage_is_current());
+    }
+}
+
+#[test]
+fn losing_the_attachment_during_the_save_decision_ends_the_sync() {
+    let folder = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let (mut app, _) = connected_fixture(&ctx);
+    let path = local_tone(folder.path());
+    app.podxt_mut()
+        .open_stage_startup_file(path.clone(), std::fs::read(path).unwrap())
+        .unwrap();
+    app.podxt_mut().pod_name = "Edited File".into();
+    assert_eq!(app.podxt_mut().apply_pod_name(), Disposition::Applied);
+    let mut script = startup_library(&valid_dump("Saved"), &valid_dump("Other"));
+    script.pop();
+    let panel = &mut app.podxt_mut().live;
+    panel.test_ordered_bank = true;
+    panel.initial_refresh = true;
+    let mut receiver = RetainedReceiver::start(panel, script, None);
+    panel
+        .start_connection_sync(&ctx, &diagnostics::operation(&ctx))
+        .unwrap();
+    receiver.closed.recv_timeout(WAIT).unwrap();
+    receiver.thread.take().unwrap().join().unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !app.podxt().stage_has_pending_document() {
+        assert!(Instant::now() < deadline);
+        stage_frame(&ctx, &mut app);
+    }
+    app.podxt_mut().live.set_device(None);
+    app.podxt_mut().poll(&ctx);
+    assert!(!app.podxt().stage_has_pending_document());
+    assert!(matches!(
+        app.podxt_mut().live.connection_sync_update(),
+        Some(SyncUpdate::Finished(Err(_)))
+    ));
+}
+
+fn download_retained_bank_for_recall(
     ctx: &egui::Context,
     app: &mut Workbench,
     steps: &RecallSteps,
@@ -595,7 +902,16 @@ fn download_startup_bank(
     panel.test_ordered_bank = true;
     panel.initial_refresh = true;
     let trace = diagnostics::operation(ctx);
-    panel.start_connection_sync(ctx, &trace).unwrap();
+    // The following cache and recall scenarios exercise a retained complete
+    // refresh. Initial connection is covered separately with two releases.
+    let log = CommandLog {
+        operation: trace.clone(),
+        action: PodxtAction::RefreshLibrary,
+        input: None,
+    };
+    panel
+        .queue_read(ReadCommand::Refresh { initial: true }, ctx, true, &log)
+        .unwrap();
     let deadline = Instant::now() + WAIT;
     let panel = &mut app.podxt_mut().live;
     while panel.busy() {
@@ -619,7 +935,7 @@ fn download_startup_bank(
 }
 
 #[test]
-fn initial_refresh_imports_edited_controls_as_an_unsynchronized_copy() {
+fn retained_refresh_imports_edited_controls_as_an_unsynchronized_copy() {
     use crate::editor::podxt_panel::locker::tests::HeadlessLocker;
 
     let ctx = egui::Context::default();
@@ -641,7 +957,7 @@ fn initial_refresh_imports_edited_controls_as_an_unsynchronized_copy() {
     panel.resume_live = true;
     let receiver = RetainedReceiver::start(panel, script, None);
     let log = EditorLog::attach(&ctx, &mut app);
-    let op = download_startup_bank(&ctx, &mut app, &RecallSteps::default());
+    let op = download_retained_bank_for_recall(&ctx, &mut app, &RecallSteps::default());
 
     let panel = &app.podxt().live;
     assert_eq!(panel.playing_channel(), Some(source));
@@ -724,7 +1040,7 @@ fn held_receiver_replays_the_edited_copy_for_app_and_wire_program_selection() {
         ReceiverFixture::Idle(Box::new(|| Ok(false))),
         [edited.raw.clone(), edited.raw.clone()].into(),
     );
-    download_startup_bank(&ctx, &mut app, &steps);
+    download_retained_bank_for_recall(&ctx, &mut app, &steps);
     let baseline = receiver.wire_writes.load(Ordering::Acquire);
     let panel = &mut app.podxt_mut().live;
     let saved = podxt::EditorBuffer {
@@ -774,7 +1090,7 @@ fn held_receiver_replays_the_edited_copy_for_app_and_wire_program_selection() {
 }
 
 #[test]
-fn linux_sidebar_uses_one_receiver_from_startup_bank_through_clean_round_trip() {
+fn linux_sidebar_uses_one_receiver_from_retained_bank_through_clean_round_trip() {
     let ctx = egui::Context::default();
     let (a, b) = recall_pair();
     let saved_a = valid_dump("Saved 2A");
@@ -791,7 +1107,7 @@ fn linux_sidebar_uses_one_receiver_from_startup_bank_through_clean_round_trip() 
     let (reached, wait) = mpsc::channel();
     let (resume, acknowledge) = mpsc::channel();
     let receiver = RetainedReceiver::start(&app.podxt().live, script, Some((reached, acknowledge)));
-    let startup_operation = download_startup_bank(&ctx, &mut app, &steps);
+    let startup_operation = download_retained_bank_for_recall(&ctx, &mut app, &steps);
     let baseline = app.podxt().live.save_ingress.revision();
 
     click_text(&ctx, &mut app, "2B  Saved 2B");
@@ -922,7 +1238,7 @@ fn linux_sidebar_shows_the_local_copy_after_a_save_or_overrun() {
             script.extend(selection.clone());
         }
         let receiver = RetainedReceiver::start(&app.podxt().live, script, None);
-        download_startup_bank(&ctx, &mut app, &steps);
+        download_retained_bank_for_recall(&ctx, &mut app, &steps);
         if save {
             receiver
                 .incoming
@@ -964,7 +1280,7 @@ fn linux_sidebar_sends_one_program_without_readback_or_a_reply() {
     let mut script = startup_library(&saved_a, &saved_b);
     script.extend(cached_recall::fast_requests(b));
     let receiver = RetainedReceiver::start(&app.podxt().live, script, None);
-    download_startup_bank(&ctx, &mut app, &steps);
+    download_retained_bank_for_recall(&ctx, &mut app, &steps);
 
     assert_eq!(app.podxt().live.playing_channel(), Some(a));
     click_text(&ctx, &mut app, "2B  Saved 2B");
@@ -1011,7 +1327,7 @@ fn linux_sidebar_leaves_the_playing_tone_visible_on_a_send_failure() {
         let (send_result, acknowledge) = mpsc::channel();
         let receiver =
             RetainedReceiver::start(&app.podxt().live, script, Some((reached, acknowledge)));
-        download_startup_bank(&ctx, &mut app, &steps);
+        download_retained_bank_for_recall(&ctx, &mut app, &steps);
         click_text(&ctx, &mut app, "2B  Saved 2B");
         wait.recv_timeout(WAIT).unwrap();
         send_result
@@ -1262,10 +1578,13 @@ fn paired_linux_startup_and_due_guitar_watch_preserve_clean_normal_sidebar_round
         .unwrap()
         .linux_guitar_watch_for_test(&attachment);
     let (checked, outcome) = mpsc::channel();
+    finish_split_shell_startup(&ctx, &mut app, &saved_a, &saved_b);
     let mut script = startup_library(&saved_a, &saved_b);
+    script.truncate(script.len() - 2);
+    script.remove(0);
     script.extend(cached_recall::fast_requests(b));
     script.extend(cached_recall::fast_requests(a));
-    let receiver = RetainedReceiver::start_with_idle(panel, script, None, move || {
+    let receiver = RetainedReceiver::start_with_idle(&app.podxt().live, script, None, move || {
         let ran = watch.poll(Instant::now(), || {
             detection::SimulatedOutcome::BindingObserved
         })?;
@@ -1274,6 +1593,12 @@ fn paired_linux_startup_and_due_guitar_watch_preserve_clean_normal_sidebar_round
         }
         Ok(ran)
     });
+
+    let log = CommandLog::begin(&ctx, PodxtAction::RefreshLibrary);
+    app.podxt_mut()
+        .live
+        .queue_read(ReadCommand::Library, &ctx, false, &log)
+        .unwrap();
 
     let deadline = Instant::now() + WAIT;
     while app.podxt().live.snapshot.complete_tone_bank().is_none() || app.podxt().live.busy() {
@@ -1359,7 +1684,7 @@ fn failed_idle_probe_closes_the_receiver_and_ends_cached_coverage() {
             }
         },
     );
-    download_startup_bank(&ctx, &mut app, &steps);
+    download_retained_bank_for_recall(&ctx, &mut app, &steps);
     fail.store(true, Ordering::Release);
     receiver.closed.recv_timeout(WAIT).unwrap();
     receiver.thread.take().unwrap().join().unwrap();
@@ -1473,16 +1798,24 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
             .as_ref()
             .unwrap()
             .variax_companion_for_test(&parent);
+        finish_split_shell_startup(&ctx, &mut app, &saved_a, &saved_b);
         let mut script = startup_library(&saved_a, &saved_b);
+        script.truncate(script.len() - 2);
+        script.remove(0);
         script.extend(cached_recall::fast_requests(b));
         script.extend(cached_recall::fast_requests(a));
         let mut receiver = RetainedReceiver::start_worker(
-            panel,
+            &app.podxt().live,
             script,
             None,
             ReceiverFixture::Shared(Arc::clone(&companion)),
             VecDeque::new(),
         );
+        let log = CommandLog::begin(&ctx, PodxtAction::RefreshLibrary);
+        app.podxt_mut()
+            .live
+            .queue_read(ReadCommand::Library, &ctx, false, &log)
+            .unwrap();
         let deadline = Instant::now() + WAIT;
         while app.podxt().live.snapshot.complete_tone_bank().is_none() || app.podxt().live.busy() {
             assert!(
@@ -1565,7 +1898,7 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
         }
         let setup = companion.fixture_writes();
         let pod_writes = receiver.wire_writes.load(Ordering::Acquire);
-        assert_eq!(pod_writes, 302);
+        assert_eq!(pod_writes, 299);
         assert_ne!(app.variax().fixture_selection(), Some((4, 2)));
         companion.fixture_packet(vec![0xc0, 77]);
         let deadline = Instant::now() + WAIT;

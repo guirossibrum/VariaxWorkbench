@@ -300,6 +300,7 @@ gui_inventory! {
       ];
     }
     PodxtAction {
+      workbench(W::DeviceDownload) => [SaveNamedBeforeInitialRefresh, SaveCopyBeforeInitialRefresh, DiscardBeforeInitialRefresh, CancelInitialRefresh,];
       workbench(W::PodxtInspect) => [ToggleFileTones, ToggleToneMetadata,];
       workbench(W::PodxtControls) => [ToggleAirSettings, ToggleMoreToneSettings, OpenStageChoices,];
       workbench(W::PodxtChannelActions) => [OpenChannelMenu,];

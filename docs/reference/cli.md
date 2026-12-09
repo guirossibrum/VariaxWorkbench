@@ -74,6 +74,14 @@ script keeps reading session commands after the offer, and a failed backup
 leaves the completed download available to `open-downloaded`. Backup prompts
 and results use stderr, including when download progress uses `--json`.
 
+For PODxt `--startup-refresh`, a dirty active file requires an explicit
+`--if-dirty save`, `--if-dirty discard`, or `--if-dirty cancel`. The choice
+occurs after the program read has released the link and before the edited-state
+read. Save replaces an eligible open tone file; use `--dirty-save-as FILE` for
+a new non-overwriting copy. Cancel sends the open tone to the working buffer
+and leaves the file selected. Without a choice, the command stops before the
+edited-state read.
+
 A verified backup is available to the desktop through the shared library
 preferences. To back up on demand after a decision, use `device backup`.
 

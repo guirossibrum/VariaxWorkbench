@@ -126,6 +126,9 @@ fn listen_on(
     cleanup_failed: &mut bool,
     trace: &TraceOperation,
 ) -> Option<Vec<Notice>> {
+    if verified.is_some_and(|(ingress, _, _)| ingress.initial_refresh_decision()) {
+        return None;
+    }
     let rig = FollowDeviceLock::acquire_passive().ok()?;
     let (path, address) = job.attachment.usb_location()?;
     let cancelled = || cancel.load(Ordering::Relaxed);

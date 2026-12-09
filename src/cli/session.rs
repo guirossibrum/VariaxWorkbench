@@ -6,6 +6,7 @@ mod variax;
 
 use std::{
     borrow::Cow,
+    cell::Cell,
     collections::BTreeMap,
     ffi::OsString,
     fmt::Write as _,
@@ -15,7 +16,7 @@ use std::{
 use variax_workbench::{
     cli_actions::WorkbenchCommand,
     cli_device::locker::{self, Locker},
-    cli_device::{Download, DownloadOutcome, DownloadTerminal, Downloads},
+    cli_device::{Download, DownloadOutcome, DownloadTerminal, Downloads, InitialRefreshDocument},
     document::save_new,
     open_regular_file,
     pod_preset::PodTone,
@@ -63,6 +64,66 @@ fn parse_history_action(command: &str) -> Result<HistoryAction, String> {
 
 trait Document {
     fn family(&self) -> Family;
+    fn podxt_initial_dirty(&self) -> bool {
+        false
+    }
+    fn podxt_initial_named(&self) -> bool {
+        false
+    }
+    fn apply_podxt_startup(&mut self, _capture: &Download) -> Result<(), String> {
+        Err("Select a PODxt editor tab first.".into())
+    }
+    fn resolve_podxt_initial(
+        &mut self,
+        choice: variax_workbench::podxt_initial_refresh::Choice,
+        path: Option<&Path>,
+        operation: &Operation,
+    ) -> variax_workbench::cli_device::InitialRefreshResult {
+        use variax_workbench::{
+            podxt_initial_refresh::Choice,
+            session_log::{PodxtAction, PodxtCommandInput},
+        };
+        let named = path.is_none() && self.podxt_initial_named();
+        let action = match choice {
+            Choice::Save if named => PodxtAction::SaveNamedBeforeInitialRefresh,
+            Choice::Save => PodxtAction::SaveCopyBeforeInitialRefresh,
+            Choice::Discard => PodxtAction::DiscardBeforeInitialRefresh,
+            Choice::Cancel => PodxtAction::CancelInitialRefresh,
+        };
+        let result = match choice {
+            Choice::Save => match self.save(path) {
+                Ok(()) => Ok((true, None, None)),
+                Err(error)
+                    if named
+                        && variax_workbench::document::continue_after_failed_named_ask_save() =>
+                {
+                    Ok((true, None, Some(error)))
+                }
+                Err(error) => self
+                    .podxt_tone()
+                    .and_then(|tone| variax_workbench::podxt_edit_buffer::encode(&tone))
+                    .map(|tone| (false, Some(tone), Some(error))),
+            },
+            Choice::Discard => Ok((true, None, None)),
+            Choice::Cancel => self
+                .podxt_tone()
+                .and_then(|tone| variax_workbench::podxt_edit_buffer::encode(&tone))
+                .map(|tone| (false, Some(tone), None)),
+        };
+        operation.podxt_command(
+            action,
+            PodxtCommandInput::Cli,
+            if result
+                .as_ref()
+                .is_ok_and(|(_, _, warning)| warning.is_none())
+            {
+                Disposition::Applied
+            } else {
+                Disposition::Failed
+            },
+        );
+        result
+    }
     fn podxt_tone(&self) -> Result<PodTone, String> {
         Err("Select a PODxt editor tab first.".into())
     }
@@ -331,6 +392,7 @@ impl Session {
                     &mut quit,
                     &mut output,
                     DownloadTerminal {
+                        initial: None,
                         input: interactive.then_some(&mut input as &mut dyn BufRead),
                         errors: &mut errors,
                     },
@@ -410,7 +472,7 @@ impl Session {
         operation: &Operation,
         quit: &mut bool,
         output: &mut impl Write,
-        terminal: DownloadTerminal<'_>,
+        terminal: DownloadTerminal<'_, '_>,
     ) -> Result<String, CommandError> {
         let args = &words[1..];
         match (words[0].as_str(), args) {
@@ -419,7 +481,49 @@ impl Session {
                 Ok(help())
             }
             ("device", [command, args @ ..]) if command == "download" => {
-                let outcome = self.downloads.run(args, operation, output, terminal)?;
+                let keep_active = Cell::new(false);
+                let outcome = {
+                    let mut active = self.active.and_then(|id| self.tabs.get_mut(&id));
+                    let dirty = active.as_ref().is_some_and(|doc| doc.podxt_initial_dirty());
+                    let mut resolve = |choice, path: Option<&Path>| {
+                        use variax_workbench::podxt_initial_refresh::Choice;
+                        let doc = active.as_deref_mut().ok_or("No PODxt editor is open.")?;
+                        let result = doc.resolve_podxt_initial(choice, path, operation);
+                        if let Ok((saved, _, _)) = &result {
+                            keep_active.set(
+                                choice == Choice::Cancel || (choice == Choice::Save && !saved),
+                            );
+                        }
+                        result
+                    };
+                    let terminal = DownloadTerminal {
+                        input: terminal.input,
+                        errors: terminal.errors,
+                        initial: Some(InitialRefreshDocument {
+                            dirty,
+                            resolve: &mut resolve,
+                        }),
+                    };
+                    self.downloads.run(args, operation, output, terminal)?
+                };
+                if args.iter().any(|arg| arg == "--startup-refresh")
+                    && !keep_active.get()
+                    && let Some(id) = self.active
+                    && self
+                        .tabs
+                        .get(&id)
+                        .is_some_and(|doc| doc.family() == Family::Podxt)
+                    && let Some(capture) = outcome
+                        .capture
+                        .as_ref()
+                        .filter(|capture| capture.selection.is_some())
+                {
+                    self.tabs
+                        .get_mut(&id)
+                        .expect("checked active tab")
+                        .apply_podxt_startup(capture)
+                        .map_err(CommandError::from)?;
+                }
                 self.retain_download(outcome, args.iter().any(|arg| arg == "--json"), output)
             }
             ("open-downloaded", [family]) => Ok(self.open_downloaded(family, None, operation)?),
@@ -493,7 +597,7 @@ impl Session {
         &mut self,
         args: &[String],
         trace: &Operation,
-        terminal: DownloadTerminal<'_>,
+        terminal: DownloadTerminal<'_, '_>,
     ) -> Result<String, String> {
         if args == ["help"] || args == ["--help"] {
             return Ok(format!("{}\n{}", locker::HELP, locker::PATCH_TRANSFER_HELP));
@@ -652,7 +756,7 @@ impl Session {
             let path = Path::new(&label);
             let document = match family {
                 Family::Variax => variax::downloaded(path, &capture.bytes, capture.selection),
-                Family::Podxt => podxt::downloaded(path, &capture.bytes),
+                Family::Podxt => podxt::downloaded_initial(path, capture),
                 Family::Hd500x => return Err("HD500X connected downloads are unavailable.".into()),
             }?;
             self.last_id += 1;
@@ -1010,6 +1114,130 @@ mod download_tests {
     use variax_workbench::{bundle::BundleFile, rig::DeviceFamily};
 
     #[test]
+    fn initial_refresh_choices_save_discard_or_encode_the_open_file() {
+        use variax_workbench::podxt_initial_refresh::Choice;
+        for choice in [Choice::Save, Choice::Discard, Choice::Cancel] {
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().join("original.l6t");
+            let original = PodTone::new_podxt_tone_with_author("Original", "")
+                .unwrap()
+                .as_bytes()
+                .to_vec();
+            std::fs::write(&path, &original).unwrap();
+            let mut doc = podxt::open(&path).unwrap();
+            let trace = Operation::begin(Endpoint::Workbench);
+            doc.command(&["edit".into(), "--name".into(), "Edited".into()], &trace)
+                .unwrap();
+            assert!(doc.podxt_initial_dirty());
+            let (continue_switch, payload, warning) =
+                doc.resolve_podxt_initial(choice, None, &trace).unwrap();
+            assert!(warning.is_none());
+            assert_eq!(continue_switch, choice != Choice::Cancel);
+            assert_eq!(payload.is_some(), choice == Choice::Cancel);
+            assert_eq!(
+                std::fs::read(&path).unwrap() == original,
+                choice != Choice::Save
+            );
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("original.l6t");
+        let copy = folder.path().join("existing.l6t");
+        let original = PodTone::new_podxt_tone_with_author("Original", "")
+            .unwrap()
+            .as_bytes()
+            .to_vec();
+        std::fs::write(&path, &original).unwrap();
+        std::fs::write(&copy, b"keep").unwrap();
+        let mut doc = podxt::open(&path).unwrap();
+        let trace = Operation::begin(Endpoint::Workbench);
+        doc.command(&["edit".into(), "--name".into(), "Edited".into()], &trace)
+            .unwrap();
+        let (continue_switch, payload, warning) = doc
+            .resolve_podxt_initial(Choice::Save, Some(&copy), &trace)
+            .unwrap();
+        assert!(!continue_switch && payload.is_some() && warning.is_some());
+        assert_eq!(std::fs::read(copy).unwrap(), b"keep");
+        assert_eq!(std::fs::read(path).unwrap(), original);
+    }
+
+    #[test]
+    fn opening_a_startup_capture_selects_the_program_and_edited_copy() {
+        let first = PodTone::new_podxt_tone_with_author("First", "").unwrap();
+        let second = PodTone::new_podxt_tone_with_author("Second", "").unwrap();
+        let edited = PodTone::new_podxt_tone_with_author("Working copy", "").unwrap();
+        let bundle = variax_workbench::pod_preset::pod_bundle_from_tones(
+            false,
+            &[("Tones", vec![first, second])],
+        )
+        .unwrap();
+        let capture = Download {
+            family: DeviceFamily::PodXt,
+            bytes: bundle.as_bytes().to_vec(),
+            selection: Some((0, 1)),
+            edited_tone: Some(edited.as_bytes().to_vec()),
+        };
+        let document = podxt::downloaded_initial(Path::new("captured"), &capture).unwrap();
+        assert_eq!(document.podxt_tone().unwrap().name(), "Working copy");
+        assert!(!document.pending_changes().is_empty());
+    }
+
+    #[test]
+    fn startup_capture_preserves_dirty_library_browser() {
+        let folder = tempfile::tempdir().unwrap();
+        let tone = PodTone::new_podxt_tone_with_author("Original", "").unwrap();
+        let file = folder.path().join("tone.l6t");
+        std::fs::write(&file, tone.as_bytes()).unwrap();
+        let bundle =
+            variax_workbench::pod_preset::pod_bundle_from_tones(false, &[("Tones", vec![tone])])
+                .unwrap();
+        let browser = folder.path().join("browser.l6c");
+        std::fs::write(&browser, bundle.as_bytes()).unwrap();
+        let mut document = podxt::open(&file).unwrap();
+        let trace = Operation::begin(Endpoint::Workbench);
+        document
+            .command(
+                &[
+                    "library-browser".into(),
+                    "open".into(),
+                    browser.to_string_lossy().into_owned(),
+                ],
+                &trace,
+            )
+            .unwrap();
+        document
+            .command(
+                &[
+                    "library-browser".into(),
+                    "rename-tone".into(),
+                    "1".into(),
+                    "1:1".into(),
+                    "Changed".into(),
+                ],
+                &trace,
+            )
+            .unwrap();
+        assert!(
+            document
+                .pending_changes()
+                .iter()
+                .any(|item| item.contains("browser 1"))
+        );
+        let capture = Download {
+            family: DeviceFamily::PodXt,
+            bytes: bundle.as_bytes().to_vec(),
+            selection: Some((0, 0)),
+            edited_tone: None,
+        };
+        document.apply_podxt_startup(&capture).unwrap();
+        assert!(
+            document
+                .pending_changes()
+                .iter()
+                .any(|item| item.contains("browser 1"))
+        );
+    }
+
+    #[test]
     fn downloaded_group_opens_in_order_and_focuses_the_first_success() {
         let root = tempfile::tempdir().unwrap();
         let (log, guard) = session_log::SessionLog::open(
@@ -1146,6 +1374,7 @@ mod download_tests {
                         &mut false,
                         &mut Vec::new(),
                         DownloadTerminal {
+                            initial: None,
                             input: None,
                             errors: &mut Vec::new(),
                         },
