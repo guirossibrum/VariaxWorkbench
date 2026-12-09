@@ -11,6 +11,10 @@ extern crate self as variax_workbench;
 #[cfg(all(test, feature = "gui"))]
 #[path = "gui.rs"]
 mod editor;
+#[cfg(feature = "gui")]
+#[doc(hidden)]
+#[path = "shared/picker.rs"]
+pub mod file_picker;
 #[cfg(all(test, feature = "gui"))]
 #[path = "../app/launcher.rs"]
 mod launcher;

@@ -7,16 +7,16 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
 
-pub(super) type PickFuture = Pin<Box<dyn Future<Output = Option<PathBuf>>>>;
+pub type PickFuture = Pin<Box<dyn Future<Output = Option<PathBuf>>>>;
 
 #[derive(Clone)]
 #[cfg_attr(target_os = "macos", allow(dead_code))]
-pub(super) struct FileFilter {
+pub struct FileFilter {
     pub name: &'static str,
     pub extensions: &'static [&'static str],
 }
 
-pub(super) enum PickRequest {
+pub enum PickRequest {
     OpenEditorFile(#[cfg_attr(target_os = "macos", allow(dead_code))] Vec<FileFilter>),
     #[allow(dead_code)] // Editor-lane migration, see docs/reference/non-blocking-pickers.md.
     OpenWorkbenchFile(Option<PathBuf>),
@@ -229,7 +229,7 @@ fn name_with_extension(name: String, extension: &str) -> String {
     }
 }
 
-pub(super) struct Picker<A> {
+pub struct Picker<A> {
     pending: Option<Pending<A>>,
 }
 

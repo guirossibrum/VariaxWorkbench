@@ -11,10 +11,7 @@
 
 pub mod raster;
 
-#[allow(dead_code)]
-#[path = "../../shared/picker.rs"]
-mod picker;
-use picker::{PickRequest, Picker};
+use crate::file_picker::{PickRequest, Picker};
 
 use super::catalogue::{self, Risk, SaveNotice, Step, StepId};
 use super::diagnostics::{
@@ -374,7 +371,7 @@ pub struct Wizard {
     focus_armed: bool,
     picker: Picker<RigPickerAction>,
     #[cfg(test)]
-    next_picker: Option<picker::PickFuture>,
+    next_picker: Option<crate::file_picker::PickFuture>,
 }
 
 enum RigPickerAction {
@@ -1987,10 +1984,10 @@ impl Launch {
                 if let Some(log) = &log {
                     log.control(Control::ChooseReport, Disposition::Accepted);
                 }
-                if !pick(&self.dir, log.clone(), Control::ChooseReport) {
-                    if let Some(log) = &log {
-                        log.control(Control::ChooseReport, Disposition::Blocked);
-                    }
+                if !pick(&self.dir, log.clone(), Control::ChooseReport)
+                    && let Some(log) = &log
+                {
+                    log.control(Control::ChooseReport, Disposition::Blocked);
                 }
             }
         });
@@ -2021,10 +2018,10 @@ impl Launch {
             if let Some(log) = &log {
                 log.control(Control::BrowseLegacyReports, Disposition::Accepted);
             }
-            if !pick(dir, log.clone(), Control::BrowseLegacyReports) {
-                if let Some(log) = &log {
-                    log.control(Control::BrowseLegacyReports, Disposition::Blocked);
-                }
+            if !pick(dir, log.clone(), Control::BrowseLegacyReports)
+                && let Some(log) = &log
+            {
+                log.control(Control::BrowseLegacyReports, Disposition::Blocked);
             }
         }
         if let Some(path) = &self.report {

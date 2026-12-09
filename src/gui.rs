@@ -41,9 +41,7 @@ mod workbench_hd_panel;
 #[path = "tools/recording/panel.rs"]
 mod recording_panel;
 
-#[path = "shared/picker.rs"]
-mod picker;
-use picker::{FileFilter, PickFuture, PickRequest, Picker};
+use variax_workbench::file_picker::{FileFilter, PickFuture, PickRequest, Picker};
 
 #[path = "app/detection/mod.rs"]
 pub(crate) mod detection;
