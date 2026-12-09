@@ -29,7 +29,8 @@ use transport::serialize_observation;
 
 pub use crate::families::variax::diagnostics::*;
 pub use connection::{
-    CompletedVariaxFetch, ConnectionOutcome, ConnectionReason, ConnectionRoute, ConnectionStage,
+    CleanupCause, CompletedVariaxFetch, ConnectionOutcome, ConnectionReason, ConnectionRoute,
+    ConnectionStage,
 };
 pub use connection_diagnostics::{
     ConnectionCardState, RouteResource, RouteUse, TimedCheckOutcome, TimedCheckPurpose,
@@ -1045,6 +1046,8 @@ enum Event {
         outcome: ConnectionOutcome,
         #[serde(skip_serializing_if = "Option::is_none")]
         reason: Option<ConnectionReason>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cleanup_cause: Option<connection::CleanupCause>,
         #[serde(skip_serializing_if = "Option::is_none")]
         retry: Option<connection::Retry>,
         #[serde(skip_serializing_if = "Option::is_none")]

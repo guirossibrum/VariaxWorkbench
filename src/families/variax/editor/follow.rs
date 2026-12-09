@@ -184,11 +184,16 @@ impl WorkerConnection {
         };
         record(ConnectionOutcome::Started);
         let result = finish();
-        record(if result.is_ok() {
-            ConnectionOutcome::Verified
+        if result.is_ok() {
+            record(ConnectionOutcome::Verified);
         } else {
-            ConnectionOutcome::CleanupFailed
-        });
+            self.trace.connection_cleanup_failed(
+                self.route.into(),
+                ConnectionStage::Release,
+                reason,
+                variax_workbench::session_log::CleanupCause::ReleaseUnconfirmed,
+            );
+        }
         result
     }
 }
@@ -653,13 +658,31 @@ impl Follow {
                     }
                 };
                 if let Some(outcome) = disposition {
-                    worker_trace.connection(route, ConnectionStage::Follow, outcome);
+                    if outcome == ConnectionOutcome::Failed {
+                        worker_trace.connection_reason(
+                            route,
+                            ConnectionStage::Follow,
+                            outcome,
+                            if result.is_err() {
+                                ConnectionReason::ListenerFailed
+                            } else {
+                                ConnectionReason::ListenerStopped
+                            },
+                        );
+                    } else {
+                        worker_trace.connection(route, ConnectionStage::Follow, outcome);
+                    }
                 }
                 worker_ctx.request_repaint();
                 result
             })
             .map_err(|error| {
-                trace.connection(route, ConnectionStage::Follow, ConnectionOutcome::Failed);
+                trace.connection_reason(
+                    route,
+                    ConnectionStage::Follow,
+                    ConnectionOutcome::Failed,
+                    ConnectionReason::SpawnRefused,
+                );
                 format!("Could not start the listener: {error}")
             })?;
         self.error = None;
@@ -2817,6 +2840,38 @@ mod tests {
         assert!(!editor.follow.disconnected());
         assert!(!editor.follow.busy());
         assert_eq!(editor.document.as_ref().unwrap().as_bytes(), before);
+    }
+
+    #[test]
+    fn failed_follow_records_a_typed_reason_without_private_error_text() {
+        use variax_workbench::session_log::{SessionLog, Severity};
+        let folder = tempfile::tempdir().unwrap();
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(folder.path().to_owned()), Severity::Trace);
+        let (ctx, mut app) = app();
+        let editor = app.variax_mut();
+        refresh_tests::attach(editor);
+        diagnostics::with_log(&log, || {
+            editor
+                .follow
+                .start(
+                    |_, _, _, _, _, _| Err("private follow failure".into()),
+                    &ctx,
+                )
+                .unwrap();
+            poll_until(editor, &ctx, |follow| !follow.busy());
+        });
+        drop(guard);
+        let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let rows: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert!(rows.iter().any(|row| row["stage"] == "follow"
+            && row["outcome"] == "failed"
+            && row["reason"] == "listener_failed"
+            && row["severity"] == "ERROR"));
+        assert!(!text.contains("private follow failure"));
     }
 
     #[test]

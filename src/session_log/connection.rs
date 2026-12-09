@@ -146,6 +146,16 @@ pub enum ConnectionReason {
     TransferFailed,
     TransportFailed,
     PublishRefused,
+    PublicationFailed,
+    ListenerFailed,
+    ListenerStopped,
+}
+
+/// A bounded cleanup result; it never contains adapter error text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CleanupCause {
+    ReleaseUnconfirmed,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -179,6 +189,28 @@ impl Operation {
         reason: ConnectionReason,
     ) {
         self.record_connection(route, stage, outcome, Some(reason), None, None);
+    }
+
+    /// Record the release trigger and its separate, bounded cleanup cause.
+    pub fn connection_cleanup_failed(
+        &self,
+        route: ConnectionRoute,
+        stage: ConnectionStage,
+        trigger: ConnectionReason,
+        cause: CleanupCause,
+    ) {
+        self.record(
+            Severity::Error,
+            Event::Connection {
+                route,
+                stage,
+                outcome: ConnectionOutcome::CleanupFailed,
+                reason: Some(trigger),
+                cleanup_cause: Some(cause),
+                retry: None,
+                caused_by: None,
+            },
+        );
     }
 
     /// Identify an observed cause independently from the structural parent.
@@ -281,6 +313,7 @@ impl Operation {
                 stage,
                 outcome,
                 reason,
+                cleanup_cause: None,
                 retry,
                 caused_by,
             },
