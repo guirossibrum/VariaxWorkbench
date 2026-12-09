@@ -224,7 +224,11 @@ pub fn absolute_env(key: &str) -> Option<PathBuf> {
 }
 
 pub fn default_data_root() -> PathBuf {
-    absolute_env("VARIAX_WORKBENCH_DATA_DIR").unwrap_or_else(|| platform_data_root(absolute_env))
+    let root = absolute_env("VARIAX_WORKBENCH_DATA_DIR")
+        .unwrap_or_else(|| platform_data_root(absolute_env));
+    #[cfg(debug_assertions)]
+    crate::test_path_guard::check(&root);
+    root
 }
 
 fn platform_data_root(absolute_env: impl Fn(&str) -> Option<PathBuf>) -> PathBuf {

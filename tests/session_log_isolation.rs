@@ -4,6 +4,51 @@ use common::workbench_command;
 use std::{fs, path::Path};
 
 #[test]
+fn helper_rejects_paths_outside_temporary_fixtures() {
+    let outside = std::env::temp_dir()
+        .parent()
+        .unwrap()
+        .join("outside-test-fixture");
+    assert!(std::panic::catch_unwind(|| common::isolated_command("unused", outside)).is_err());
+}
+
+#[cfg(all(unix, debug_assertions))]
+#[test]
+fn spawned_cli_rejects_a_symlinked_documents_directory() {
+    use std::os::unix::fs::symlink;
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().join("data");
+    let outside = tempfile::tempdir().unwrap();
+    fs::create_dir_all(root.join("test-home")).unwrap();
+    symlink(outside.path(), root.join("test-home/Documents")).unwrap();
+    let output = workbench_command!("variax-workbench", &root)
+        .args(["diagnostics", "log-folder"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("resolved test output escapes fixture")
+    );
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn spawned_cli_rejects_a_later_data_directory_override() {
+    let fixture = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let output = workbench_command!("variax-workbench", fixture.path())
+        .env("VARIAX_WORKBENCH_DATA_DIR", outside.path())
+        .args(["podxt", "preferences", "--json"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("resolved test output escapes fixture")
+    );
+}
+
+#[test]
 fn cargo_binary_launches_use_the_isolated_command_helper() {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     check_binary_references(&tests, &tests.join("common/mod.rs"));

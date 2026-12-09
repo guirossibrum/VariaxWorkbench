@@ -25,6 +25,9 @@ const _: fn(std::iter::Empty<String>) -> Result<(), cli_output::CommandError> = 
 
 use std::collections::BTreeMap;
 
+#[cfg(any(test, debug_assertions))]
+mod test_path_guard;
+
 pub use families::variax::file::{
     bundle, document, edit, html as variax_html, model_catalog as variax_models,
     pickup_positions as variax_pickups, preset, tuning as variax_tuning,
