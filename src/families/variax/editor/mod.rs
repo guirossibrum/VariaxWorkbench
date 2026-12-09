@@ -1266,6 +1266,15 @@ impl VariaxEditor {
                     },
                     outcome,
                 );
+                #[cfg(feature = "usb")]
+                if slot == WIRING
+                    && id == 0x200005
+                    && value == 0
+                    && checked
+                    && outcome == Disposition::Applied
+                {
+                    self.backfill_observed_tone();
+                }
             }
         }
     }
