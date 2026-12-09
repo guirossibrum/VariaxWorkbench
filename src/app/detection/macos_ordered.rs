@@ -11,12 +11,9 @@ use line6_devices::{
     device_lock::{FollowDeviceLock, LockError},
     transport::usb::macos::{self, interrupt::PodxtInterruptLink},
 };
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::{Duration, Instant},
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
 };
 use variax_workbench::hardware_gates::{Gate, run_if_unlocked};
 use variax_workbench::session_log::{ConnectionOutcome, ConnectionReason, Operation};
@@ -96,7 +93,7 @@ fn listen_on(
         }
     };
     if let Err(error) = link.arm() {
-        if let Err(cleanup) = finish(link) {
+        if let Err(cleanup) = link.finish_checked() {
             pending_reply.store(true, Ordering::Release);
             rig.cleanup_failed();
             eprintln!("Paired PODxt and Variax USB receiver: {error} {cleanup}");
@@ -105,7 +102,7 @@ fn listen_on(
         return Outcome::MacListenerUnavailable(error);
     }
     if let Err(error) = verify_receiver(&mut link, || cancelled() || yielding()) {
-        if let Err(cleanup) = finish(link) {
+        if let Err(cleanup) = link.finish_checked() {
             pending_reply.store(true, Ordering::Release);
             rig.cleanup_failed();
             eprintln!("PODxt USB receiver: {error} {cleanup}");
@@ -138,7 +135,7 @@ fn listen_on(
                 );
             })
         },
-        finish,
+        PodxtInterruptLink::finish_checked,
         Companion {
             serve: |cancelled: &dyn Fn() -> bool| {
                 companion.serve(&job.attachment, rig.rig(), cancelled)
@@ -154,30 +151,5 @@ fn listen_on(
         Outcome::ListenerCleanupFailed
     } else {
         Outcome::Notices(Vec::new())
-    }
-}
-
-fn finish(mut link: PodxtInterruptLink) -> Result<(), String> {
-    let cancel = link.request_stop().err();
-    let deadline = Instant::now() + Duration::from_millis(400);
-    while let Some(wait) = deadline.checked_duration_since(Instant::now()) {
-        match link.poll(wait.min(Duration::from_millis(20))) {
-            macos::interrupt::Ingress::Packet(_) | macos::interrupt::Ingress::Stopped => break,
-            macos::interrupt::Ingress::Deadline => {}
-            // Failed waits are distinct from terminal completions. Continue
-            // with a bounded budget until the callback returns ownership.
-            macos::interrupt::Ingress::Gap {
-                reason: macos::interrupt::Gap::Wait(_),
-                ..
-            } => {
-                std::thread::sleep(Duration::from_millis(4));
-            }
-            macos::interrupt::Ingress::Gap { .. } => break,
-        }
-    }
-    match (link.finish_or_quarantine(), cancel) {
-        (Ok(()), _) => Ok(()),
-        (Err(error), None) => Err(error),
-        (Err(error), Some(cancel)) => Err(format!("{cancel} {error}")),
     }
 }

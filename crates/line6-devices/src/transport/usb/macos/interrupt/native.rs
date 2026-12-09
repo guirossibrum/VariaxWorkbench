@@ -66,6 +66,11 @@ impl PodxtInterruptLink {
         self.receiver.finish()
     }
 
+    /// Stop the interrupt receiver and check or quarantine the USB release.
+    pub fn finish_checked(self) -> Result<(), String> {
+        self.receiver.finish_checked()
+    }
+
     /// Finalize after the caller's drain budget. A still-owned transfer and
     /// its claim and lease are quarantined until process exit. Call this on
     /// the worker to report the result to the UI.
