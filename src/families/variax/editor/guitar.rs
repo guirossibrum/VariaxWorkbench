@@ -606,16 +606,19 @@ impl VariaxEditor {
                         for (index, (preset, thumbnail)) in
                             bank.presets().iter().zip(&artwork).enumerate()
                         {
+                            let response = bank_slot(
+                                ui,
+                                index + 1,
+                                preset.name(),
+                                thumbnail.as_ref(),
+                                false,
+                                document.slot_is_dirty(bank_index, index),
+                                document.slot_is_unsent(bank_index, index),
+                            );
+                            #[cfg(test)]
+                            self.bank_slots.insert(index, response.rect);
                             if let Some(input) =
-                                variax_workbench::ui::interaction::button_input(&bank_slot(
-                                    ui,
-                                    index + 1,
-                                    preset.name(),
-                                    thumbnail.as_ref(),
-                                    false,
-                                    document.slot_is_dirty(bank_index, index),
-                                    document.slot_is_unsent(bank_index, index),
-                                ))
+                                variax_workbench::ui::interaction::button_input(&response)
                             {
                                 next = Some((bank_index, index));
                                 selection_input = Some(input);

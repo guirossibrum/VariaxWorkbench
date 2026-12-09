@@ -1910,6 +1910,41 @@ pub(super) mod tests {
         });
     }
 
+    static FRAME_READ_RELEASED: AtomicBool = AtomicBool::new(false);
+
+    pub(in crate::editor) fn release_frame_read() {
+        FRAME_READ_RELEASED.store(true, Ordering::Release);
+    }
+
+    pub(in crate::editor) fn reset_frame_read() {
+        FRAME_READ_RELEASED.store(false, Ordering::Release);
+    }
+
+    pub(in crate::editor::variax_panel) fn use_held_startup_frame_fixture(
+        editor: &mut VariaxEditor,
+        mode: u8,
+    ) {
+        fn wait(stop: &AtomicBool, progress: &AtomicUsize) -> Result<(), ReadFailure> {
+            progress.store(17, Ordering::Relaxed);
+            while !FRAME_READ_RELEASED.load(Ordering::Acquire) {
+                if stop.load(Ordering::Acquire) {
+                    return Err("read cancelled".into());
+                }
+                std::thread::park_timeout(Duration::from_millis(1));
+            }
+            Ok(())
+        }
+        fn unique(_: &Attachment, stop: &AtomicBool, progress: &AtomicUsize) -> ReadResult {
+            wait(stop, progress)?;
+            edited_startup_capture(&[85], stop, progress)
+        }
+        fn edited(_: &Attachment, stop: &AtomicBool, progress: &AtomicUsize) -> ReadResult {
+            wait(stop, progress)?;
+            edited_startup_capture(&[], stop, progress)
+        }
+        editor.refresh.auto_source = Some(if mode == 1 { unique } else { edited });
+    }
+
     #[test]
     fn startup_refresh_publishes_the_final_selection_once() {
         verify_startup_refresh(

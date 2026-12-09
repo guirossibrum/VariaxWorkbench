@@ -255,6 +255,30 @@ pub(super) struct VariaxEditor {
 }
 
 impl VariaxEditor {
+    #[cfg(all(test, feature = "usb"))]
+    pub(in crate::editor) fn test_reset_held_startup() {
+        refresh::tests::reset_frame_read();
+    }
+
+    #[cfg(all(test, feature = "usb"))]
+    pub(in crate::editor) fn test_release_held_startup() {
+        refresh::tests::release_frame_read();
+    }
+
+    #[cfg(all(test, feature = "usb"))]
+    pub(in crate::editor) fn test_bank_slot_rects(&self) -> Vec<(usize, Rect)> {
+        self.bank_slots
+            .iter()
+            .map(|(slot, rect)| (*slot, *rect))
+            .collect()
+    }
+
+    #[cfg(all(test, feature = "usb"))]
+    pub(in crate::editor) fn test_empty_device_editor(&mut self) {
+        self.document = None;
+        self.source_path = None;
+        self.library_origin = None;
+    }
     #[cfg(all(test, feature = "usb", target_os = "linux"))]
     pub(in crate::editor) fn fixture_selection(&self) -> Option<(usize, usize)> {
         self.document.as_ref()?.selection()
@@ -2485,6 +2509,14 @@ impl FamilyTab for VariaxEditor {
             self.observe_follow(ctx);
             #[cfg(test)]
             if ctx
+                .data(|data| data.get_temp::<u8>(egui::Id::new("test-held-startup-frame")))
+                .is_some()
+            {
+                let mode = ctx
+                    .data(|data| data.get_temp::<u8>(egui::Id::new("test-held-startup-frame")))
+                    .unwrap();
+                refresh::tests::use_held_startup_frame_fixture(self, mode);
+            } else if ctx
                 .data(|data| {
                     data.get_temp::<bool>(egui::Id::new("test-shell-variax-checked-startup"))
                 })
