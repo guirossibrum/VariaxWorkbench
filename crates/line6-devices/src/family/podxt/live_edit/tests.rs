@@ -85,6 +85,32 @@ fn change(setting: Setting, value: u16) -> LiveTarget {
 }
 
 #[test]
+fn one_shot_tracked_get_keeps_the_original_request_bytes_and_order() {
+    let original = buffer(&[(13, 42)]);
+    let mut script = begin(&original.tone);
+    script.extend([packs(4), channel(17)]);
+    let expected = vec![
+        PodxtRequest::Identity.bytes(),
+        PodxtRequest::QueryGlobal(Global::CurrentChannel).bytes(),
+        PodxtRequest::EditBuffer.bytes(),
+        PodxtRequest::InstalledPacks.bytes(),
+        PodxtRequest::QueryGlobal(Global::CurrentChannel).bytes(),
+    ];
+    let mut log = Quiet;
+    let mut session = Session::new(
+        Fake::from_bytes(Path::PodxtMidi, script),
+        &AllowAll,
+        &mut log,
+    );
+    let mut outstanding = false;
+    let got = get_editor_buffer_tracking_reply(&mut session, || false, &mut outstanding).unwrap();
+    assert_eq!(got.tone, original.tone);
+    assert!(!outstanding);
+    assert_eq!(session.link.writes, expected);
+    session.link.assert_finished();
+}
+
+#[test]
 fn verified_identity_reads_once_and_rejects_a_stale_attachment() {
     let original = buffer(&[(13, 42)]);
     let mut script = begin(&original.tone);
