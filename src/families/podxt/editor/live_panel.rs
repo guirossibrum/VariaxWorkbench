@@ -83,6 +83,7 @@ pub(super) struct LivePanel {
     resume_live: bool,
     reconnect_source: Option<detection::DeviceKey>,
     reconnect_read_pending: bool,
+    reconnect_identity_in_progress: bool,
     reveal_playing: bool,
     live_since: Option<Instant>,
     linux_program_seen: Option<Instant>,
@@ -381,6 +382,8 @@ impl LivePanel {
     /// True when a new verified attachment should take over the stage.
     pub(super) fn set_device(&mut self, device: Option<&tabs::DeviceTab>) -> bool {
         self.device_tab = device.is_some();
+        self.reconnect_identity_in_progress =
+            device.is_some_and(|tab| tab.device.podxt_identity_in_progress);
         let verified = device.filter(|tab| {
             tab.connection == tabs::Connection::Present
                 && tab.device.key.family_id == "podxt"
@@ -1651,7 +1654,10 @@ impl LivePanel {
                 packs,
             });
         }
-        if self.reconnect_read_pending && self.can_refresh_current() {
+        if self.reconnect_read_pending
+            && !self.reconnect_identity_in_progress
+            && self.can_refresh_current()
+        {
             self.reconnect_read_pending = false;
             self.resume_live = true;
             let log = self.editor.command_log(PodxtAction::ReadReconnectTone);

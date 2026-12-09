@@ -42,7 +42,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 - After a verified same-route PODxt return, the editor reads the playing tone
   once and retains earlier edits as session drafts; fake transport tests cover
-  read success, failure and staged edits. This is not hardware verification
+  read success, failure, staged edits and waiting for identity checks through
+  repeated re-enumeration. This is not hardware verification
   ([#575](https://github.com/guirossibrum/VariaxWorkbench/issues/575)).
 - PODxt save-notification TRACE records correlate observer arrival and bookkeeping completion with selection, recall echoes and baseline; offline fakes cover completed, outstanding, partial and absent notices. The trace does not establish physical store completion ([#555](https://github.com/guirossibrum/VariaxWorkbench/issues/555)).
 

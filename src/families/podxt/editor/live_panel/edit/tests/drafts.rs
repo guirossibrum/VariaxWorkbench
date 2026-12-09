@@ -576,6 +576,45 @@ fn post_sync_audition_updates_the_playing_image_without_creating_an_imported_dra
 }
 
 #[test]
+fn reconnect_read_waits_for_identity_across_reenumeration() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut f = Fixture::new();
+    f.app.defaults.preferences = Some(temp.path().join("preferences"));
+    f.panel.editor.fake_dispatch = None;
+    f.panel.editor.use_fake_get();
+    f.panel.set_device(None);
+    for _ in 0..2 {
+        let tab = f.app.tabs.entries[0].device.as_mut().unwrap();
+        tab.device.key.attachment.generation += 1;
+        tab.device.podxt_identity_in_progress = true;
+        f.panel.set_device(Some(tab));
+        f.panel.poll(&f.ctx);
+        assert!(f.panel.reconnect_read_pending);
+        assert!(f.panel.editor.worker.is_none());
+        f.panel.set_device(None);
+    }
+    let tab = f.app.tabs.entries[0].device.as_mut().unwrap();
+    tab.device.key.attachment.generation += 1;
+    tab.device.podxt_identity_in_progress = true;
+    f.panel.set_device(Some(tab));
+    f.panel.poll(&f.ctx);
+    assert!(f.panel.reconnect_read_pending);
+    assert!(f.panel.editor.worker.is_none());
+    tab.device.podxt_identity_in_progress = false;
+    f.panel.set_device(Some(tab));
+    f.panel.poll(&f.ctx);
+    if f.panel.editor.worker.is_some() {
+        f.finish();
+    }
+    assert!(!f.panel.playing_unverified());
+    assert!(!f.panel.reconnect_read_pending);
+    assert_eq!(
+        f.panel.snapshot.tone.as_ref().unwrap().name(),
+        "Read Live Tone"
+    );
+}
+
+#[test]
 fn reconnect_reads_once_and_keeps_the_previous_playing_draft() {
     for dirty in [false, true] {
         let temp = tempfile::tempdir().unwrap();

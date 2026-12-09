@@ -167,6 +167,8 @@ pub(super) struct DetectedDevice {
     pub show_guitar_retry: bool,
     pub retry_podxt_identity: bool,
     pub podxt_identity_busy: bool,
+    #[cfg(feature = "usb")]
+    pub podxt_identity_in_progress: bool,
 }
 
 pub(super) trait PresenceSource {
@@ -3196,6 +3198,9 @@ impl DetectionService {
                         podxt_identity_busy: info.id == "podxt"
                             && attachment.open_candidate
                             && bridge.is_some_and(Bridge::podxt_identity_busy),
+                        #[cfg(feature = "usb")]
+                        podxt_identity_in_progress: info.id == "podxt"
+                            && bridge.is_some_and(Bridge::checking_guitar),
                     },
                 );
             }
