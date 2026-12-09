@@ -2105,6 +2105,10 @@ mod tests {
         assert!(editor.live_edit.queued.is_empty());
 
         editor.change(|preset| preset.set_parameter(WIRING, 0x200005, 0, 1));
+        editor.backfill_observed_tone();
+        assert_eq!(editor.float(WIRING, 0x200004), Some(31.0 / 127.0));
+        assert!(editor.live_edit.queued.is_empty());
+        assert!(device.calls.lock().unwrap().is_empty());
         editor.live_selection_followed();
         editor
             .follow
