@@ -106,6 +106,28 @@ pub fn get_editor_buffer<L: Link>(
     get_buffer(session, cancelled, |session, _| editor_tone(session))
 }
 
+/// Identity proof bound to the attachment generation supplied at verification.
+/// Only a successful PODxt identity exchange can construct it.
+pub struct VerifiedEditorIdentity {
+    binding: crate::attachment_key::AttachmentKey,
+}
+
+impl VerifiedEditorIdentity {
+    pub fn is_for(&self, binding: &crate::attachment_key::AttachmentKey) -> bool {
+        self.binding == *binding
+    }
+}
+
+/// Verify identity once before publishing a retained receiver offer.
+pub fn verify_editor_identity<L: Link>(
+    session: &mut Session<L>,
+    binding: crate::attachment_key::AttachmentKey,
+    cancelled: impl Fn() -> bool,
+) -> Result<VerifiedEditorIdentity, String> {
+    open_editor(session, &cancelled)?;
+    Ok(VerifiedEditorIdentity { binding })
+}
+
 /// Workbench's standalone Get, on a fresh locked link. Revalidate the
 /// playing channel after the dump and never let an unresolved reply reach
 /// the following global or pack query.
@@ -120,16 +142,46 @@ pub fn get_editor_buffer_tracking_reply<L: Link>(
         );
     }
     get_buffer(session, cancelled, |session, cancelled| {
-        let tone = read_verified_current_tone(
-            session,
-            || check_stop(cancelled),
-            None,
-            outstanding,
-            |event, _, _| Ok(super::live_read::read_tone_event(event)),
-        )?;
-        validate_editor_tone(&tone)?;
-        Ok(tone)
+        read_tracked_tone(session, cancelled, outstanding)
     })
+}
+
+/// Read only after identity was verified on the same attachment generation.
+/// A stale proof is refused before any device message is sent.
+pub fn get_editor_buffer_after_identity<L: Link>(
+    session: &mut Session<L>,
+    binding: &crate::attachment_key::AttachmentKey,
+    proof: &VerifiedEditorIdentity,
+    cancelled: impl Fn() -> bool,
+    outstanding: &mut bool,
+) -> Result<EditorBuffer, String> {
+    if !proof.is_for(binding) {
+        return Err("The PODxt attachment changed after identity verification.".into());
+    }
+    if *outstanding {
+        return Err(
+            "An earlier PODxt reply may still be pending. Reconnect the PODxt Live.".into(),
+        );
+    }
+    get_buffer_after_open(session, cancelled, |session, cancelled| {
+        read_tracked_tone(session, cancelled, outstanding)
+    })
+}
+
+fn read_tracked_tone<L: Link>(
+    session: &mut Session<L>,
+    cancelled: &impl Fn() -> bool,
+    outstanding: &mut bool,
+) -> Result<EditBuffer, String> {
+    let tone = read_verified_current_tone(
+        session,
+        || check_stop(cancelled),
+        None,
+        outstanding,
+        |event, _, _| Ok(super::live_read::read_tone_event(event)),
+    )?;
+    validate_editor_tone(&tone)?;
+    Ok(tone)
 }
 
 fn get_buffer<L: Link, C: Fn() -> bool>(
@@ -138,6 +190,14 @@ fn get_buffer<L: Link, C: Fn() -> bool>(
     read_tone: impl FnOnce(&mut Session<L>, &C) -> Result<EditBuffer, String>,
 ) -> Result<EditorBuffer, String> {
     open_editor(session, &cancelled)?;
+    get_buffer_after_open(session, cancelled, read_tone)
+}
+
+fn get_buffer_after_open<L: Link, C: Fn() -> bool>(
+    session: &mut Session<L>,
+    cancelled: C,
+    read_tone: impl FnOnce(&mut Session<L>, &C) -> Result<EditBuffer, String>,
+) -> Result<EditorBuffer, String> {
     let channel = playing_channel(session)?;
     let tone = read_tone(session, &cancelled)?;
     check_stop(&cancelled)?;

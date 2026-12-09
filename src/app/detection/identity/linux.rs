@@ -150,7 +150,9 @@ fn listen_on(
         let saves = ingress.begin();
         match ScopedRawMidiLink::open_attachment_borrowed(&selected, rig.rig(), stopping) {
             Ok(mut link) => {
-                if let Err(error) = super::super::ordered::verify_receiver(&mut link, stopping) {
+                if let Err(error) =
+                    super::super::ordered::verify_receiver(&mut link, &job.attachment, stopping)
+                {
                     if let Err(release) = link.finish() {
                         pending_reply.store(true, Ordering::Release);
                         *cleanup_failed = true;

@@ -21,6 +21,7 @@
 // Linux checked close has a local exception for its single libc call.
 #![deny(unsafe_code)]
 
+pub mod attachment_key;
 pub mod backup;
 pub mod device_lock;
 pub mod family;

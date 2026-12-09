@@ -178,6 +178,17 @@ impl Backend for Native {
         adapter::verify_guitar(lease, location, trace)
     }
 
+    #[cfg(target_os = "linux")]
+    fn with_podxt_live<T>(
+        &self,
+        lease: &NativeLease,
+        location: &Location,
+        trace: &Trace,
+        session: impl FnOnce(&super::workflow::podxt_live::LiveHandle) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        adapter::with_podxt_live(&lease.rig, location, trace, session)
+    }
+
     fn with_link<T>(
         &self,
         lease: &NativeLease,

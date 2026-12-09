@@ -1,4 +1,10 @@
 pub(super) mod podxt_edit;
+#[cfg(all(feature = "usb", target_os = "linux"))]
+#[allow(
+    dead_code,
+    reason = "The CLI Live command will use this in #556 phase 2b-ii-b1b."
+)]
+pub(in crate::cli_device) mod podxt_live;
 pub(super) mod podxt_session;
 
 use super::*;
@@ -124,6 +130,23 @@ pub(super) trait Backend {
     fn backup_preferences(&self) -> Option<crate::variax_library::LibraryPreferences> {
         None
     }
+    #[cfg(all(feature = "usb", target_os = "linux"))]
+    #[allow(
+        dead_code,
+        reason = "The CLI Live command will use this in #556 phase 2b-ii-b1b."
+    )]
+    fn with_podxt_live<T>(
+        &self,
+        _lease: &Self::Lease,
+        _location: &Location,
+        _trace: &Trace,
+        _session: impl FnOnce(&podxt_live::LiveHandle) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        Err(Failure::refused(
+            "A Live session needs the native PODxt route.",
+        ))
+    }
+
     fn with_link<T>(
         &self,
         lease: &Self::Lease,

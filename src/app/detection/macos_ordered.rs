@@ -101,7 +101,7 @@ fn listen_on(
         }
         return Outcome::MacListenerUnavailable(error);
     }
-    if let Err(error) = verify_receiver(&mut link, || cancelled() || yielding()) {
+    if let Err(error) = verify_receiver(&mut link, &job.attachment, || cancelled() || yielding()) {
         if let Err(cleanup) = link.finish_checked() {
             pending_reply.store(true, Ordering::Release);
             rig.cleanup_failed();
