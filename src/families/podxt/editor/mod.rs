@@ -4316,12 +4316,20 @@ impl FamilyTab for PodxtEditor {
             let was_live = self.live.live_editing;
             let before = self.live.playing_channel();
             self.live.poll(_ctx);
+            self.discard_lost_initial_refresh();
+            if let Some(program) = self.live.take_initial_program() {
+                self.initial_refresh_reveal(program, _ctx);
+            }
             if pointer_released {
                 self.live.finish_history_gesture();
             }
             self.poll_patch_transfer();
             self.poll_edit_buffer(_ctx);
             let reveal = self.live.take_playing_reveal();
+            let reveal = reveal && !self.keep_file_after_initial_refresh();
+            if reveal {
+                self.live.activate_refreshed_playing(_ctx);
+            }
             if self.live.live_editing
                 && (reveal || !was_live || before != self.live.playing_channel())
             {

@@ -590,18 +590,12 @@ fn initial_refresh_rearms_for_an_attachment_without_a_complete_session_library()
     let mut panel = LivePanel::default();
     assert!(!panel.initial_refresh);
     assert!(panel.set_device(device));
-    assert_eq!(
-        panel.refresh_command(),
-        ReadCommand::Refresh { initial: true }
-    );
+    assert_eq!(panel.refresh_command(), ReadCommand::RefreshProgram);
     assert!(!panel.set_device(device));
     panel.set_device(None);
     assert!(!panel.initial_refresh);
     assert!(panel.set_device(device));
-    assert_eq!(
-        panel.refresh_command(),
-        ReadCommand::Refresh { initial: true }
-    );
+    assert_eq!(panel.refresh_command(), ReadCommand::RefreshProgram);
 }
 
 #[test]

@@ -10,6 +10,8 @@ use line6_devices::{
     family::podxt::{FollowNotice, Location, StoredTone},
     midi::{Event, ReceiveObserver},
 };
+#[cfg(feature = "usb")]
+use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(any(test, feature = "usb"))]
 use std::time::Instant;
 #[cfg(feature = "usb")]
@@ -29,6 +31,7 @@ pub(in crate::editor) use variax_workbench::podxt_notice::{Notice, PodxtProgram}
 #[cfg(feature = "usb")]
 pub(crate) struct PodxtSaveIngress {
     state: Mutex<SaveState>,
+    initial_refresh_decision: AtomicBool,
     trace: variax_workbench::session_log::Operation,
     #[cfg(test)]
     trace_override: Mutex<Option<variax_workbench::session_log::Operation>>,
@@ -41,6 +44,7 @@ impl Default for PodxtSaveIngress {
     fn default() -> Self {
         Self {
             state: Mutex::default(),
+            initial_refresh_decision: AtomicBool::new(false),
             trace: variax_workbench::session_log::Operation::begin(
                 variax_workbench::session_log::Endpoint::Podxt,
             ),
@@ -83,6 +87,14 @@ impl SaveOwner for PodxtSaveIngress {
 
 #[cfg(feature = "usb")]
 impl PodxtSaveIngress {
+    pub fn set_initial_refresh_decision(&self, pending: bool) {
+        self.initial_refresh_decision
+            .store(pending, Ordering::Release);
+    }
+
+    pub fn initial_refresh_decision(&self) -> bool {
+        self.initial_refresh_decision.load(Ordering::Acquire)
+    }
     fn trace(&self) -> variax_workbench::session_log::Operation {
         #[cfg(test)]
         if let Some(trace) = self

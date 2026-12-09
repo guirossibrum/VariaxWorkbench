@@ -18,6 +18,7 @@ impl EditorTransfers {
 
 enum AfterSend {
     Report,
+    InitialRefresh,
     Locker(Box<stage::StageDocument>, CommandLog),
     LockerBundle,
     Select(Option<pod_preset::PodTone>),
@@ -48,6 +49,36 @@ enum Pending {
 }
 
 impl PodxtEditor {
+    pub(super) fn send_file_after_cancelled_refresh(
+        &mut self,
+        ctx: &egui::Context,
+        input: Option<diagnostics::PodxtCommandInput>,
+    ) {
+        let log = CommandLog::begin(ctx, PodxtAction::SendEditBuffer)
+            .with_input(input.unwrap_or(diagnostics::PodxtCommandInput::Other));
+        let result = self
+            .pod_selected
+            .and_then(|index| self.pod_library.tone(index))
+            .cloned()
+            .ok_or_else(|| "Select a tone first.".to_string())
+            .and_then(|tone| patch::encode(&tone))
+            .and_then(|payload| {
+                self.live
+                    .start_patch(ctx, PatchExchange::Send(payload), &log)
+            });
+        match result {
+            Ok(()) => {
+                self.edit_buffer.pending = Some(Pending::Sending {
+                    after: AfterSend::InitialRefresh,
+                    log,
+                })
+            }
+            Err(error) => {
+                log.result(false);
+                self.initial_refresh_sent(Err(error), ctx);
+            }
+        }
+    }
     pub(super) fn edit_buffer_menu(&mut self, ui: &mut egui::Ui) {
         if !self.live.connected() {
             return;
@@ -265,6 +296,15 @@ impl PodxtEditor {
             return;
         };
         if !same_attachment {
+            if matches!(
+                &pending,
+                Pending::Sending {
+                    after: AfterSend::InitialRefresh,
+                    ..
+                }
+            ) {
+                self.initial_refresh_sent(Err("Device verification was lost.".into()), ctx);
+            }
             match pending {
                 Pending::Reading { log, .. }
                 | Pending::AskSave { log, .. }
@@ -308,6 +348,11 @@ impl PodxtEditor {
             }
             Pending::Sending { after, log } => {
                 self.live.patch_send_attempted();
+                if matches!(after, AfterSend::InitialRefresh) {
+                    log.result(result.is_ok());
+                    self.initial_refresh_sent(result.map(|_| ()), ctx);
+                    return;
+                }
                 if matches!(after, AfterSend::LockerBundle) {
                     log.result(result.is_ok());
                     self.live.finish_bundle_audition(result.map(|_| ()));

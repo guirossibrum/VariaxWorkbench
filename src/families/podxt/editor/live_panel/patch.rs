@@ -88,7 +88,10 @@ impl LivePanel {
     }
 
     pub(in super::super) fn patch_menu_available(&self) -> bool {
-        self.menu_device_ready() && !self.menu_busy() && platform_available()
+        let available = platform_available();
+        #[cfg(test)]
+        let available = available || self.test_patch_capture.is_some();
+        self.menu_device_ready() && !self.menu_busy() && available
     }
 
     pub(in super::super) fn start_patch(
@@ -113,6 +116,8 @@ impl LivePanel {
         let stopped = Arc::clone(&stop);
         let pending = Arc::clone(&self.editor.reply_pending);
         let trace = log.operation.clone();
+        #[cfg(test)]
+        let capture = self.test_patch_capture.clone();
         #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
         let ingress = self.editor.ordered_ingress.clone();
         let repaint = ctx.clone();
@@ -120,6 +125,15 @@ impl LivePanel {
             .name("podxt-patch-transfer".into())
             .spawn(move || {
                 let result = trace.observe_device(|| {
+                    #[cfg(test)]
+                    if let Some(capture) = capture
+                        && let PatchExchange::Send(payload) = &exchange
+                    {
+                        return hardware_gates::PodxtEditorWrite::run(|| {
+                            capture.lock().unwrap().push(payload.clone());
+                            Ok(None)
+                        });
+                    }
                     #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
                     if let Some(ingress) = ingress
                         && let Some(command) = exchange.for_ordered_session()

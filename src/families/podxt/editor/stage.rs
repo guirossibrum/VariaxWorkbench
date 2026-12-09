@@ -179,6 +179,8 @@ pub(super) enum StageSave {
     Explicit,
     Open,
     Close(usize),
+    #[cfg(feature = "usb")]
+    InitialRefresh,
 }
 
 pub(super) struct StageDocument {
@@ -235,6 +237,14 @@ pub(super) struct Stage {
     pending_document: Option<StageDocument>,
     pending_document_log: Option<diagnostics::CommandLog>,
     pending_filename: Option<(StageSave, diagnostics::CommandLog)>,
+    #[cfg(feature = "usb")]
+    pending_initial_refresh: bool,
+    #[cfg(feature = "usb")]
+    initial_refresh_decision: Option<variax_workbench::podxt_initial_refresh::InitialRefresh>,
+    #[cfg(feature = "usb")]
+    initial_refresh_attachment: Option<u64>,
+    #[cfg(feature = "usb")]
+    keep_file_after_initial_refresh: bool,
     pub(super) text_draft_log: Option<variax_workbench::session_log::Operation>,
     #[cfg(feature = "usb")]
     pub(super) view_current: bool,
@@ -257,6 +267,7 @@ impl Stage {
     #[cfg(feature = "usb")]
     pub(super) fn reveal_playing_channel(&mut self) {
         self.library_highlight = None;
+        self.view_current = true;
     }
 }
 
@@ -711,7 +722,108 @@ impl PodxtEditor {
     }
 
     pub(super) fn stage_has_pending_document(&self) -> bool {
-        self.stage.pending_document.is_some() || self.stage.pending_filename.is_some()
+        self.stage.pending_document.is_some() || self.stage.pending_filename.is_some() || {
+            #[cfg(feature = "usb")]
+            {
+                self.stage.pending_initial_refresh
+            }
+            #[cfg(not(feature = "usb"))]
+            {
+                false
+            }
+        }
+    }
+
+    #[cfg(feature = "usb")]
+    pub(super) fn initial_refresh_reveal(
+        &mut self,
+        program: Option<Location>,
+        ctx: &egui::Context,
+    ) {
+        self.stage.keep_file_after_initial_refresh = false;
+        self.stage.initial_refresh_attachment = Some(self.live.attachment_generation());
+        let dirty = !self.stage_is_current()
+            && matches!(self.stage.source, StageSource::File | StageSource::Default)
+            && (self.pod_dirty() || self.pod_has_staged_edit());
+        match variax_workbench::podxt_initial_refresh::InitialRefresh::after_program_release(
+            program,
+            dirty,
+            Ok(()),
+        ) {
+            Ok(decision) => {
+                self.stage.initial_refresh_decision = Some(decision);
+                self.advance_initial_refresh(ctx);
+            }
+            Err(error) => {
+                self.stage.initial_refresh_attachment = None;
+                self.live.initial_refresh_failed(error);
+            }
+        }
+    }
+
+    #[cfg(feature = "usb")]
+    pub(super) fn keep_file_after_initial_refresh(&mut self) -> bool {
+        std::mem::take(&mut self.stage.keep_file_after_initial_refresh)
+    }
+
+    #[cfg(feature = "usb")]
+    pub(super) fn discard_lost_initial_refresh(&mut self) {
+        if self
+            .stage
+            .initial_refresh_attachment
+            .is_some_and(|generation| generation != self.live.attachment_generation())
+        {
+            self.stage.initial_refresh_attachment = None;
+            self.stage.initial_refresh_decision = None;
+            self.stage.pending_initial_refresh = false;
+            if matches!(
+                self.stage.pending_filename,
+                Some((StageSave::InitialRefresh, _))
+            ) {
+                self.stage.pending_filename = None;
+            }
+        }
+    }
+
+    #[cfg(feature = "usb")]
+    pub(super) fn advance_initial_refresh(&mut self, ctx: &egui::Context) {
+        use variax_workbench::podxt_initial_refresh::Next;
+        let Some(decision) = self.stage.initial_refresh_decision.as_mut() else {
+            return;
+        };
+        match decision.next() {
+            Next::AskSave => self.stage.pending_initial_refresh = true,
+            Next::ReadEdited(_) => {
+                let channel = decision.take_edited_read().expect("pending channel");
+                self.stage.initial_refresh_decision = None;
+                self.stage.initial_refresh_attachment = None;
+                self.live.continue_initial_refresh(channel, ctx);
+            }
+            Next::SendOpenBuffer => {
+                self.live.allow_initial_refresh_send();
+                self.send_file_after_cancelled_refresh(ctx, None);
+            }
+            Next::Done => {
+                self.stage.initial_refresh_decision = None;
+                self.stage.initial_refresh_attachment = None;
+                self.live.finish_initial_refresh_without_program();
+            }
+            Next::Save => {}
+        }
+    }
+
+    #[cfg(feature = "usb")]
+    pub(super) fn initial_refresh_sent(&mut self, result: Result<(), String>, ctx: &egui::Context) {
+        let Some(decision) = self.stage.initial_refresh_decision.as_mut() else {
+            return;
+        };
+        if let Err(error) = decision.sent(result) {
+            self.stage.initial_refresh_decision = None;
+            self.stage.initial_refresh_attachment = None;
+            self.live.initial_refresh_failed(error);
+        } else {
+            self.advance_initial_refresh(ctx);
+        }
     }
 
     fn named_file_tone(&self) -> Option<(&Path, &PodTone)> {
@@ -835,6 +947,15 @@ impl PodxtEditor {
                 self.finish_pending_open(ctx, log.action, log.input, outcome)
             }
             StageSave::Open => self.cancel_pending_open(log.input),
+            #[cfg(feature = "usb")]
+            StageSave::InitialRefresh => {
+                self.stage.pending_initial_refresh = false;
+                self.stage.keep_file_after_initial_refresh = !continue_transition;
+                if let Some(decision) = &mut self.stage.initial_refresh_decision {
+                    decision.saved(continue_transition).expect("save decision");
+                }
+                self.advance_initial_refresh(ctx);
+            }
             StageSave::Close(_) => {
                 services.close_save(outcome);
                 if continue_transition {
@@ -891,6 +1012,19 @@ impl PodxtEditor {
             );
             log.finish(Disposition::Cancelled);
         }
+    }
+
+    #[cfg(feature = "usb")]
+    fn cancel_initial_refresh(&mut self, ctx: &egui::Context, input: Option<PodxtCommandInput>) {
+        self.stage.pending_initial_refresh = false;
+        self.stage.keep_file_after_initial_refresh = true;
+        let _ = input;
+        if let Some(decision) = &mut self.stage.initial_refresh_decision {
+            decision
+                .choose(variax_workbench::podxt_initial_refresh::Choice::Cancel)
+                .expect("pending decision");
+        }
+        self.advance_initial_refresh(ctx);
     }
 
     pub(super) fn stage_filename_controls(
@@ -951,7 +1085,11 @@ impl PodxtEditor {
                 .show(ctx, |ui| self.stage_filename_controls(ui, services));
             return;
         }
-        if self.stage.pending_document.is_none() {
+        #[cfg(feature = "usb")]
+        let initial_refresh = self.stage.pending_initial_refresh;
+        #[cfg(not(feature = "usb"))]
+        let initial_refresh = false;
+        if self.stage.pending_document.is_none() && !initial_refresh {
             return;
         }
         let library = self.pod_bundle.as_ref().filter(|bundle| bundle.is_dirty());
@@ -977,22 +1115,64 @@ impl PodxtEditor {
                 }
                 ui.horizontal_wrapped(|ui| {
                     if let Some(input) = diagnostics::click_input(&ui.button("Yes")) {
-                        let action = if self.named_file_tone().is_some() {
+                        let action = if initial_refresh && self.named_file_tone().is_some() {
+                            PodxtAction::SaveNamedBeforeInitialRefresh
+                        } else if initial_refresh {
+                            PodxtAction::SaveCopyBeforeInitialRefresh
+                        } else if self.named_file_tone().is_some() {
                             PodxtAction::SaveNamedToneAndOpen
                         } else {
                             PodxtAction::SaveCopyAndOpen
                         };
                         let log =
                             diagnostics::CommandLog::begin(ctx, action).with_input(input.into());
-                        self.choose_stage_save(services, log, StageSave::Open, ctx);
+                        #[cfg(feature = "usb")]
+                        let action = if initial_refresh {
+                            self.stage.pending_initial_refresh = false;
+                            if let Some(decision) = &mut self.stage.initial_refresh_decision {
+                                decision
+                                    .choose(variax_workbench::podxt_initial_refresh::Choice::Save)
+                                    .expect("pending decision");
+                            }
+                            StageSave::InitialRefresh
+                        } else {
+                            StageSave::Open
+                        };
+                        #[cfg(not(feature = "usb"))]
+                        let action = StageSave::Open;
+                        self.choose_stage_save(services, log, action, ctx);
                     }
                     if let Some(input) = diagnostics::click_input(&ui.button("No")) {
                         self.record_document_choice(
                             ctx,
-                            PodxtAction::DiscardAndOpen,
+                            if initial_refresh {
+                                PodxtAction::DiscardBeforeInitialRefresh
+                            } else {
+                                PodxtAction::DiscardAndOpen
+                            },
                             input.into(),
                             Disposition::Accepted,
                         );
+                        #[cfg(feature = "usb")]
+                        if initial_refresh {
+                            self.stage.pending_initial_refresh = false;
+                            if let Some(decision) = &mut self.stage.initial_refresh_decision {
+                                decision
+                                    .choose(
+                                        variax_workbench::podxt_initial_refresh::Choice::Discard,
+                                    )
+                                    .expect("pending decision");
+                            }
+                            self.advance_initial_refresh(ctx);
+                        } else {
+                            self.finish_pending_open(
+                                ctx,
+                                PodxtAction::DiscardAndOpen,
+                                Some(input.into()),
+                                Disposition::Applied,
+                            );
+                        }
+                        #[cfg(not(feature = "usb"))]
                         self.finish_pending_open(
                             ctx,
                             PodxtAction::DiscardAndOpen,
@@ -1001,6 +1181,19 @@ impl PodxtEditor {
                         );
                     }
                     if let Some(input) = diagnostics::click_input(&ui.button("Cancel")) {
+                        #[cfg(feature = "usb")]
+                        if initial_refresh {
+                            self.record_document_choice(
+                                ctx,
+                                PodxtAction::CancelInitialRefresh,
+                                input.into(),
+                                Disposition::Accepted,
+                            );
+                            self.cancel_initial_refresh(ctx, Some(input.into()));
+                        } else {
+                            self.cancel_pending_open(Some(input.into()));
+                        }
+                        #[cfg(not(feature = "usb"))]
                         self.cancel_pending_open(Some(input.into()));
                     }
                 });
