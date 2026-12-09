@@ -27,6 +27,8 @@ pub struct TuningBandLayout {
     pub flat: Rect,
     pub sharp: Rect,
     pub fretboard: Rect,
+    /// Original marker centres, kept separate from clipped hit rectangles.
+    pub row_centres: [f32; 6],
     pub rows: [Rect; 6],
     pub string_labels: [Rect; 6],
     pub shift_labels: [Rect; 6],
@@ -63,10 +65,14 @@ pub fn tuning_band_layout(available: Rect, twelve_string: bool) -> TuningBandLay
         band: rect(0.0, 0.0, WIDTH, 122.0),
         enable: rect(12.0, 7.0, 74.0, 20.0),
         presets: rect(109.0, 7.0, 69.0, 20.0),
-        flat: rect(443.0, 10.0, 26.0, 25.0),
-        sharp: rect(473.0, 10.0, 25.0, 24.0),
+        flat: rect(443.0, 7.0, 26.0, 25.0),
+        sharp: rect(473.0, 7.0, 25.0, 24.0),
         fretboard: rect(119.0, 33.0, 708.0, 76.0),
-        rows: std::array::from_fn(|i| rect(119.0, 33.0 + centres[i] - 5.0, 708.0, 10.0)),
+        row_centres: centres.map(|y| available.top() + (33.0 + y) * scale),
+        rows: std::array::from_fn(|i| {
+            rect(119.0, 33.0 + centres[i] - 5.0, 708.0, 10.0)
+                .intersect(rect(119.0, 33.0, 708.0, 76.0))
+        }),
         string_labels: std::array::from_fn(|i| rect(69.0, label_y[i], 16.0, 10.0)),
         shift_labels: std::array::from_fn(|i| rect(85.0, label_y[i], 18.0, 10.0)),
         note_labels: std::array::from_fn(|i| rect(103.0, label_y[i], 16.0, 10.0)),
@@ -348,6 +354,8 @@ mod tuning_band_tests {
                     assert_eq!(layout.fretboard.size(), vec2(708.0, 76.0));
                     assert!(viewport.contains_rect(layout.status));
                     assert!(!layout.band.intersects(layout.status));
+                    assert!(!layout.flat.intersects(layout.fretboard));
+                    assert!(!layout.sharp.intersects(layout.fretboard));
                     for rect in [
                         layout.enable,
                         layout.presets,
@@ -379,8 +387,16 @@ mod tuning_band_tests {
                         assert!(!pair[0].intersects(pair[1]));
                     }
                     let expected = [3.5, 13.5, 24.5, 34.5, 45.5, 56.5];
-                    for (row, y) in layout.rows.iter().zip(expected) {
-                        assert!((row.center().y - layout.fretboard.top() - y).abs() < 0.01);
+                    for (index, (row, y)) in layout.rows.iter().zip(expected).enumerate() {
+                        assert!(layout.fretboard.contains_rect(*row));
+                        assert!(
+                            (layout.row_centres[index] - layout.fretboard.top() - y).abs() < 0.01
+                        );
+                        if index > 0 {
+                            assert!((row.center().y - layout.fretboard.top() - y).abs() < 0.01);
+                        } else {
+                            assert_eq!(row.top(), layout.fretboard.top());
+                        }
                     }
                 }
             }
