@@ -18,7 +18,15 @@ pub enum ReadCommand {
     Current,
     Library,
     ToneBank,
-    Refresh { initial: bool },
+    Refresh {
+        initial: bool,
+    },
+    /// First half of the initial refresh: library, then current program.
+    RefreshProgram,
+    /// Continue the initial refresh after the user has resolved the open tone.
+    RefreshEdited {
+        channel: Location,
+    },
     Packs,
     Globals,
     Tuner,
@@ -41,6 +49,7 @@ pub enum ReadUpdate {
         channel: Location,
         edited: Option<EditBuffer>,
     },
+    RefreshProgram(Option<Location>),
     Stored(StoredTone),
     Packs(Packs),
     Globals(GlobalValues),
@@ -378,7 +387,11 @@ pub fn read_library_on_verified_session<L: Link>(
 ) -> Result<(), String> {
     if !matches!(
         command,
-        ReadCommand::Library | ReadCommand::ToneBank | ReadCommand::Refresh { .. }
+        ReadCommand::Library
+            | ReadCommand::ToneBank
+            | ReadCommand::Refresh { .. }
+            | ReadCommand::RefreshProgram
+            | ReadCommand::RefreshEdited { .. }
     ) {
         return Err("This operation is not a PODxt editor library read.".into());
     }
@@ -593,6 +606,10 @@ fn read_live_on<L: Link>(
             "An earlier PODxt reply may still be pending. Reconnect the PODxt Live.".into(),
         );
     }
+    if matches!(command, ReadCommand::RefreshEdited { channel } if channel.kind() != BankKind::Tones)
+    {
+        return Err("The current PODxt program must be a tone channel.".into());
+    }
     let mut reader = Reader {
         session,
         cancelled: &cancelled,
@@ -616,6 +633,12 @@ fn read_live_on<L: Link>(
         ReadCommand::Library => reader.library(&BankKind::ALL),
         ReadCommand::ToneBank => reader.library(&[BankKind::Tones]),
         ReadCommand::Refresh { initial } => reader.refresh(initial),
+        ReadCommand::RefreshProgram => {
+            let channel = reader.refresh_program()?;
+            (reader.updates.publish)(ReadUpdate::RefreshProgram(channel));
+            Ok(())
+        }
+        ReadCommand::RefreshEdited { channel } => reader.refresh_edited(channel),
         ReadCommand::Packs => reader.packs(WINDOW),
         ReadCommand::Globals => reader.globals(),
         ReadCommand::Tuner => reader.tuner(window.map(|duration| duration.min(TUNER_MAX))),
@@ -909,6 +932,19 @@ impl<L: Link> Reader<'_, '_, '_, L> {
     }
 
     fn refresh(&mut self, initial: bool) -> Result<(), String> {
+        self.refresh_library()?;
+        if initial && let Some(channel) = self.current_program()? {
+            self.refresh_edited(channel)?;
+        }
+        Ok(())
+    }
+
+    fn refresh_program(&mut self) -> Result<Option<Location>, String> {
+        self.refresh_library()?;
+        self.current_program()
+    }
+
+    fn refresh_library(&mut self) -> Result<(), String> {
         // L6PODxtDevice.OnInit / UpdateInstalledPacks
         self.refresh_phase(RefreshPhase::InstalledPacks);
         self.wait(Duration::from_millis(1300))?;
@@ -916,18 +952,18 @@ impl<L: Link> Reader<'_, '_, '_, L> {
         // L6PatchManager.RefreshBundle / L6SharcTonePatchManager.RequestDeviceBank
         self.refresh_phase(RefreshPhase::Library);
         self.library(&BankKind::ALL)?;
-        if !initial {
-            return Ok(());
-        }
+        Ok(())
+    }
 
+    fn current_program(&mut self) -> Result<Option<Location>, String> {
         // L6SharcToneEditor.OnPostRefresh
         self.refresh_phase(RefreshPhase::CurrentProgram);
-        let Some(channel) = self
+        Ok(self
             .refresh_global(Global::CurrentChannel)?
-            .and_then(|raw| Location::new(BankKind::Tones, raw))
-        else {
-            return Ok(());
-        };
+            .and_then(|raw| Location::new(BankKind::Tones, raw)))
+    }
+
+    fn refresh_edited(&mut self, channel: Location) -> Result<(), String> {
         self.refresh_phase(RefreshPhase::EditedState);
         let edited = self
             .refresh_global(Global::Edited)?
@@ -1562,6 +1598,116 @@ mod tests {
             assert_eq!(fake.writes, expected);
             fake.assert_finished();
         }
+    }
+
+    #[test]
+    fn split_initial_refresh_reads_program_before_decision_and_edited_buffer_afterward() {
+        let mut first = refresh_script(0);
+        first.push((
+            PodxtRequest::QueryGlobal(Global::CurrentChannel),
+            refresh_global_reply(Global::CurrentChannel, 17),
+        ));
+        let mut before = Fake::new(Path::PodxtMidi, first);
+        let mut program = None;
+        run(
+            &mut before,
+            ReadCommand::RefreshProgram,
+            || false,
+            |update| {
+                if let ReadUpdate::RefreshProgram(found) = update {
+                    program = found;
+                }
+            },
+        )
+        .unwrap();
+        before.assert_finished();
+        let channel = program.expect("current program");
+        assert_eq!(channel.index(), 17);
+
+        // The continuation uses the program read before the decision and
+        // does not query the program a second time.
+        let mut after = Fake::new(
+            Path::PodxtMidi,
+            vec![
+                (PodxtRequest::Identity, packets(&identity())),
+                (
+                    PodxtRequest::QueryGlobal(Global::Edited),
+                    refresh_global_reply(Global::Edited, 1),
+                ),
+                (PodxtRequest::EditBuffer, packets(&tone(b"Edited buffer"))),
+            ],
+        );
+        let mut selected = None;
+        run(
+            &mut after,
+            ReadCommand::RefreshEdited { channel },
+            || false,
+            |update| {
+                if let ReadUpdate::RefreshSelection { channel, edited } = update {
+                    selected = Some((channel.index(), edited.map(|tone| tone.name())));
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(selected, Some((17, Some("Edited buffer".into()))));
+        after.assert_finished();
+    }
+
+    #[test]
+    fn split_refresh_does_not_read_buffer_for_unedited_or_missing_program() {
+        let mut first = refresh_script(0);
+        first.push((
+            PodxtRequest::QueryGlobal(Global::CurrentChannel),
+            Vec::new(),
+        ));
+        let mut before = Fake::new(Path::PodxtMidi, first);
+        let mut queried = false;
+        run(
+            &mut before,
+            ReadCommand::RefreshProgram,
+            || false,
+            |update| {
+                if let ReadUpdate::RefreshProgram(program) = update {
+                    assert!(program.is_none());
+                    queried = true;
+                }
+            },
+        )
+        .unwrap();
+        assert!(queried);
+        before.assert_finished();
+
+        let channel = Location::new(BankKind::Tones, 3).unwrap();
+        let mut after = Fake::new(
+            Path::PodxtMidi,
+            vec![
+                (PodxtRequest::Identity, packets(&identity())),
+                (
+                    PodxtRequest::QueryGlobal(Global::Edited),
+                    refresh_global_reply(Global::Edited, 0),
+                ),
+            ],
+        );
+        let mut selected = false;
+        run(
+            &mut after,
+            ReadCommand::RefreshEdited { channel },
+            || false,
+            |update| {
+                if let ReadUpdate::RefreshSelection {
+                    channel: found,
+                    edited,
+                } = update
+                {
+                    assert_eq!(found, channel);
+                    assert!(edited.is_none());
+                    selected = true;
+                }
+            },
+        )
+        .unwrap();
+        assert!(selected);
+        after.assert_finished();
     }
 
     #[test]

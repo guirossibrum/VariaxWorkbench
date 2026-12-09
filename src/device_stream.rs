@@ -37,11 +37,14 @@ impl GatePolicy for PodxtEditorReadPolicy {
                     ReadCommand::Current
                         | ReadCommand::Follow
                         | ReadCommand::Refresh { initial: true }
+                        | ReadCommand::RefreshEdited { .. }
                 ) && !hardware_gates::is_locked(Gate::CurrentSettingsRead)
             }
             Operation::PodxtPackQuery => {
-                matches!(self.0, ReadCommand::Packs | ReadCommand::Refresh { .. })
-                    && !hardware_gates::is_locked(Gate::CurrentSettingsRead)
+                matches!(
+                    self.0,
+                    ReadCommand::Packs | ReadCommand::Refresh { .. } | ReadCommand::RefreshProgram
+                ) && !hardware_gates::is_locked(Gate::CurrentSettingsRead)
             }
             Operation::PodxtGlobalRead => {
                 matches!(
@@ -49,6 +52,8 @@ impl GatePolicy for PodxtEditorReadPolicy {
                     ReadCommand::Globals
                         | ReadCommand::Tuner
                         | ReadCommand::Refresh { initial: true }
+                        | ReadCommand::RefreshProgram
+                        | ReadCommand::RefreshEdited { .. }
                 ) && !hardware_gates::is_locked(Gate::CurrentSettingsRead)
             }
             Operation::PodxtTunerMode => {
@@ -62,6 +67,7 @@ impl GatePolicy for PodxtEditorReadPolicy {
                         | ReadCommand::ToneBank
                         | ReadCommand::Follow
                         | ReadCommand::Refresh { .. }
+                        | ReadCommand::RefreshProgram
                 ) && !hardware_gates::is_locked(Gate::FullBackupRead)
             }
             _ => false,

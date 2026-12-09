@@ -410,6 +410,7 @@ fn pod_event(update: ReadUpdate) -> Option<Event> {
         },
         ReadUpdate::FollowWarning(detail) => Event::Warning { detail },
         ReadUpdate::LibraryStarted
+        | ReadUpdate::RefreshProgram(_)
         | ReadUpdate::RefreshSelection { .. }
         | ReadUpdate::Packs(_)
         | ReadUpdate::Globals(_) => return None,
