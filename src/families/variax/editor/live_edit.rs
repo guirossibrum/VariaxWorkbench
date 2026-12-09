@@ -1464,6 +1464,18 @@ impl VariaxEditor {
                 }
                 Err(error) => (Err(error), Ok(())),
             };
+            if selection.physical && result.is_ok() && self.follow.has_unconsumed_program() {
+                self.record_selection(&selection, Disposition::Cancelled);
+                record(&work.trace, work.action, Disposition::Cancelled);
+                self.live_edit.sent = None;
+                self.live_edit.recalled = None;
+                self.status = "A newer guitar selector position is pending.".into();
+                if let Err(release) = release {
+                    self.error = Some(release);
+                    self.live_edit.stop();
+                }
+                return;
+            }
             match result.and_then(|image| self.apply_selection(&selection).map(|()| image)) {
                 Ok(image) => {
                     record(&work.trace, work.action, Disposition::Applied);
@@ -2102,6 +2114,64 @@ mod tests {
         assert_eq!(editor.float(WIRING, 0x200004), Some(63.0 / 127.0));
         assert!(editor.live_edit.queued.is_empty());
         assert!(device.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn newer_physical_selector_prevents_stale_inflight_selection_from_painting() {
+        let temp = tempfile::tempdir().unwrap();
+        let (ctx, mut app) = app();
+        app.defaults.preferences = Some(temp.path().join("preferences"));
+        let editor = app.variax_mut();
+        editor.open_example();
+        let device = connect(editor, None);
+        super::super::refresh::tests::download(editor, &ctx);
+        let document = editor.document.as_mut().unwrap();
+        let origin = document.selection().unwrap();
+        let origin_name = document.preset().name().to_owned();
+        document.select(4, 2).unwrap();
+        document
+            .apply(|preset| preset.rename("Destination draft"))
+            .unwrap();
+        document.select(origin.0, origin.1).unwrap();
+        editor.live_selection_followed();
+        let now = Instant::now() - Duration::from_secs(2);
+        editor.follow.test_program(Preset::new(4, 2).unwrap(), now);
+        editor.advance_follow(&ctx);
+        assert!(editor.live_edit.selecting());
+        // The selector returns to the displayed slot while the earlier draft
+        // operation is still in flight. It must not paint the stale draft.
+        editor.follow.test_program(
+            Preset::new(origin.0 as u8, origin.1 as u8).unwrap(),
+            now + Duration::from_millis(60),
+        );
+        complete(editor);
+        assert_eq!(editor.document.as_ref().unwrap().selection(), Some(origin));
+        editor.advance_follow(&ctx);
+        complete(editor);
+        assert_eq!(editor.document.as_ref().unwrap().selection(), Some(origin));
+        assert_eq!(
+            *device.calls.lock().unwrap(),
+            [Call::Full("Destination draft".into())]
+        );
+        let paint = |app: &mut crate::editor::Workbench| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1120.0, 760.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.guitar_workspace(ui));
+                },
+            )
+        };
+        let _ = paint(&mut app);
+        let output = paint(&mut app);
+        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == origin_name)));
+        let rect = app.variax().bank_slots[&origin.1];
+        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(rectangle) if rectangle.rect == rect && rectangle.fill == egui::Color32::from_rgb(60, 39, 18))));
     }
 
     #[test]

@@ -795,9 +795,10 @@ impl Follow {
                     self.paused_since.get_or_insert(now);
                     self.resume = Some(now + RESUME_DELAY);
                     self.resume_cause = Some(ResumeCause::ForegroundOperation);
-                    // Keep the display while retiring observations from
-                    // before the foreground operation.
-                    self.consumed_program = self.snapshot.program;
+                    // A selector event can arrive before this listener yields
+                    // but after the last UI publication. Preserve that pending
+                    // event; retiring it here would lose the newest position.
+                    // Controller data remains tied to the old receive window.
                     self.consumed_tone = self.snapshot.tone;
                     ctx.request_repaint_after(RESUME_DELAY);
                 }
@@ -873,6 +874,25 @@ impl Follow {
         if let Err(error) = self.start(source, ctx) {
             self.error = Some(error);
         }
+    }
+
+    /// A later selector event supersedes an in-flight physical selection,
+    /// including when it returns to the currently displayed slot. Inspect the
+    /// worker too: it can receive a packet after the last UI poll.
+    pub(super) fn has_unconsumed_program(&self) -> bool {
+        let worker_program = self.worker.as_ref().and_then(|worker| {
+            (self.attachment.as_ref() == Some(&worker.attachment))
+                .then(|| worker.progress.lock().ok().and_then(|p| p.snapshot.program))
+                .flatten()
+        });
+        [self.snapshot.program, worker_program]
+            .into_iter()
+            .flatten()
+            .any(|(preset, at)| {
+                self.consumed_program.is_none_or(|(old, consumed)| {
+                    at > consumed || (at == consumed && preset != old)
+                })
+            })
     }
 
     pub(super) fn pending_selection(&self, document: &EditorDocument, standalone: bool) -> bool {
@@ -2062,6 +2082,201 @@ mod tests {
     }
 
     #[test]
+    fn yielded_fake_listener_retains_latest_of_three_fast_selector_events() {
+        let temp = tempfile::tempdir().unwrap();
+        let (ctx, mut app) = app();
+        app.defaults.preferences = Some(temp.path().join("preferences"));
+        let editor = app.variax_mut();
+        refresh_tests::attach(editor);
+        refresh_tests::download(editor, &ctx);
+        editor.document.as_mut().unwrap().select(2, 4).unwrap();
+        let source: Source = |_, _, _, _, ready, publish| {
+            ready();
+            let first = Instant::now() - Duration::from_secs(2);
+            for (slot, offset) in [(3, 0), (2, 60), (1, 120)] {
+                publish(
+                    FollowUpdate::ProgramChange(Preset::new(2, slot).unwrap()),
+                    first + Duration::from_millis(offset),
+                );
+            }
+            Ok(ListenEnd::Yielded)
+        };
+        editor.follow.start(source, &ctx).unwrap();
+        let limit = Instant::now() + Duration::from_secs(2);
+        while !editor.follow.worker.as_ref().unwrap().thread.is_finished() {
+            assert!(Instant::now() < limit);
+            std::thread::yield_now();
+        }
+        editor.follow.listen(&ctx);
+        assert_eq!(
+            editor.follow.snapshot.program.unwrap().0,
+            Preset::new(2, 1).unwrap()
+        );
+        editor.follow_settled_slot(&ctx, Instant::now());
+        assert_eq!(editor.document.as_ref().unwrap().selection(), Some((2, 1)));
+        assert_eq!(
+            editor.follow.consumed_program,
+            editor.follow.snapshot.program
+        );
+    }
+
+    #[test]
+    fn fast_and_slow_selector_sequences_paint_the_last_selected_model() {
+        fn paint(ctx: &egui::Context, app: &mut crate::editor::Workbench) -> egui::FullOutput {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1120.0, 760.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.guitar_workspace(ui));
+                },
+            )
+        }
+        fn check(ctx: &egui::Context, app: &mut crate::editor::Workbench, slot: usize, name: &str) {
+            let _ = paint(ctx, app);
+            let output = paint(ctx, app);
+            let editor = app.variax();
+            assert_eq!(
+                editor.document.as_ref().unwrap().selection(),
+                Some((2, slot))
+            );
+            assert_eq!(editor.document.as_ref().unwrap().preset().name(), name);
+            let text: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect();
+            assert!(
+                text.iter().any(|text| text == name),
+                "model name missing: {text:?}"
+            );
+            assert!(
+                text.iter()
+                    .any(|text| text == "Body type" || text == "Pickups"),
+                "panel missing: {text:?}"
+            );
+            let body_name = editor.model_name(super::super::BODY);
+            assert!(
+                text.iter().any(|text| text == &body_name),
+                "selected model's body panel missing: {text:?}"
+            );
+            let rect = editor.bank_slots[&slot];
+            assert!(
+                output.shapes.iter().any(|shape| match &shape.shape {
+                    egui::Shape::Rect(shape) =>
+                        shape.rect == rect && shape.fill == egui::Color32::from_rgb(60, 39, 18),
+                    _ => false,
+                }),
+                "selected slot was not highlighted"
+            );
+            let body_rect = editor.body_art_rect.expect("body art was not laid out");
+            let body = editor.model_id(super::super::BODY).unwrap();
+            let image = &editor
+                .catalog
+                .iter()
+                .find(|art| art.id == body)
+                .unwrap()
+                .image;
+            let expected_texture = editor.textures[image].handle.id();
+            fn paints_body(
+                shape: &egui::Shape,
+                rect: egui::Rect,
+                texture: egui::TextureId,
+            ) -> bool {
+                match shape {
+                    egui::Shape::Mesh(mesh) => {
+                        mesh.texture_id == texture && mesh.calc_bounds().intersects(rect)
+                    }
+                    egui::Shape::Vec(shapes) => {
+                        shapes.iter().any(|shape| paints_body(shape, rect, texture))
+                    }
+                    _ => false,
+                }
+            }
+            assert!(
+                output.shapes.iter().any(|shape| paints_body(
+                    &shape.shape,
+                    body_rect,
+                    expected_texture
+                )),
+                "the selected model's body art was not painted"
+            );
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let (ctx, mut app) = app();
+        app.defaults.preferences = Some(temp.path().join("preferences"));
+        let editor = app.variax_mut();
+        refresh_tests::attach(editor);
+        refresh_tests::download(editor, &ctx);
+        let doc = editor.document.as_mut().unwrap();
+        let mut names = Vec::new();
+        for slot in [3, 2, 1] {
+            doc.select(2, slot).unwrap();
+            names.push(doc.preset().name().to_owned());
+        }
+        doc.select(2, 4).unwrap();
+        // Supply synthetic images for each selected model so the test can
+        // verify the actual body texture, not only its allocated rectangle.
+        for slot in [1, 2, 3, 4] {
+            editor.document.as_mut().unwrap().select(2, slot).unwrap();
+            let body = editor.model_id(super::super::BODY).unwrap();
+            let name = editor
+                .catalog
+                .iter()
+                .find(|art| art.id == body)
+                .unwrap()
+                .image
+                .clone();
+            editor.textures.entry(name.clone()).or_insert_with(|| {
+                let pixels = image::RgbaImage::from_pixel(
+                    128,
+                    128,
+                    image::Rgba([slot as u8 * 40, 20, 200, 255]),
+                );
+                super::super::body_scene::ArtworkTexture::new(&ctx, &name, pixels, false)
+            });
+        }
+        editor.document.as_mut().unwrap().select(2, 4).unwrap();
+        let source: Source = |_, _, _, _, ready, publish| {
+            ready();
+            let start = Instant::now() - Duration::from_secs(3);
+            for (slot, elapsed) in [(3, 0), (2, 60), (1, 120)] {
+                publish(
+                    FollowUpdate::ProgramChange(Preset::new(2, slot).unwrap()),
+                    start + Duration::from_millis(elapsed),
+                );
+            }
+            Ok(ListenEnd::Yielded)
+        };
+        editor.follow.start(source, &ctx).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !editor.follow.worker.as_ref().unwrap().thread.is_finished() {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        editor.follow.listen(&ctx);
+        editor.follow_settled_slot(&ctx, Instant::now());
+        let first = Instant::now() - Duration::from_secs(2);
+        check(&ctx, &mut app, 1, &names[2]);
+        // Slow moves are individually applied and painted, preserving their order.
+        for (index, slot) in [3, 2, 1].into_iter().enumerate() {
+            let at = first + Duration::from_secs(4 + index as u64);
+            app.variax_mut()
+                .follow
+                .test_program(Preset::new(2, slot).unwrap(), at);
+            app.variax_mut().follow_settled_slot(&ctx, at + SLOT_SETTLE);
+            check(&ctx, &mut app, usize::from(slot), &names[index]);
+        }
+    }
+
+    #[test]
     fn follow_keeps_the_selection_in_a_historical_library() {
         use super::super::LibraryOrigin;
         use std::time::SystemTime;
@@ -2688,7 +2903,7 @@ mod tests {
         follow.listen(&ctx);
         assert_eq!(follow.snapshot.volume, Some(64));
         assert!(follow.snapshot.program.is_some());
-        assert_eq!(follow.consumed_program, follow.snapshot.program);
+        assert_eq!(follow.consumed_program, None);
         assert!(follow.snapshot.tone.is_some());
         assert_eq!(follow.take_tone_position(), None);
         assert_eq!(observation.validate(), Err(RecallFallback::ListenerGap));
