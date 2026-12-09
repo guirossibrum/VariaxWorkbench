@@ -586,6 +586,36 @@ fn startup_library(a: &EditBuffer, b: &EditBuffer) -> Requests {
         .collect()
 }
 
+#[test]
+fn split_program_read_releases_ordered_receiver_before_completion() {
+    let ctx = egui::Context::default();
+    let (mut app, _) = connected_fixture(&ctx);
+    let saved = valid_dump("Saved tone");
+    let other = valid_dump("Other saved tone");
+    let mut script = startup_library(&saved, &other);
+    script.pop(); // Global 28 belongs to the later continuation.
+    let panel = &mut app.podxt_mut().live;
+    panel.test_ordered_bank = true;
+    let mut receiver = RetainedReceiver::start(panel, script, None);
+    let log = CommandLog::begin(&ctx, PodxtAction::RefreshLibrary);
+    panel
+        .queue_read(ReadCommand::RefreshProgram, &ctx, true, &log)
+        .unwrap();
+    receiver.closed.recv_timeout(WAIT).unwrap();
+    receiver.thread.take().unwrap().join().unwrap();
+    let deadline = Instant::now() + WAIT;
+    while panel
+        .worker
+        .as_ref()
+        .is_some_and(|worker| !worker.thread.as_ref().unwrap().is_finished())
+    {
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    let snapshot = panel.worker.as_ref().unwrap().snapshot.lock().unwrap();
+    assert_eq!(snapshot.refresh_program, Some(Some(recall_pair().0)));
+}
+
 fn download_startup_bank(
     ctx: &egui::Context,
     app: &mut Workbench,

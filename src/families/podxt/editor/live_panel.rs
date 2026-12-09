@@ -217,6 +217,7 @@ struct Snapshot {
     library: std::collections::BTreeMap<u16, EditBuffer>,
     library_count: Option<usize>,
     library_save_baseline: u64,
+    refresh_program: Option<Option<Location>>,
     refresh_selection: Option<(Location, Option<EditBuffer>)>,
     recall_bank: Option<Arc<recall_cache::Bank>>,
     packs: Option<Packs>,
@@ -253,7 +254,7 @@ impl Snapshot {
             ReadUpdate::RefreshSelection { channel, edited } => {
                 self.refresh_selection = Some((channel, edited));
             }
-            ReadUpdate::RefreshProgram(_) => {}
+            ReadUpdate::RefreshProgram(program) => self.refresh_program = Some(program),
             ReadUpdate::Packs(packs) => self.packs = Some(packs),
             ReadUpdate::Globals(values) => self.globals = Some(values),
             ReadUpdate::Tuner(pair) => {
@@ -787,6 +788,7 @@ impl LivePanel {
         if requires_library(command) {
             previous.cleanup_failed = false;
             previous.library_count = None;
+            previous.refresh_program = None;
             previous.refresh_selection = None;
             previous.library_save_baseline = self.save_ingress.revision();
         }
@@ -885,11 +887,15 @@ impl LivePanel {
                                                 bank.and_then(|bank| bank.finish(&captured));
                                         }
                                         use detection::ordered::AfterExchange;
-                                        Ok(if captured.recall_bank.is_some() {
-                                            AfterExchange::RetainLibrary(())
-                                        } else {
-                                            AfterExchange::Release(())
-                                        })
+                                        Ok(
+                                            if command != ReadCommand::RefreshProgram
+                                                && captured.recall_bank.is_some()
+                                            {
+                                                AfterExchange::RetainLibrary(())
+                                            } else {
+                                                AfterExchange::Release(())
+                                            },
+                                        )
                                     })
                                 })
                             })
