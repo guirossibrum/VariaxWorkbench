@@ -462,7 +462,14 @@ impl PodControl<'_> {
         // L6ValueRange.DeNormalize(..., true).
         let shown = if matches!(
             self.parameter.key.as_str(),
-            "VOL_PEDAL_MIN" | "DRIVE" | "BASS" | "MID" | "TREBLE" | "PRESENCE" | "CHANVOL"
+            "VOL_PEDAL_MIN"
+                | "DRIVE"
+                | "BASS"
+                | "MID"
+                | "TREBLE"
+                | "PRESENCE"
+                | "CHANVOL"
+                | "ROOM_LEVEL"
         ) {
             shown.clamp(min, max)
         } else if (min..=max).contains(&shown) {

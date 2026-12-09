@@ -2586,6 +2586,11 @@ impl PodxtEditor {
                             self.pod_buttons
                                 .insert("stage-volume-min", output.response.rect);
                         }
+                        #[cfg(test)]
+                        if row.parameter.key == "ROOM_LEVEL" {
+                            self.pod_buttons
+                                .insert("stage-room-level", output.response.rect);
+                        }
                         let streaming = self.streams_stage_drags(index);
                         if stage_drag_active(&output.response) {
                             self.parameter_panel.slider = Some((index, selector, current));

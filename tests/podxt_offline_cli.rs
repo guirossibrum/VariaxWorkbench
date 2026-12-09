@@ -2495,3 +2495,44 @@ fn amp_percent_cli_clips_finite_inputs_and_keeps_the_source() {
         }
     }
 }
+
+#[test]
+fn room_level_cli_clips_finite_percentages_and_keeps_source() {
+    let temp = tempfile::tempdir().unwrap();
+    let input = temp.path().join("input.l6t");
+    success(cli(["new-tone", input.to_str().unwrap()]));
+    let before = fs::read(&input).unwrap();
+    for (index, (value, expected)) in [("-25", 0.0_f32), ("42", 0.42_f32), ("125", 1.0_f32)]
+        .into_iter()
+        .enumerate()
+    {
+        let output = temp.path().join(format!("room-{index}.l6t"));
+        success(cli([
+            "edit",
+            input.to_str().unwrap(),
+            output.to_str().unwrap(),
+            "--set",
+            "ROOM_LEVEL",
+            value,
+        ]));
+        let tone = PodTone::parse(fs::read(output).unwrap()).unwrap();
+        assert_eq!(
+            tone.editor_control("ROOM_LEVEL", 0).unwrap().bits,
+            Some(expected.to_bits())
+        );
+        assert_eq!(fs::read(&input).unwrap(), before);
+    }
+    let invalid = temp.path().join("invalid.l6t");
+    refusal(
+        cli([
+            "edit",
+            input.to_str().unwrap(),
+            invalid.to_str().unwrap(),
+            "--set",
+            "ROOM_LEVEL",
+            "NaN",
+        ]),
+        "outside the editor domain",
+    );
+    assert!(!invalid.exists());
+}
