@@ -342,7 +342,10 @@ fn device_row(
                             row.device.name.clone()
                         };
                         ui.label(RichText::new(title).size(theme::BODY).strong());
-                        if row.reconnected && row.status != Status::Disconnected {
+                        if row.reconnected
+                            && !row.reconnecting_guitar
+                            && row.status != Status::Disconnected
+                        {
                             ui.label("Reconnected after disconnect");
                         }
                         let action = row_status(ui, row, startup);
@@ -379,6 +382,20 @@ fn device_row(
 }
 
 fn row_status(ui: &mut egui::Ui, row: &Row, startup: bool) -> Option<Action> {
+    if row.reconnecting_guitar
+        && !matches!(
+            row.status,
+            Status::Disconnected
+                | Status::Failed(_)
+                | Status::Unverified(_)
+                | Status::IdentityBusy
+                | Status::UnverifiedFirmware(_)
+                | Status::Unsupported
+        )
+    {
+        status_label(ui, row, Card::Checking, "Guitar reconnecting…");
+        return None;
+    }
     if row.presence_uncertain && row.status != Status::Disconnected {
         status_label(
             ui,
@@ -467,6 +484,7 @@ fn row_status(ui: &mut egui::Ui, row: &Row, startup: bool) -> Option<Action> {
             let (status, label) = match library {
                 LibraryStatus::Checked => (Card::SyncComplete, "Model Sync Complete"),
                 LibraryStatus::Reused => (Card::SessionLibraryReused, "Session library reused"),
+                LibraryStatus::Reconnected => (Card::Connected, "Connected"),
                 LibraryStatus::EarlierAttachment => (
                     Card::SessionLibraryReused,
                     "Earlier session library · source guitar unverified",

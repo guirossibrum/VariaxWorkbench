@@ -241,6 +241,25 @@ pub fn identify_startup(
     }
 }
 
+/// Identify the sounding slot against a retained library without selecting a
+/// preset or sweeping the guitar. The caller owns the verified session.
+pub fn identify_reconnected<L: Link>(
+    session: &mut Session<L>,
+    library: &LoadedVariax,
+    stopping: &impl Fn() -> bool,
+) -> Result<StartupSelection, String> {
+    let starting = procedures::read_editor_patch(session, None, stopping)?;
+    if stopping() {
+        return Err("Guitar identification cancelled.".into());
+    }
+    let name = request_bank_name(session)?;
+    Ok(identify_startup(
+        name.as_ref().map(|bank| bank.name.as_str()),
+        &starting,
+        library,
+    ))
+}
+
 /// Refresh a newly connected guitar. The starting metadata supplies the
 /// working model and name. Only a bank-boundary stop sends the name-based PC.
 pub fn download_on_connect<L: Link>(

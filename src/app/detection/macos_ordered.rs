@@ -69,8 +69,19 @@ fn listen_on(
         path: path.into(),
         address,
     };
+    let gap_generation = ingress.receiver_gap_generation();
     let cancelled = || cancel.load(Ordering::Acquire);
-    let yielding = diagnostics::listener_yield(trace, job, || rig.yield_requested());
+    let listening = std::cell::Cell::new(false);
+    let report_yield = diagnostics::listener_yield(trace, job, || rig.yield_requested());
+    let yielding = || {
+        let yielded = report_yield();
+        if yielded && listening.get() {
+            ingress.receiver_gap_start(
+                variax_workbench::session_log::PodxtSaveGapCause::ForegroundYield,
+            );
+        }
+        yielded
+    };
     let link = PodxtInterruptLink::open_ready(Arc::clone(&rig), registry_id, &expected, || {
         if cancelled() || yielding() {
             return Err("PODxt USB receiver cancelled before opening.".into());
@@ -114,6 +125,8 @@ fn listen_on(
             Outcome::MacListenerUnavailable(error)
         };
     }
+    ingress.receiver_gap_end(gap_generation);
+    listening.set(true);
     let saves = ingress.begin();
     let receiver = Receiver {
         attachment: &job.attachment,
@@ -144,6 +157,7 @@ fn listen_on(
             presence: |notice| companion.observe_presence(notice),
         },
     );
+    ingress.receiver_gap_start(variax_workbench::session_log::PodxtSaveGapCause::ListenerStopped);
     companion.checked_parent_release(&job.attachment, &result);
     if let Err(error) = result {
         rig.cleanup_failed();

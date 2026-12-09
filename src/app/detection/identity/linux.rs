@@ -132,7 +132,20 @@ fn listen_on(
     let rig = FollowDeviceLock::acquire_passive().ok()?;
     let (path, address) = job.attachment.usb_location()?;
     let cancelled = || cancel.load(Ordering::Relaxed);
-    let yielding = diagnostics::listener_yield(trace, job, || rig.yield_requested());
+    let listening = std::cell::Cell::new(false);
+    let report_yield = diagnostics::listener_yield(trace, job, || rig.yield_requested());
+    let yielding = || {
+        let yielded = report_yield();
+        if yielded
+            && listening.get()
+            && let Some((ingress, _, _)) = verified
+        {
+            ingress.receiver_gap_start(
+                variax_workbench::session_log::PodxtSaveGapCause::ForegroundYield,
+            );
+        }
+        yielded
+    };
     let stopping = || cancelled() || yielding();
     if stopping() {
         return None;
@@ -147,6 +160,7 @@ fn listen_on(
     if let Some((ingress, pending_reply, companion)) = verified
         && !pending_reply.load(Ordering::Acquire)
     {
+        let gap_generation = ingress.receiver_gap_generation();
         let saves = ingress.begin();
         match ScopedRawMidiLink::open_attachment_borrowed(&selected, rig.rig(), stopping) {
             Ok(mut link) => {
@@ -163,13 +177,15 @@ fn listen_on(
                     }
                     return Some(Vec::new());
                 }
+                ingress.receiver_gap_end(gap_generation);
+                listening.set(true);
                 let receiver = Receiver {
                     attachment: &job.attachment,
                     dispatch: &ingress.ordered,
                     saves: &saves,
                     pending_reply,
                 };
-                if let Err(error) = ordered_native::run(
+                let result = ordered_native::run(
                     receiver,
                     &rig,
                     link,
@@ -185,8 +201,12 @@ fn listen_on(
                         })
                     },
                     companion,
-                    &yielding,
-                ) {
+                    yielding,
+                );
+                ingress.receiver_gap_start(
+                    variax_workbench::session_log::PodxtSaveGapCause::ListenerStopped,
+                );
+                if let Err(error) = result {
                     *cleanup_failed = true;
                     eprintln!("Paired PODxt and Variax receiver: {error}");
                 }

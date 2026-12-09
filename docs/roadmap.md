@@ -8,6 +8,7 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
   the 60-second Hyprland Open and Save dialog check, including Quit Save, and
   native macOS and Windows dialog verification. [Picker guide](reference/non-blocking-pickers.md).
 
+- [ ] [#582](https://github.com/guirossibrum/VariaxWorkbench/issues/582) awaits owner hardware acceptance of same-guitar reconnect, the four reconciliation cases and ambiguous current-slot handling.
 - [ ] [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) needs
   per-model identity and firmware evidence, representative files and renderer
   comparisons, and a pinned read and checked release for a native route.

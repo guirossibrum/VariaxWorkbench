@@ -1,7 +1,9 @@
 //! Project current detector outcomes into the connection window.
 use super::super::detection::{DetectedDevice, DeviceKey, DeviceSupport, diagnostics};
 use super::events::{Disposition, ShellAction, ShellInput, endpoint};
-use super::tabs::{Connection, PODXT_SYNC_RESOURCE, SyncAdmission, SyncRetry, SyncUpdate};
+use super::tabs::{
+    Connection, PODXT_SYNC_RESOURCE, ReconnectProgress, SyncAdmission, SyncRetry, SyncUpdate,
+};
 use super::{Workbench, card_icon, egui, registry};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -198,12 +200,13 @@ impl Workbench {
                 })
         };
         for entry in &mut self.tabs.entries {
+            let reconnecting = entry.editor.reconnect_pending();
             if let Some(tab) = &mut entry.device {
                 let key = &tab.device.key;
                 tab.defer_variax_follow = key.podxt_upstream().is_some_and(|parent| {
                     (relay == Some(&parent.attachment) || linux_relay(&parent))
                         && (waiting(&parent).is_some_and(|row| row.startup)
-                            || waiting(key).is_some_and(|row| row.auto_variax))
+                            || (!reconnecting && waiting(key).is_some_and(|row| row.auto_variax)))
                 });
             }
         }
@@ -326,6 +329,42 @@ impl Workbench {
             }
             if !verified {
                 continue;
+            }
+            if key.family_id == "variax" && entry.editor.reconnect_pending() {
+                let trace = row
+                    .trace
+                    .get_or_insert_with(|| trace_root.child(endpoint(key.family_id)))
+                    .clone();
+                if entry.same_guitar_identity(&device.device) {
+                    self.connections.guitar_reconnecting(row.attachment);
+                    match entry.editor.poll_same_guitar_reconnect(ctx, &trace) {
+                        ReconnectProgress::Waiting => continue,
+                        ReconnectProgress::Complete => {
+                            entry.guitar_library_checked();
+                            entry.remember_connection_library();
+                            self.connections.same_guitar_reconnected(row.attachment);
+                            row.trace = None;
+                            row.sync = Sync::Settled;
+                            continue;
+                        }
+                        ReconnectProgress::Failed(error) => {
+                            entry.editor.fail_guitar_reconnect(&trace);
+                            self.connections
+                                .guitar_reconnect_failed(row.attachment, error);
+                            row.trace = None;
+                            row.sync = Sync::Settled;
+                            continue;
+                        }
+                    }
+                } else {
+                    entry.editor.reject_guitar_reconnect(&trace);
+                    self.connections
+                        .guitar_reconnect_not_confirmed(row.attachment);
+                    self.connections.library_retained(row.attachment);
+                    row.trace = None;
+                    row.sync = Sync::Settled;
+                    continue;
+                }
             }
             if let Sync::RetryAt(due) = row.sync {
                 let remaining = due.saturating_duration_since(Instant::now());

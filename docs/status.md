@@ -31,6 +31,7 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- Same-host Variax reconnect identifies the current slot without a sweep and reconciles the four owner cases. Fake transports cover the read sequence, sends and preserved drafts; identity requires the same host attachment and verified model and firmware. Hardware verification remains pending ([#582](https://github.com/guirossibrum/VariaxWorkbench/issues/582)).
 - Variax tone follow retains observed tone with Save off and applies it while Save is on; enabling Save locally copies the last observation when available. Fake coverage verifies the model behavior; owner hardware verification remains pending ([#202](https://github.com/guirossibrum/VariaxWorkbench/issues/202)).
 - Entering the editor offline during startup leaves device downloads running. The shared shell shows both families' waiting, reading, cancellation, and empty or failed-library states; explicitly opened offline files remain editable. Fake readers cover both family sequences, queued and running cancellation, and the PODxt decision between checked sessions. The startup connection window itself has no Cancel control. Owner hardware verification remains pending ([#568](https://github.com/guirossibrum/VariaxWorkbench/issues/568)).
 - The Variax startup read identifies a unique bank and slot from the captured working buffer and current bank name before showing the library. Missing, duplicated or ambiguous results retain the working buffer without guessing a slot. Fake transport coverage is offline; hardware verification is pending ([#571](https://github.com/guirossibrum/VariaxWorkbench/issues/571)).
@@ -46,6 +47,7 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
   repeated re-enumeration. This is not hardware verification
   ([#575](https://github.com/guirossibrum/VariaxWorkbench/issues/575)).
 - PODxt save-notification TRACE records correlate observer arrival and bookkeeping completion with selection, recall echoes and baseline; offline fakes cover completed, outstanding, partial and absent notices. The trace does not establish physical store completion ([#555](https://github.com/guirossibrum/VariaxWorkbench/issues/555)).
+- A fake paired guitar check keeps the ordered PODxt save observer active through a notice and matching delayed read; receiver gaps and their causes are logged at TRACE. Owner retest remains pending ([#447](https://github.com/guirossibrum/VariaxWorkbench/issues/447)).
 
 - The #506 research harness builds a bounded type-0 stream and maps a private region into a separate Y window. The emulated stream consumed its input and reached the later check entry; synthetic tests cover the builder, bounds, hashes and guard. DMA transfer behavior and hardware timing remain unverified ([details](research/jtv-handler-emulation.md)).
 

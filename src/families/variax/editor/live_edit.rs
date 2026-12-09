@@ -217,6 +217,7 @@ struct Selection {
     input: WidgetInput,
     trace: Operation,
     physical: bool,
+    reconnect: bool,
 }
 
 struct Work {
@@ -781,6 +782,7 @@ impl VariaxEditor {
             input: WidgetInput::Other,
             trace: diagnostics::begin(),
             physical: true,
+            reconnect: false,
         };
         self.apply_selection(&selection)
     }
@@ -838,6 +840,7 @@ impl VariaxEditor {
             input: WidgetInput::Other,
             trace: diagnostics::begin(),
             physical: true,
+            reconnect: false,
         };
         self.record_selection(&selection, Disposition::Cancelled);
         if (self.parked_follow_library().is_some()
@@ -866,6 +869,7 @@ impl VariaxEditor {
             input: WidgetInput::Other,
             trace: diagnostics::begin(),
             physical: true,
+            reconnect: false,
         };
         self.live_edit.discard_queue();
         if self.selection_target(position, true).is_some()
@@ -919,6 +923,7 @@ impl VariaxEditor {
             input,
             trace,
             physical: false,
+            reconnect: false,
         };
         if !self.edit_buffer_available() {
             self.record_selection(&selection, Disposition::Blocked);
@@ -937,6 +942,57 @@ impl VariaxEditor {
         self.live_edit.selections.push_back(selection);
         self.start_next_selection();
         true
+    }
+
+    /// The same-guitar identity is verified, but its library is not rebound
+    /// until this selection and the route's checked release both succeed.
+    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    pub(super) fn start_reconnect_selection(
+        &mut self,
+        preset: Preset,
+        dirty: bool,
+        trace: Operation,
+    ) -> Result<(), String> {
+        if self.live_edit.busy() || self.live_edit.selecting() || !self.edit_buffer_available() {
+            return Err("The guitar is busy; the offline selection was kept.".into());
+        }
+        let position = (usize::from(preset.bank()), usize::from(preset.slot()));
+        let document = self
+            .document
+            .as_ref()
+            .ok_or("The editor has no selected model.")?;
+        let model = document
+            .modified_copy(position)
+            .or_else(|| document.banks()?.get(position.0)?.presets().get(position.1))
+            .filter(|model| model.is_legacy_electric())
+            .ok_or("The offline selection is unavailable.")?;
+        let model = Model {
+            generation: self.live_edit.generation,
+            position: Some(position),
+            preset: model.clone(),
+        };
+        let action = if dirty {
+            Action::Select
+        } else {
+            Action::Program(preset)
+        };
+        let selection = Selection {
+            position,
+            input: WidgetInput::Other,
+            trace: trace.clone(),
+            physical: false,
+            reconnect: true,
+        };
+        self.live_edit.start(
+            action,
+            Some(model),
+            Some(selection),
+            trace,
+            #[cfg(any(target_os = "linux", target_os = "macos", test))]
+            &self.follow,
+        )?;
+        self.status = "Switching guitar preset…".into();
+        Ok(())
     }
 
     fn selection_target(
@@ -1050,6 +1106,13 @@ impl VariaxEditor {
             .as_mut()
             .ok_or("The guitar library was closed.")?
             .select(bank, slot)?;
+        if selection.physical
+            && self.connected_library_attachment().is_some()
+            && self.has_current_guitar_library()
+        {
+            self.reconnect
+                .remember_program(Preset::new(bank as u8, slot as u8));
+        }
         selection.trace.variax_editor(
             EditorAction::Selection {
                 old: previous.map(Into::into),
@@ -1445,6 +1508,10 @@ impl VariaxEditor {
             .unwrap_or_else(|_| Err("The Variax edit-buffer worker stopped unexpectedly.".into()));
         if work.cancel.load(Ordering::Relaxed) || work.generation != self.live_edit.generation {
             if let Some(selection) = &work.selection {
+                if selection.reconnect {
+                    self.reconnect
+                        .finish_send(Err("Guitar reconnect send was cancelled.".into()));
+                }
                 self.record_selection(selection, Disposition::Cancelled);
             }
             record(
@@ -1485,6 +1552,16 @@ impl VariaxEditor {
                 }
                 Err(error) => (Err(error), Ok(())),
             };
+            if selection.reconnect
+                && let Err(error) = &release
+            {
+                self.reconnect.finish_send(Err(error.clone()));
+                self.record_selection(&selection, Disposition::Failed);
+                record(&work.trace, work.action, Disposition::Failed);
+                self.selection_failed(error.clone());
+                self.live_edit.stop();
+                return;
+            }
             if selection.physical && result.is_ok() && self.follow.has_unconsumed_program() {
                 self.record_selection(&selection, Disposition::Cancelled);
                 record(&work.trace, work.action, Disposition::Cancelled);
@@ -1499,6 +1576,15 @@ impl VariaxEditor {
             }
             match result.and_then(|image| self.apply_selection(&selection).map(|()| image)) {
                 Ok(image) => {
+                    if selection.reconnect {
+                        self.reconnect.finish_send(Ok(()));
+                    }
+                    if image.is_none() && release.is_ok() {
+                        self.reconnect.remember_program(Preset::new(
+                            selection.position.0 as u8,
+                            selection.position.1 as u8,
+                        ));
+                    }
                     record(&work.trace, work.action, Disposition::Applied);
                     self.status = if let Some(image) = image {
                         self.live_edit.sent = work.model.map(|model| (model, image));
@@ -1510,6 +1596,9 @@ impl VariaxEditor {
                     .into();
                 }
                 Err(error) => {
+                    if selection.reconnect {
+                        self.reconnect.finish_send(Err(error.clone()));
+                    }
                     self.record_selection(&selection, Disposition::Failed);
                     record(&work.trace, work.action, Disposition::Failed);
                     self.selection_failed(error);
@@ -1661,6 +1750,172 @@ mod tests {
     use crate::editor::tests::app;
     use std::sync::{Mutex, mpsc};
 
+    #[test]
+    fn reconnect_four_cases_and_unknown_use_the_fake_device_without_losing_drafts() {
+        use crate::editor::tabs::ReconnectProgress;
+        use line6_devices::family::variax::editor_library::StartupSelection;
+        use variax_workbench::session_log::{Endpoint, Operation, SessionLog, Severity};
+
+        for (guitar_changed, app_changed, dirty, unknown, expected_case) in [
+            (false, false, false, false, "unchanged"),
+            (true, false, false, false, "guitar_changed"),
+            (false, true, false, false, "app_changed_clean"),
+            (false, true, true, false, "app_changed_dirty"),
+            (true, true, true, false, "both_changed"),
+            (false, true, true, true, "program_unknown"),
+        ] {
+            let folder = tempfile::tempdir().unwrap();
+            let (log, guard) =
+                SessionLog::open_lossless_for_test(Some(folder.path().to_owned()), Severity::Trace);
+            let trace = Operation::with_log(&log, Endpoint::Variax);
+            let (ctx, mut app) = app();
+            let editor = app.variax_mut();
+            editor.open_example();
+            let device = connect(editor, None);
+            super::super::refresh::tests::download(editor, &ctx);
+            let old = Preset::new(3, 2).unwrap();
+            let other = Preset::new(3, 3).unwrap();
+            let app_slot = Preset::new(3, 1).unwrap();
+            editor.document.as_mut().unwrap().select(3, 2).unwrap();
+            editor.reconnect.remember_program(Some(old));
+            editor.observe_device(None);
+            if app_changed {
+                let document = editor.document.as_mut().unwrap();
+                document.select(3, 1).unwrap();
+                if dirty {
+                    document
+                        .apply(|model| model.rename("Offline draft"))
+                        .unwrap();
+                }
+            }
+            let tab = super::super::refresh::tests::verified_tab();
+            editor.observe_device(Some(&tab));
+            let current = if guitar_changed { other } else { old };
+            editor.reconnect.inject_result(if unknown {
+                StartupSelection::Unknown
+            } else {
+                StartupSelection::Bank {
+                    bank: 3,
+                    matches: 1,
+                    slot: Some(current),
+                }
+            });
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                match editor.poll_same_guitar_reconnect(&ctx, &trace) {
+                    ReconnectProgress::Waiting => {
+                        assert!(Instant::now() < deadline);
+                        if editor.live_edit.worker.is_some() {
+                            assert!(editor.reconnect.pending());
+                            complete(editor);
+                        }
+                        std::thread::yield_now();
+                    }
+                    ReconnectProgress::Complete => break,
+                    ReconnectProgress::Failed(error) => panic!("{expected_case}: {error}"),
+                }
+            }
+            complete(editor);
+            let expected_selection = if guitar_changed {
+                (3, 3)
+            } else if app_changed {
+                (3, 1)
+            } else {
+                (3, 2)
+            };
+            assert_eq!(
+                editor.document.as_ref().unwrap().selection(),
+                Some(expected_selection),
+                "{expected_case}"
+            );
+            let calls = device.calls.lock().unwrap();
+            if app_changed && !guitar_changed && !unknown {
+                if dirty {
+                    assert_eq!(*calls, [Call::Full("Offline draft".into())]);
+                } else {
+                    assert_eq!(*calls, [Call::Program(app_slot)]);
+                }
+            } else {
+                assert!(calls.is_empty(), "{expected_case}: {calls:?}");
+            }
+            if guitar_changed && app_changed && dirty {
+                assert!(editor.document.as_ref().unwrap().slot_is_unsent(3, 1));
+                assert_eq!(
+                    editor.document.as_ref().unwrap().banks().unwrap()[3].presets()[1].name(),
+                    "Offline draft"
+                );
+            }
+            drop(calls);
+            drop(guard);
+            let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+            assert!(
+                text.contains(&format!("\"case\":\"{expected_case}\"")),
+                "{text}"
+            );
+            assert!(!text.contains("Offline draft"));
+        }
+    }
+
+    #[test]
+    fn reconnect_waits_for_send_and_checked_release_and_reports_failures() {
+        use crate::editor::tabs::ReconnectProgress;
+        use line6_devices::family::variax::editor_library::StartupSelection;
+
+        for dirty in [false, true] {
+            for failure in ["send failed", "release failed"] {
+                let (ctx, mut app) = app();
+                let editor = app.variax_mut();
+                editor.open_example();
+                let device = connect(editor, None);
+                super::super::refresh::tests::download(editor, &ctx);
+                let old = Preset::new(3, 2).unwrap();
+                editor.document.as_mut().unwrap().select(3, 2).unwrap();
+                editor.reconnect.remember_program(Some(old));
+                editor.observe_device(None);
+                let document = editor.document.as_mut().unwrap();
+                document.select(3, 1).unwrap();
+                if dirty {
+                    document
+                        .apply(|model| model.rename("Offline draft"))
+                        .unwrap();
+                }
+                let tab = super::super::refresh::tests::verified_tab();
+                editor.observe_device(Some(&tab));
+                *device.failure.lock().unwrap() = Some(failure);
+                editor.reconnect.inject_result(StartupSelection::Bank {
+                    bank: 3,
+                    matches: 1,
+                    slot: Some(old),
+                });
+                let trace = diagnostics::begin();
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while editor.live_edit.worker.is_none() {
+                    assert!(matches!(
+                        editor.poll_same_guitar_reconnect(&ctx, &trace),
+                        ReconnectProgress::Waiting
+                    ));
+                    assert!(Instant::now() < deadline);
+                    std::thread::yield_now();
+                }
+                assert!(matches!(
+                    editor.poll_same_guitar_reconnect(&ctx, &trace),
+                    ReconnectProgress::Waiting
+                ));
+                assert!(editor.reconnect.pending());
+                complete(editor);
+                match editor.poll_same_guitar_reconnect(&ctx, &trace) {
+                    ReconnectProgress::Failed(error) => assert!(error.contains(failure), "{error}"),
+                    _ => panic!("{dirty} {failure}: reconnect must fail"),
+                }
+                assert!(editor.reconnect.pending());
+                assert_eq!(editor.document.as_ref().unwrap().selection(), Some((3, 1)));
+                if dirty {
+                    assert!(editor.document.as_ref().unwrap().slot_is_unsent(3, 1));
+                }
+            }
+        }
+    }
+
     #[derive(Debug, PartialEq)]
     enum Call {
         Full(String),
@@ -1677,6 +1932,7 @@ mod tests {
         models: Mutex<Vec<Vec<u8>>>,
         result: PresetFile,
         cancelled: Option<mpsc::Sender<()>>,
+        failure: Mutex<Option<&'static str>>,
     }
 
     impl EditBufferDevice for Fake {
@@ -1707,6 +1963,9 @@ mod tests {
                 None => Call::Full(model.name().into()),
             };
             self.calls.lock().unwrap().push(call);
+            if let Some(error) = *self.failure.lock().unwrap() {
+                return Err(error.into());
+            }
             if let Some(ack) = &self.cancelled {
                 while !cancel.load(Ordering::Relaxed) {
                     std::thread::sleep(Duration::from_millis(1));
@@ -1735,9 +1994,18 @@ mod tests {
         ) -> Result<ProgramSend, String> {
             assert!(attachment == &self.attachment);
             self.calls.lock().unwrap().push(Call::Program(preset));
+            let failure = *self.failure.lock().unwrap();
             Ok(ProgramSend {
-                send: Ok(()),
-                release: Ok(()),
+                send: if failure == Some("send failed") {
+                    Err("send failed".into())
+                } else {
+                    Ok(())
+                },
+                release: if failure == Some("release failed") {
+                    Err("release failed".into())
+                } else {
+                    Ok(())
+                },
             })
         }
 
@@ -1765,6 +2033,7 @@ mod tests {
             models: Mutex::default(),
             result: preset,
             cancelled,
+            failure: Mutex::new(None),
         });
         editor.observe_device(Some(&tab));
         editor.live_edit.device = Some(device.clone());

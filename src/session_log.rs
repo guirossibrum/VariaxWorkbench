@@ -814,6 +814,21 @@ pub enum PodxtSaveNotificationPhase {
 
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
+pub enum PodxtSaveGapCause {
+    ForegroundYield,
+    ListenerStopped,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PodxtSaveGapPhase {
+    Started,
+    Ended,
+    AttachmentInvalidated,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
 enum PodxtSaveBoundary {
     ObserverBookkeeping,
 }
@@ -970,9 +985,24 @@ pub enum VariaxStartupBankMatch {
     Unique,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VariaxReconnectCase {
+    DifferentOrUnconfirmed,
+    ProgramUnknown,
+    Unchanged,
+    GuitarChanged,
+    AppChangedClean,
+    AppChangedDirty,
+    BothChanged,
+}
+
 #[derive(Clone, Copy, Serialize)]
 #[serde(tag = "category", rename_all = "snake_case")]
 enum Event {
+    VariaxReconnect {
+        case: VariaxReconnectCase,
+    },
     VariaxStartupSelection {
         bank_match: VariaxStartupBankMatch,
         matches: Option<u8>,
@@ -1033,6 +1063,10 @@ enum Event {
         boundary: PodxtSaveBoundary,
         bank: &'static str,
         slot_index: u16,
+    },
+    PodxtSaveGap {
+        phase: PodxtSaveGapPhase,
+        cause: PodxtSaveGapCause,
     },
     PodxtSaveSelection {
         target: PodxtChannel,
@@ -1335,6 +1369,10 @@ impl Operation {
         );
     }
 
+    pub fn variax_reconnect(&self, case: VariaxReconnectCase) {
+        self.record(Severity::Info, Event::VariaxReconnect { case });
+    }
+
     pub fn podxt_action(&self, action: PodxtAction, disposition: Disposition) {
         self.record_podxt_command(action, UiAction::Button, disposition);
     }
@@ -1477,6 +1515,10 @@ impl Operation {
                 slot_index: slot.index(),
             },
         );
+    }
+
+    pub fn podxt_save_gap(&self, phase: PodxtSaveGapPhase, cause: PodxtSaveGapCause) {
+        self.record(Severity::Trace, Event::PodxtSaveGap { phase, cause });
     }
 
     /// Link a selection operation to the same attachment's save observer.
