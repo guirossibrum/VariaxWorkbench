@@ -4,6 +4,15 @@ use common::workbench_command;
 use std::{fs, path::Path};
 
 #[test]
+fn helper_rejects_paths_outside_temporary_fixtures() {
+    let outside = std::env::temp_dir()
+        .parent()
+        .unwrap()
+        .join("outside-test-fixture");
+    assert!(std::panic::catch_unwind(|| common::isolated_command("unused", outside)).is_err());
+}
+
+#[test]
 fn cargo_binary_launches_use_the_isolated_command_helper() {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     check_binary_references(&tests, &tests.join("common/mod.rs"));
