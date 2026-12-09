@@ -12174,3 +12174,129 @@ fn room_level_percent_text_clips_finite_inputs_and_preserves_other_records() {
             .is_none()
     );
 }
+
+#[test]
+fn effect_percent_input_and_display_match_source_without_changing_other_records() {
+    let original = PodTone::new_podxt_tone("Effect percent").unwrap();
+    let baseline = original.as_bytes().to_vec();
+    for key in [
+        "STOMP_PARAM2",
+        "STOMP_PARAM3",
+        "STOMP_PARAM4",
+        "MOD_PARAM2",
+        "MOD_PARAM3",
+        "MOD_PARAM4",
+        "MOD_MIX",
+        "DELAY_PARAM2",
+        "DELAY_PARAM3",
+        "DELAY_PARAM4",
+        "DELAY_MIX",
+        "REVERB_DECAY",
+        "REVERB_TONE",
+        "REVERB_MIX",
+    ] {
+        for (shown, expected) in [(-25.0, 0.0_f32), (42.0, 0.42_f32), (125.0, 1.0_f32)] {
+            let mut tone = original.clone();
+            let bits = tone
+                .editor_control(key, 15)
+                .unwrap()
+                .bits_from_display(shown)
+                .unwrap();
+            assert_eq!(bits, expected.to_bits(), "{key} {shown}");
+            tone.set_table_parameter(key, bits).unwrap();
+            assert_eq!(tone.editor_control(key, 15).unwrap().bits, Some(bits));
+            assert_eq!(tone.as_bytes().len(), baseline.len());
+            assert!(
+                tone.as_bytes()
+                    .iter()
+                    .zip(&baseline)
+                    .filter(|(a, b)| a != b)
+                    .count()
+                    <= 4
+            );
+        }
+        let control = original.editor_control(key, 15).unwrap();
+        for n in 0..=127 {
+            let raw = n as f32 / 127.0;
+            let expected = if n == 40 {
+                32
+            } else {
+                (n as f32 * 100.0 / 127.0 + 0.5) as i32
+            };
+            assert_eq!(
+                control.displayed(raw.to_bits()),
+                Some(f64::from(expected)),
+                "{key} {n}"
+            );
+        }
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(control.bits_from_display(invalid).is_none());
+        }
+    }
+    let mut association = original.clone();
+    association
+        .select_editor_model("STOMP_MODEL", 0x020a_0001, 15)
+        .unwrap();
+    assert!(
+        association
+            .editor_control("STOMP_PARAM2", 15)
+            .unwrap()
+            .bits_from_display(125.0)
+            .is_none()
+    );
+    association
+        .select_editor_model("DELAY_MODEL", 0x0202_0005, 15)
+        .unwrap();
+    assert!(
+        association
+            .editor_control("DELAY_PARAM3", 15)
+            .unwrap()
+            .bits_from_display(125.0)
+            .is_none()
+    );
+}
+
+#[test]
+fn effect_percent_clipping_follows_each_source_catalog_layout() {
+    let original = PodTone::new_podxt_tone("Layout matrix").unwrap();
+    let mut checked = 0;
+    for model in pod_parameter_table()
+        .catalog
+        .iter()
+        .filter(|entry| matches!(entry.block.as_str(), "stomp" | "mod" | "delay" | "reverb"))
+    {
+        let selector = match model.block.as_str() {
+            "stomp" => "STOMP_MODEL",
+            "mod" => "MOD_MODEL",
+            "delay" => "DELAY_MODEL",
+            "reverb" => "REVERB_MODEL",
+            _ => unreachable!(),
+        };
+        let mut tone = original.clone();
+        tone.select_editor_model(selector, model.id, 15).unwrap();
+        for control in tone.table_controls(15).into_iter().filter(|control| {
+            control.parameter.block == model.block
+                && control.display_range() == Some([0.0, 100.0])
+                && control.choices.is_empty()
+        }) {
+            assert_eq!(
+                control.bits_from_display(-25.0),
+                Some(0.0_f32.to_bits()),
+                "{} {:#x} {}",
+                model.block,
+                model.id,
+                control.parameter.key
+            );
+            assert_eq!(
+                control.bits_from_display(125.0),
+                Some(1.0_f32.to_bits()),
+                "{} {:#x} {}",
+                model.block,
+                model.id,
+                control.parameter.key
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked >= 200, "only {checked} percent layout rows checked");
+}
