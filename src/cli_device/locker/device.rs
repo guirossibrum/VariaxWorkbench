@@ -25,7 +25,7 @@ impl Locker {
         &mut self,
         command: ReadSlots<'_>,
         trace: &Operation,
-        terminal: DownloadTerminal<'_>,
+        terminal: DownloadTerminal<'_, '_>,
     ) -> Result<String, String> {
         self.read_attached(
             command,
@@ -45,7 +45,7 @@ impl Locker {
         inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
         backend: &B,
         root: Option<&Path>,
-        terminal: DownloadTerminal<'_>,
+        terminal: DownloadTerminal<'_, '_>,
     ) -> Result<String, String> {
         let ReadRequest {
             slots,

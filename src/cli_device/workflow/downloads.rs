@@ -1,7 +1,9 @@
 //! Reuse the connected editors' bounded readers on one checked attachment.
 use super::*;
 use crate::{
-    cli_device::download::{Download, Downloads, Kind, Progress, Request, shell},
+    cli_device::download::{
+        Download, Downloads, InitialRefreshDocument, Kind, Progress, Request, shell,
+    },
     editor_download::VARIAX_RETRY_DELAY,
     hardware_gates::PodxtEditorRead,
     pod_preset::{PodTone, pod_bundle_from_tones, podxt_tone_from_dump},
@@ -207,6 +209,7 @@ pub(in crate::cli_device) fn run<B: Backend>(
     trace: &Trace,
     inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
     backend: &B,
+    initial: Option<InitialRefreshDocument<'_>>,
     emit: impl FnMut(Progress<'_>) -> Result<(), CommandError>,
 ) -> Result<Completed, CommandError> {
     let kind = request.kind;
@@ -221,6 +224,7 @@ pub(in crate::cli_device) fn run<B: Backend>(
     kind.record(trace, Disposition::Accepted);
     shell(trace, ShellAction::ShowSyncProgress, Disposition::Applied);
     progress.show("discovering", None);
+    let initial = RefCell::new(initial);
     let capture = (|| {
         if progress.output_failed() {
             return Err(Failure::cancelled());
@@ -278,6 +282,7 @@ pub(in crate::cli_device) fn run<B: Backend>(
             trace,
             progress: &progress,
             transfer,
+            initial: &initial,
         }
         .read(downloads)
         .map(|download| (download, bridge.clone()))
@@ -383,16 +388,17 @@ pub(in crate::cli_device) fn run<B: Backend>(
     }
 }
 
-struct Selected<'a, B, F> {
+struct Selected<'a, 'd, B, F> {
     backend: &'a B,
     location: &'a Location,
     request: &'a Request,
     trace: &'a Trace,
     progress: &'a ReadProgress<F>,
     transfer: Option<Transfer>,
+    initial: &'a RefCell<Option<InitialRefreshDocument<'d>>>,
 }
 
-impl<B: Backend, F: FnMut(Progress<'_>) -> Result<(), CommandError>> Selected<'_, B, F> {
+impl<B: Backend, F: FnMut(Progress<'_>) -> Result<(), CommandError>> Selected<'_, '_, B, F> {
     fn read(&self, downloads: &mut Downloads) -> Result<Option<Download>, Failure> {
         let kind = self.request.kind;
         let key = (self.location.clone(), self.request.family);
@@ -522,12 +528,21 @@ impl<B: Backend, F: FnMut(Progress<'_>) -> Result<(), CommandError>> Selected<'_
         );
         self.progress.show("reading", None);
         self.check_route()?;
+        let mut initial_capture = None;
         let result = child.observe_device(|| {
             self.backend
                 .with_link(&lease, self.location, profile, &child, |link| {
-                    self.exchange(kind, &child, link, retry, outstanding)
+                    self.exchange(kind, &child, link, retry, outstanding, &mut initial_capture)
                 })
         });
+        drop(lease);
+        let result = if let Some(initial_capture) = initial_capture {
+            result.and_then(|download| {
+                self.continue_podxt_initial(download, initial_capture, &child, outstanding)
+            })
+        } else {
+            result
+        };
         child.finished(result.is_ok());
         result.map(Some)
     }
@@ -550,6 +565,153 @@ impl<B: Backend, F: FnMut(Progress<'_>) -> Result<(), CommandError>> Selected<'_
             });
         }
         Ok(())
+    }
+
+    fn continue_podxt_initial(
+        &self,
+        mut download: Download,
+        capture: InitialCapture,
+        trace: &Trace,
+        outstanding: &mut bool,
+    ) -> Result<Download, Failure> {
+        use crate::podxt_initial_refresh::{Choice, InitialRefresh, Next};
+        let dirty = self
+            .initial
+            .borrow()
+            .as_ref()
+            .is_some_and(|document| document.dirty);
+        let mut decision = InitialRefresh::after_program_release(capture.program, dirty, Ok(()))
+            .map_err(incomplete)?;
+        let mut payload = None;
+        if decision.next() == Next::AskSave {
+            let choice = self.request.initial_choice.ok_or_else(|| Failure::refused(
+                "The open PODxt tone has unsaved changes. Use --if-dirty save, discard, or cancel; edited state was not read.",
+            ))?;
+            decision.choose(choice).map_err(incomplete)?;
+            let mut initial = self.initial.borrow_mut();
+            let document = initial
+                .as_mut()
+                .ok_or_else(|| incomplete("The open PODxt document is unavailable."))?;
+            let (saved, selected, warning) =
+                (document.resolve)(choice, self.request.initial_save_as.as_deref())
+                    .map_err(incomplete)?;
+            if let Some(warning) = warning {
+                self.progress
+                    .show_outcome("save_failed", Some(&warning), Status::Failed);
+            }
+            payload = selected;
+            if choice == Choice::Save {
+                decision.saved(saved).map_err(incomplete)?;
+            }
+        }
+        if decision.next() == Next::SendOpenBuffer {
+            let payload =
+                payload.ok_or_else(|| incomplete("The open PODxt tone could not be sent."))?;
+            self.check_route()?;
+            trace.podxt_command(
+                PodxtAction::SendEditBuffer,
+                PodxtCommandInput::Cli,
+                Disposition::Accepted,
+            );
+            let lease = self.backend.begin_download(self.request.kind, trace)?;
+            self.check_route()?;
+            let result = trace.observe_device(|| {
+                self.backend.with_link(
+                    &lease,
+                    self.location,
+                    ProductProfile::PodxtLive,
+                    trace,
+                    |link| {
+                        let mut log = trace.clone();
+                        let mut session =
+                            Session::new(link, &crate::podxt_edit_buffer::Policy, &mut log);
+                        session.log_packets = false;
+                        crate::podxt_edit_buffer::Exchange::Send(&payload)
+                            .run(&mut session, || self.stopping(), outstanding)
+                            .map(|_| ())
+                            .map_err(incomplete)
+                    },
+                )
+            });
+            drop(lease);
+            trace.podxt_command(
+                PodxtAction::SendEditBuffer,
+                PodxtCommandInput::Cli,
+                if result.is_ok() {
+                    Disposition::Applied
+                } else {
+                    Disposition::Failed
+                },
+            );
+            match result {
+                Ok(()) => decision.sent(Ok(())).map_err(incomplete)?,
+                Err(failure) => {
+                    let _ = decision.sent(Err(failure.detail.clone()));
+                    return Err(failure);
+                }
+            }
+        }
+        let Some(channel) = decision.take_edited_read() else {
+            return Ok(download);
+        };
+        self.check_route()?;
+        let lease = self.backend.begin_download(self.request.kind, trace)?;
+        self.check_route()?;
+        let result = trace.observe_device(|| {
+            self.backend.with_link(
+                &lease,
+                self.location,
+                ProductProfile::PodxtLive,
+                trace,
+                |link| {
+                    let command = ReadCommand::RefreshEdited { channel };
+                    let policy = crate::device_stream::PodxtEditorReadPolicy(command);
+                    let mut guarded = ObserveLink {
+                        link,
+                        kind: self.request.kind,
+                        midi: Assembler::default(),
+                        stale: false,
+                    };
+                    let mut log = trace.clone();
+                    let mut session = Session::new(&mut guarded, &policy, &mut log);
+                    session.log_packets = false;
+                    let mut selection = None;
+                    podxt::read_live_tracking_reply(
+                        &mut session,
+                        command,
+                        || self.stopping(),
+                        outstanding,
+                        |update| {
+                            if let ReadUpdate::RefreshSelection { channel, edited } = update {
+                                selection = Some((channel, edited));
+                            }
+                        },
+                    )
+                    .map_err(incomplete)?;
+                    if guarded.stale {
+                        return Err(incomplete("A PODxt save superseded the bank read."));
+                    }
+                    selection
+                        .ok_or_else(|| incomplete("The PODxt edited-state result was missing."))
+                },
+            )
+        });
+        drop(lease);
+        let (channel, edited) = result?;
+        download.selection = Some((0, usize::from(channel.index())));
+        if let Some(edited) = edited {
+            let saved = capture.saved_tone.ok_or_else(|| {
+                incomplete("The selected PODxt tone was missing from the library.")
+            })?;
+            let merged = saved.with_refreshed_models(&edited);
+            download.edited_tone = Some(
+                podxt_tone_from_dump(&merged, BankKind::Tones)
+                    .map_err(|error| incomplete(error.detail()))?
+                    .as_bytes()
+                    .to_vec(),
+            );
+        }
+        Ok(download)
     }
 
     fn verify_guitar(&self, kind: Kind, lease: &B::Lease) -> Result<(), Failure> {
@@ -577,6 +739,7 @@ impl<B: Backend, F: FnMut(Progress<'_>) -> Result<(), CommandError>> Selected<'_
         link: &mut dyn Link,
         retry: &mut Option<ConnectionReason>,
         outstanding: &mut bool,
+        initial_capture: &mut Option<InitialCapture>,
     ) -> Result<Download, Failure> {
         let mut guarded = ObserveLink {
             link,
@@ -624,7 +787,14 @@ impl<B: Backend, F: FnMut(Progress<'_>) -> Result<(), CommandError>> Selected<'_
             Kind::EditBuffer | Kind::AdoptEditBuffer => {
                 read_edit_buffer(&mut session, kind == Kind::AdoptEditBuffer, &stopped, entry)
             }
-            _ => read_podxt(&mut session, kind, &stopped, outstanding, entry),
+            _ => read_podxt(
+                &mut session,
+                kind,
+                &stopped,
+                outstanding,
+                entry,
+                initial_capture,
+            ),
         };
         if guarded.stale {
             *retry = None;
@@ -836,12 +1006,18 @@ fn read_edit_buffer<L: Link>(
     })
 }
 
+struct InitialCapture {
+    program: Option<podxt::Location>,
+    saved_tone: Option<podxt::EditBuffer>,
+}
+
 fn read_podxt<L: Link>(
     session: &mut Session<'_, L>,
     kind: Kind,
     stopping: &dyn Fn() -> bool,
     outstanding: &mut bool,
     mut entry: impl FnMut(),
+    initial_capture: &mut Option<InitialCapture>,
 ) -> Result<Download, Failure> {
     let tone = |dump: &podxt::EditBuffer, bank| {
         podxt_tone_from_dump(dump, bank).map_err(|error| incomplete(error.detail()))
@@ -862,10 +1038,12 @@ fn read_podxt<L: Link>(
         let mut stored = Vec::new();
         let command = match kind {
             Kind::ToneBank => ReadCommand::ToneBank,
-            Kind::PodxtRefresh { initial } => ReadCommand::Refresh { initial },
+            Kind::PodxtRefresh { initial: true } => ReadCommand::RefreshProgram,
+            Kind::PodxtRefresh { initial: false } => ReadCommand::Refresh { initial: false },
             _ => ReadCommand::Library,
         };
         let mut playing = None;
+        let mut program = None;
         podxt::read_live_tracking_reply(session, command, stopping, outstanding, |update| {
             match update {
                 ReadUpdate::Stored(tone) => {
@@ -875,6 +1053,7 @@ fn read_podxt<L: Link>(
                 ReadUpdate::RefreshSelection { channel, edited } => {
                     playing = Some((channel, edited));
                 }
+                ReadUpdate::RefreshProgram(channel) => program = Some(channel),
                 _ => {}
             }
         })
@@ -887,6 +1066,19 @@ fn read_podxt<L: Link>(
             return Err(incomplete(
                 "The PODxt library did not contain every expected slot in order.",
             ));
+        }
+        if matches!(kind, Kind::PodxtRefresh { initial: true }) {
+            let program =
+                program.ok_or_else(|| incomplete("The PODxt program result was missing."))?;
+            let saved_tone = program.and_then(|channel| {
+                stored
+                    .get(usize::from(channel.index()))
+                    .map(|entry| entry.tone.clone())
+            });
+            *initial_capture = Some(InitialCapture {
+                program,
+                saved_tone,
+            });
         }
         if let Some((channel, edited)) = playing {
             let index = usize::from(channel.index());

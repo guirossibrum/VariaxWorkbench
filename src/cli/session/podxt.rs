@@ -83,6 +83,7 @@ const INPUT: PodxtCommandInput = PodxtCommandInput::Cli;
 
 struct Draft {
     source: PathBuf,
+    device_document: bool,
     named_file: bool,
     library: Library,
     bundle: Option<PodBundleLibrary>,
@@ -110,8 +111,44 @@ struct Locker {
 
 pub(super) fn downloaded(path: &Path, bytes: &[u8]) -> Result<Box<dyn Document>, String> {
     Draft::from_bytes(path, bytes.to_vec())
-        .map(|draft| Box::new(draft) as Box<dyn Document>)
+        .map(|mut draft| {
+            draft.device_document = true;
+            Box::new(draft) as Box<dyn Document>
+        })
         .map_err(|error| error.detail())
+}
+
+pub(super) fn downloaded_initial(
+    path: &Path,
+    capture: &variax_workbench::cli_device::Download,
+) -> Result<Box<dyn Document>, String> {
+    if capture.selection.is_none() {
+        return downloaded(path, &capture.bytes);
+    }
+    initial_download_draft(path, capture).map(|draft| Box::new(draft) as Box<dyn Document>)
+}
+
+fn initial_download_draft(
+    path: &Path,
+    capture: &variax_workbench::cli_device::Download,
+) -> Result<Draft, String> {
+    let mut draft =
+        Draft::from_bytes(path, capture.bytes.clone()).map_err(|error| error.detail())?;
+    draft.device_document = true;
+    let (bank, tone) = capture.selection.expect("checked selection");
+    let index = draft
+        .bundle
+        .as_ref()
+        .and_then(|bundle| bundle.entry_index(bank, tone))
+        .ok_or("The selected PODxt channel was missing from the capture.")?;
+    draft.selected = Some(index);
+    if let Some(bytes) = &capture.edited_tone {
+        PodTone::parse(bytes.clone()).map_err(|error| error.detail())?;
+        replace_podxt_draft_tone(&mut draft.library, &mut draft.bundle, index, bytes.clone())
+            .map_err(|error| error.detail())?;
+    }
+    draft.playing_snapshot = Some(draft.tone()?.clone());
+    Ok(draft)
 }
 
 impl Draft {
@@ -136,6 +173,7 @@ impl Draft {
         history.open_bundle(bundle.as_ref());
         Self {
             source: path.to_owned(),
+            device_document: false,
             named_file,
             selected: (!library.is_empty()).then_some(0),
             library,
@@ -719,7 +757,10 @@ pub(super) fn device_copy(
 ) -> Result<Box<dyn Document>, String> {
     let name = format!("PODxt Live {}", slot.slot_name());
     Draft::from_bytes(Path::new(&name), tone.as_bytes().to_vec())
-        .map(|draft| Box::new(draft) as Box<dyn Document>)
+        .map(|mut draft| {
+            draft.device_document = true;
+            Box::new(draft) as Box<dyn Document>
+        })
         .map_err(|error| error.detail())
 }
 
@@ -743,6 +784,31 @@ pub(super) fn create(kind: &str, path: &Path, options: &[String]) -> Result<(), 
 impl Document for Draft {
     fn family(&self) -> Family {
         Family::Podxt
+    }
+
+    fn podxt_initial_dirty(&self) -> bool {
+        !self.device_document
+            && !podxt_pending_file_changes(&self.library, self.bundle.as_ref()).is_empty()
+    }
+
+    fn podxt_initial_named(&self) -> bool {
+        self.named_file && self.bundle.is_none()
+    }
+
+    fn apply_podxt_startup(
+        &mut self,
+        capture: &variax_workbench::cli_device::Download,
+    ) -> Result<(), String> {
+        let draft = initial_download_draft(Path::new("PODxt Live"), capture)?;
+        self.source = draft.source;
+        self.named_file = draft.named_file;
+        self.device_document = draft.device_document;
+        self.library = draft.library;
+        self.bundle = draft.bundle;
+        self.selected = draft.selected;
+        self.playing_snapshot = draft.playing_snapshot;
+        self.history.open_bundle(self.bundle.as_ref());
+        Ok(())
     }
 
     fn podxt_tone(&self) -> Result<PodTone, String> {

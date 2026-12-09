@@ -106,11 +106,6 @@ const DESKTOP_METADATA: &[(&str, Coverage)] = &[
 
 const PODXT_SESSION_PENDING: Coverage = Split::PodxtSession.pending();
 
-const PODXT_INITIAL_REFRESH_PENDING: Coverage = Coverage::Pending {
-    issue: 568,
-    split: Split::DeviceReads,
-};
-
 const SHELL_LOG_WRAPPER: Coverage = Coverage::Exempt {
     issue: 366,
     reason: "Log wrapper for shell actions with their own coverage rows.",
@@ -305,7 +300,7 @@ gui_inventory! {
       ];
     }
     PodxtAction {
-      PODXT_INITIAL_REFRESH_PENDING => [SaveNamedBeforeInitialRefresh, SaveCopyBeforeInitialRefresh, DiscardBeforeInitialRefresh, CancelInitialRefresh,];
+      workbench(W::DeviceDownload) => [SaveNamedBeforeInitialRefresh, SaveCopyBeforeInitialRefresh, DiscardBeforeInitialRefresh, CancelInitialRefresh,];
       workbench(W::PodxtInspect) => [ToggleFileTones, ToggleToneMetadata,];
       workbench(W::PodxtControls) => [ToggleAirSettings, ToggleMoreToneSettings, OpenStageChoices,];
       workbench(W::PodxtChannelActions) => [OpenChannelMenu,];

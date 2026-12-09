@@ -1873,6 +1873,7 @@ fn locker_startup_backup_follows_the_checked_direct_read() {
                 &backend,
                 Some(root.path()),
                 DownloadTerminal {
+                    initial: None,
                     input: matches!(decision, "interactive" | "defer")
                         .then_some(&mut input as &mut dyn std::io::BufRead),
                     errors: &mut hints,
@@ -1987,6 +1988,7 @@ fn locker_read_withholds_startup_choice_without_consent_identity_or_release() {
                 &backend,
                 Some(root.path()),
                 DownloadTerminal {
+                    initial: None,
                     input: None,
                     errors: &mut hints,
                 },
@@ -2156,6 +2158,7 @@ fn explicit_locker_revert_offers_only_after_completion_and_keeps_the_revert() {
             &backend,
             Some(path),
             DownloadTerminal {
+                initial: None,
                 input: (choice == "defer").then_some(&mut input as &mut dyn std::io::BufRead),
                 errors: &mut notes,
             },
@@ -2251,6 +2254,7 @@ fn explicit_locker_revert_withholds_offer_without_full_success() {
                     &prior,
                     None,
                     DownloadTerminal {
+                        initial: None,
                         input: None,
                         errors: &mut Vec::new(),
                     },
@@ -2312,6 +2316,7 @@ fn explicit_locker_revert_withholds_offer_without_full_success() {
                 &backend,
                 Some(path),
                 DownloadTerminal {
+                    initial: None,
                     input: None,
                     errors: &mut notes,
                 },
