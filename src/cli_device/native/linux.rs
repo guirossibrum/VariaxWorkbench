@@ -79,6 +79,45 @@ fn open_podxt_link<'rig>(
     Ok((attachment, link))
 }
 
+/// Keep the selected Linux PODxt link under its lease for the Live callback.
+pub(super) fn with_podxt_live<T>(
+    rig: &DeviceLock,
+    location: &Location,
+    trace: &Trace,
+    session: impl FnOnce(&super::super::workflow::podxt_live::LiveHandle) -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    use crate::{
+        attachment_key::AttachmentKey,
+        hardware_gates::{Gate, run_if_unlocked},
+    };
+    use std::sync::atomic::AtomicU64;
+
+    static GENERATION: AtomicU64 = AtomicU64::new(1);
+    let stopping = || STOP.load(Ordering::Acquire);
+    let (selected, link) = run_if_unlocked(Gate::CurrentSettingsRead, || {
+        run_if_unlocked(Gate::OsDiscovery, || {
+            Ok(open_podxt_link(rig, location, stopping))
+        })
+    })
+    .map_err(Failure::refused)??;
+    let attachment = AttachmentKey {
+        path: location.path.clone(),
+        address: Some(location.address),
+        generation: GENERATION.fetch_add(1, Ordering::Relaxed),
+        registry_id: None,
+        standalone_variax: false,
+    };
+    super::super::workflow::podxt_live::with_owned_link(
+        attachment,
+        link,
+        trace,
+        stopping,
+        || selected.revalidate(rig),
+        |link| link.finish().map_err(|error| error.to_string()),
+        session,
+    )
+}
+
 pub(super) fn recover_guitar(lease: &NativeLease, location: &Location) -> Result<(), Failure> {
     line6_devices::transport::usb::reattach_variax_driver(
         &lease.rig,
