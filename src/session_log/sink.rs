@@ -335,9 +335,46 @@ impl SessionLog {
         operation: Option<OperationId>,
         parent_operation: Option<OperationId>,
         event: Event,
+    ) -> bool {
+        self.enqueue(
+            severity,
+            endpoint,
+            operation,
+            parent_operation,
+            event,
+            false,
+        )
+    }
+
+    /// A linked recovery is useful in an ERROR-only log when its error was admitted.
+    pub(super) fn record_linked_recovery(
+        &self,
+        endpoint: Endpoint,
+        operation: Option<OperationId>,
+        parent_operation: Option<OperationId>,
+        event: Event,
     ) {
-        if severity < self.0.level || !self.accepting() {
-            return;
+        self.enqueue(
+            Severity::Info,
+            endpoint,
+            operation,
+            parent_operation,
+            event,
+            true,
+        );
+    }
+
+    fn enqueue(
+        &self,
+        severity: Severity,
+        endpoint: Endpoint,
+        operation: Option<OperationId>,
+        parent_operation: Option<OperationId>,
+        event: Event,
+        include_below_threshold: bool,
+    ) -> bool {
+        if (severity < self.0.level && !include_below_threshold) || !self.accepting() {
+            return false;
         }
         let routine = self.0.sender.counts_as_routine(severity);
         let dropped = &self.0.dropped[severity as usize];
@@ -351,7 +388,7 @@ impl SessionLog {
                 .is_err()
         {
             dropped.fetch_add(1, Ordering::Relaxed);
-            return;
+            return false;
         }
         let record = Record {
             unix_ms: unix_ms(),
@@ -361,12 +398,16 @@ impl SessionLog {
             parent_operation,
             event,
         };
-        if let Err(error) = self.0.sender.try_send(Message::Record(record)) {
-            if routine {
-                self.0.routine_pending.fetch_sub(1, Ordering::Relaxed);
-            }
-            if error == io::ErrorKind::WouldBlock {
-                dropped.fetch_add(1, Ordering::Relaxed);
+        match self.0.sender.try_send(Message::Record(record)) {
+            Ok(()) => true,
+            Err(error) => {
+                if routine {
+                    self.0.routine_pending.fetch_sub(1, Ordering::Relaxed);
+                }
+                if error == io::ErrorKind::WouldBlock {
+                    dropped.fetch_add(1, Ordering::Relaxed);
+                }
+                false
             }
         }
     }

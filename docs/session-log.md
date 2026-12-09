@@ -36,7 +36,7 @@ In Workbench, open **Help → Diagnostics** to see the first part of the current
 
 ## Levels
 
-Development and local owner builds record TRACE, DEBUG, INFO, WARN, ERROR and CRITICAL, including optimized owner builds. The public package profile (`VARIAX_LOG_PROFILE=v1`) records ERROR and CRITICAL. Local owner delivery selects TRACE on Linux and macOS USB and on Windows GNU offline. A combined delivery that reuses a hosted Windows distribution package inherits that package's ERROR level. The compiled marker retains its v1 format, and `--log-default-level` prints the effective minimum.
+Development and local owner builds record TRACE, DEBUG, INFO, WARN, ERROR and CRITICAL, including optimized owner builds. The public package profile (`VARIAX_LOG_PROFILE=v1`) records ERROR and CRITICAL, plus an INFO recovery record linked to an ERROR accepted by the same log session. Local owner delivery selects TRACE on Linux and macOS USB and on Windows GNU offline. A combined delivery that reuses a hosted Windows distribution package inherits that package's ERROR level. The compiled marker retains its v1 format, and `--log-default-level` prints the effective minimum.
 
 ## Queue and part limits
 
@@ -66,6 +66,8 @@ Records contain typed facts such as device family, action, disposition, duration
 ## Connection events
 
 Automatic inventory scans, attachment decisions, identity workers, and startup library attempts descend from a launch operation. A recoverable silent or incomplete identity result withdraws verification. VDI notices and upstream USB inventory changes provide separate detach evidence. The shell records the next startup sweep attempt and its delay after the existing checked result allows a retry. A Follow miss can parent the next verification attempt. Open editor carries the same operation as its UI event and reports whether progress was dismissed or stayed available in the background.
+
+A failed startup download keeps its ERROR at the time it is shown. A user retry logs its link to the failed operation; if the retry succeeds, a `recovered` record carries `recovers` with that operation ID. The public log includes that INFO recovery only when it accepted the referenced ERROR. Automatic retries remain WARN and use `caused_by` to identify the interrupted attempt. Other producers do not yet share the startup download retry lifecycle (#387).
 
 See the [transport inventory](reference/session-log-inventory.md#lane-1-detection-and-shared-transport-audit-333) for route and release details.
 

@@ -15,7 +15,8 @@ pub(crate) mod tests;
 mod transport;
 mod widget;
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use line6_devices::family::podxt::LiveControl;
@@ -1049,6 +1050,8 @@ enum Event {
         #[serde(skip_serializing_if = "Option::is_none")]
         cleanup_cause: Option<connection::CleanupCause>,
         #[serde(skip_serializing_if = "Option::is_none")]
+        recovers: Option<OperationId>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         retry: Option<connection::Retry>,
         #[serde(skip_serializing_if = "Option::is_none")]
         caused_by: Option<OperationId>,
@@ -1137,6 +1140,7 @@ pub struct Operation {
     id: OperationId,
     parent: Option<OperationId>,
     endpoint: Endpoint,
+    public_error: Arc<AtomicBool>,
 }
 
 impl Operation {
@@ -1162,12 +1166,16 @@ impl Operation {
             id: OperationId(NEXT_OPERATION.fetch_add(1, Ordering::Relaxed)),
             parent,
             endpoint,
+            public_error: Arc::new(AtomicBool::new(false)),
         }
     }
 
     fn record(&self, severity: Severity, event: Event) {
-        if let Some(sink) = &self.sink {
-            sink.record(severity, self.endpoint, Some(self.id), self.parent, event);
+        if let Some(sink) = &self.sink
+            && sink.record(severity, self.endpoint, Some(self.id), self.parent, event)
+            && severity >= Severity::Error
+        {
+            self.public_error.store(true, Ordering::Release);
         }
     }
 

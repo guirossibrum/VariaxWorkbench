@@ -602,6 +602,15 @@ impl Workbench {
                 {
                     entry.editor.permit_connection_retry();
                 }
+                if let (Some(failed), Some(key)) = (&row.interrupted, &row.current) {
+                    invocation.operation.connection_caused_by(
+                        diagnostics::route(&key.attachment, endpoint(key.family_id)),
+                        ConnectionStage::Sweep,
+                        ConnectionOutcome::RetryScheduled,
+                        ConnectionReason::UserRetry,
+                        failed,
+                    );
+                }
                 row.sync = Sync::Pending;
                 Disposition::Queued
             }
@@ -721,9 +730,9 @@ impl Row {
                         VARIAX_RETRY_DELAY,
                     );
                 }
-                if matches!(reason, SyncRetry::VerificationInterrupted)
-                    && self.interrupted.is_none()
-                {
+                // Retain the first failed attempt so a later successful retry
+                // can attribute recovery to the operation that lost progress.
+                if self.interrupted.is_none() {
                     self.interrupted = self.trace.clone();
                 }
                 self.finish_podxt_wait(reason_for_log);
@@ -737,6 +746,7 @@ impl Row {
                     ConnectionOutcome::Failed,
                     ConnectionReason::TransportFailed,
                 );
+                self.interrupted = self.trace.clone();
                 self.finish_podxt_wait(ConnectionReason::TransportFailed);
                 self.trace = None;
                 connections.finished(read, Err(reason.reason().into()));
@@ -781,6 +791,9 @@ impl Row {
                         )
                     };
                     self.record_sync_reason(outcome, reason);
+                    if outcome == ConnectionOutcome::Failed {
+                        self.interrupted = self.trace.clone();
+                    }
                 }
                 self.finish_podxt_wait(reason);
                 self.trace = None;
