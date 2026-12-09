@@ -761,7 +761,7 @@ fn with_release_error(error: String, release_error: Option<String>) -> String {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BankName {
     pub name: String,
     pub reply: Vec<u8>,

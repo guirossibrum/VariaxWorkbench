@@ -223,6 +223,13 @@ pub(super) struct SyncLabels {
     pub cancel: &'static str,
 }
 
+#[cfg_attr(not(feature = "usb"), allow(dead_code))]
+pub(super) enum ReconnectProgress {
+    Waiting,
+    Complete,
+    Failed(String),
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum EditorWindow {
     Editor,
@@ -231,6 +238,18 @@ pub(super) enum EditorWindow {
 }
 
 pub(super) trait FamilyTab: std::any::Any {
+    fn reconnect_pending(&self) -> bool {
+        false
+    }
+    fn poll_same_guitar_reconnect(
+        &mut self,
+        _ctx: &egui::Context,
+        _trace: &variax_workbench::session_log::Operation,
+    ) -> ReconnectProgress {
+        ReconnectProgress::Failed("Reconnect identification is unavailable.".into())
+    }
+    fn reject_guitar_reconnect(&mut self, _trace: &variax_workbench::session_log::Operation) {}
+    fn fail_guitar_reconnect(&mut self, _trace: &variax_workbench::session_log::Operation) {}
     fn sync_labels(&self) -> Option<SyncLabels> {
         None
     }
@@ -511,6 +530,20 @@ impl TabEntry {
             .as_ref()
             .is_some_and(|(key, _)| key != &device.key)
             && self.reuses_library(device)
+    }
+
+    /// The owner's reconnect rule requires the same still-attached host plus
+    /// matching model and firmware; a matching bank name is not identity.
+    pub fn same_guitar_identity(&self, device: &DetectedDevice) -> bool {
+        let Some((previous, firmware)) = &self.session_library else {
+            return false;
+        };
+        previous.family_id == "variax"
+            && device.key.family_id == "variax"
+            && previous.podxt_upstream().is_some()
+            && previous.podxt_upstream() == device.key.podxt_upstream()
+            && self.session_library_model == Some(device.model)
+            && device.support == DeviceSupport::Verified(firmware)
     }
 
     pub fn guitar_library_reuse_is_confirmed(&self, device: &DetectedDevice) -> bool {

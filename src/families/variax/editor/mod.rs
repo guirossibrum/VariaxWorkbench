@@ -33,6 +33,8 @@ mod new_files;
 #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos", test)))]
 mod procedure_device;
 #[cfg(feature = "usb")]
+mod reconnect;
+#[cfg(feature = "usb")]
 mod refresh;
 use new_files::{BankRename, NewFile};
 mod librarian;
@@ -157,6 +159,8 @@ pub(super) struct VariaxEditor {
     firmware_notice: Option<variax_workbench::firmware_notice::FirmwareNotice>,
     #[cfg(feature = "usb")]
     refresh: refresh::Refresh,
+    #[cfg(feature = "usb")]
+    reconnect: reconnect::State,
     #[cfg(feature = "usb")]
     follow: follow::Follow,
     #[cfg(feature = "usb")]
@@ -306,6 +310,8 @@ impl VariaxEditor {
             firmware_notice: None,
             #[cfg(feature = "usb")]
             refresh: refresh::Refresh::default(),
+            #[cfg(feature = "usb")]
+            reconnect: reconnect::State::default(),
             #[cfg(feature = "usb")]
             follow: follow::Follow::default(),
             #[cfg(feature = "usb")]
@@ -1013,6 +1019,12 @@ impl VariaxEditor {
             device.and_then(crate::editor::tabs::DeviceTab::guitar_firmware_notice);
         #[cfg(feature = "usb")]
         {
+            let key = device
+                .and_then(live_attachment::Attachment::verified)
+                .map(|attachment| attachment.key);
+            let has_library = self.has_session_library();
+            self.reconnect
+                .observe(key, self.document.as_ref(), has_library);
             // The shell supplies the tab kind after opening the editor.
             if std::mem::take(&mut self.startup_fallback) && device.is_some() {
                 #[cfg(test)]
@@ -2336,6 +2348,26 @@ pub(super) enum OpenDestination {
 }
 
 impl FamilyTab for VariaxEditor {
+    #[cfg(feature = "usb")]
+    fn reconnect_pending(&self) -> bool {
+        VariaxEditor::reconnect_pending(self)
+    }
+    #[cfg(feature = "usb")]
+    fn poll_same_guitar_reconnect(
+        &mut self,
+        ctx: &egui::Context,
+        trace: &diagnostics::Operation,
+    ) -> crate::editor::tabs::ReconnectProgress {
+        VariaxEditor::poll_same_guitar_reconnect(self, ctx, trace)
+    }
+    #[cfg(feature = "usb")]
+    fn reject_guitar_reconnect(&mut self, trace: &diagnostics::Operation) {
+        VariaxEditor::reject_guitar_reconnect(self, trace);
+    }
+    #[cfg(feature = "usb")]
+    fn fail_guitar_reconnect(&mut self, trace: &diagnostics::Operation) {
+        VariaxEditor::fail_guitar_reconnect(self, trace);
+    }
     fn observe_sync_pending(&mut self, pending: bool) {
         self.shared_sync_pending = pending;
     }

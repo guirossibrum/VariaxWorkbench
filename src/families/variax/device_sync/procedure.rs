@@ -267,7 +267,9 @@ fn sync_batch<L: Link>(
                     }
                     let slot = target.position.slot() + 1;
                     let label = format!("{} {slot}", target.position.bank_name());
-                    let model = if let Some(candidate) = stores.map(|images| &images[index]) {
+                    let (model, metadata) = if let Some(candidate) =
+                        stores.map(|images| &images[index])
+                    {
                         let program = Program::new(target.model.name(), candidate)?;
                         notice(format!("Storing {label}…"));
                         write::store_editor_patch_with_cancellable_ack(
@@ -288,13 +290,23 @@ fn sync_batch<L: Link>(
                                 format!("{label}: {error}")
                             }
                         })?;
-                        target.model.clone()
+                        let raw: [u8; 192] = candidate[procedures::METADATA]
+                            .try_into()
+                            .expect("metadata window");
+                        let metadata =
+                            line6_devices::family::variax::PresetMetadata::from_bytes(raw)
+                                .map_err(|error| format!("{label}: {error}"))?;
+                        (target.model.clone(), metadata)
                     } else {
                         notice(format!("Reading saved {label}…"));
-                        procedures::read_editor_patch(session, Some(target.position), || false)
-                            .and_then(model_from_metadata)
-                            .map_err(|error| format!("{label}: {error}"))?
+                        let metadata =
+                            procedures::read_editor_patch(session, Some(target.position), || false)
+                                .map_err(|error| format!("{label}: {error}"))?;
+                        let model = model_from_metadata(metadata.clone())
+                            .map_err(|error| format!("{label}: {error}"))?;
+                        (model, metadata)
                     };
+                    report.metadata.push((target.position, metadata));
                     if playback.is_some_and(|playback| playback.position == Some(target.position)) {
                         current_processed.set(true);
                     }

@@ -868,6 +868,11 @@ impl VariaxEditor {
             self.device_sync.electric_preview = report.electric_read;
         }
         self.device_sync.unsafe_store |= report.store_unknown || report.bank_store_unknown;
+        self.update_reconnect_settings(
+            &report.metadata,
+            &report.bank_names,
+            report.store_unknown || report.bank_store_unknown,
+        );
         if action.writes()
             && let Err(error) = self.remember_sent_bank_names(&report.sent_banks)
         {

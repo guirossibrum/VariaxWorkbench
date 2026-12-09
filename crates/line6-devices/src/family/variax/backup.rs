@@ -299,6 +299,7 @@ fn read_full_on<L: Link>(
     Ok(FullLibrary { settings, programs })
 }
 
+#[derive(Clone)]
 pub struct LoadedVariax {
     pub original: Option<variax::PresetMetadata>,
     pub presets: Vec<(variax::Preset, variax::PresetMetadata)>,

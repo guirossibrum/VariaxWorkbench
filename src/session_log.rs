@@ -970,9 +970,24 @@ pub enum VariaxStartupBankMatch {
     Unique,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VariaxReconnectCase {
+    DifferentOrUnconfirmed,
+    ProgramUnknown,
+    Unchanged,
+    GuitarChanged,
+    AppChangedClean,
+    AppChangedDirty,
+    BothChanged,
+}
+
 #[derive(Clone, Copy, Serialize)]
 #[serde(tag = "category", rename_all = "snake_case")]
 enum Event {
+    VariaxReconnect {
+        case: VariaxReconnectCase,
+    },
     VariaxStartupSelection {
         bank_match: VariaxStartupBankMatch,
         matches: Option<u8>,
@@ -1333,6 +1348,10 @@ impl Operation {
                 matches,
             },
         );
+    }
+
+    pub fn variax_reconnect(&self, case: VariaxReconnectCase) {
+        self.record(Severity::Info, Event::VariaxReconnect { case });
     }
 
     pub fn podxt_action(&self, action: PodxtAction, disposition: Disposition) {

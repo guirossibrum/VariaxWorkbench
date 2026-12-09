@@ -67,6 +67,7 @@ enum CapturePlayback {
     ConnectionRefresh {
         selection: variax::editor_library::StartupSelection,
         starting: Box<variax::PresetMetadata>,
+        settings: Box<variax::backup::LoadedVariax>,
         bank_names: usize,
         playback_failure: Option<PlaybackFailure>,
     },
@@ -196,6 +197,7 @@ impl DocumentView {
 
 struct DownloadedLibrary {
     bundle: BundleFile,
+    settings: Option<Arc<variax::backup::LoadedVariax>>,
     position: Option<(usize, usize)>,
     working: Option<(
         Option<usize>,
@@ -977,6 +979,25 @@ impl VariaxEditor {
         self.refresh.warning.take()
     }
 
+    pub(super) fn reconnect_source(
+        &self,
+    ) -> Option<(Attachment, Arc<variax::backup::LoadedVariax>)> {
+        Some((
+            self.refresh.attachment.clone()?,
+            self.refresh.latest_download.as_ref()?.settings.clone()?,
+        ))
+    }
+
+    pub(super) fn accept_reconnected_library(&mut self, key: &DeviceKey) {
+        if let Some(download) = &mut self.refresh.latest_download {
+            let is_open = download.is_open(self.library_origin.as_ref());
+            download.attachment = key.clone();
+            if is_open {
+                self.library_origin = Some(download.origin());
+            }
+        }
+    }
+
     pub(super) fn remember_sent_bank_names(&mut self, banks: &[u8]) -> Result<(), String> {
         let Some(download) = &mut self.refresh.latest_download else {
             return Ok(());
@@ -992,8 +1013,49 @@ impl VariaxEditor {
                 .ok_or("Bank is no longer in the open library.")?
                 .name;
             download.bundle = download.bundle.with_renamed_bank(index, name)?;
+            if let Some(settings) = &mut download.settings {
+                for (bank_index, bank_name) in &mut Arc::make_mut(settings).bank_names {
+                    if *bank_index == *bank {
+                        bank_name.name = name.trim_end_matches([' ', '\0']).to_owned();
+                    }
+                }
+            }
         }
         Ok(())
+    }
+
+    pub(super) fn update_reconnect_settings(
+        &mut self,
+        metadata: &[(variax::Preset, variax::PresetMetadata)],
+        names: &[(usize, String)],
+        uncertain: bool,
+    ) {
+        let Some(download) = &mut self.refresh.latest_download else {
+            return;
+        };
+        if uncertain {
+            download.settings = None;
+        } else if let Some(settings) = &mut download.settings {
+            let settings = Arc::make_mut(settings);
+            for (position, value) in metadata {
+                if let Some((_, stored)) = settings
+                    .presets
+                    .iter_mut()
+                    .find(|(stored, _)| stored == position)
+                {
+                    *stored = value.clone();
+                }
+            }
+            for (bank, name) in names {
+                if let Some((_, stored)) = settings
+                    .bank_names
+                    .iter_mut()
+                    .find(|(stored, _)| usize::from(*stored) == *bank)
+                {
+                    stored.name = name.trim_end_matches([' ', '\0']).to_owned();
+                }
+            }
+        }
     }
 
     pub(super) fn poll_refresh(&mut self, ctx: &egui::Context) {
@@ -1083,6 +1145,7 @@ impl VariaxEditor {
         }
         let mut playback_warning = None;
         let mut startup = None;
+        let mut retained_settings = None;
         let mut bank_name_count = variax::BANKS.len();
         let result = result.and_then(|capture| {
             if let Some(diagnostic) = capture.diagnostic() {
@@ -1097,9 +1160,10 @@ impl VariaxEditor {
                 }
                 CapturePlayback::EditorRefresh(position) => (position, false),
                 CapturePlayback::ConnectionRefresh {
-                    selection, starting, bank_names, playback_failure
+                    selection, starting, settings, bank_names, playback_failure
                 } => {
                     bank_name_count = bank_names;
+                    retained_settings = Some(Arc::new(*settings));
                     attempt.trace.variax_startup_selection(selection);
                     startup = Some((selection, starting));
                     if let Some(failure) = playback_failure {
@@ -1147,6 +1211,13 @@ impl VariaxEditor {
             self.status = "Saved the Variax backup bundle.".into();
             return Ok(());
         }
+        if let Some((selection, _)) = &startup {
+            let known = match selection {
+                variax::editor_library::StartupSelection::Bank { slot, .. } => *slot,
+                _ => None,
+            };
+            self.reconnect.remember_program(known);
+        }
         let result = result.and_then(|capture| {
             let (bundle, position, stored_preset_recalled) = capture.expect("library capture");
             let mut position = position.map(|to| (usize::from(to.bank()), usize::from(to.slot())));
@@ -1180,6 +1251,7 @@ impl VariaxEditor {
             };
             let download = DownloadedLibrary {
                 bundle,
+                settings: retained_settings,
                 position,
                 working,
                 captured_at: SystemTime::now(),
@@ -1299,6 +1371,7 @@ impl VariaxEditor {
             match download.document() {
                 Ok(document) => {
                     let origin = download.origin();
+                    self.reconnect.cancel();
                     self.adopt_document(document, None);
                     self.library_origin = Some(origin);
                     self.status = "Opened the downloaded Variax library.".into();
@@ -1680,6 +1753,7 @@ fn read_connection_exchange<L: line6_devices::session::Link>(
                     selection: completed.startup_selection,
                     starting: Box::new(completed.starting),
                     bank_names: completed.library.bank_names.len(),
+                    settings: Box::new(completed.library),
                     playback_failure: completed.playback_failure,
                 },
                 release_error: release_error.clone(),
@@ -2116,6 +2190,8 @@ pub(super) mod tests {
         ));
         let library = editor.refresh.latest_download.as_ref().unwrap();
         assert_eq!(library.bundle.banks().len(), 12);
+        assert_eq!(library.settings.as_ref().unwrap().presets.len(), 60);
+        assert_eq!(library.settings.as_ref().unwrap().bank_names.len(), 12);
         assert_eq!(
             library
                 .bundle
