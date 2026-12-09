@@ -42,9 +42,12 @@ impl StandaloneIngress {
     pub fn run_verified_live<L, Cancel, Yield, Verify, Finish>(
         self: &Arc<Self>,
         attachment: &AttachmentKey,
-        mut link: L,
+        link: L,
         lifecycle: RetainedLifecycle<Cancel, Yield, Verify, Finish>,
-        ready: impl FnOnce(line6_devices::family::podxt::EditorBuffer) -> Result<(), String>,
+        ready: impl FnOnce(
+            line6_devices::family::podxt::EditorBuffer,
+            Option<super::ChannelGeneration>,
+        ) -> Result<(), String>,
     ) -> Result<(), String>
     where
         L: Link,
@@ -54,7 +57,7 @@ impl StandaloneIngress {
         Finish: FnOnce(L) -> Result<(), String>,
     {
         use crate::hardware_gates::{Gate, PodxtEditorRead, run_if_unlocked};
-        use line6_devices::{family::podxt, session::Session};
+        use line6_devices::{family::podxt, session::Quiet};
         use std::sync::atomic::Ordering;
 
         let RetainedLifecycle {
@@ -63,8 +66,15 @@ impl StandaloneIngress {
             revalidate,
             finish,
         } = lifecycle;
-        let mut outstanding = false;
-        let prepare = || -> Result<_, String> {
+        let saves = self.begin();
+        let receiver = ReceiverFor {
+            attachment,
+            dispatch: &self.ordered,
+            saves: &saves,
+            pending_reply: &self.pending_reply,
+        };
+        let mut ready = Some(ready);
+        let mut initial = |session: &mut line6_devices::session::Session<'_, &mut dyn Link>| {
             if self.pending_reply.load(Ordering::Acquire) {
                 return Err(
                     "An earlier PODxt reply may still be pending. Reconnect the PODxt Live.".into(),
@@ -72,46 +82,50 @@ impl StandaloneIngress {
             }
             run_if_unlocked(Gate::CurrentSettingsRead, || {
                 revalidate()?;
-                let proof = super::verify_receiver(&mut link, attachment, || {
-                    cancelled() || yield_requested()
-                })?;
                 let mut trace = self.trace.clone();
-                let mut session = Session::new(&mut link, &PodxtEditorRead, &mut trace);
-                session.log_packets = false;
-                let buffer = podxt::get_editor_buffer_after_identity(
-                    &mut session,
-                    attachment,
-                    &proof,
-                    || cancelled() || yield_requested(),
-                    &mut outstanding,
-                )?;
+                let proof = session.exchange(&super::ReceiverIdentity, &mut Quiet, |session| {
+                    podxt::verify_editor_identity(session, attachment.clone(), || {
+                        cancelled() || yield_requested()
+                    })
+                })?;
+                let generation = self.ordered.capture_owner_generation(attachment);
+                let mut outstanding = false;
+                let buffer = session.exchange(&PodxtEditorRead, &mut trace, |session| {
+                    podxt::get_editor_buffer_after_identity(
+                        session,
+                        attachment,
+                        &proof,
+                        || cancelled() || yield_requested(),
+                        &mut outstanding,
+                    )
+                });
+                if outstanding {
+                    self.pending_reply.store(true, Ordering::Release);
+                }
+                let buffer = buffer?;
                 revalidate()?;
-                ready(buffer)?;
-                Ok(proof)
+                let generation = (generation == self.ordered.capture_owner_generation(attachment))
+                    .then_some(generation);
+                ready.take().expect("initial hook runs once")(buffer, generation)?;
+                Ok(())
             })
         };
-        match prepare() {
-            Ok(proof) => self.run_retained(
-                (attachment, &proof),
-                link,
-                cancelled,
-                yield_requested,
-                revalidate,
-                finish,
-            ),
-            Err(error) => {
+        receiver.run_unaccompanied_with_initial(
+            link,
+            &cancelled,
+            &yield_requested,
+            &revalidate,
+            |link| {
                 let start = std::time::Instant::now();
                 let release = finish(link);
                 self.trace.checked_release(release.is_ok(), start.elapsed());
-                if outstanding || release.is_err() {
+                if release.is_err() {
                     self.pending_reply.store(true, Ordering::Release);
                 }
-                match release {
-                    Ok(()) => Err(error),
-                    Err(cleanup) => Err(format!("{error} Checked release also failed: {cleanup}")),
-                }
-            }
-        }
+                release
+            },
+            Some(&mut initial),
+        )
     }
 
     /// Drive an already-open exact link under its caller-owned rig lease.
@@ -356,9 +370,13 @@ mod tests {
                             Ok(())
                         },
                     },
-                    move |buffer| {
+                    move |buffer, generation| {
                         assert!(!ready_ingress.ordered.ready(&ready_key));
                         assert_eq!(buffer.channel.index(), 17);
+                        assert_eq!(
+                            generation,
+                            Some(ready_ingress.ordered.capture_owner_generation(&ready_key))
+                        );
                         ready.send(()).unwrap();
                         Ok(())
                     },

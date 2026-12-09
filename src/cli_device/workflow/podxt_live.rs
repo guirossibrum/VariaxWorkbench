@@ -22,6 +22,7 @@ use std::{
 /// The current playing buffer and the sole ordered route for one Live session.
 pub(in crate::cli_device) struct LiveHandle {
     pub initial: EditorBuffer,
+    pub generation: Option<ChannelGeneration>,
     ingress: Arc<StandaloneIngress>,
     attachment: AttachmentKey,
     trace: Trace,
@@ -121,17 +122,18 @@ where
                         result
                     },
                 },
-                |buffer| {
+                |buffer, generation| {
                     ready
-                        .send(buffer)
+                        .send((buffer, generation))
                         .map_err(|_| "The Live caller stopped before the initial read.".to_string())
                 },
             )
         });
         let stop_on_drop = StopOnDrop(&stop);
         let result = match initial.recv() {
-            Ok(initial) => session(&LiveHandle {
+            Ok((initial, generation)) => session(&LiveHandle {
                 initial,
+                generation,
                 ingress: Arc::clone(&ingress),
                 attachment: attachment.clone(),
                 trace: trace.clone(),
