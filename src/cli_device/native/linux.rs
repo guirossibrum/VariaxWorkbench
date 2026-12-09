@@ -19,28 +19,13 @@ pub(super) fn open_link<T>(
     read: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
 ) -> Result<T, Failure> {
     let check_stop = || check_stop(&stopping);
-    use line6_devices::transport::{
-        rawmidi::{RawMidiAttachment, ScopedRawMidiLink},
-        usb::{UsbInterfaceLink, VariaxDriverBinding, variax_driver_binding},
+    use line6_devices::transport::usb::{
+        UsbInterfaceLink, VariaxDriverBinding, variax_driver_binding,
     };
     let path = &location.path;
     let address = location.address;
     if profile == ProductProfile::PodxtLive {
-        let attachment =
-            RawMidiAttachment::select_podxt_live(rig, path, address).map_err(Failure::refused)?;
-        let link = ScopedRawMidiLink::open_attachment_borrowed(&attachment, rig, &stopping)
-            .map_err(|error| {
-                if error.cleanup.is_some() {
-                    Failure {
-                        state: State::CleanupFailed,
-                        detail: error.to_string(),
-                    }
-                } else if stopping() {
-                    Failure::cancelled()
-                } else {
-                    Failure::refused(error.to_string())
-                }
-            })?;
+        let (_attachment, link) = open_podxt_link(rig, location, &stopping)?;
         return checked_link(link, trace, read, |link| {
             link.finish().map_err(|error| error.to_string())
         });
@@ -58,6 +43,40 @@ pub(super) fn open_link<T>(
         UsbInterfaceLink::open_variax_attachment_borrowed_checked(path, address, rig, preflight)
             .map_err(|error| open_failure(error, stopping()))?;
     checked_link(link, trace, read, |mut link| link.finish())
+}
+
+/// Open the exact verified PODxt route under the caller's rig lease.
+/// The selection is returned alongside the link so a retained caller can
+/// revalidate it before each ordered exchange.
+fn open_podxt_link<'rig>(
+    rig: &'rig DeviceLock,
+    location: &Location,
+    stopping: impl Fn() -> bool,
+) -> Result<
+    (
+        line6_devices::transport::rawmidi::RawMidiAttachment,
+        line6_devices::transport::rawmidi::ScopedRawMidiLink<'rig>,
+    ),
+    Failure,
+> {
+    use line6_devices::transport::rawmidi::{RawMidiAttachment, ScopedRawMidiLink};
+    let attachment = RawMidiAttachment::select_podxt_live(rig, &location.path, location.address)
+        .map_err(Failure::refused)?;
+    let link = ScopedRawMidiLink::open_attachment_borrowed(&attachment, rig, &stopping).map_err(
+        |error| {
+            if error.cleanup.is_some() {
+                Failure {
+                    state: State::CleanupFailed,
+                    detail: error.to_string(),
+                }
+            } else if stopping() {
+                Failure::cancelled()
+            } else {
+                Failure::refused(error.to_string())
+            }
+        },
+    )?;
+    Ok((attachment, link))
 }
 
 pub(super) fn recover_guitar(lease: &NativeLease, location: &Location) -> Result<(), Failure> {
