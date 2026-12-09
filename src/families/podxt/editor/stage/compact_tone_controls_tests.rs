@@ -1213,3 +1213,38 @@ fn compressor_db_gui_clips_to_original_ranges() {
         assert_eq!(gui.bits(0, key), Some(expected.to_bits()), "{key} {input}");
     }
 }
+
+#[test]
+fn remaining_numeric_domains_gui_clip_to_source_ranges() {
+    for (block, key, enabled) in [
+        (Block::Mod, "MOD_SPEED", "MOD_ENABLE"),
+        (Block::Delay, "DELAY_TIME", "DELAY_ENABLE"),
+        (Block::Eq, "EQ_FREQ1", "EQ_ENABLE"),
+        (Block::Eq, "EQ_GAIN1", "EQ_ENABLE"),
+        (Block::Wah, "WAH_POSITION", "WAH_ENABLE"),
+        (Block::Vol, "VOL_PEDAL_LEVEL", "VOL_PEDAL_ENABLE"),
+    ] {
+        for (input, expected) in [("-1000", 0.0_f32), ("100000", 1.0_f32)] {
+            let mut tone = PodTone::new_podxt_tone("Domain ranges").unwrap();
+            if enabled != "VOL_PEDAL_ENABLE" {
+                tone.set_table_parameter(enabled, 1).unwrap();
+            }
+            tone.set_table_parameter(key, 0.5_f32.to_bits()).unwrap();
+            let mut gui = StageGui::new(VIEWPORTS[0], vec![tone]);
+            gui.app.podxt_mut().stage.block = block;
+            gui.frame(vec![]);
+            let button = match key {
+                "EQ_FREQ1" => "stage-domain-eq-freq",
+                "EQ_GAIN1" => "stage-domain-eq-gain",
+                _ => "stage-domain-slice",
+            };
+            let dial = gui.app.podxt().pod_buttons[button].center();
+            gui.frame(vec![Event::PointerMoved(dial), pointer(dial, true)]);
+            gui.frame(vec![pointer(dial, false)]);
+            gui.key(Key::Enter);
+            gui.frame(vec![Event::Text(input.into())]);
+            gui.key(Key::Enter);
+            assert_eq!(gui.bits(0, key), Some(expected.to_bits()), "{key} {input}");
+        }
+    }
+}
