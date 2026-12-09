@@ -183,9 +183,9 @@ impl Drafts {
         session: &mut Session<L>,
         stopping: impl Fn() -> bool,
         mut progress: impl FnMut(usize, usize),
-    ) -> Result<(), String> {
+    ) -> Result<Option<editor_library::StartupSelection>, String> {
         let Some(pending) = self.pending.take() else {
-            return Ok(());
+            return Ok(None);
         };
         let (mut document, preferences, standalone) = match pending {
             PendingDraft::Library(document, preferences) => (document, preferences, false),
@@ -212,6 +212,7 @@ impl Drafts {
                 "Guitar library download playback failed: {error:?}"
             ));
         }
+        let selection = completed.startup_selection;
         if standalone {
             self.standalone = Some(document);
             self.preferences = preferences;
@@ -220,7 +221,7 @@ impl Drafts {
             document.use_guitar_baseline(baseline)?;
             self.sends = prepare_document(document, preferences.as_deref())?;
         }
-        Ok(())
+        Ok(Some(selection))
     }
 }
 

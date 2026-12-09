@@ -309,6 +309,10 @@ impl EditorDocument {
             file: Arc::new(file),
             bank,
             preset: slot,
+            bank_selected: true,
+            slot_selected: preset.is_some(),
+            working_buffer: false,
+            working_matches: None,
         });
         next.preset = preset;
         self.commit_state(next);

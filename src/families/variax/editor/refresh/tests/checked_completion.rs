@@ -189,7 +189,7 @@ impl Case {
             result.unwrap();
             let download = editor.refresh.latest_download.as_ref().unwrap();
             assert_eq!(download.attachment, original.key);
-            assert_eq!(download.position, (3, 2));
+            assert_eq!(download.position, Some((3, 2)));
             assert_eq!(download.bundle.as_bytes(), incoming_bytes.unwrap());
             assert_eq!(editor.document.as_ref().unwrap().selection(), Some((3, 2)));
             assert!(matches!(

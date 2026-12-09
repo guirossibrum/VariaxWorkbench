@@ -188,8 +188,141 @@ pub enum PlaybackFailure {
 
 pub struct ConnectionLibrary {
     pub library: LoadedVariax,
-    pub name_match: Option<Preset>,
+    pub startup_selection: StartupSelection,
+    pub starting: PresetMetadata,
     pub playback_failure: Option<PlaybackFailure>,
+}
+
+/// A bank-name reply identifies a slot only when both comparisons are unique.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartupSelection {
+    Unknown,
+    DuplicateBank,
+    Bank {
+        bank: u8,
+        matches: u8,
+        slot: Option<Preset>,
+    },
+}
+
+pub fn identify_startup(
+    bank_name: Option<&str>,
+    starting: &PresetMetadata,
+    library: &LoadedVariax,
+) -> StartupSelection {
+    let Some(name) = bank_name else {
+        return StartupSelection::Unknown;
+    };
+    let mut banks = library
+        .bank_names
+        .iter()
+        .filter(|(_, bank)| bank.name == name);
+    let Some((bank, _)) = banks.next() else {
+        return StartupSelection::Unknown;
+    };
+    if banks.next().is_some() {
+        return StartupSelection::DuplicateBank;
+    }
+    let mut matches = library
+        .presets
+        .iter()
+        .filter(|(position, metadata)| {
+            position.bank() == *bank
+                && starting.raw[..61] == metadata.raw[..61]
+                && starting.raw[64..] == metadata.raw[64..]
+        })
+        .map(|(position, _)| *position);
+    let first = matches.next();
+    let count = u8::from(first.is_some()) + matches.count() as u8;
+    StartupSelection::Bank {
+        bank: *bank,
+        matches: count,
+        slot: (count == 1).then_some(first).flatten(),
+    }
+}
+
+#[cfg(test)]
+mod startup_selection_tests {
+    use super::*;
+
+    fn metadata(byte: u8) -> PresetMetadata {
+        let mut raw = [0; 192];
+        raw[30] = byte;
+        PresetMetadata::from_bytes(raw).unwrap()
+    }
+
+    fn library() -> LoadedVariax {
+        LoadedVariax {
+            original: None,
+            presets: (0..5)
+                .map(|slot| (Preset::new(2, slot).unwrap(), metadata(slot)))
+                .collect(),
+            bank_names: vec![(
+                2,
+                BankName {
+                    name: "Bank".into(),
+                    reply: Vec::new(),
+                },
+            )],
+        }
+    }
+
+    #[test]
+    fn identifies_unique_ambiguous_edited_and_missing_banks() {
+        let mut library = library();
+        let mut current = metadata(3);
+        current.raw[61..64].copy_from_slice(&[1, 2, 3]);
+        assert_eq!(
+            identify_startup(Some("Bank"), &current, &library),
+            StartupSelection::Bank {
+                bank: 2,
+                matches: 1,
+                slot: Preset::new(2, 3),
+            }
+        );
+        library.presets[4].1 = metadata(3);
+        assert_eq!(
+            identify_startup(Some("Bank"), &current, &library),
+            StartupSelection::Bank {
+                bank: 2,
+                matches: 2,
+                slot: None,
+            }
+        );
+        current.raw[64] = 1;
+        assert_eq!(
+            identify_startup(Some("Bank"), &current, &library),
+            StartupSelection::Bank {
+                bank: 2,
+                matches: 0,
+                slot: None,
+            }
+        );
+        assert_eq!(
+            identify_startup(None, &current, &library),
+            StartupSelection::Unknown
+        );
+        assert_eq!(
+            identify_startup(Some("Other"), &current, &library),
+            StartupSelection::Unknown
+        );
+        library.bank_names.push((
+            3,
+            BankName {
+                name: "Bank".into(),
+                reply: Vec::new(),
+            },
+        ));
+        assert_eq!(
+            identify_startup(Some("Bank"), &current, &library),
+            StartupSelection::DuplicateBank
+        );
+        library.bank_names[0].1.name = "Written".into();
+        assert!(matches!(
+            identify_startup(Some("Written"), &current, &library),
+            StartupSelection::Bank { bank: 2, .. }
+        ));
+    }
 }
 
 /// Refresh a newly connected guitar. The starting metadata supplies the
@@ -209,8 +342,12 @@ pub fn download_on_connect<L: Link>(
                 return Ok(None);
             }
             let starting = procedures::read_editor_patch(session, None, &stopping)?;
+            if stopping() {
+                return Ok(None);
+            }
+            let starting_bank = request_bank_name(session)?;
             let name = starting.name.clone();
-            let image = prepare.map(|prepare| prepare(starting)).transpose();
+            let image = prepare.map(|prepare| prepare(starting.clone())).transpose();
             let working = match &image {
                 Ok(Some(image)) => Program::new(&name, image).map(Some),
                 Ok(None) => Ok(None),
@@ -225,12 +362,12 @@ pub fn download_on_connect<L: Link>(
             let sweep = with_refresh_dsp(session, true, &cleanup_failed, |session| {
                 request_bundle(session, task, &stopping, progress)
             });
-            let (library, name_match) = match sweep {
-                Ok(Some((library, name_match))) => {
+            let library = match sweep {
+                Ok(Some((library, _))) => {
                     event
                         .counts(library.presets.len(), library.bank_names.len())
                         .record(session, Outcome::Succeeded);
-                    (library, name_match)
+                    library
                 }
                 Ok(None) => {
                     event
@@ -267,8 +404,13 @@ pub fn download_on_connect<L: Link>(
             })()
             .err();
             Ok(Some(ConnectionLibrary {
+                startup_selection: identify_startup(
+                    starting_bank.as_ref().map(|name| name.name.as_str()),
+                    &starting,
+                    &library,
+                ),
+                starting,
                 library,
-                name_match,
                 playback_failure,
             }))
         },

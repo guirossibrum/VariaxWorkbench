@@ -1016,6 +1016,12 @@ mod editor_library {
         ));
     }
 
+    fn read_start_bank(script: &mut Script) {
+        append(script, VARIAX_HEADER);
+        append(script, &[0x6d]);
+        script.push((vec![0xf7], packets(&bank_reply(b"Bank"))));
+    }
+
     fn play_buffer(script: &mut Script, program: &Program<'_>) {
         for chunk in full(program).chunks(BRIDGE_CHUNK) {
             append(script, chunk);
@@ -1104,6 +1110,7 @@ mod editor_library {
             metadata[..6].copy_from_slice(b"Edited");
             script.push((FIRST_BLOCK.to_vec(), packets(&encode_reply(&metadata))));
             script.push((SECOND_BLOCK.to_vec(), packets(&encode_reply(&[0; 96]))));
+            read_start_bank(&mut script);
             dsp(&mut script, true);
             for highest in [4, 64, 69, 74, 79, 84, 89, 94, 99, 104, 109, 59] {
                 read_bank(&mut script, highest, true);
@@ -1141,7 +1148,6 @@ mod editor_library {
             assert!(!cleanup_failed);
             assert_eq!(completed.library.presets.len(), 60);
             assert_eq!(completed.library.bank_names.len(), 12);
-            assert!(completed.name_match.is_none());
             assert_eq!(
                 matches!(
                     completed.playback_failure,
@@ -1161,6 +1167,7 @@ mod editor_library {
             metadata[..5].copy_from_slice(b"Sound");
             script.push((FIRST_BLOCK.to_vec(), packets(&encode_reply(&metadata))));
             script.push((SECOND_BLOCK.to_vec(), packets(&encode_reply(&[0; 96]))));
+            read_start_bank(&mut script);
             dsp(&mut script, true);
             if cancel {
                 read_preset(&mut script, 4);
@@ -1197,7 +1204,6 @@ mod editor_library {
             } else {
                 let completed = result.unwrap().unwrap();
                 assert_eq!(completed.library.presets.len(), 60);
-                assert_eq!(completed.name_match, Preset::all().last());
             }
             session.link.assert_finished();
         }

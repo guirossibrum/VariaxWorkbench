@@ -390,6 +390,8 @@ The `podxt device-locker` group commands are `drop-device-group` for swaps, `dro
 
 Variax session selectors use zero-based positions. A Get or Send without a slot copies the bank's model entries. `variax library select-folder BANK` also supports empty folders. `variax library convert FILE --confirm` writes an unlocked copy of the active fixed bundle. Use `variax extract BANK SLOT FILE` for a single manually named model.
 
+The Variax Follow draft baseline reports the startup bank-match result and match count, with zero-based bank and slot when identified. Missing, duplicated and ambiguous matches remain unselected; the session log records the match classification and count without bank or preset names ([#571](https://github.com/guirossibrum/VariaxWorkbench/issues/571)).
+
 In Session, open two libraries with separate `open variax FILE` commands.
 Use `tab ID` to work on either library and `close` to resolve that
 library's draft. These commands cover the attached and detached browser

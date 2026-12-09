@@ -192,6 +192,12 @@ pub(in crate::cli_device) enum Event {
         read: usize,
         total: usize,
     },
+    StartupSelection {
+        bank_match: &'static str,
+        matches: Option<u8>,
+        bank: Option<u8>,
+        slot: Option<u8>,
+    },
     CurrentTone {
         name: String,
     },
@@ -316,6 +322,28 @@ impl fmt::Display for Event {
             Self::BaselineProgress { read, total } => {
                 write!(f, "Reading guitar library: program {read} of {total}")
             }
+            Self::StartupSelection {
+                bank_match,
+                matches,
+                bank,
+                slot,
+            } => match (bank, slot, matches) {
+                (Some(bank), Some(slot), _) => {
+                    write!(f, "Guitar startup: bank {bank}, slot {slot}")
+                }
+                (Some(bank), None, Some(0)) => write!(
+                    f,
+                    "Guitar startup: bank {bank}, edited; move the selector to identify a slot"
+                ),
+                (Some(bank), None, _) => write!(
+                    f,
+                    "Guitar startup: bank {bank}, slot ambiguous; move the selector to identify it"
+                ),
+                _ => write!(
+                    f,
+                    "Guitar startup: bank {bank_match}; move the selector to identify it"
+                ),
+            },
             Self::CurrentTone { name } => write!(f, "Playing tone {name:?}"),
             Self::Tuner {
                 note: Some(note),
@@ -554,13 +582,39 @@ impl Stream {
                         }
                         let now = session.link.elapsed();
                         if !drafts.borrow().is_ready() {
-                            drafts.borrow_mut().download_baseline(
+                            let startup = drafts.borrow_mut().download_baseline(
                                 session,
                                 &stopping,
                                 |read, total| {
                                     publish.borrow_mut()(Event::BaselineProgress { read, total });
                                 },
                             )?;
+                            if let Some(selection) = startup {
+                                use line6_devices::family::variax::editor_library::StartupSelection;
+                                trace.variax_startup_selection(selection);
+                                let (bank_match, matches, bank, slot) = match selection {
+                                    StartupSelection::Unknown => ("missing", None, None, None),
+                                    StartupSelection::DuplicateBank => {
+                                        ("duplicate", None, None, None)
+                                    }
+                                    StartupSelection::Bank {
+                                        bank,
+                                        matches,
+                                        slot,
+                                    } => (
+                                        "unique",
+                                        Some(matches),
+                                        Some(bank),
+                                        slot.map(|slot| slot.slot()),
+                                    ),
+                                };
+                                publish.borrow_mut()(Event::StartupSelection {
+                                    bank_match,
+                                    matches,
+                                    bank,
+                                    slot,
+                                });
+                            }
                             if let Some(preset) = latest.get() {
                                 if drafts.borrow().is_standalone()
                                     || drafts

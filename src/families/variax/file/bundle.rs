@@ -223,7 +223,7 @@ impl BundleFile {
         }
         out
     }
-    pub(super) fn with_renamed_bank(&self, bank_index: usize, name: &str) -> Result<Self, String> {
+    pub fn with_renamed_bank(&self, bank_index: usize, name: &str) -> Result<Self, String> {
         let bank = self
             .banks
             .get(bank_index)
