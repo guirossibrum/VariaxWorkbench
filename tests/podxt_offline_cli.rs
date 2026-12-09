@@ -2564,3 +2564,35 @@ fn effect_percent_cli_clips_finite_inputs_and_keeps_the_source() {
         }
     }
 }
+
+#[test]
+fn compressor_db_cli_clips_to_original_ranges() {
+    let temp = tempfile::tempdir().unwrap();
+    let input = temp.path().join("input.l6t");
+    success(cli(["new-tone", input.to_str().unwrap()]));
+    let before = fs::read(&input).unwrap();
+    for (key, value, expected) in [
+        ("COMP_GAIN", "-5", 0.0_f32),
+        ("COMP_GAIN", "8", 0.5),
+        ("COMP_GAIN", "20", 1.0),
+        ("COMP_THRESH", "-80", 0.0),
+        ("COMP_THRESH", "-31.5", 0.5),
+        ("COMP_THRESH", "5", 1.0),
+    ] {
+        let output = temp.path().join(format!("{key}-{value}.l6t"));
+        success(cli([
+            "edit",
+            input.to_str().unwrap(),
+            output.to_str().unwrap(),
+            "--set",
+            key,
+            value,
+        ]));
+        let tone = PodTone::parse(fs::read(output).unwrap()).unwrap();
+        assert_eq!(
+            tone.editor_control(key, 0).unwrap().bits,
+            Some(expected.to_bits())
+        );
+        assert_eq!(fs::read(&input).unwrap(), before);
+    }
+}

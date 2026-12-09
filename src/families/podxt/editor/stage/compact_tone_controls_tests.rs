@@ -1189,3 +1189,27 @@ fn effect_percent_gui_clips_typed_values_to_original_endpoints() {
         }
     }
 }
+
+#[test]
+fn compressor_db_gui_clips_to_original_ranges() {
+    for (key, button, input, expected) in [
+        ("COMP_GAIN", "stage-comp-gain", "20", 1.0_f32),
+        ("COMP_GAIN", "stage-comp-gain", "-5", 0.0),
+        ("COMP_THRESH", "stage-comp-thresh", "5", 1.0),
+        ("COMP_THRESH", "stage-comp-thresh", "-80", 0.0),
+    ] {
+        let mut tone = PodTone::new_podxt_tone("Compressor dB").unwrap();
+        tone.set_table_parameter("COMP_ENABLE", 1).unwrap();
+        tone.set_table_parameter(key, 0.5_f32.to_bits()).unwrap();
+        let mut gui = StageGui::new(VIEWPORTS[0], vec![tone]);
+        gui.app.podxt_mut().stage.block = Block::Comp;
+        gui.frame(vec![]);
+        let dial = gui.app.podxt().pod_buttons[button].center();
+        gui.frame(vec![Event::PointerMoved(dial), pointer(dial, true)]);
+        gui.frame(vec![pointer(dial, false)]);
+        gui.key(Key::Enter);
+        gui.frame(vec![Event::Text(input.into())]);
+        gui.key(Key::Enter);
+        assert_eq!(gui.bits(0, key), Some(expected.to_bits()), "{key} {input}");
+    }
+}

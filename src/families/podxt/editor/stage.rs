@@ -2599,6 +2599,17 @@ impl PodxtEditor {
                             self.pod_buttons
                                 .insert("stage-fx-percent", output.response.rect);
                         }
+                        #[cfg(test)]
+                        if row.parameter.key == "COMP_GAIN" || row.parameter.key == "COMP_THRESH" {
+                            self.pod_buttons.insert(
+                                if row.parameter.key == "COMP_GAIN" {
+                                    "stage-comp-gain"
+                                } else {
+                                    "stage-comp-thresh"
+                                },
+                                output.response.rect,
+                            );
+                        }
                         let streaming = self.streams_stage_drags(index);
                         if stage_drag_active(&output.response) {
                             self.parameter_panel.slider = Some((index, selector, current));

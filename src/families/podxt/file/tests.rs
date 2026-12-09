@@ -12300,3 +12300,28 @@ fn effect_percent_clipping_follows_each_source_catalog_layout() {
     }
     assert!(checked >= 200, "only {checked} percent layout rows checked");
 }
+
+#[test]
+fn compressor_db_ranges_clip_and_map_like_original_editor() {
+    let tone = PodTone::new_podxt_tone("Compressor dB").unwrap();
+    for (key, min, max) in [("COMP_GAIN", 0.0, 16.0), ("COMP_THRESH", -63.0, 0.0)] {
+        let control = tone.editor_control(key, 15).unwrap();
+        assert_eq!(control.display_range(), Some([min, max]));
+        for (value, expected) in [
+            (min - 10.0, 0.0_f32),
+            ((min + max) / 2.0, 0.5),
+            (max + 10.0, 1.0),
+        ] {
+            let bits = control.bits_from_display(value).unwrap();
+            assert_eq!(bits, expected.to_bits(), "{key} {value}");
+            assert_eq!(
+                control.displayed(bits),
+                Some(min + f64::from(expected) * (max - min))
+            );
+            let mut edited = tone.clone();
+            edited.set_table_parameter(key, bits).unwrap();
+            assert_eq!(edited.editor_control(key, 15).unwrap().bits, Some(bits));
+        }
+        assert!(control.bits_from_display(f64::NAN).is_none());
+    }
+}

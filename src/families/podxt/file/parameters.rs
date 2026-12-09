@@ -458,11 +458,13 @@ impl PodControl<'_> {
         if !shown.is_finite() {
             return None;
         }
-        // Line 6 Edit's percent parser clips these admitted fields through
-        // L6ValueRange.DeNormalize(..., true).
+        // Percent fields use L6ValueRange.DeNormalize; compressor dB fields
+        // use L6RangeFormat.TranslateFromDisplayedValue with clipping enabled.
         let shown = if matches!(
             self.parameter.key.as_str(),
             "VOL_PEDAL_MIN"
+                | "COMP_GAIN"
+                | "COMP_THRESH"
                 | "DRIVE"
                 | "BASS"
                 | "MID"
