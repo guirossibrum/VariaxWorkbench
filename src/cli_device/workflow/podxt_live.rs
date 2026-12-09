@@ -4,7 +4,7 @@ use super::{Failure, State, Trace};
 use crate::{
     attachment_key::AttachmentKey,
     hardware_gates::PodxtEditorWrite,
-    podxt_ordered::{AfterExchange, RetainedLifecycle, StandaloneIngress},
+    podxt_ordered::{AfterExchange, ChannelGeneration, RetainedLifecycle, StandaloneIngress},
 };
 use line6_devices::{
     family::podxt::{EditorBuffer, controls::direct_edit},
@@ -28,24 +28,47 @@ pub(in crate::cli_device) struct LiveHandle {
 }
 
 impl LiveHandle {
-    /// Submit an ordinary direct edit through the same gate and ordered link.
+    /// Submit a direct edit only against the generation of its observed buffer.
     pub fn submit<T: Send + 'static>(
         &self,
+        generation: ChannelGeneration,
         run: impl FnOnce(&mut Session<'_, &mut dyn Link>) -> Result<T, String> + Send + 'static,
     ) -> Result<T, Failure> {
         direct_edit::admission().map_err(Failure::refused)?;
         PodxtEditorWrite::run(|| {
-            self.ingress
+            let ticket = self
+                .ingress
                 .ordered
-                .submit_retained(
-                    &self.attachment,
+                .submit_guarded_retained(
+                    generation.clone(),
                     PodxtEditorWrite,
                     Some(self.trace.clone()),
-                    Duration::from_secs(2),
-                    || false,
                     move |session, _| run(session).map(AfterExchange::Retain),
                 )
-                .ok_or_else(|| "The retained PODxt receiver is unavailable.".to_string())?
+                .ok_or_else(|| "The retained PODxt receiver is unavailable.".to_string())?;
+            loop {
+                match ticket.try_result() {
+                    Err(mpsc::TryRecvError::Empty) => std::thread::sleep(Duration::from_millis(10)),
+                    Err(mpsc::TryRecvError::Disconnected) | Ok(None) => {
+                        return Err("The retained PODxt receiver stopped before completion.".into());
+                    }
+                    Ok(Some(result)) => {
+                        let value = result?;
+                        if self
+                            .ingress
+                            .ordered
+                            .channel_generation(&self.attachment)
+                            .as_ref()
+                            != Some(&generation)
+                        {
+                            return Err(
+                                "The PODxt channel or attachment changed before completion.".into(),
+                            );
+                        }
+                        return Ok(value);
+                    }
+                }
+            }
         })
         .map_err(|detail| Failure {
             state: State::Incomplete,

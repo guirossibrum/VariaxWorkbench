@@ -37,6 +37,12 @@ use crate::session_log::{
 
 type MidiSession<'a, 'link> = Session<'a, &'link mut dyn Link>;
 type Complete = Box<dyn FnOnce(CompletionBoundary)>;
+type InitialHook<'a> = &'a mut dyn FnMut(&mut MidiSession<'_, '_>) -> Result<(), String>;
+type PumpOptions<'a, 'b, 'c, Idle> = (
+    Option<&'a dyn Fn(Notice)>,
+    Idle,
+    Option<(InitialHook<'b>, &'c mut Option<String>)>,
+);
 type Run<O> = Box<
     dyn FnOnce(
             Option<(&mut MidiSession<'_, '_>, &SaveListener<O>)>,
@@ -865,7 +871,7 @@ impl<O: SaveOwner + 'static> ReceiverFor<'_, O> {
             yield_requested,
             revalidate,
             finish,
-            (None, idle),
+            (None, idle, None),
         )
     }
 
@@ -880,6 +886,26 @@ impl<O: SaveOwner + 'static> ReceiverFor<'_, O> {
         revalidate: impl Fn() -> Result<(), String>,
         finish: impl FnOnce(L) -> Result<(), String>,
     ) -> Result<(), String> {
+        self.run_unaccompanied_with_initial(
+            link,
+            cancelled,
+            yield_requested,
+            revalidate,
+            finish,
+            None,
+        )
+    }
+
+    /// Run an initial exchange on the observing session before publishing an offer.
+    pub fn run_unaccompanied_with_initial<L: Link>(
+        self,
+        link: L,
+        cancelled: impl Fn() -> bool,
+        yield_requested: impl Fn() -> bool,
+        revalidate: impl Fn() -> Result<(), String>,
+        finish: impl FnOnce(L) -> Result<(), String>,
+        initial: Option<InitialHook<'_>>,
+    ) -> Result<(), String> {
         let owner = self.dispatch.own_receiver(self.attachment);
         let requested = || owner.close.requested.load(Ordering::Acquire);
         let complete = |result: Result<(), String>| {
@@ -890,6 +916,7 @@ impl<O: SaveOwner + 'static> ReceiverFor<'_, O> {
             return complete(self.close_unstarted(link, finish));
         }
         let mut release = Ok(());
+        let mut initial_error = None;
         self.pump(
             link,
             || requested() || cancelled(),
@@ -899,9 +926,20 @@ impl<O: SaveOwner + 'static> ReceiverFor<'_, O> {
                 release = finish(link);
                 release.clone()
             },
-            (None, || Ok(false)),
+            (
+                None,
+                || Ok(false),
+                initial.map(|hook| (hook, &mut initial_error)),
+            ),
         );
-        complete(release)
+        let result = match (initial_error, release) {
+            (Some(error), Err(cleanup)) => {
+                Err(format!("{error} Checked release also failed: {cleanup}"))
+            }
+            (Some(error), Ok(())) => Err(error),
+            (None, release) => release,
+        };
+        complete(result)
     }
 
     /// Drive ALSA on the current thread and run interface 1 on a child
@@ -987,7 +1025,7 @@ impl<O: SaveOwner + 'static> ReceiverFor<'_, O> {
                     };
                     release.clone()
                 },
-                (Some(&companion.presence), || Ok(false)),
+                (Some(&companion.presence), || Ok(false), None),
             );
             complete(release)
         })
@@ -1013,10 +1051,12 @@ impl<O: SaveOwner + 'static> ReceiverFor<'_, O> {
         yield_requested: impl Fn() -> bool,
         revalidate: impl Fn() -> Result<(), String>,
         finish: impl FnOnce(L) -> Result<(), String>,
-        (forward_presence, mut idle): (
-            Option<&dyn Fn(Notice)>,
+        (forward_presence, mut idle, initial): PumpOptions<
+            '_,
+            '_,
+            '_,
             impl FnMut() -> Result<bool, String>,
-        ),
+        >,
     ) -> Vec<Notice> {
         let stopping = || cancelled() || yield_requested();
         let _withdraw = Withdraw(self.dispatch);
@@ -1040,6 +1080,23 @@ impl<O: SaveOwner + 'static> ReceiverFor<'_, O> {
         self.dispatch
             .channel_generation
             .fetch_add(1, Ordering::AcqRel);
+        if let Some((hook, initial_error)) = initial {
+            observe.passive.set(false);
+            let result = hook(&mut session);
+            observe.passive.set(true);
+            if let Err(error) = result {
+                session.receive_gap();
+                self.dispatch.withdraw();
+                *initial_error = Some(error.clone());
+                return self.release(
+                    link,
+                    finish,
+                    None,
+                    Err(error),
+                    observe.presence.into_inner(),
+                );
+            }
+        }
         if !stopping() && self.saves.covers_stream() && !self.pending_reply.load(Ordering::Acquire)
         {
             self.dispatch.advertise(self.attachment, &send);
@@ -1739,6 +1796,66 @@ mod tests {
         fn pause(&mut self, _: Duration) {
             panic!("this handoff does not run a protocol exchange")
         }
+    }
+
+    #[test]
+    fn initial_hook_observes_changes_before_offer_and_closes_on_error() {
+        struct NoticeLink;
+        impl Link for NoticeLink {
+            fn path(&self) -> line6_devices::session::Path {
+                line6_devices::session::Path::PodxtMidi
+            }
+            fn write(&mut self, _: &[u8]) -> Result<(), String> {
+                panic!("no writes")
+            }
+            fn read(&mut self, _: Duration) -> Result<Option<Vec<u8>>, String> {
+                Ok(Some(vec![0xc0, 1]))
+            }
+            fn elapsed(&self) -> Duration {
+                Duration::ZERO
+            }
+            fn pause(&mut self, _: Duration) {
+                panic!("no pause")
+            }
+        }
+        let key = AttachmentKey {
+            path: "fake".into(),
+            address: Some(2),
+            generation: 1,
+            registry_id: None,
+            standalone_variax: false,
+        };
+        let ingress = Arc::new(PodxtSaveIngress::default());
+        let saves = ingress.begin();
+        let pending = AtomicBool::new(false);
+        let closed = std::sync::atomic::AtomicUsize::new(0);
+        let mut hook = |session: &mut MidiSession<'_, '_>| {
+            assert!(!ingress.ordered.ready(&key));
+            let before = ingress.ordered.capture_owner_generation(&key);
+            session.poll(Duration::ZERO)?;
+            assert_ne!(before, ingress.ordered.capture_owner_generation(&key));
+            Err("initial read superseded".into())
+        };
+        let result = Receiver {
+            attachment: &key,
+            dispatch: &ingress.ordered,
+            saves: &saves,
+            pending_reply: &pending,
+        }
+        .run_unaccompanied_with_initial(
+            NoticeLink,
+            || false,
+            || false,
+            || Ok(()),
+            |_| {
+                closed.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+            Some(&mut hook),
+        );
+        assert_eq!(result, Err("initial read superseded".into()));
+        assert_eq!(closed.load(Ordering::SeqCst), 1);
+        assert!(!ingress.ordered.ready(&key));
     }
 
     #[test]
