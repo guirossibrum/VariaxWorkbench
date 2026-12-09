@@ -22,12 +22,23 @@ pub(super) struct Probe {
     worker: JoinHandle<Result<StartupSelection, String>>,
 }
 
+#[cfg_attr(
+    not(any(test, target_os = "linux", target_os = "macos")),
+    allow(dead_code)
+)]
+struct PendingSend {
+    key: DeviceKey,
+    dirty: bool,
+    outcome: Option<Result<(), String>>,
+}
+
 #[derive(Default)]
 pub(super) struct State {
     key: Option<DeviceKey>,
     known: Option<Preset>,
     snapshot: Option<Snapshot>,
     probe: Option<Probe>,
+    send: Option<PendingSend>,
 }
 
 impl State {
@@ -62,6 +73,9 @@ impl State {
         {
             probe.stop.store(true, std::sync::atomic::Ordering::Release);
         }
+        if self.key != key {
+            self.send = None;
+        }
         self.key = key;
     }
 
@@ -74,6 +88,13 @@ impl State {
             probe.stop.store(true, Ordering::Release);
         }
         self.snapshot = None;
+        self.send = None;
+    }
+
+    pub(super) fn finish_send(&mut self, result: Result<(), String>) {
+        if let Some(send) = &mut self.send {
+            send.outcome = Some(result);
+        }
     }
 
     #[cfg(test)]
@@ -122,6 +143,31 @@ impl VariaxEditor {
         use line6_devices::family::variax::editor_library::identify_reconnected;
         use variax_workbench::session_log::VariaxReconnectCase;
         if !self.reconnect.pending() {
+            return ReconnectProgress::Complete;
+        }
+        if let Some(send) = self.reconnect.send.as_mut() {
+            let Some(outcome) = send.outcome.take() else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+                return ReconnectProgress::Waiting;
+            };
+            let key = send.key.clone();
+            let dirty = send.dirty;
+            self.reconnect.send = None;
+            if self.reconnect.key.as_ref() != Some(&key) {
+                return ReconnectProgress::Failed(
+                    "Guitar disconnected during reconnect send.".into(),
+                );
+            }
+            if let Err(error) = outcome {
+                return ReconnectProgress::Failed(error);
+            }
+            self.accept_reconnected_library(&key);
+            trace.variax_reconnect(if dirty {
+                VariaxReconnectCase::AppChangedDirty
+            } else {
+                VariaxReconnectCase::AppChangedClean
+            });
+            self.reconnect.snapshot = None;
             return ReconnectProgress::Complete;
         }
         if self
@@ -236,6 +282,18 @@ impl VariaxEditor {
             changed,
             dirty,
         );
+        if let Decision::AppChanged { position, dirty } = decision {
+            if let Err(error) = self.start_reconnect_selection(position, dirty, trace.clone()) {
+                return ReconnectProgress::Failed(error);
+            }
+            self.reconnect.send = Some(PendingSend {
+                key: probe.key,
+                dirty,
+                outcome: None,
+            });
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            return ReconnectProgress::Waiting;
+        }
         self.accept_reconnected_library(&probe.key);
         let case = match decision {
             Decision::DifferentGuitar => VariaxReconnectCase::DifferentOrUnconfirmed,
@@ -253,20 +311,7 @@ impl VariaxEditor {
                     VariaxReconnectCase::GuitarChanged
                 }
             }
-            Decision::AppChanged { position, dirty } => {
-                let position = (usize::from(position.bank()), usize::from(position.slot()));
-                self.live_select_explicit(position, diagnostics::WidgetInput::Other, trace.clone());
-                if !self.live_edit.selecting() {
-                    return ReconnectProgress::Failed(
-                        "Could not send the offline selection to the guitar.".into(),
-                    );
-                }
-                if dirty {
-                    VariaxReconnectCase::AppChangedDirty
-                } else {
-                    VariaxReconnectCase::AppChangedClean
-                }
-            }
+            Decision::AppChanged { .. } => unreachable!("send handled above"),
         };
         trace.variax_reconnect(case);
         self.reconnect.snapshot = None;
