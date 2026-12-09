@@ -1311,6 +1311,9 @@ impl VariaxEditor {
         // current model saves the knob position. This is an incoming edit.
         if document.selected_preset().is_some_and(|preset| {
             preset.is_legacy_electric()
+                && preset
+                    .parameter(WIRING, 0x200005)
+                    .is_some_and(|p| p.value_type == 0 && p.bits == 1)
                 && preset.edit_availability(WIRING, Some(0x200004)).is_ok()
                 && preset
                     .parameter(WIRING, 0x200004)
@@ -1323,6 +1326,12 @@ impl VariaxEditor {
                 Ok(_) => {}
                 Err(error) => self.follow.error = Some(error),
             }
+        }
+    }
+
+    pub(super) fn backfill_observed_tone(&mut self) {
+        if let Some((value, _)) = self.follow.snapshot.tone {
+            self.follow_tone_position(value);
         }
     }
 
@@ -2045,6 +2054,44 @@ mod tests {
             assert_eq!(row["action"]["input"], "pointer");
             assert_eq!(row["disposition"], outcome);
         }
+    }
+
+    #[test]
+    fn observed_tone_is_gated_and_backfilled_only_when_available() {
+        let (ctx, mut app) = app();
+        let editor = app.variax_mut();
+        refresh_tests::attach(editor);
+        refresh_tests::download(editor, &ctx);
+        editor.change(|p| {
+            p.set_parameter(WIRING, 0x200005, 0, 1)?;
+            p.set_parameter(WIRING, 0x200004, 1, 0.25_f32.to_bits())?;
+            p.set_parameter(WIRING, 0x200005, 0, 0)
+        });
+        let position = |editor: &super::super::VariaxEditor| {
+            editor
+                .document
+                .as_ref()
+                .unwrap()
+                .preset()
+                .parameter(WIRING, 0x200004)
+                .unwrap()
+                .bits
+        };
+        editor
+            .follow
+            .snapshot
+            .receive(FollowUpdate::TonePosition(64), Instant::now());
+        editor.follow_tone_position(64);
+        assert_eq!(editor.follow.snapshot.tone.unwrap().0, 64);
+        assert_eq!(position(editor), 0.25_f32.to_bits());
+        editor.change(|p| p.set_parameter(WIRING, 0x200005, 0, 1));
+        editor.backfill_observed_tone();
+        assert_eq!(position(editor), (64.0_f32 / 127.0).to_bits());
+        editor.follow_tone_position(127);
+        assert_eq!(position(editor), 1.0_f32.to_bits());
+        editor.follow.snapshot.tone = None;
+        editor.backfill_observed_tone();
+        assert_eq!(position(editor), 1.0_f32.to_bits());
     }
 
     #[test]
