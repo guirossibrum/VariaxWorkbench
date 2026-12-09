@@ -3,7 +3,7 @@
 mod primitives;
 mod standalone;
 pub use primitives::{AfterExchange, ChannelGeneration, RetainedCompletion};
-pub use standalone::StandaloneIngress;
+pub use standalone::{RetainedLifecycle, StandaloneIngress};
 
 use crate::attachment_key::AttachmentKey;
 use crate::podxt_notice::{self as notice, Notice, PodxtProgram};
