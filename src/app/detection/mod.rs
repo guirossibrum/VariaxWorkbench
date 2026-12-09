@@ -756,21 +756,20 @@ impl Bridge {
                                 "Guitar identity reply incomplete; checking again.".into();
                         }
                     }
-                    // #565: a silent Mac timed check withdraws previously verified
-                    // guitar proof; initial/discovery silence keeps POD-only startup quiet.
-                    Guitar::Silent
-                        if mac
-                            && (self.last_notice == Some(Notice::Disconnected)
-                                || kind == JobKind::PollLinuxGuitar
-                                    && matches!(
-                                        self.guitar,
-                                        Some((_, GuitarIdentity::Verified(_)))
-                                    )) =>
-                    {
+                    // A single missed timed reply does not invalidate an
+                    // already verified guitar. A real disconnect notice still does.
+                    Guitar::Silent if mac && self.last_notice == Some(Notice::Disconnected) => {
                         self.guitar = None;
                         self.guitar_verification_uncertain = false;
                         self.last_notice = Some(Notice::Disconnected);
                         self.status = "Guitar disconnected".into();
+                    }
+                    Guitar::Silent
+                        if mac
+                            && kind == JobKind::PollLinuxGuitar
+                            && matches!(self.guitar, Some((_, GuitarIdentity::Verified(_)))) =>
+                    {
+                        self.status = "Guitar presence check unanswered; checking again.".into();
                     }
                     Guitar::Silent => {
                         if self.guitar.is_some() {
@@ -2699,6 +2698,9 @@ impl DetectionService {
         let worker_trace = trace.clone();
         let trace_job = job.clone();
         let timed = kind.is_linux_poll();
+        let retain_verified_on_silence = key.registry_id.is_some()
+            && kind == JobKind::PollLinuxGuitar
+            && matches!(bridge.guitar, Some((_, GuitarIdentity::Verified(_))));
         let operation = if timed {
             Operation::TimedCheck(
                 diagnostics::timed_purpose(&job)
@@ -2743,11 +2745,8 @@ impl DetectionService {
                     && let Outcome::Finished { guitar, .. } = &outcome
                 {
                     match guitar {
-                        Guitar::Silent
-                            if trace_job.attachment.registry_id.is_some()
-                                && kind == JobKind::PollLinuxGuitar =>
-                        {
-                            companion.retire_guitar_after_identity();
+                        Guitar::Silent if retain_verified_on_silence => {
+                            // One silent poll does not revoke the current guitar.
                         }
                         Guitar::Silent | Guitar::Incomplete => {
                             companion.withhold_guitar_verification();

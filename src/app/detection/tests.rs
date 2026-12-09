@@ -460,9 +460,7 @@ fn mac_intermediate_readiness_rejects_stale_and_cancelled_observations() {
 
 #[cfg(feature = "usb")]
 #[test]
-fn mac_companion_silent_poll_disconnects_and_later_reverifies() {
-    // Owner decision #565: only a previously verified Mac timed check
-    // disconnects; a silent optional-guitar discovery remains quiet.
+fn mac_companion_silent_poll_keeps_verified_guitar_and_later_reverifies() {
     let (mut service, _, job, now) = in_flight(JobKind::PollLinuxGuitar);
     let profiles = super::super::registry::DEVICE_PROFILES;
     let complete = |service: &mut DetectionService, guitar| {
@@ -487,11 +485,16 @@ fn mac_companion_silent_poll_disconnects_and_later_reverifies() {
         .unwrap()
         .clone();
     complete(&mut service, Guitar::Silent);
-    assert!(!service.known.contains_key(&old_key));
+    assert_eq!(
+        service.known[&old_key].support,
+        DeviceSupport::Verified("3.10")
+    );
     let bridge = service.bridge_mut(&job.attachment).unwrap();
     assert_eq!(bridge.pod, Some("3.01"));
-    assert!(bridge.guitar.is_none());
-    assert_eq!(bridge.last_notice, Some(Notice::Disconnected));
+    assert!(matches!(
+        bridge.guitar,
+        Some((_, GuitarIdentity::Verified("3.10")))
+    ));
     assert_eq!(
         bridge.linux_guitar_watch.deadline(),
         Some(now + LINUX_GUITAR_ABSENT_INTERVAL)

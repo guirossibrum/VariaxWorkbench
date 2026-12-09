@@ -1132,6 +1132,28 @@ mod preparation_observation_tests {
     use std::{cell::RefCell, rc::Rc};
 
     #[test]
+    fn mac_interface_preparation_has_no_settle_step_before_first_request() {
+        let calls = RefCell::new(Vec::new());
+        let mut claimed = false;
+        prepare_interface(
+            RouteClass::MacPodxtInterrupt,
+            &mut claimed,
+            || {
+                calls.borrow_mut().push("claim");
+                Ok(())
+            },
+            || {
+                calls.borrow_mut().push("alternate");
+                Ok(())
+            },
+        )
+        .unwrap();
+        calls.borrow_mut().push("first request");
+        assert!(claimed);
+        assert_eq!(*calls.borrow(), ["claim", "alternate", "first request"]);
+    }
+
+    #[test]
     fn injected_preparation_failures_preserve_claim_state_and_attempt_order() {
         for claim_fails in [true, false] {
             let records = Rc::new(RefCell::new(Vec::new()));
