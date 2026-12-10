@@ -2202,7 +2202,7 @@ fn compact_twelve_string_extreme_captions_fit_their_cells() {
                 let cell = app.variax().tuning_widgets[name];
                 assert!(
                     output.shapes.iter().any(|shape| {
-                        glyph_bounds(&shape.shape, "-100 cents").is_some_and(|bounds| {
+                        glyph_bounds(&shape.shape, "-100").is_some_and(|bounds| {
                             cell.expand(0.5).contains_rect(bounds)
                                 && shape.clip_rect.contains_rect(bounds)
                         })

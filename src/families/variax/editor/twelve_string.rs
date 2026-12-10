@@ -26,11 +26,12 @@ impl Control {
         }
     }
 
+    // Workbench's L6VariaxEditor sets StripFormat on both 8-point value labels.
     fn caption(self, value: f64) -> String {
         match self {
-            Self::Mix => self.entry().display(value),
-            Self::Detune if value.round() == 0.0 => "0 cents".into(),
-            Self::Detune => format!("{value:+.0} cents"),
+            Self::Mix => self.entry().display(value).trim_end_matches('%').to_owned(),
+            Self::Detune if value.round() == 0.0 => "0".into(),
+            Self::Detune => format!("{value:+.0}"),
         }
     }
 
@@ -58,8 +59,8 @@ impl VariaxEditor {
         let scale = band.scale;
         let painter = ui.painter().clone();
         let columns = [
-            (Control::Mix, MIX, 0.0, 28.0),
-            (Control::Detune, DETUNE, 30.0, 39.0),
+            (Control::Mix, MIX, 0.0, 33.0),
+            (Control::Detune, DETUNE, 35.0, 34.0),
         ];
         for (control, base, x, width) in columns {
             painter.text(
@@ -69,7 +70,7 @@ impl VariaxEditor {
                 ),
                 egui::Align2::CENTER_CENTER,
                 control.label(),
-                egui::FontId::proportional(7.0 * scale),
+                egui::FontId::proportional(8.0 * scale),
                 theme::MUTED,
             );
             for (row, rect) in tuning.rows.iter().zip(rows) {
@@ -107,7 +108,14 @@ impl VariaxEditor {
                 },
             )
             .inner
-            .on_hover_text("Reset all 12-string detune amounts to zero");
+            .on_hover_text("Zero detune — Reset all 12-string detune amounts to zero");
+        reset.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::WidgetType::Button,
+                editable && (DETUNE..DETUNE + 6).all(|id| self.tuning_parameter(id, 1)),
+                "Zero detune",
+            )
+        });
         if reset.gained_focus() && !ui.clip_rect().contains_rect(reset.rect) {
             reset.scroll_to_me_animation(
                 Some(egui::Align::Center),
@@ -159,7 +167,7 @@ impl VariaxEditor {
                 cell.left_center(),
                 egui::Align2::LEFT_CENTER,
                 "—",
-                egui::FontId::proportional(7.0 * cell.height() / 10.0),
+                egui::FontId::proportional(8.0 * cell.height() / 10.0),
                 theme::DIM,
             );
             return;
@@ -187,7 +195,7 @@ impl VariaxEditor {
         ui.spacing_mut().interact_size = cell.size();
         ui.spacing_mut().button_padding = egui::Vec2::ZERO;
         ui.style_mut().override_font_id =
-            Some(egui::FontId::proportional(7.0 * cell.height() / 10.0));
+            Some(egui::FontId::proportional(8.0 * cell.height() / 10.0));
         let mut value = stored;
         let format = control.entry();
         let response = ui
@@ -252,7 +260,7 @@ impl VariaxEditor {
                 cell.left_center() + egui::vec2(10.0 * scale, 0.0),
                 egui::Align2::LEFT_CENTER,
                 control.caption(value),
-                egui::FontId::proportional(6.0 * scale),
+                egui::FontId::proportional(8.0 * scale),
                 theme::MUTED,
             );
         }

@@ -1688,10 +1688,11 @@ mod tests {
                 output
                     .shapes
                     .iter()
-                    .any(|shape| contains_title(&shape.shape, expected))
+                    .any(|shape| contains_title(&shape.shape, expected)),
+                "missing {expected:?}"
             );
         };
-        contains(frame(&mut app, vec![]), "+12 cents");
+        contains(frame(&mut app, vec![]), "+12");
         let pos = app.variax().tuning_widgets["Low E detune"].center();
         let pointer = |pos, pressed| egui::Event::PointerButton {
             pos,
@@ -1715,7 +1716,7 @@ mod tests {
                 modifiers: egui::Modifiers::NONE,
             }],
         );
-        contains(frame(&mut app, vec![]), "+12 cents");
+        contains(frame(&mut app, vec![]), "+12");
         assert_eq!(app.variax().document.as_ref().unwrap().as_bytes(), before);
         let output = frame(&mut app, vec![]);
         assert!(
