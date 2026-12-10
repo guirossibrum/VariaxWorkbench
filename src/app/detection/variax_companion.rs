@@ -365,6 +365,7 @@ impl Dispatch {
         rig: &DeviceLock,
         cancelled: &dyn Fn() -> bool,
         verified: bool,
+        trace: &TraceOperation,
     ) -> Result<Option<Notice>, String> {
         use line6_devices::session::{Link, Quiet, Session};
         use variax_workbench::{
@@ -419,7 +420,7 @@ impl Dispatch {
             let mut session =
                 Session::new(&mut link as &mut dyn Link, &VariaxFollowPolicy, &mut quiet);
             session.log_packets = false;
-            self.pump_passive(&mut session, &stopping, verified)
+            self.pump_passive(&mut session, &stopping, verified, trace)
         })();
         let release = link.finish();
         match (result, release) {
@@ -440,10 +441,12 @@ impl Dispatch {
         session: &mut line6_devices::session::Session<L>,
         stopping: &dyn Fn() -> bool,
         mut verified: bool,
+        trace: &TraceOperation,
     ) -> Result<Option<Notice>, String> {
         use line6_devices::family::variax::{self, FollowUpdate};
         let mut next = session.link.elapsed() + variax::FOLLOW_PRESENCE_INTERVAL;
         let mut reported = false;
+        let mut presence_log = variax_workbench::session_log::PresenceLogger::default();
         while !stopping() {
             if verified && session.link.elapsed() >= next {
                 let gate = self.presence_gate();
@@ -451,15 +454,19 @@ impl Dispatch {
                 if !matches!(guard, Some(Err(_))) {
                     let mut disconnected = false;
                     let mut reconnected = false;
-                    let present = variax::check_follow_presence(
-                        session,
-                        stopping,
-                        |update| {
-                            disconnected |= update == FollowUpdate::Disconnected;
-                            reconnected |= update == FollowUpdate::Connected;
-                        },
-                        &mut reported,
-                    )?;
+                    let now = session.link.elapsed();
+                    let route = session.link.route_class().into();
+                    let present = presence_log.check(trace, route, now, stopping, || {
+                        variax::check_follow_presence(
+                            session,
+                            stopping,
+                            |update| {
+                                disconnected |= update == FollowUpdate::Disconnected;
+                                reconnected |= update == FollowUpdate::Connected;
+                            },
+                            &mut reported,
+                        )
+                    })?;
                     if reconnected && !stopping() {
                         return Ok(Some(Notice::Connected));
                     }
@@ -775,8 +782,10 @@ impl Dispatch {
                     let verified = state.guitar.is_some();
                     state.monitor_active = true;
                     drop(state);
-                    let result = TraceOperation::begin(Endpoint::Variax)
-                        .observe_device(|| self.listen_passively(parent, rig, cancelled, verified));
+                    let trace = TraceOperation::begin(Endpoint::Variax);
+                    let result = trace.observe_device(|| {
+                        self.listen_passively(parent, rig, cancelled, verified, &trace)
+                    });
                     state = self.state.lock().expect("Variax companion");
                     state.monitor_active = false;
                     match result {
@@ -959,7 +968,12 @@ mod tests {
             let mut session = Session::new(&mut wire, &ReadOnly, &mut quiet);
             assert_eq!(
                 dispatch
-                    .pump_passive(&mut session, &|| false, true)
+                    .pump_passive(
+                        &mut session,
+                        &|| false,
+                        true,
+                        &TraceOperation::begin(Endpoint::Variax)
+                    )
                     .unwrap(),
                 Some(Notice::Connected)
             );
@@ -983,7 +997,12 @@ mod tests {
             let mut session = Session::new(&mut wire, &ReadOnly, &mut quiet);
             assert_eq!(
                 dispatch
-                    .pump_passive(&mut session, &|| false, true)
+                    .pump_passive(
+                        &mut session,
+                        &|| false,
+                        true,
+                        &TraceOperation::begin(Endpoint::Variax)
+                    )
                     .unwrap(),
                 Some(Notice::Connected)
             );
@@ -1012,7 +1031,12 @@ mod tests {
             let mut session = Session::new(&mut wire, &ReadOnly, &mut quiet);
             assert_eq!(
                 dispatch
-                    .pump_passive(&mut session, &|| false, true)
+                    .pump_passive(
+                        &mut session,
+                        &|| false,
+                        true,
+                        &TraceOperation::begin(Endpoint::Variax)
+                    )
                     .unwrap(),
                 Some(Notice::Connected)
             );

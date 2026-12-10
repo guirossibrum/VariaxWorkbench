@@ -482,7 +482,14 @@ pub fn check_follow_presence<L: Link>(
         if cancelled() {
             return Ok(false);
         }
-        for _ in 0..2 {
+        for attempt in 0..2 {
+            if attempt == 1 {
+                Trace::Identity
+                    .event()
+                    .attempt(2)
+                    .reason(Reason::Silence)
+                    .retry(session);
+            }
             Trace::Identity
                 .event()
                 .send(session, VariaxRequest::Identity, Reason::SendFailed)?;

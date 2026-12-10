@@ -23,6 +23,168 @@ fn profiles_include_named_owner_on_optimized_builds() {
 }
 
 #[test]
+fn presence_logging_summarizes_idle_checks_and_keeps_retry_details() {
+    use line6_devices::{
+        family::variax,
+        gate::{GatePolicy, Operation as GateOperation},
+        session::{Boundary, Link, Path, Quiet, RouteClass, Session, Stage, observe_boundary},
+    };
+    struct Policy;
+    impl GatePolicy for Policy {
+        fn allows(&self, operation: GateOperation) -> bool {
+            operation == GateOperation::VariaxIdentity
+        }
+    }
+    struct RetryWire {
+        now: Duration,
+        requests: usize,
+        reply: Option<Vec<u8>>,
+        reply_on: Option<usize>,
+    }
+    impl Link for RetryWire {
+        fn path(&self) -> Path {
+            Path::VariaxViaPodxt
+        }
+        fn route_class(&self) -> RouteClass {
+            RouteClass::MacVariaxViaPodxtUsb
+        }
+        fn elapsed(&self) -> Duration {
+            self.now
+        }
+        fn pause(&mut self, duration: Duration) {
+            self.now += duration;
+        }
+        fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+            assert_eq!(bytes, line6_devices::identity::REQUEST);
+            self.requests += 1;
+            if self.reply_on == Some(self.requests) {
+                self.reply = Some(crate::identity_stage::guitar_reply());
+            }
+            Ok(())
+        }
+        fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+            self.now += wait;
+            Ok(self.reply.take())
+        }
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().into()), Severity::Trace);
+    let trace = Operation::with_log(&log, Endpoint::Variax);
+    let route = ConnectionRoute::MacVariaxViaPodxtUsb;
+    let mut presence = PresenceLogger::default();
+    for n in 0..=120 {
+        assert!(
+            presence
+                .check(
+                    &trace,
+                    route,
+                    Duration::from_millis(n * 500),
+                    || false,
+                    || {
+                        observe_boundary(
+                            RouteClass::MacVariaxViaPodxtUsb,
+                            Stage::Boundary(Boundary::UsbClaim),
+                            || Ok::<_, String>(()),
+                        )?;
+                        Ok(true)
+                    }
+                )
+                .unwrap()
+        );
+    }
+    let mut wire = RetryWire {
+        now: Duration::ZERO,
+        requests: 0,
+        reply: None,
+        reply_on: Some(2),
+    };
+    let mut quiet = Quiet;
+    let mut session = Session::new(&mut wire, &Policy, &mut quiet);
+    let mut connected = false;
+    assert!(
+        presence
+            .check(
+                &trace,
+                route,
+                Duration::from_millis(60_500),
+                || false,
+                || {
+                    variax::check_follow_presence(&mut session, || false, |_| {}, &mut connected)
+                }
+            )
+            .unwrap()
+    );
+    assert_eq!(wire.requests, 2);
+    let mut wire = RetryWire {
+        now: Duration::ZERO,
+        requests: 0,
+        reply: None,
+        reply_on: None,
+    };
+    let mut session = Session::new(&mut wire, &Policy, &mut quiet);
+    let mut disconnected = false;
+    assert!(
+        !presence
+            .check(
+                &trace,
+                route,
+                Duration::from_millis(61_000),
+                || false,
+                || {
+                    variax::check_follow_presence(
+                        &mut session,
+                        || false,
+                        |update| disconnected |= update == variax::FollowUpdate::Disconnected,
+                        &mut connected,
+                    )
+                }
+            )
+            .unwrap()
+    );
+    assert!(disconnected);
+    assert_eq!(wire.requests, 2);
+    drop(guard);
+    let rows: Vec<Value> = fs::read_to_string(log.status().path.unwrap())
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let summaries: Vec<_> = rows
+        .iter()
+        .filter(|row| row["category"] == "presence_summary")
+        .collect();
+    assert_eq!(summaries.len(), 1, "{rows:?}");
+    assert_eq!(summaries[0]["checks"], 121);
+    assert_eq!(summaries[0]["elapsed_ms"], 60_000);
+    let timed: Vec<_> = rows
+        .iter()
+        .filter(|row| row["category"] == "timed_check")
+        .collect();
+    assert_eq!(
+        timed.len(),
+        5,
+        "one state change plus the retry and failure start/result"
+    );
+    assert!(
+        rows.iter()
+            .any(|row| row["category"] == "transport"
+                && row["observation"]["variax"]["retry"] == true),
+        "retry details must remain visible: {rows:?}"
+    );
+    assert!(
+        timed.iter().any(|row| row["outcome"] == "unverified"),
+        "disconnect must remain visible"
+    );
+    assert!(
+        !rows
+            .iter()
+            .any(|row| row["observation"]["boundary"] == "UsbClaim"),
+        "successful idle detail must be suppressed"
+    );
+}
+
+#[test]
 fn filtering_and_atomic_export_keep_structured_failure_and_preserve_existing_file() {
     let temp = tempfile::tempdir().unwrap();
     let folder = temp.path().join("logs");

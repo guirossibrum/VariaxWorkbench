@@ -11,11 +11,11 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc::{self, SyncSender},
 };
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use variax_workbench::session_log::{
-    ConnectionOutcome, ConnectionReason, ConnectionRoute, ConnectionStage, Disposition, Endpoint,
-    LiveSubmitEvent, Operation, TimedCheckOutcome, TimedCheckPurpose,
+    ConnectionOutcome, ConnectionRoute, ConnectionStage, Disposition, Endpoint, LiveSubmitEvent,
+    Operation, PresenceLogger,
 };
 
 // An idle receive on the shared link must yield promptly to editor sends.
@@ -142,6 +142,7 @@ impl Held {
         self.record_session(ConnectionOutcome::Verified);
         let _armed = Armed(self);
         let mut reported_connected = false;
+        let mut presence_log = PresenceLogger::default();
         let standalone = session.link.route_class().is_variax_usb_interface();
         let interval = if standalone {
             USB_INTERFACE_PRESENCE_INTERVAL
@@ -170,6 +171,7 @@ impl Held {
                             cancelled,
                             &mut publish,
                             &mut reported_connected,
+                            &mut presence_log,
                         )?
                     {
                         break;
@@ -197,8 +199,10 @@ impl Held {
         cancelled: &dyn Fn() -> bool,
         publish: &mut impl FnMut(FollowUpdate),
         reported_connected: &mut bool,
+        presence_log: &mut PresenceLogger,
     ) -> Result<bool, String> {
         let missing = Cell::new(false);
+        let now = session.link.elapsed();
         let mut run = || {
             variax::check_follow_presence(
                 session,
@@ -215,24 +219,7 @@ impl Held {
         };
         let result = if let Some((parent, route)) = &self.trace {
             let trace = parent.child(Endpoint::Variax);
-            let purpose = TimedCheckPurpose::AttachmentPresence;
-            let start = Instant::now();
-            trace.timed_check(*route, purpose, TimedCheckOutcome::Started, None);
-            let result = trace.observe_device(run);
-            let outcome = match &result {
-                Ok(true) => TimedCheckOutcome::Verified,
-                Ok(false) if missing.get() => TimedCheckOutcome::Unverified {
-                    reason: ConnectionReason::VerificationLost,
-                },
-                Ok(false) => TimedCheckOutcome::Cancelled {
-                    reason: ConnectionReason::LeaseLost,
-                },
-                Err(_) => TimedCheckOutcome::Unverified {
-                    reason: ConnectionReason::TransportFailed,
-                },
-            };
-            trace.timed_check(*route, purpose, outcome, Some(start.elapsed()));
-            result
+            presence_log.check(&trace, *route, now, cancelled, run)
         } else {
             run()
         };

@@ -83,6 +83,13 @@ stay individual records (#513). Opens and checked
 release have separate outcomes. Variax protocol phases add bounded family
 operation, reply, reason, retry, ordinal, slot and sweep counts.
 
+The held Variax presence check is an exception: unchanged successful checks
+produce a `presence_summary` about every 60 seconds, with the route, count,
+elapsed time and maximum check duration. The first verified state is logged;
+silence, the same-open resend, cancellation and failure retain their detailed
+transport and timed-check records. These records contain no device payloads
+([#565](https://github.com/guirossibrum/VariaxWorkbench/issues/565), [#598](https://github.com/guirossibrum/VariaxWorkbench/issues/598)).
+
 ## Window events
 
 Workbench and Rig Check record root-window transitions at INFO. Each `window`
