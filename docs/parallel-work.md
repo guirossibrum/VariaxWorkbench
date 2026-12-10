@@ -10,9 +10,14 @@ AC holds the lane queues, assignments, review routing and parked work. Read
 them with `ac report work VariaxWorkbench`; GitHub issues stay the source of
 truth for scope and acceptance. Free-lane selection is the rule below.
 
-Shared files: add one line per delivered item to [status](status.md), and
-touch `Cargo.toml` or `src/lib.rs` only for the wiring your change needs. The
-Gatekeeper reconciles conflicts in shared files during integration.
+Shared files: add one self-contained bullet line per delivered item to
+[status](status.md). Its Git union merge driver retains concurrent additions;
+it can also retain both sides of conflicting edits or deletions, so the
+Gatekeeper must review the merged ledger for duplicates, stale claims and
+correct section placement. Coordinate edits to existing entries, multiline
+blocks, headings and tables rather than relying on union. Touch `Cargo.toml`
+or `src/lib.rs` only for the wiring your change needs. The Gatekeeper
+reconciles conflicts in shared files during integration.
 
 ## Worktrees and delivery
 
