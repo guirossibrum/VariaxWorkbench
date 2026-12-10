@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::fs;
+use std::io;
 use std::path::Path;
 
 const HEADER: &str = "| Script | Purpose | Group | Issue | Used by | Inputs | Status |";
@@ -57,15 +58,45 @@ fn validate(index: &str, entries: &BTreeSet<String>) -> Result<(), String> {
     Ok(())
 }
 
+fn script_entries(scripts: &Path) -> io::Result<BTreeSet<String>> {
+    let mut entries = BTreeSet::new();
+    for entry in fs::read_dir(scripts)? {
+        let entry = entry?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .expect("script name must be UTF-8");
+        if (name == "__pycache__" && entry.file_type()?.is_dir()) || name.ends_with(".pyc") {
+            continue;
+        }
+        entries.insert(name);
+    }
+    Ok(entries)
+}
+
 #[test]
 fn repository_script_index_is_complete() {
     let scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts");
-    let entries = fs::read_dir(&scripts)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
+    let entries = script_entries(&scripts).unwrap();
     let index = fs::read_to_string(scripts.join("README.md")).unwrap();
     validate(&index, &entries).unwrap();
+}
+
+#[test]
+fn ignores_python_caches_but_detects_added_and_removed_scripts() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("one.py"), "").unwrap();
+    fs::create_dir(dir.path().join("__pycache__")).unwrap();
+    fs::write(dir.path().join("one.pyc"), "").unwrap();
+    let table = format!(
+        "{HEADER}\n| --- | --- | --- | --- | --- | --- | --- |\n| `one.py` | Does work. | tool | #1 | manual | committed | active |\n"
+    );
+    assert!(validate(&table, &script_entries(dir.path()).unwrap()).is_ok());
+    fs::write(dir.path().join("new.py"), "").unwrap();
+    assert!(validate(&table, &script_entries(dir.path()).unwrap()).is_err());
+    fs::remove_file(dir.path().join("new.py")).unwrap();
+    fs::remove_file(dir.path().join("one.py")).unwrap();
+    assert!(validate(&table, &script_entries(dir.path()).unwrap()).is_err());
 }
 
 #[test]

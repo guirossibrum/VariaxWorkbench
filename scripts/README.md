@@ -1,6 +1,6 @@
 # Script index
 
-This inventory covers each top-level entry in `scripts/`. Inputs marked local-only require separately obtained materials; no private paths or artifacts are included. `manual` means no tracked caller was found. An active status records current use or retained research, not a claim that a script is part of a release gate.
+This inventory covers each top-level entry in `scripts/`, excluding ignored Python cache directories and bytecode files. Inputs marked local-only require separately obtained materials; no private paths or artifacts are included. `manual` means no tracked caller was found. An active status records current use or retained research, not a claim that a script is part of a release gate.
 
 | Script | Purpose | Group | Issue | Used by | Inputs | Status |
 | --- | --- | --- | --- | --- | --- | --- |
