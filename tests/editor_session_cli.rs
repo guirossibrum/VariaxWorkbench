@@ -682,10 +682,30 @@ fn podxt_pro_fx_loop_has_an_offline_cli_choice_and_typed_log() {
             "open podxt source.l6t\npodxt controls\npodxt edit --choice FXLOOP_ENABLE 1\nquit --discard --confirm\n",
         );
         let pro = product == SharcProduct::PodxtPro;
+        let read_dispositions = || {
+            let mut dispositions = Vec::new();
+            let dir = fixture.path("app-data/test-home/Documents/Rig Check/log");
+            for entry in dir.read_dir().unwrap().map(Result::unwrap) {
+                let path = entry.path();
+                if path.extension().is_some_and(|ext| ext == "jsonl") {
+                    for line in fs::read_to_string(path).unwrap().lines() {
+                        let event: serde_json::Value = serde_json::from_str(line).unwrap();
+                        if event["podxt_file_control"] == "fx_loop_enable" {
+                            dispositions.push(event["disposition"].as_str().unwrap().to_owned());
+                        }
+                    }
+                }
+            }
+            dispositions
+        };
+        let mut first_session_dispositions = Vec::new();
         if pro {
             let text = success(output);
             assert!(text.contains("FXLOOP_ENABLE"));
             assert!(text.contains("Edited PODxt tone."));
+            if DEFAULT_LEVEL == Severity::Trace {
+                first_session_dispositions = read_dispositions();
+            }
         } else {
             let errors = failure(&output);
             assert!(
@@ -731,19 +751,8 @@ fn podxt_pro_fx_loop_has_an_offline_cli_choice_and_typed_log() {
         assert_eq!(fs::read(fixture.path("source.l6t")).unwrap(), bytes);
 
         if DEFAULT_LEVEL == Severity::Trace {
-            let dir = fixture.path("app-data/test-home/Documents/Rig Check/log");
-            let mut dispositions = Vec::new();
-            for entry in dir.read_dir().unwrap().map(Result::unwrap) {
-                let path = entry.path();
-                if path.extension().is_some_and(|ext| ext == "jsonl") {
-                    for line in fs::read_to_string(path).unwrap().lines() {
-                        let event: serde_json::Value = serde_json::from_str(line).unwrap();
-                        if event["podxt_file_control"] == "fx_loop_enable" {
-                            dispositions.push(event["disposition"].as_str().unwrap().to_owned());
-                        }
-                    }
-                }
-            }
+            let mut dispositions = first_session_dispositions;
+            dispositions.extend(read_dispositions());
             let expected = if pro {
                 &["applied"; 3][..]
             } else {
