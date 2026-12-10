@@ -569,7 +569,7 @@ impl FileBrowser {
         }
     }
 
-    fn show_detached(
+    fn show_bass_collection(
         &mut self,
         ui: &mut egui::Ui,
         services: &mut EditorServices<'_>,
@@ -608,6 +608,15 @@ impl FileBrowser {
                 self.bass_view = None;
             }
         }
+        document
+    }
+
+    fn show_detached(
+        &mut self,
+        ui: &mut egui::Ui,
+        services: &mut EditorServices<'_>,
+    ) -> Option<Document> {
+        let mut document = self.show_bass_collection(ui, services);
         if let Some(view) = &self.mixed_view {
             let mut open = true;
             egui::Window::new("Mixed PODxt collection · read only").id(egui::Id::new(("mixed-podxt-collection", services.tab))).vscroll(true).open(&mut open).show(ui.ctx(), |ui| {
