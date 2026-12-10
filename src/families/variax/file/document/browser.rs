@@ -9,6 +9,7 @@ mod platform;
 pub struct LibraryDirectory {
     home: PathBuf,
     current: PathBuf,
+    podxt: bool,
 }
 
 pub struct LibraryEntry {
@@ -21,6 +22,16 @@ impl LibraryDirectory {
         Self {
             current: home.clone(),
             home,
+            podxt: false,
+        }
+    }
+
+    /// File management for the PODxt librarian, using the same native adapters.
+    pub fn podxt(home: PathBuf) -> Self {
+        Self {
+            current: home.clone(),
+            home,
+            podxt: true,
         }
     }
 
@@ -50,7 +61,7 @@ impl LibraryDirectory {
             let entry = entry.map_err(|error| error.to_string())?;
             let kind = entry.file_type().map_err(|error| error.to_string())?;
             let path = entry.path();
-            if kind.is_dir() || kind.is_file() && is_library_file(&path) {
+            if kind.is_dir() || kind.is_file() && self.accepts_file(&path) {
                 visible.push(LibraryEntry {
                     path,
                     directory: kind.is_dir(),
@@ -75,13 +86,29 @@ impl LibraryDirectory {
         let directory = self.check_item(path)?;
         let destination = self.current.join(valid_name(name)?);
         let destination = if directory {
-            destination
+            if self.podxt
+                && let Some(extension) = path.extension()
+            {
+                let mut name = destination.into_os_string();
+                name.push(".");
+                name.push(extension);
+                PathBuf::from(name)
+            } else {
+                destination
+            }
         } else {
             let extension = path
                 .extension()
                 .and_then(|value| value.to_str())
                 .expect("Workbench file extension");
-            super::with_file_extension(destination, extension)
+            if self.podxt {
+                let mut name = destination.into_os_string();
+                name.push(".");
+                name.push(extension);
+                PathBuf::from(name)
+            } else {
+                super::with_file_extension(destination, extension)
+            }
         };
         if destination != path {
             platform::rename(path, &destination)?;
@@ -90,13 +117,21 @@ impl LibraryDirectory {
     }
 
     pub fn delete(&self, paths: &[PathBuf]) -> Result<(), String> {
+        self.delete_with(paths, platform::trash)
+    }
+
+    fn delete_with(
+        &self,
+        paths: &[PathBuf],
+        mut trash: impl FnMut(&Path, bool) -> Result<(), String>,
+    ) -> Result<(), String> {
         let items = paths
             .iter()
             .map(|path| self.check_item(path).map(|directory| (path, directory)))
             .collect::<Result<Vec<_>, _>>()?;
         let mut errors = Vec::new();
         for (path, directory) in items {
-            if let Err(error) = platform::trash(path, directory) {
+            if let Err(error) = trash(path, directory) {
                 errors.push(format!("{}: {error}", path.display()));
             }
         }
@@ -114,10 +149,22 @@ impl LibraryDirectory {
         let metadata = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
         if metadata.is_dir() {
             Ok(true)
-        } else if metadata.is_file() && is_library_file(path) {
+        } else if metadata.is_file() && self.accepts_file(path) {
             Ok(false)
         } else {
             Err("Select a Workbench file or a folder.".into())
+        }
+    }
+
+    fn accepts_file(&self, path: &Path) -> bool {
+        if self.podxt {
+            path.extension().is_some_and(|extension| {
+                ["l6t", "tone", "l6a", "l6s", "l6f", "l6b", "l6c", "vwb"]
+                    .iter()
+                    .any(|kind| extension.eq_ignore_ascii_case(kind))
+            })
+        } else {
+            is_library_file(path)
         }
     }
 }
@@ -146,6 +193,43 @@ pub fn is_library_file(path: &Path) -> bool {
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn podxt_folder_rename_and_fake_trash_preserve_other_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let view = LibraryDirectory::podxt(temp.path().to_owned());
+        view.create_folder("New Folder").unwrap();
+        assert!(view.create_folder("New Folder").is_err());
+        assert!(view.create_folder("../outside").is_err());
+        let source = temp.path().join("source.l6c");
+        let collision = temp.path().join("occupied.l6c");
+        fs::write(&source, b"synthetic source").unwrap();
+        fs::write(&collision, b"keep").unwrap();
+        assert!(view.rename(&source, "occupied").is_err());
+        assert_eq!(fs::read(&source).unwrap(), b"synthetic source");
+        assert_eq!(fs::read(&collision).unwrap(), b"keep");
+        let renamed = view.rename(&source, "renamed").unwrap();
+        assert_eq!(fs::read(&renamed).unwrap(), b"synthetic source");
+        let mut calls = Vec::new();
+        view.delete_with(
+            &[renamed.clone(), temp.path().join("New Folder")],
+            |path, is_dir| {
+                calls.push((path.to_owned(), is_dir));
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            calls,
+            [(renamed, false), (temp.path().join("New Folder"), true)]
+        );
+        assert!(
+            view.delete_with(&[temp.path().join("../outside")], |_, _| panic!(
+                "must refuse before trash"
+            ))
+            .is_err()
+        );
+    }
 
     #[test]
     fn navigation_and_rename_preserve_native_sources_and_refuse_collisions() {
