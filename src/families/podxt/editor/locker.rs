@@ -467,7 +467,7 @@ enum FileDialog {
 #[derive(Clone)]
 pub(super) enum Drag {
     Device(Vec<Location>, Vec<PodTone>),
-    DeviceBank(pod_preset::PodBundleLibrary),
+    DeviceBank(BankKind, pod_preset::PodBundleLibrary),
     File(PathBuf),
 }
 
@@ -475,7 +475,7 @@ pub(super) enum Drag {
 impl Drag {
     fn pending(ctx: &egui::Context) -> Option<PodxtDropDirection> {
         egui::DragAndDrop::payload::<Self>(ctx).map(|payload| match payload.as_ref() {
-            Self::Device(..) | Self::DeviceBank(_) => PodxtDropDirection::DeviceOutside,
+            Self::Device(..) | Self::DeviceBank(..) => PodxtDropDirection::DeviceOutside,
             Self::File(_) => PodxtDropDirection::FileOutside,
         })
     }
@@ -743,6 +743,34 @@ impl FileBrowser {
         services: &mut EditorServices<'_>,
         #[cfg(feature = "usb")] device_tone: Option<&dyn Fn(Location) -> Result<PodTone, String>>,
     ) -> Option<Document> {
+        let dropped = ui.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
+        if dropped.len() > 1 {
+            self.status = "Drop one PODxt file at a time.".into();
+        } else if let Some(path) = dropped.into_iter().find_map(|file| file.path) {
+            let extension = path.extension().and_then(|value| value.to_str());
+            if extension.is_some_and(|ext| {
+                ["l6c", "l6b", "vwb"]
+                    .iter()
+                    .any(|kind| ext.eq_ignore_ascii_case(kind))
+            }) {
+                let log = diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::OpenLibraryBrowser)
+                    .with_input(PodxtCommandInput::Pointer);
+                self.open_library(Some(path), log);
+            } else if extension.is_some_and(|ext| ext.eq_ignore_ascii_case("l6t")) {
+                let log = diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::OpenLockerFile)
+                    .with_input(PodxtCommandInput::Pointer);
+                return match read_file(&path) {
+                    Ok(bytes) => Some(Document::File(path, bytes, log)),
+                    Err(error) => {
+                        log.result(false);
+                        self.status = error;
+                        None
+                    }
+                };
+            } else {
+                self.status = "Drop a PODxt tone or library file.".into();
+            }
+        }
         if self.browser.is_some() {
             if let Some(log) = ui
                 .button("Open another library…")
@@ -965,7 +993,7 @@ impl FileBrowser {
                     operation.podxt_drop(direction, input, Disposition::Blocked);
                     self.status = "Choose a folder first.".into();
                 }
-            } else if let Drag::DeviceBank(bundle) = drag.as_ref() {
+            } else if let Drag::DeviceBank(_, bundle) = drag.as_ref() {
                 let direction = PodxtDropDirection::DeviceToFiles;
                 if let Some(dir) = &self.directory
                     && ui.is_enabled()

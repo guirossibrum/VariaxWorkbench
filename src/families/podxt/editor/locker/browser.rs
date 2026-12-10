@@ -376,7 +376,7 @@ impl Browser {
                 self.library
                     .drop_external_tones(bank, start, replace, tones)
             }
-            Drag::DeviceBank(source) if slot.is_none() => {
+            Drag::DeviceBank(_, source) if slot.is_none() => {
                 let start = bank + usize::from(matches!(position, DropPosition::After));
                 self.library.drop_external_banks(
                     start,

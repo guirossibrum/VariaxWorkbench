@@ -3101,6 +3101,51 @@ fn locker_sync_checklist_cancels_without_dispatching_the_selected_block() {
 }
 
 #[test]
+fn dropping_bundle_file_on_device_row_asks_before_replacement() {
+    use crate::editor::podxt_panel::locker::tests::HeadlessLocker;
+    let ctx = egui::Context::default();
+    let folder = tempfile::tempdir().unwrap();
+    pod_preset::new_empty_podxt_collection()
+        .unwrap()
+        .save_copy(&folder.path().join("drag.l6c"))
+        .unwrap();
+    let (mut app, _) = connected_fixture(&ctx);
+    let locker = HeadlessLocker::new(&ctx);
+    app.dialogs = Box::new(FakeDialogs {
+        folder: [Some(folder.path().to_path_buf())].into(),
+        ..Default::default()
+    });
+    let requests = app.podxt().live.device_requests;
+    locker.click(&ctx, &mut app, false, "Tone Locker");
+    locker.click(&ctx, &mut app, true, "Choose folder…");
+    locker.click(&ctx, &mut app, true, "Tones · 1/128 loaded");
+    let source = locker.child_position("drag.l6c");
+    let row = locker
+        .labels()
+        .into_iter()
+        .find(|label| label.starts_with("5B · Saved 5B"))
+        .unwrap();
+    let target = locker.child_position(&row);
+    locker.child_input(
+        &ctx,
+        &mut app,
+        vec![egui::Event::PointerMoved(source), pointer(source, true)],
+    );
+    locker.child_input(&ctx, &mut app, vec![egui::Event::PointerMoved(target)]);
+    locker.child_input(&ctx, &mut app, vec![pointer(target, false)]);
+    locker.render(&ctx, &mut app, vec![]);
+    assert!(
+        locker
+            .labels()
+            .iter()
+            .any(|label| label == "Replace bundle?")
+    );
+    locker.click(&ctx, &mut app, true, "No");
+    assert_eq!(app.podxt().live.device_requests, requests);
+    assert!(!app.podxt().live.locker_dirty());
+}
+
+#[test]
 fn locker_picker_and_drops_report_only_provenance_direction_and_outcome() {
     use crate::editor::podxt_panel::locker::tests::HeadlessLocker;
 
