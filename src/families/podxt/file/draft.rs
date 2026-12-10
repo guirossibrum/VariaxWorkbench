@@ -26,14 +26,14 @@ pub fn parse_podxt_editor_draft(
     let (tone, retagged) = PodTone::import_editor_tone(bytes)?;
     let mut library = Library::default();
     library.import_tone(tone);
-    // The original Live editor's registered amp controls read the selected
+    // The original Live editor's registered controls read the selected
     // patch on open; their getters create any missing model/parameters.
     // Keep malformed or non-Live files open without guessing a repair.
     if library
         .tone(0)
         .is_some_and(|tone| tone.container() == ContainerKind::L6pa)
     {
-        for key in super::SOURCE_AMP_CONTROLS {
+        for key in super::SOURCE_INITIALIZED_CONTROLS {
             let _ = library.initialize_source_read(0, key);
         }
     }

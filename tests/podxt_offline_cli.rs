@@ -2825,6 +2825,20 @@ fn cli_edit_serializes_the_source_initialized_drive_without_touching_input() {
         "Renamed",
     ]));
     let tone = PodTone::parse(fs::read(output).unwrap()).unwrap();
+    for slot in [
+        0x0003_0001,
+        0x0003_0003,
+        0x0005_0000,
+        0x0002_0000,
+        0x0003_0004,
+        0x0002_0001,
+        0x0002_0002,
+    ] {
+        assert!(
+            tone.models().iter().any(|model| model.slot == slot),
+            "missing initialized model {slot:x}"
+        );
+    }
     for key in ["DRIVE", "BASS", "MID", "TREBLE", "PRESENCE", "CHANVOL"] {
         let control = tone.editor_control(key, 0).unwrap();
         assert_eq!(control.bits, Some(0), "{key}");

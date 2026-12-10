@@ -130,6 +130,20 @@ fn podxt_session_saves_the_initialized_drive_without_dirtying_the_source() {
     );
     assert_eq!(fs::read(fixture.path("empty.l6t")).unwrap(), bytes);
     let saved = PodTone::parse(fs::read(fixture.path("initialized.l6t")).unwrap()).unwrap();
+    for slot in [
+        0x0003_0001,
+        0x0003_0003,
+        0x0005_0000,
+        0x0002_0000,
+        0x0003_0004,
+        0x0002_0001,
+        0x0002_0002,
+    ] {
+        assert!(
+            saved.models().iter().any(|model| model.slot == slot),
+            "missing initialized model {slot:x}"
+        );
+    }
     for key in ["DRIVE", "BASS", "MID", "TREBLE", "PRESENCE", "CHANVOL"] {
         let control = saved.editor_control(key, 0).unwrap();
         assert_eq!(control.bits, Some(0), "{key}");
