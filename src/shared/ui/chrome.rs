@@ -235,16 +235,11 @@ impl DocumentStatus {
     }
 
     fn show_labels(ui: &mut egui::Ui, unsaved: bool, modification: Option<&str>) {
-        if unsaved || modification.is_some() {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                if let Some(label) = modification {
-                    ui.add(egui::Label::new(RichText::new(label).small()).extend());
-                }
-                if unsaved {
-                    ui.colored_label(AMBER, UNSAVED_DOCUMENT);
-                }
-            });
+        if let Some(label) = modification {
+            ui.add(egui::Label::new(label).wrap_mode(egui::TextWrapMode::Extend));
+        }
+        if unsaved {
+            ui.colored_label(AMBER, UNSAVED_DOCUMENT);
         }
     }
 }

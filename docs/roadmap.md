@@ -4,6 +4,9 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 ## Pending implementation or validation
 
+- [ ] [#585](https://github.com/guirossibrum/VariaxWorkbench/issues/585) awaits
+  the owner's native PODxt and Variax header retest at wide and 960 px widths.
+
 - [ ] [#455](https://github.com/guirossibrum/VariaxWorkbench/issues/455) awaits
   the owner’s native retest of the shared header and family toolbars at 960 px,
   including macOS window-control clearance and the unchanged action behavior.

@@ -393,6 +393,10 @@ Connections and startup:
   editor toolbars. Headless geometry checks cover a single shared row at 960 px
   and stable tab position across families; native layout retest remains
   pending ([#455](https://github.com/guirossibrum/VariaxWorkbench/issues/455)).
+- PODxt places its audio notice in the toolbar and uses the footer for the
+  existing editor status; shared document notices use normal-size inline text.
+  Native PODxt and Variax header retesting remains pending
+  ([#585](https://github.com/guirossibrum/VariaxWorkbench/issues/585)).
 
 Other:
 
