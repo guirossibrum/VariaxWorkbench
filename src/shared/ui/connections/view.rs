@@ -193,7 +193,12 @@ fn show_connecting(
     paint_artwork: &mut impl FnMut(&egui::Ui, &'static str, Rect) -> bool,
     startup: bool,
 ) -> Option<Action> {
-    ui.label(RichText::new("Connecting").size(theme::SECTION).strong());
+    let title = if startup {
+        "Connecting"
+    } else {
+        "Connected devices"
+    };
+    ui.label(RichText::new(title).size(theme::SECTION).strong());
     show_rows(ui, connections, paint_artwork, true, startup)
 }
 
@@ -205,7 +210,12 @@ pub fn show_supported(
     compact: bool,
 ) {
     ui.add_space(theme::SPACE_8);
-    ui.label(RichText::new("Supported").size(theme::SECTION).strong());
+    let title = if compact {
+        "Supported devices"
+    } else {
+        "Supported"
+    };
+    ui.label(RichText::new(title).size(theme::SECTION).strong());
     let models = |ui: &mut egui::Ui| {
         for &(family, name) in supported {
             let mut rows = connections
