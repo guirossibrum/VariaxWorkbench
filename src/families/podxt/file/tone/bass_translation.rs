@@ -205,28 +205,30 @@ fn legacy_repairs(
             bytes: tone.bytes[r.clone()].to_vec(),
         })
         .collect();
-    if known_edit && (version as i32) < 0x0210_0200 {
-        if let Some(m) = models.iter_mut().find(|m| m.slot == 0x10000) {
-            for id in [
-                0x20000a, 0x20000c, 0x20000d, 0x20000f, 0x200010, 0x200011, 0x200013, 0x200015,
-            ] {
-                if let Some(p) = m.parameter(id)? {
-                    if preset::word(&m.bytes, p + 4) == 1 {
-                        let v = f32::from_bits(preset::word(&m.bytes, p + 8)) * 127.0;
-                        let n = (f64::from(v) + 0.5).floor() as i32;
-                        m.bytes[p + 4..p + 8].copy_from_slice(&0u32.to_be_bytes());
-                        m.bytes[p + 8..p + 12].copy_from_slice(&n.to_be_bytes());
-                    }
-                }
+    if known_edit
+        && (version as i32) < 0x0210_0200
+        && let Some(m) = models.iter_mut().find(|m| m.slot == 0x10000)
+    {
+        for id in [
+            0x20000a, 0x20000c, 0x20000d, 0x20000f, 0x200010, 0x200011, 0x200013, 0x200015,
+        ] {
+            if let Some(p) = m.parameter(id)?
+                && preset::word(&m.bytes, p + 4) == 1
+            {
+                let v = f32::from_bits(preset::word(&m.bytes, p + 8)) * 127.0;
+                let n = (f64::from(v) + 0.5).floor() as i32;
+                m.bytes[p + 4..p + 8].copy_from_slice(&0u32.to_be_bytes());
+                m.bytes[p + 8..p + 12].copy_from_slice(&n.to_be_bytes());
             }
         }
     }
     if known_edit || unknown {
-        if tone.device_id == 0x0003_000b && (version as i32) < 0x0210_0000 {
-            if let Some(m) = models.iter_mut().find(|m| m.slot == 0x10000) {
-                m.move_parameter(0x200008, 0x200019)?;
-                m.move_parameter(0x200009, 0x20001a)?;
-            }
+        if tone.device_id == 0x0003_000b
+            && (version as i32) < 0x0210_0000
+            && let Some(m) = models.iter_mut().find(|m| m.slot == 0x10000)
+        {
+            m.move_parameter(0x200008, 0x200019)?;
+            m.move_parameter(0x200009, 0x20001a)?;
         }
         if (version as i32) < 0x0212_0c00 {
             let slot = if models.iter().any(|m| m.slot == 0x50005) {
@@ -241,14 +243,14 @@ fn legacy_repairs(
                 m.existing_float(0x100001, a)?;
             }
         }
-        if (version as i32) < 0x0209_0900 {
-            if let Some(m) = models.iter_mut().find(|m| m.slot == 0x20000) {
-                m.move_parameter(1, 3)?;
-                if let Some(p) = m.parameter(0)? {
-                    let f = f32::from_bits(preset::word(&m.bytes, p + 8));
-                    if f >= 0.0 {
-                        m.existing_float(0, ((1.0 - f) * -96.0).clamp(-96.0, 0.0))?;
-                    }
+        if (version as i32) < 0x0209_0900
+            && let Some(m) = models.iter_mut().find(|m| m.slot == 0x20000)
+        {
+            m.move_parameter(1, 3)?;
+            if let Some(p) = m.parameter(0)? {
+                let f = f32::from_bits(preset::word(&m.bytes, p + 8));
+                if f >= 0.0 {
+                    m.existing_float(0, ((1.0 - f) * -96.0).clamp(-96.0, 0.0))?;
                 }
             }
         }
