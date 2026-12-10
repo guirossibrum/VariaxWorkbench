@@ -35,6 +35,54 @@ fn sync_prepares_the_latest_session_copy_without_a_backup() {
 }
 
 #[test]
+fn reverse_selection_order_is_preserved_for_in_tree_operations() {
+    let slot = |index| Location::new(BankKind::Tones, index).unwrap();
+    let library: BTreeMap<_, _> = ["A", "B", "C", "D", "E"]
+        .into_iter()
+        .enumerate()
+        .map(|(index, name)| (slot(index as u16).address(), fixture(name, 0)))
+        .collect();
+    let locker = Locker {
+        selected_slots: [slot(0).address(), slot(2).address()].into(),
+        selected_order: vec![slot(2).address(), slot(0).address()],
+        ..Locker::default()
+    };
+    assert_eq!(locker.ordered_drag_slots(), [slot(2), slot(0)]);
+
+    let mut swapped = LockerDrafts::default();
+    swapped
+        .swap_group(&locker.ordered_drag_slots(), slot(3), &library)
+        .unwrap();
+    for (index, name) in ["E", "B", "D", "C", "A"].into_iter().enumerate() {
+        assert_eq!(
+            swapped.tone(slot(index as u16), &library).unwrap().name(),
+            name
+        );
+    }
+    let mut reordered = LockerDrafts::default();
+    reordered
+        .reorder_group(&locker.ordered_drag_slots(), slot(4), true, &library)
+        .unwrap();
+    for (index, name) in ["B", "D", "E", "C", "A"].into_iter().enumerate() {
+        assert_eq!(
+            reordered.tone(slot(index as u16), &library).unwrap().name(),
+            name
+        );
+    }
+    let mut copied = LockerDrafts::default();
+    let tones = locker
+        .ordered_drag_slots()
+        .into_iter()
+        .map(|slot| copied.tone(slot, &library).unwrap())
+        .collect::<Vec<_>>();
+    copied.drop_tones(&tones, slot(3), &library).unwrap();
+    assert_eq!(copied.tone(slot(3), &library).unwrap().name(), "C");
+    assert_eq!(copied.tone(slot(4), &library).unwrap().name(), "A");
+    assert!(copied.queue.is_empty() && reordered.queue.is_empty() && swapped.queue.is_empty());
+    assert_eq!(library[&slot(0).address()].name(), "A");
+}
+
+#[test]
 fn grouped_device_drop_uses_successive_positions_and_leaves_the_baseline_untouched() {
     let bank = BankKind::Tones;
     let slot = |index| Location::new(bank, index).unwrap();

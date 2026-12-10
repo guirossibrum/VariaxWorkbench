@@ -335,6 +335,78 @@ fn device_revert_adopts_fresh_data_only_for_the_requested_slots() {
 }
 
 #[test]
+fn identical_single_drag_marks_destinations_and_self_drop_is_noop() {
+    let temp = tempfile::tempdir().unwrap();
+    let backup = store::backup(temp.path());
+    let trace = Trace::begin(Endpoint::Podxt);
+    let mut locker = Locker::default();
+    cmd(
+        &mut locker,
+        &trace,
+        &["load-backup", backup.to_str().unwrap()],
+    );
+    cmd(&mut locker, &trace, &["drop-device", "1A", "1A"]);
+    assert!(cmd(&mut locker, &trace, &["status"]).contains("0 staged, 0 queued."));
+    cmd(&mut locker, &trace, &["drop-device", "1A", "1B"]);
+    assert!(cmd(&mut locker, &trace, &["status"]).contains("2 staged, 0 queued."));
+    let mut file_drop = Locker::default();
+    cmd(
+        &mut file_drop,
+        &trace,
+        &["load-backup", backup.to_str().unwrap()],
+    );
+    let Output::Open(_, tone) = file_drop
+        .command(&words(&["open", "1A"]), || unreachable!(), &trace)
+        .unwrap()
+    else {
+        panic!("expected tone")
+    };
+    let path = temp.path().join("copy.l6t");
+    tone.save_copy(&path).unwrap();
+    cmd(
+        &mut file_drop,
+        &trace,
+        &["drop-file", path.to_str().unwrap(), "1B"],
+    );
+    assert!(cmd(&mut file_drop, &trace, &["status"]).contains("1 staged, 0 queued."));
+}
+
+#[test]
+fn grouped_device_drag_commands_preserve_supplied_source_order() {
+    let temp = tempfile::tempdir().unwrap();
+    let backup = store::backup(temp.path());
+    let trace = Trace::begin(Endpoint::Podxt);
+    for operation in [
+        "drop-device-group",
+        "drop-device-copy",
+        "drop-device-reorder",
+    ] {
+        let mut locker = Locker::default();
+        cmd(
+            &mut locker,
+            &trace,
+            &["load-backup", backup.to_str().unwrap()],
+        );
+        cmd(&mut locker, &trace, &["rename", "1A", "Selected A"]);
+        cmd(&mut locker, &trace, &["rename", "1C", "Selected C"]);
+        if operation == "drop-device-reorder" {
+            cmd(&mut locker, &trace, &[operation, "after", "2A", "1C", "1A"]);
+        } else {
+            cmd(&mut locker, &trace, &[operation, "1D", "1C", "1A"]);
+        }
+        for (slot, expected) in [("1D", "Selected C"), ("2A", "Selected A")] {
+            let Output::Open(_, tone) = locker
+                .command(&words(&["open", slot]), || unreachable!(), &trace)
+                .unwrap()
+            else {
+                panic!("expected tone")
+            };
+            assert_eq!(tone.name(), expected, "{operation} {slot}");
+        }
+    }
+}
+
+#[test]
 fn clipboard_multi_selection_uses_first_slot_and_marks_equal_pastes() {
     let temp = tempfile::tempdir().unwrap();
     let backup = store::backup(temp.path());
@@ -399,13 +471,13 @@ fn stage_editor_file_clipboard_and_device_copy_then_revert_and_cancel() {
         &trace,
         &["drop-file", path.to_str().unwrap(), "1D"],
     );
-    assert!(cmd(&mut locker, &trace, &["status"]).contains("3 staged, 0 queued."));
+    assert!(cmd(&mut locker, &trace, &["status"]).contains("4 staged, 0 queued."));
     cmd(&mut locker, &trace, &["select", "1C"]);
     assert!(cmd(&mut locker, &trace, &["queue", "selected"]).contains("Next: 1C"));
     assert!(command(&mut locker, &trace, &["discard", "selected", "--confirm"]).is_err());
     cmd(&mut locker, &trace, &["cancel"]);
     cmd(&mut locker, &trace, &["discard", "selected", "--confirm"]);
-    assert!(cmd(&mut locker, &trace, &["status"]).contains("2 staged, 0 queued."));
+    assert!(cmd(&mut locker, &trace, &["status"]).contains("3 staged, 0 queued."));
     cmd(&mut locker, &trace, &["bank", "fx-setups"]);
     cmd(&mut locker, &trace, &["rename", "2", "FX setup"]);
     assert!(cmd(&mut locker, &trace, &["status"]).contains("FX 2 · staged"));

@@ -939,6 +939,87 @@ fn locker_rename_dialog_accepts_and_cancels_without_losing_staged_tones() {
 }
 
 #[test]
+fn multi_device_drag_uses_selection_order_without_device_io() {
+    use crate::editor::podxt_panel::locker::tests::HeadlessLocker;
+    use variax_workbench::session_log::{SessionLog, Severity};
+    let ctx = egui::Context::default();
+    let (mut app, _) = connected_fixture(&ctx);
+    for (index, name) in ["Hidden A", "Hidden B", "Hidden C", "Hidden D", "Hidden E"]
+        .into_iter()
+        .enumerate()
+    {
+        let slot = Location::new(BankKind::Tones, index as u16).unwrap();
+        app.podxt_mut()
+            .live
+            .snapshot
+            .library
+            .insert(slot.address(), valid_dump(name));
+    }
+    let requests = app.podxt().live.device_requests;
+    let dir = tempfile::tempdir().unwrap();
+    let (log, guard) = SessionLog::open_lossless_for_test(Some(dir.path().into()), Severity::Trace);
+    diagnostics::use_log(&ctx, log.clone());
+    let locker = HeadlessLocker::new(&ctx);
+    locker.set_height(640.0);
+    locker.click(&ctx, &mut app, false, "Tone Locker");
+    locker.click(&ctx, &mut app, true, "Tones · 6/128 loaded");
+    let labels = locker.labels();
+    let row = |prefix: &str| {
+        labels
+            .iter()
+            .find(|label| label.starts_with(prefix))
+            .unwrap()
+            .clone()
+    };
+    let source = row("1C · Hidden C");
+    let other = row("1A · Hidden A");
+    let target = row("1D · Hidden D");
+    locker.click(&ctx, &mut app, true, &source);
+    locker.command_click(&ctx, &mut app, &other);
+    let from = locker.child_position(&source);
+    let to = locker.child_position(&target);
+    locker.child_input(
+        &ctx,
+        &mut app,
+        vec![
+            egui::Event::PointerMoved(from),
+            egui::Event::PointerButton {
+                pos: from,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+    );
+    locker.child_input(&ctx, &mut app, vec![egui::Event::PointerMoved(to)]);
+    locker.child_input(
+        &ctx,
+        &mut app,
+        vec![egui::Event::PointerButton {
+            pos: to,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    let staged = |name| {
+        app.podxt()
+            .live
+            .locker
+            .staged(Location::tone_from_label(name).unwrap())
+            .unwrap()
+            .name()
+    };
+    assert_eq!(staged("1D"), "Hidden C");
+    assert_eq!(staged("2A"), "Hidden A");
+    assert_eq!(app.podxt().live.device_requests, requests);
+    drop(guard);
+    let records = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    assert!(!records.contains("Hidden"));
+    assert!(records.contains("device_to_device"));
+}
+
+#[test]
 fn multi_selected_clipboard_uses_first_click_and_marks_equal_without_device_io() {
     use crate::editor::podxt_panel::locker::tests::HeadlessLocker;
     use variax_workbench::session_log::{SessionLog, Severity};

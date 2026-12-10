@@ -589,11 +589,7 @@ impl Locker {
                             if response.drag_started() {
                                 let slots: Vec<_> = if self.selected_slots.contains(&slot.address())
                                 {
-                                    Location::all(&BankKind::ALL)
-                                        .filter(|slot| {
-                                            self.selected_slots.contains(&slot.address())
-                                        })
-                                        .collect()
+                                    self.ordered_drag_slots()
                                 } else {
                                     vec![slot]
                                 };
@@ -687,38 +683,40 @@ impl Locker {
                                     continue;
                                 }
                                 operation.podxt_drop(direction, input, Disposition::Accepted);
-                                let result =
-                                    match payload.as_ref() {
-                                        Drag::Device(from, tones) => {
-                                            let copy = ui.input(|input| input.modifiers.command);
-                                            match (DropPosition::of(&response), copy) {
-                                                (DropPosition::On, false) => self
-                                                    .staging
-                                                    .swap_group(from, slot, &snapshot.library),
-                                                (DropPosition::On, true) => self
-                                                    .staging
-                                                    .drop_tones(tones, slot, &snapshot.library),
-                                                (edge, false) => self.staging.reorder_group(
-                                                    from,
-                                                    slot,
-                                                    matches!(edge, DropPosition::After),
-                                                    &snapshot.library,
-                                                ),
-                                                (_, true) => {
-                                                    Err("Drop copies onto a device row.".into())
-                                                }
+                                let result = match payload.as_ref() {
+                                    Drag::Device(from, tones) => {
+                                        let copy = ui.input(|input| input.modifiers.command);
+                                        match (DropPosition::of(&response), copy) {
+                                            (DropPosition::On, false) => self.staging.swap_group(
+                                                from,
+                                                slot,
+                                                &snapshot.library,
+                                            ),
+                                            (DropPosition::On, true) => self.staging.drop_tones(
+                                                tones,
+                                                slot,
+                                                &snapshot.library,
+                                            ),
+                                            (edge, false) => self.staging.reorder_group(
+                                                from,
+                                                slot,
+                                                matches!(edge, DropPosition::After),
+                                                &snapshot.library,
+                                            ),
+                                            (_, true) => {
+                                                Err("Drop copies onto a device row.".into())
                                             }
                                         }
-                                        Drag::DeviceBank(_) => {
-                                            Err("Drop a bank onto a bank heading.".into())
-                                        }
-                                        Drag::File(path) => read_file(path)
-                                            .and_then(|bytes| {
-                                                PodTone::parse(bytes)
-                                                    .map_err(|error| error.detail())
-                                            })
-                                            .and_then(|tone| self.revise(slot, &tone, snapshot)),
-                                    };
+                                    }
+                                    Drag::DeviceBank(_) => {
+                                        Err("Drop a bank onto a bank heading.".into())
+                                    }
+                                    Drag::File(path) => read_file(path)
+                                        .and_then(|bytes| {
+                                            PodTone::parse(bytes).map_err(|error| error.detail())
+                                        })
+                                        .and_then(|tone| self.revise_marked(slot, &tone, snapshot)),
+                                };
                                 operation.podxt_drop(
                                     direction,
                                     input,
@@ -998,6 +996,22 @@ impl Locker {
             .find(|address| self.selected_slots.contains(address))
             .or_else(|| self.selected_slots.first().copied())?;
         Location::all(&BankKind::ALL).find(|slot| slot.address() == address)
+    }
+
+    fn ordered_drag_slots(&self) -> Vec<Location> {
+        let mut addresses = self.selected_order.clone();
+        for address in &self.selected_slots {
+            if !addresses.contains(address) {
+                addresses.push(*address);
+            }
+        }
+        addresses
+            .into_iter()
+            .filter(|address| self.selected_slots.contains(address))
+            .filter_map(|address| {
+                Location::all(&BankKind::ALL).find(|slot| slot.address() == address)
+            })
+            .collect()
     }
 
     fn clipboard_actions(
