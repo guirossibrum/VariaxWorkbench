@@ -3,10 +3,7 @@ use crate::editor::{EditorDefaults, Workbench, registry, tests::app};
 use variax_workbench::preset::{PresetText, legacy_text_issue};
 use variax_workbench::ui::{
     body_canvas::{PICKUP_SLOT_PX, POSITION_MAX, POSITION_MIN},
-    editor_layout::{
-        BOTTOM_TUNING_HEIGHT, COLUMN_GAP, TUNING_CHROME_WIDTH, TUNING_TABLE_WIDTH,
-        TWELVE_STRING_COLUMN,
-    },
+    editor_layout::{BOTTOM_TUNING_HEIGHT, COLUMN_GAP, TWELVE_STRING_COLUMN},
     tuning_panel::scale_x,
 };
 use variax_workbench::variax_tuning::{DETUNE, PITCH};
@@ -16,7 +13,9 @@ const OWNER_PROPORTION: egui::Vec2 = egui::vec2(1301.0, 974.0);
 const OUTLINE_TEST_SIZE: egui::Vec2 = egui::vec2(1120.0, 900.0);
 
 fn bottom_band_sizes() -> impl Iterator<Item = egui::Vec2> {
-    SIZES.into_iter().chain([egui::vec2(1440.0, 900.0)])
+    SIZES
+        .into_iter()
+        .chain([egui::vec2(1440.0, 900.0), egui::vec2(1470.0, 866.0)])
 }
 
 fn density_and_route() -> impl Iterator<Item = (f32, bool)> {
@@ -1156,19 +1155,9 @@ fn assert_bottom_band(
     assert_footer(output, size, tuning);
 }
 
-fn assert_neck_uses_remaining_width(tuning: egui::Rect, neck: egui::Rect, twelve_width: f32) {
-    if twelve_width == 0.0 {
-        assert!(tuning.contains_rect(neck));
-        assert!((neck.width() / neck.height() - 708.0 / 76.0).abs() < 0.01);
-        return;
-    }
-    let expected_left = tuning.left() + twelve_width + TUNING_TABLE_WIDTH + TUNING_CHROME_WIDTH;
-    assert!((neck.left() - expected_left).abs() < 12.0, "{neck:?}");
-    // The right inset includes the panel margin and room for a scrollbar.
-    assert!(
-        (0.0..TUNING_CHROME_WIDTH).contains(&(tuning.right() - neck.right())),
-        "neck {neck:?} in tuning band {tuning:?}"
-    );
+fn assert_neck_uses_remaining_width(tuning: egui::Rect, neck: egui::Rect, _twelve_width: f32) {
+    assert!(tuning.contains_rect(neck));
+    assert!((neck.width() / neck.height() - 708.0 / 76.0).abs() < 0.01);
 }
 
 fn body_tab_app(artwork: &std::path::Path) -> (egui::Context, Workbench) {
@@ -1541,8 +1530,10 @@ fn inspector_and_full_tuning_card_fit_owner_and_laptop_windows() {
                 for label in ["Enable", "Presets", "Reset"] {
                     full_label(label, tuning);
                 }
-                for (name, _) in variax_workbench::variax_tuning::STRINGS {
-                    full_label(name, tuning);
+                if !twelve_string {
+                    for (name, _) in variax_workbench::variax_tuning::STRINGS {
+                        full_label(name, tuning);
+                    }
                 }
                 let tabs = ["Body type", "Pickups", "Controls", "Preferences…"]
                     .map(|label| full_label(label, inspector));
@@ -1734,11 +1725,65 @@ fn twelve_string_mix_and_detune_stay_in_the_tuning_band_at_both_densities() {
             ] {
                 assert!(
                     !widgets[left].intersects(widgets[right]),
-                    "{left} overlaps {right}"
+                    "{left} {:?} overlaps {right} {:?}",
+                    widgets[left],
+                    widgets[right]
                 );
             }
 
+            let widgets = &app.variax().tuning_widgets;
+            let names = [
+                "Low E mix",
+                "A mix",
+                "D mix",
+                "G mix",
+                "B mix",
+                "High E mix",
+                "Low E detune",
+                "A detune",
+                "D detune",
+                "G detune",
+                "B detune",
+                "High E detune",
+            ];
+            for (index, name) in names.iter().enumerate() {
+                let rect = widgets[name];
+                assert!(
+                    tuning.contains_rect(rect),
+                    "{size:?} at {pixels_per_point}x: {name} is clipped: {rect:?}"
+                );
+                for other in &names[index + 1..] {
+                    assert!(
+                        !rect.intersects(widgets[other]),
+                        "{name} {rect:?} overlaps {other} {:?}",
+                        widgets[other]
+                    );
+                }
+            }
             let original = app.variax().document.as_ref().unwrap().as_bytes().to_vec();
+            for name in ["Low E mix", "Low E detune"] {
+                let target = app.variax().tuning_widgets[name].center();
+                frame(&mut app, vec![egui::Event::PointerMoved(target)]);
+                frame(&mut app, vec![pointer(target, true)]);
+                frame(&mut app, vec![pointer(target, false)]);
+                let focused = ctx
+                    .memory(|memory| memory.focused())
+                    .and_then(|id| ctx.read_response(id));
+                assert_eq!(
+                    focused.map(|response| response.rect),
+                    Some(app.variax().tuning_widgets[name]),
+                    "{size:?} at {pixels_per_point}x: click missed {name}"
+                );
+                frame(
+                    &mut app,
+                    vec![tuning_key(egui::Key::Escape, true, egui::Modifiers::NONE)],
+                );
+                frame(
+                    &mut app,
+                    vec![tuning_key(egui::Key::Escape, false, egui::Modifiers::NONE)],
+                );
+            }
+            assert_eq!(app.variax().document.as_ref().unwrap().as_bytes(), original);
             let widgets = &app.variax().tuning_widgets;
             let semitone = egui::pos2(
                 scale_x(widgets["Neck"], 7),
@@ -1756,7 +1801,7 @@ fn twelve_string_mix_and_detune_stay_in_the_tuning_band_at_both_densities() {
             assert_eq!(app.variax().workspace_cards, regions);
             assert_eq!(app.variax().workspace_tuning, Some(tuning));
             assert_footer(&output, size, tuning);
-            for label in ["Lock", "Reset", "Zero detune", "−12", "+12"] {
+            for label in ["Lock", "Reset", "Zero"] {
                 let (bounds, clip) = output
                     .shapes
                     .iter()
@@ -1770,6 +1815,10 @@ fn twelve_string_mix_and_detune_stay_in_the_tuning_band_at_both_densities() {
                 );
             }
 
+            assert!(
+                !app.variax().tuning_widgets["Lock"]
+                    .intersects(app.variax().tuning_widgets["Zero detune"])
+            );
             for action in ["Lock", "Reset", "Zero detune"] {
                 let center = app.variax().tuning_widgets[action].center();
                 assert!(tuning.contains(center));
@@ -2125,5 +2174,42 @@ fn family_help_logs_link_and_repository_refresh_without_checkout_details() {
     for row in actions {
         assert_eq!(row["action"]["input"], "pointer");
         assert_eq!(row["disposition"], "accepted");
+    }
+}
+
+#[test]
+fn compact_twelve_string_extreme_captions_fit_their_cells() {
+    for size in bottom_band_sizes() {
+        for density in [1.0, 2.0] {
+            let (ctx, mut app) = chime_editor(false);
+            for id in DETUNE..DETUNE + 6 {
+                app.variax_mut()
+                    .change(|preset| preset.set_parameter(TUNING, id, 1, (-100.0_f32).to_bits()));
+            }
+            let frame = |app: &mut Workbench| {
+                render(app, &ctx, size, density, vec![], egui::Modifiers::NONE)
+            };
+            frame(&mut app);
+            let output = frame(&mut app);
+            for name in [
+                "Low E detune",
+                "A detune",
+                "D detune",
+                "G detune",
+                "B detune",
+                "High E detune",
+            ] {
+                let cell = app.variax().tuning_widgets[name];
+                assert!(
+                    output.shapes.iter().any(|shape| {
+                        glyph_bounds(&shape.shape, "-100").is_some_and(|bounds| {
+                            cell.expand(0.5).contains_rect(bounds)
+                                && shape.clip_rect.contains_rect(bounds)
+                        })
+                    }),
+                    "{size:?} at {density}x: extreme detune caption clipped in {name} {cell:?}"
+                );
+            }
+        }
     }
 }

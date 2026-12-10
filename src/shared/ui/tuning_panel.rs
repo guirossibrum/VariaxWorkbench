@@ -86,6 +86,7 @@ pub struct TuningPanel<'a> {
     rows: &'a [TuningRow<'a>],
     row_height: f32,
     original_band: bool,
+    original_twelve: bool,
     twelve_string: Option<&'a [TwelveStringRow]>,
     enabled: bool,
     interactive: bool,
@@ -102,6 +103,7 @@ impl<'a> TuningPanel<'a> {
             rows,
             row_height: TARGET,
             original_band: false,
+            original_twelve: false,
             twelve_string: None,
             enabled: false,
             interactive: true,
@@ -122,6 +124,13 @@ impl<'a> TuningPanel<'a> {
     /// Use the compact original-style six-string band.
     pub fn original_band(mut self) -> Self {
         self.original_band = true;
+        self
+    }
+
+    /// Reserve the original compact twelve-string column inside the band.
+    pub fn original_twelve(mut self) -> Self {
+        self.original_band = true;
+        self.original_twelve = true;
         self
     }
 
@@ -247,6 +256,7 @@ impl<'a> TuningPanel<'a> {
             sharp: painted.sharp,
             neck: painted.neck,
             rows: painted.rows,
+            twelve_band: None,
         }
     }
 }
@@ -261,6 +271,7 @@ pub struct TuningOutput {
     pub sharp: Rect,
     pub neck: Rect,
     pub rows: Vec<TuningRowGeom>,
+    pub twelve_band: Option<super::editor_layout::TuningBandLayout>,
 }
 
 pub struct TuningRowGeom {
@@ -307,7 +318,7 @@ struct TablePaint {
 impl TuningPanel<'_> {
     fn show_original_band(&self, ui: &mut egui::Ui) -> TuningOutput {
         use super::editor_layout::tuning_band_layout;
-        let mut band = tuning_band_layout(ui.available_rect_before_wrap(), false);
+        let mut band = tuning_band_layout(ui.available_rect_before_wrap(), self.original_twelve);
         let snap = |rect: Rect| rect.round_to_pixels(ui.ctx().pixels_per_point());
         band.band = snap(band.band);
         band.enable = snap(band.enable);
@@ -383,6 +394,34 @@ impl TuningPanel<'_> {
             events.push(TuningEvent::SharpenAll);
             record(ui, SharedWidget::TuningSharpen, input);
         }
+        let lock = if self.original_twelve {
+            let rect = Rect::from_min_size(
+                band.band.min + vec2(0.0, 106.0) * band.scale,
+                vec2(30.0, 14.0) * band.scale,
+            );
+            let response = button(
+                ui,
+                rect,
+                "Lock",
+                self.interactive && self.lock_enabled,
+                self.locked,
+            )
+            .on_hover_text("Link all twelve-string mix controls");
+            if let Some(input) = button_input(&response) {
+                events.push(TuningEvent::Lock(!self.locked));
+                record(
+                    ui,
+                    SharedWidget::TuningMixLock {
+                        old: self.locked,
+                        new: !self.locked,
+                    },
+                    input,
+                );
+            }
+            response.rect
+        } else {
+            Rect::NOTHING
+        };
         let reset = button(
             ui,
             band.reset,
@@ -426,7 +465,11 @@ impl TuningPanel<'_> {
             ui.painter().text(
                 band.string_labels[index].center(),
                 Align2::CENTER_CENTER,
-                row.name,
+                if self.original_twelve {
+                    row.name.rsplit(' ').next().unwrap_or(row.name)
+                } else {
+                    row.name
+                },
                 font.clone(),
                 TEXT,
             );
@@ -485,12 +528,13 @@ impl TuningPanel<'_> {
             events,
             enable: enable.rect,
             presets: presets.rect,
-            lock: Rect::NOTHING,
+            lock,
             reset: reset.rect,
             flat: flat.rect,
             sharp: sharp.rect,
             neck: band.fretboard,
             rows,
+            twelve_band: self.original_twelve.then_some(band),
         }
     }
 
