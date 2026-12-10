@@ -802,7 +802,11 @@ impl Draft {
         self.library = podxt_bundle_tones(&bundle).map_err(|error| error.detail())?;
         self.bundle = Some(bundle);
         self.history.clear_history();
-        self.select(index, operation)?;
+        if index < self.library.len() {
+            self.select(index, operation)?;
+        } else {
+            self.selected = None;
+        }
         record(operation, action, Disposition::Applied);
         Ok("Updated PODxt library entries.\n".into())
     }
