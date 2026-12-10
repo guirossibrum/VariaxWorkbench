@@ -224,6 +224,7 @@ pub struct Session<'a, L: Link> {
     require_expected_sysex: bool,
     pub(crate) reply_rejections: usize,
     last_request: Option<Exchange>,
+    last_packet_bytes: Option<usize>,
     monitor_input: bool,
 }
 
@@ -251,6 +252,7 @@ impl<'a, L: Link> Session<'a, L> {
             require_expected_sysex: false,
             reply_rejections: 0,
             last_request: None,
+            last_packet_bytes: None,
             monitor_input: false,
         }
     }
@@ -387,6 +389,9 @@ impl<'a, L: Link> Session<'a, L> {
             request_kind: request.and_then(|request| request.kind),
             send_size: (stage == Stage::Send)
                 .then(|| request.and_then(|request| request.send_size))
+                .flatten(),
+            received_bytes: (stage == Stage::Poll && outcome != Outcome::Started)
+                .then_some(self.last_packet_bytes)
                 .flatten(),
             reply_kind,
             sequence: request.map(|request| request.sequence),
@@ -671,6 +676,7 @@ impl<'a, L: Link> Session<'a, L> {
         wait: Duration,
         validate_packet: impl FnOnce(&[u8]) -> Result<(), String>,
     ) -> Result<Option<Vec<Event>>, String> {
+        self.last_packet_bytes = None;
         let received = match self.link.receive(wait.max(Duration::from_millis(1))) {
             Ok(received) => received,
             Err(error) => {
@@ -682,6 +688,7 @@ impl<'a, L: Link> Session<'a, L> {
             Receive::Deadline => None,
             Receive::Packet(packet) => Some(packet),
             Receive::Gap { prefix, reason } => {
+                self.last_packet_bytes = Some(prefix.len());
                 if !prefix.is_empty() {
                     self.packets_in += 1;
                     // A complete notice may precede the missing bytes, but
@@ -698,6 +705,7 @@ impl<'a, L: Link> Session<'a, L> {
             return Ok(None);
         };
         self.packets_in += 1;
+        self.last_packet_bytes = Some(packet.len());
         let shown: Vec<u8> = packet.iter().copied().filter(|b| *b < 0xf8).collect();
         let events = self
             .assembler

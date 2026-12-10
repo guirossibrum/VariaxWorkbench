@@ -9,7 +9,6 @@ src/app/detection/variax_companion.rs Dispatch::submit field:changed
 src/app/detection/variax_companion.rs Dispatch::withhold_guitar_verification field:changed
 src/app/shell/detect.rs Workbench::detect_button clicked
 src/app/shell/detect.rs Workbench::detect_dialog clicked*2 should_close
-src/app/shell/detect.rs Workbench::retry_guitar_button Button::new clicked
 src/app/shell/detect.rs detect_choice Button::new
 src/app/shell/device_check_stage.rs Workbench::device_check_running_window clicked open(&mut)
 src/app/shell/editor_chrome.rs LibrarianClicks::double_click clicked_by double_clicked triple_clicked
@@ -23,18 +22,17 @@ src/app/shell/editor_chrome.rs Workbench::editor_window_menu button button_input
 src/app/shell/editor_chrome.rs librarian_window_controls button button_input key_pressed
 src/app/shell/events.rs Workbench::shell_quit_input close_requested key_pressed
 src/app/shell/events.rs Workbench::shell_shortcuts key_pressed*6
-src/app/shell/mod.rs Workbench::connected_home clicked*2
 src/app/shell/mod.rs Workbench::editor_commands clicked*2
-src/app/shell/mod.rs Workbench::home_page clicked*2
+src/app/shell/mod.rs Workbench::home_page clicked
+src/app/shell/mod.rs Workbench::operation_controls clicked*2
 src/app/shell/mod.rs Workbench::close_read_dialog button_input*2
 src/app/shell/mod.rs Workbench::open_commands clicked*2 menu_button
-src/app/shell/mod.rs Workbench::render button clicked*4 open(&mut)
+src/app/shell/mod.rs Workbench::render button clicked open(&mut)
 src/app/shell/mod.rs Workbench::tab_strip Button::selectable clicked*3
 src/app/shell/mod.rs Workbench::tool_commands clicked*3
 src/app/shell/mod.rs Workbench::tools_menu clicked menu_button
 src/app/shell/mod.rs Workbench::usb_details clicked collapsing
 src/app/shell/mod.rs command_button Button::new
-src/app/shell/mod.rs start_card Sense::click
 src/app/shell/mod.rs toolbar_command Button::new
 src/app/shell/mod.rs Workbench::wb2_quit_dialog button_input*2
 src/app/shell/session_log_panel.rs SessionLogPanel::show Button::new*2 clicked*2 open(&mut)

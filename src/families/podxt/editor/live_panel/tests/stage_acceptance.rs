@@ -534,6 +534,37 @@ fn modified_playing_channel_hover_keeps_the_click_hint() {
 }
 
 #[test]
+fn playing_header_keeps_audio_in_toolbar_and_modified_notice_inline() {
+    for width in [960.0, 1470.0] {
+        let ctx = egui::Context::default();
+        let (mut app, _) = connected_fixture(&ctx);
+        let render = |app: &mut Workbench| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 900.0))),
+                    ..Default::default()
+                },
+                |ctx| app.render(ctx),
+            )
+        };
+        render(&mut app);
+        let frame = render(&mut app);
+        let toolbar = visible_text(&frame, "File actions").unwrap();
+        let audio = visible_text(&frame, "No live audio").unwrap();
+        let name = visible_text(&frame, "Stage Current").unwrap();
+        let modified = visible_text(&frame, "Modified · not stored on device").unwrap();
+        assert!(
+            audio.y < name.y,
+            "audio must precede the tone header at {width}"
+        );
+        if width == 1470.0 {
+            assert!((audio.y - toolbar.y).abs() < 10.0);
+            assert!((modified.y - name.y).abs() < 10.0);
+        }
+    }
+}
+
+#[test]
 fn ordinary_gui_tap_sends_only_tempo_and_updates_both_note_displays() {
     let ctx = egui::Context::default();
     let (mut app, _) = current_fixture(&ctx);
@@ -1566,7 +1597,7 @@ fn home_reopen_reads_the_current_tone_then_selects_a_local_copy() {
         );
     }
     assert!(app.tabs.entries.is_empty());
-    click_text(&ctx, &mut app, "Open PODxt Live");
+    click_text(&ctx, &mut app, "Open live editor");
     assert_eq!(app.tabs.active, Some(tab));
     render_stage(&ctx, &mut app, vec![]);
     assert_eq!(app.podxt().live.device_requests, requests);

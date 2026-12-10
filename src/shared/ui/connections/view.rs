@@ -17,8 +17,312 @@ pub enum Action {
     RetryDetection,
     Retry(Attachment),
     RetryPodxtIdentity(Attachment),
+    RetryGuitar(Attachment),
     AllowDownload(Attachment),
     SkipDownload(Attachment),
+}
+
+pub struct HomeRecovery {
+    pub attachment: Attachment,
+    pub status: Option<String>,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct HomeFamily {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub editor: &'static str,
+    pub artwork: Option<&'static str>,
+    pub untested: bool,
+}
+
+fn home_family(row: &Row) -> Option<&'static str> {
+    if row.device.name == "Variax USB Interface" {
+        Some("variax-usb-interface")
+    } else {
+        row.device.offline_editor
+    }
+}
+
+fn home_mark(family: Option<&str>) -> &'static str {
+    match family {
+        Some("podxt") => "PODxt",
+        Some("variax" | "variax-usb-interface") => "Variax",
+        _ => "HD",
+    }
+}
+
+fn home_connected(row: &Row) -> bool {
+    !row.presence_uncertain
+        && matches!(
+            row.status,
+            Status::Connected
+                | Status::Consent(_)
+                | Status::Skipped(_)
+                | Status::Waiting
+                | Status::Reading { .. }
+                | Status::Complete(_)
+                | Status::Failed(_)
+        )
+}
+
+/// The single Home card layout; callers supply only artwork and card content.
+fn home_card<R>(
+    ui: &mut egui::Ui,
+    artwork: Option<&'static str>,
+    mark: &'static str,
+    paint: &mut impl FnMut(&egui::Ui, &'static str, Rect) -> bool,
+    content: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let card = egui::Frame::group(ui.style())
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("home-card-content")
+                .max_height(170.0)
+                .min_scrolled_height(170.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.horizontal_top(|ui| {
+                        let (icon, _) =
+                            ui.allocate_exact_size(vec2(48.0, 48.0), egui::Sense::hover());
+                        if !artwork.is_some_and(|path| paint(ui, path, icon)) {
+                            ui.painter().rect_filled(
+                                icon,
+                                theme::RADIUS_CONTROL,
+                                ui.visuals().faint_bg_color,
+                            );
+                            ui.painter().text(
+                                icon.center(),
+                                Align2::CENTER_CENTER,
+                                mark,
+                                egui::FontId::proportional(theme::BODY),
+                                theme::TEXT,
+                            );
+                        }
+                        ui.vertical(|ui| {
+                            ui.set_width(ui.available_width());
+                            content(ui)
+                        })
+                        .inner
+                    })
+                    .inner
+                })
+                .inner
+        });
+    #[cfg(test)]
+    ui.ctx().data_mut(|data| {
+        let id = egui::Id::new("test-home-card-bounds");
+        let mut bounds = data.get_temp::<Vec<Rect>>(id).unwrap_or_default();
+        bounds.push(card.response.rect);
+        data.insert_temp(id, bounds);
+    });
+    card.inner
+}
+
+/// Render connected and not-currently-connected supported device cards on Home.
+pub fn show_home(
+    ui: &mut egui::Ui,
+    connections: &Connections,
+    recovery: &[HomeRecovery],
+    families: &[HomeFamily],
+    mut paint: impl FnMut(&egui::Ui, &'static str, Rect) -> bool,
+) -> Option<Action> {
+    #[cfg(test)]
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(egui::Id::new("test-home-card-bounds"), Vec::<Rect>::new())
+    });
+    ui.label(
+        RichText::new("Connected devices")
+            .size(theme::SECTION)
+            .strong(),
+    );
+    let mut action = None;
+    match &connections.detection {
+        Detection::Failed(reason) => {
+            ui.label("Device check failed");
+            ui.label(RichText::new(reason).color(theme::DANGER));
+            if ui.add(action_button("Retry")).clicked() {
+                action = Some(Action::RetryDetection);
+            }
+        }
+        Detection::Unavailable(reason) => {
+            ui.label(reason);
+        }
+        _ => {}
+    }
+    for diagnostic in &connections.diagnostics {
+        ui.label(RichText::new(diagnostic).color(theme::DANGER));
+    }
+    let connected: Vec<_> = connections
+        .shown_rows()
+        .filter(|row| home_connected(row) && home_family(row).is_some())
+        .collect();
+    if connected.is_empty() && matches!(connections.detection, Detection::Complete) {
+        ui.label("No device connected");
+    }
+    let columns = (((ui.available_width() + theme::SPACE_16) / (240.0 + theme::SPACE_16)) as usize)
+        .clamp(1, families.len().max(connected.len()).max(1));
+    for chunk in connected.chunks(columns) {
+        ui.columns(columns, |columns| {
+            for (column, row) in columns.iter_mut().zip(chunk.iter().copied()) {
+                let next = column
+                    .push_id(("home-connected", row.attachment.device), |ui| {
+                        home_card(
+                            ui,
+                            row.device.artwork,
+                            home_mark(home_family(row)),
+                            &mut paint,
+                            |ui| {
+                                ui.strong(&row.device.name);
+                                if home_family(row) == Some("variax-usb-interface") {
+                                    ui.label("Hardware untested");
+                                }
+                                let live = ui.add(action_button("Open live editor"));
+                                #[cfg(test)]
+                                ui.ctx().data_mut(|data| {
+                                    data.insert_temp(
+                                        egui::Id::new((
+                                            "home-live",
+                                            row.attachment.device,
+                                            row.attachment.generation,
+                                        )),
+                                        live.id,
+                                    )
+                                });
+                                if live.clicked() {
+                                    return Some(Action::OpenEditor(row.attachment));
+                                }
+                                if let Some(editor) = row.device.offline_editor {
+                                    let offline = ui.add(action_button("Open offline editor"));
+                                    #[cfg(test)]
+                                    ui.ctx().data_mut(|data| {
+                                        data.insert_temp(
+                                            egui::Id::new((
+                                                "home-offline",
+                                                row.attachment.device,
+                                                row.attachment.generation,
+                                            )),
+                                            offline.id,
+                                        )
+                                    });
+                                    if offline.clicked() {
+                                        return Some(Action::OpenOfflineEditor(editor));
+                                    }
+                                }
+                                row_status(ui, row, false)
+                            },
+                        )
+                    })
+                    .inner;
+                action = action.or(next);
+            }
+        });
+    }
+    ui.add_space(theme::SPACE_8);
+    ui.label(
+        RichText::new("Supported devices")
+            .size(theme::SECTION)
+            .strong(),
+    );
+    let supported: Vec<_> = families
+        .iter()
+        .filter(|family| {
+            !connected
+                .iter()
+                .any(|row| home_family(row) == Some(family.id))
+        })
+        .collect();
+    for chunk in supported.chunks(columns) {
+        ui.columns(columns, |columns| {
+            for (column, family) in columns.iter_mut().zip(chunk.iter().copied()) {
+                let next = column
+                    .push_id(("home-supported", family.id), |ui| {
+                        home_card(
+                            ui,
+                            family.artwork,
+                            home_mark(Some(family.id)),
+                            &mut paint,
+                            |ui| {
+                                ui.strong(family.name);
+                                if family.untested {
+                                    ui.label("Hardware untested");
+                                }
+                                let pending = connections.shown_rows().find(|row| {
+                                    home_family(row) == Some(family.id)
+                                        && !matches!(row.status, Status::Disconnected)
+                                });
+                                ui.label(
+                                    if pending.is_some_and(|row| row.status == Status::Starting) {
+                                        "PODxt Live is still starting."
+                                    } else if family.id == "variax" && !recovery.is_empty() {
+                                        "Guitar disconnected"
+                                    } else if pending.is_some() {
+                                        "Connection not verified"
+                                    } else if matches!(
+                                        connections.detection,
+                                        Detection::Checking | Detection::Idle
+                                    ) {
+                                        "Checking for devices…"
+                                    } else if matches!(connections.detection, Detection::Failed(_))
+                                    {
+                                        "Device check failed"
+                                    } else if matches!(
+                                        connections.detection,
+                                        Detection::Unavailable(_)
+                                    ) {
+                                        "Detection unavailable"
+                                    } else {
+                                        "Not connected"
+                                    },
+                                );
+                                let offline = ui.add(action_button("Open offline editor"));
+                                #[cfg(test)]
+                                ui.ctx().data_mut(|data| {
+                                    data.insert_temp(
+                                        egui::Id::new(("home-supported-offline", family.id)),
+                                        offline.id,
+                                    )
+                                });
+                                if offline.clicked() {
+                                    return Some(Action::OpenOfflineEditor(family.editor));
+                                }
+                                if family.id == "variax" {
+                                    for retry in recovery {
+                                        let response = ui.add_enabled(
+                                            retry.enabled,
+                                            action_button("Retry guitar connection"),
+                                        );
+                                        #[cfg(test)]
+                                        ui.ctx().data_mut(|data| {
+                                            data.insert_temp(
+                                                egui::Id::new("test-home-retry-guitar"),
+                                                response.id,
+                                            );
+                                            data.insert_temp(
+                                                egui::Id::new("test-retry-guitar-enabled"),
+                                                response.enabled(),
+                                            );
+                                        });
+                                        if response.clicked() {
+                                            return Some(Action::RetryGuitar(retry.attachment));
+                                        }
+                                        if let Some(status) = &retry.status {
+                                            ui.label(status);
+                                        }
+                                    }
+                                }
+                                None
+                            },
+                        )
+                    })
+                    .inner;
+                action = action.or(next);
+            }
+        });
+    }
+    action
 }
 
 /// Fill the viewport before the shell mounts the workspace.

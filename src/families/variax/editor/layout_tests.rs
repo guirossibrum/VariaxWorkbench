@@ -731,12 +731,13 @@ fn bank_selection_and_file_actions_share_a_compact_header_at_supported_sizes() {
             }
             let editor = app.variax();
             let slot_top = editor.bank_slots[&0].top();
-            assert!(model_actions.bottom() - slot_top <= 100.0);
+            // Normal-size status text may wrap once on the narrower layouts.
+            assert!(model_actions.bottom() - slot_top <= 125.0);
             assert!(
                 visible("Modified · not stored on device").bottom()
-                    <= editor.bank_slots[&4].bottom()
+                    <= editor.bank_slots[&4].bottom() + 25.0
             );
-            assert!(visible("Unsaved").bottom() <= editor.bank_slots[&4].bottom());
+            assert!(visible("Unsaved").bottom() <= editor.bank_slots[&4].bottom() + 25.0);
             for label in ["Model", "Author", "Notes", "Undo", "Redo", "Output trim"] {
                 let bounds = visible(label);
                 assert!(bounds.top() > slot_top && bounds.bottom() < model_actions.top());
@@ -871,8 +872,14 @@ fn bank_storage_notice_distinguishes_local_and_detached_guitar_libraries() {
                         notice(&output, STORAGE_NOTICE).expect("pending guitar storage");
                     assert!(screen.intersect(clip).contains_rect(bounds));
                     let last_slot = app.variax().bank_slots[&4];
-                    assert!(last_slot.right() <= bounds.left());
-                    assert!(last_slot.y_range().contains(bounds.center().y));
+                    let same_row = last_slot.y_range().contains(bounds.center().y)
+                        && last_slot.right() <= bounds.left();
+                    let wrapped = bounds.top() >= last_slot.bottom()
+                        && bounds.top() - last_slot.bottom() < 12.0;
+                    assert!(
+                        same_row || wrapped,
+                        "{size:?} at {density}x: {last_slot:?} {bounds:?}"
+                    );
                     #[cfg(feature = "usb")]
                     assert!(text_rect(&output, "Guitar: Disconnected · offline editing").is_some());
                 } else {

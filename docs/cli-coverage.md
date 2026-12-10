@@ -39,6 +39,14 @@ producer yet. Rust's exhaustive matches catch additions to the action types.
 The [GUI source guard](#gui-source-guard) adds a review check for code that
 can bypass those matches.
 
+Home device cards route their live and offline buttons through the existing
+`OpenConnectedEditor` and `OpenOfflineEditor` shell actions. Their matching
+CLI workflow is `session`; the card's guitar recovery and detection retry use
+the existing `RetryGuitar` and `DetectDevices` actions and their recorded
+inventory mappings. The card renderer lives in shared UI code outside the
+source guard's scanned directories; its returned actions are dispatched and
+redacted by the shell ([#587](https://github.com/guirossibrum/VariaxWorkbench/issues/587)).
+
 The offline device help uses the current shared product profiles, archived
 firmware declarations, and capability matrix. The GUI test checks the actual
 desktop registration and connected discovery registrations against the
@@ -1143,11 +1151,11 @@ quit
 Stage validates command syntax and collects targets locally. Restaging a
 control replaces its prior value. Apply reads the playing tone and packs,
 validates the controls together, and sends the same staged working-buffer
-transfer as the live panel. It shows each requested and observed value after
-checked release. If a transfer reads back partially applied, the session
-attempts the panel's controller-based Undo to the pre-apply tone and verifies
-the full snapshot. The failed Apply leaves its controls staged. On cancellation
-or an unverified read-back, inspect the playing buffer before another send.
+transfer as the live panel. On the retained receiver it reports requested and
+observed values without releasing the route, using the panel's read-back. The
+one-shot path attempts controller-based Undo if read-back is partially applied.
+A failed Apply leaves its controls staged. On cancellation or an unverified
+read-back, inspect the playing buffer before another send.
 
 For the ordinary PODxt live stage, use `history undo --yes --confirm`,
 `history redo --yes --confirm` or
@@ -1162,11 +1170,9 @@ Live also applies observed controller notices and the same notification reads as
 the editor. When a physical channel change has no session library image, it
 invalidates the playing tone; use `recover --yes` before editing.
 
-Other Live commands release the retained route with a checked close, run their
-existing one-shot operation, and verify a reattachment. The session reports that
-handoff. [#596](https://github.com/guirossibrum/VariaxWorkbench/issues/596)
-tracks routing those commands through the retained receiver with the GUI's
-operation order.
+Apply, Recover, whole-tone and edit-buffer transfers use the retained receiver
+and the GUI's operation order. Switching to Edit mode keeps the same receiver
+available for staged controls; ending the edit session releases it.
 
 Enter Live or Recover reads a new baseline. The GUI also resets the addressed
 channel’s history after a fresh read or verified store. The staged Locker has

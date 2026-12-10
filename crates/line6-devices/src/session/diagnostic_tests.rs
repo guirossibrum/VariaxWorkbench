@@ -122,6 +122,14 @@ fn scoped_observer_leaves_scripted_identity_and_release_traffic_unchanged() {
     assert_eq!(
         records
             .iter()
+            .filter(|record| record.stage == Stage::Poll && record.outcome == Outcome::Packet)
+            .map(|record| record.received_bytes)
+            .collect::<Vec<_>>(),
+        [Some(4), Some(6)]
+    );
+    assert_eq!(
+        records
+            .iter()
             .filter(|record| record.stage == Stage::Poll
                 && record.reply_kind == Some(ReplyKind::Identity))
             .count(),
@@ -169,6 +177,15 @@ fn explicit_log_precedes_scoped_observer_and_nested_scopes_restore() {
         },
     );
     assert!(direct.0.iter().any(|record| record.stage == Stage::Send));
+    assert_eq!(
+        direct
+            .0
+            .iter()
+            .filter(|record| record.stage == Stage::Poll && record.outcome == Outcome::Packet)
+            .map(|record| record.received_bytes)
+            .collect::<Vec<_>>(),
+        [Some(4), Some(6)]
+    );
     assert_eq!(outer.borrow().len(), 2);
     assert!(
         inner

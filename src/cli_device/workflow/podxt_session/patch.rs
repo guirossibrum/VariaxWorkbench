@@ -83,6 +83,23 @@ fn transfer<B: Backend>(
             )
         })
     };
+    transfer_with(editor, command, decision, trace, exchange)
+}
+
+pub(super) fn transfer_with(
+    editor: &mut EditSession,
+    command: Command,
+    decision: SaveDecision<'_>,
+    trace: &Trace,
+    exchange: impl Fn(Exchange<'_>) -> Result<Option<TonePayload>, Failure>,
+) -> Result<String, Failure> {
+    if command.sends(&editor.swap) {
+        patch::send_admission().map_err(Failure::refused)?;
+    }
+    let current = editor.current_patch().map_err(incomplete)?;
+    if current.is_none() && !matches!(command, Command::Get) {
+        return Err(Failure::refused("Read or enter a PODxt tone first."));
+    }
     let read =
         || exchange(Exchange::Request)?.ok_or_else(|| incomplete("Missing edit-buffer reply."));
     let send = |tone: &PodTone| {

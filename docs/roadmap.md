@@ -4,6 +4,9 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 ## Pending implementation or validation
 
+- [ ] [#585](https://github.com/guirossibrum/VariaxWorkbench/issues/585) awaits
+  the owner's native PODxt and Variax header retest at wide and 960 px widths.
+
 - [ ] [#455](https://github.com/guirossibrum/VariaxWorkbench/issues/455) awaits
   the owner’s native retest of the shared header and family toolbars at 960 px,
   including macOS window-control clearance and the unchanged action behavior.
@@ -33,12 +36,11 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 
 - [ ] [#448](https://github.com/guirossibrum/VariaxWorkbench/issues/448) awaits the owner’s Linux verification of Undo, Redo and Revert in the Variax and PODxt editors after integration.
-- [ ] [#596](https://github.com/guirossibrum/VariaxWorkbench/issues/596) tracks moving other Live commands onto the retained receiver.
 
 - [ ] [#445](https://github.com/guirossibrum/VariaxWorkbench/issues/445) tracks native macOS checks and power-cycle and hot-plug verification. Verify automatic configuration, publication of USB interfaces 0 and 1, and ordinary PODxt Live identity with no extra interaction.
 - [ ] [#428](https://github.com/guirossibrum/VariaxWorkbench/issues/428) awaits a native Hyprland Wayland run. Switch workspaces for at least 30 seconds with the guitar connected and verify that Workbench stays responsive and shows current Follow and status on return. Repeat the workspace and minimize checks in Rig Check practice and correlate the window records with worker progress.
 - [ ] [#532](https://github.com/guirossibrum/VariaxWorkbench/issues/532) has offline Workbench HD request plans, an owned fake download worker and typed GUI/CLI progress and cancellation checks. Native download and acceptance remain pending. Native read semantics and route limits remain with #540.
-- [ ] [#533](https://github.com/guirossibrum/VariaxWorkbench/issues/533) has a source-traced 0x43 encoder and synthetic edit/store sequencing model, exercised with the Upload All backup workflow in a test. An owned fake worker, typed GUI controls and CLI dispatch exercise it with progress, cancellation and checked release; native send/store and receiver behavior remain pending #506 and are untested on hardware.
+- [ ] [#533](https://github.com/guirossibrum/VariaxWorkbench/issues/533) tracks the fake-transport Workbench HD upload operation and its GUI and CLI coverage. [#506](https://github.com/guirossibrum/VariaxWorkbench/issues/506) established bounded receiver behavior in emulation; native routing and its switch remain with [#604](https://github.com/guirossibrum/VariaxWorkbench/issues/604), and hardware behavior is untested.
 - [ ] [#537](https://github.com/guirossibrum/VariaxWorkbench/issues/537) Device Info shows a single known interface from [#553](https://github.com/guirossibrum/VariaxWorkbench/issues/553) passive discovery. Verified guitar model and firmware require an admitted HD identity route; ambiguous interfaces remain unavailable.
 
 - [ ] [#424](https://github.com/guirossibrum/VariaxWorkbench/issues/424) awaits

@@ -340,6 +340,7 @@ fn trace_saturation_keeps_scripted_rig_check_milestones() {
                         route: RouteClass::Unspecified,
                         request_kind: None,
                         send_size: None,
+                        received_bytes: None,
                         reply_kind: None,
                         sequence: None,
                     });

@@ -255,8 +255,21 @@ fn detection_button(
     app: &mut Workbench,
     button: &'static str,
 ) -> egui::FullOutput {
+    if button == "retry-guitar" {
+        app.tabs.active = None;
+    }
     frame(ctx, app, vec![]);
-    let pos = app.detection_buttons[button].center();
+    let pos = if button == "retry-guitar" {
+        let id = ctx
+            .data(|data| data.get_temp::<egui::Id>(egui::Id::new("test-home-retry-guitar")))
+            .expect("retry on Home card");
+        ctx.read_response(id)
+            .expect("visible retry action")
+            .rect
+            .center()
+    } else {
+        app.detection_buttons[button].center()
+    };
     let event = |pressed| egui::Event::PointerButton {
         pos,
         button: egui::PointerButton::Primary,
@@ -265,6 +278,14 @@ fn detection_button(
     };
     frame(ctx, app, vec![egui::Event::PointerMoved(pos), event(true)]);
     frame(ctx, app, vec![event(false)])
+}
+
+#[cfg(feature = "usb")]
+fn home_retry_rect(ctx: &egui::Context) -> Rect {
+    let id = ctx
+        .data(|data| data.get_temp::<egui::Id>(egui::Id::new("test-home-retry-guitar")))
+        .expect("Home retry");
+    ctx.read_response(id).expect("rendered Home retry").rect
 }
 
 fn has_label(shapes: &[egui::epaint::ClippedShape], expected: &str) -> bool {
@@ -3066,6 +3087,53 @@ fn click_sync_label(ctx: &egui::Context, app: &mut Workbench, label: &str) -> eg
     frame(ctx, app, vec![pointer(false)])
 }
 
+fn home_button_id(
+    ctx: &egui::Context,
+    app: &Workbench,
+    key: &super::super::detection::DeviceKey,
+    offline: bool,
+) -> egui::Id {
+    let attachment = app
+        .connection_inventory
+        .attachment_for_test(&key.attachment.path, key.family_id);
+    let kind = if offline { "home-offline" } else { "home-live" };
+    ctx.data(|data| {
+        data.get_temp(egui::Id::new((
+            kind,
+            attachment.device,
+            attachment.generation,
+        )))
+        .expect("Home card action")
+    })
+}
+
+fn click_home_button(
+    ctx: &egui::Context,
+    app: &mut Workbench,
+    key: &super::super::detection::DeviceKey,
+    offline: bool,
+) -> egui::FullOutput {
+    frame(ctx, app, vec![]);
+    let id = home_button_id(ctx, app, key, offline);
+    let pos = ctx
+        .read_response(id)
+        .expect("visible Home action")
+        .rect
+        .center();
+    let pointer = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    frame(
+        ctx,
+        app,
+        vec![egui::Event::PointerMoved(pos), pointer(true)],
+    );
+    frame(ctx, app, vec![pointer(false)])
+}
+
 #[cfg(feature = "usb")]
 #[derive(Default)]
 struct SilentStartupMidi {
@@ -4726,7 +4794,7 @@ fn pod_only_startup_hides_optional_guitar_during_rechecks() {
     }
     click_sync_label(&ctx, &mut app, "Home");
     let home = frame(&ctx, &mut app, vec![]);
-    assert!(has_label(&home.shapes, "Open PODxt Live"));
+    assert!(has_label(&home.shapes, "Open live editor"));
     assert!(!has_label(&home.shapes, "Retry guitar connection"));
 }
 
@@ -5635,6 +5703,8 @@ fn cold_pod_identity_waits_for_next_enumeration_and_reuses_library() {
 
 #[test]
 fn home_opens_exact_live_editors_and_keeps_offline_editors_separate() {
+    use super::super::shell_tests::session_log::shell_records;
+    use variax_workbench::session_log::{SessionLog, Severity};
     let StartupRig {
         ctx,
         mut app,
@@ -5642,52 +5712,106 @@ fn home_opens_exact_live_editors_and_keeps_offline_editors_separate() {
         guitar,
         ..
     } = completed_startup_rig();
+    let logs = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(logs.path().into()), Severity::Trace);
+    app.session_log_panel.use_log(log.clone());
     let live_pod = entries(&app)[0].1;
     let live_guitar = entries(&app)[1].1;
-    let open_guitar = "Open Variax 300/600";
-
+    let pod_key = entries(&app)[0].2.device.key.clone();
+    let guitar_key = entries(&app)[1].2.device.key.clone();
     click_sync_label(&ctx, &mut app, "Home");
     let home = frame(&ctx, &mut app, vec![]);
-    let visible = |label| has_label(&home.shapes, label);
-    assert!(visible("Open connected editors"));
-    assert!(visible("Open PODxt Live"));
-    assert!(visible(open_guitar));
-    assert!(visible("Edit offline"));
-    let y = |label| visible_label_position(&home, label).unwrap().y;
-    assert!(y("Open PODxt Live") < y(open_guitar));
-    assert!(y(open_guitar) < y("Open connected editors"));
-    assert!(y("Connected devices") < y("Open PODxt Live"));
-    assert!(y("Open connected editors") < y("Supported devices"));
-    assert!(y("Supported devices") < y("Edit offline"));
-    assert!(!visible("Refresh guitar"));
-    assert!(!visible("Retry guitar connection"));
-
-    click_sync_label(&ctx, &mut app, "PODxt Live");
+    assert!(has_label(&home.shapes, "Connected devices"));
+    assert!(has_label(&home.shapes, "Supported devices"));
+    assert!(has_label(&home.shapes, "Open live editor"));
+    assert!(has_label(&home.shapes, "Open offline editor"));
+    assert!(!has_label(&home.shapes, "Open connected editors"));
+    assert!(!has_label(&home.shapes, "Open guitar editor"));
+    click_home_button(&ctx, &mut app, &pod_key, true);
     let offline_pod = app.tabs.active.unwrap();
-    let offline_index = app.tabs.index(offline_pod).unwrap();
-    assert!(app.tabs.entries[offline_index].device.is_none());
+    assert!(
+        app.tabs.entries[app.tabs.index(offline_pod).unwrap()]
+            .device
+            .is_none()
+    );
     assert_ne!(offline_pod, live_pod);
     click_sync_label(&ctx, &mut app, "Home");
-    click_sync_label(&ctx, &mut app, "Variax");
+    click_home_button(&ctx, &mut app, &guitar_key, true);
     let offline_guitar = app.tabs.active.unwrap();
     assert!(
         app.tabs.entries[app.tabs.index(offline_guitar).unwrap()]
             .device
             .is_none()
     );
-
-    for (label, expected) in [
-        ("Open PODxt Live", live_pod),
-        (open_guitar, live_guitar),
-        ("Open connected editors", live_pod),
-    ] {
+    for (key, expected) in [(&pod_key, live_pod), (&guitar_key, live_guitar)] {
         click_sync_label(&ctx, &mut app, "Home");
-        click_sync_label(&ctx, &mut app, label);
+        click_home_button(&ctx, &mut app, key, false);
         assert_eq!(app.tabs.active, Some(expected));
         assert_eq!(app.tabs.entries.len(), 4);
     }
+    click_sync_label(&ctx, &mut app, "Home");
+    click_home_button(&ctx, &mut app, &pod_key, true);
+    assert_eq!(app.tabs.active, Some(offline_pod));
+    assert_eq!(app.tabs.entries.len(), 4);
     assert_eq!(pod.borrow().starts, 1);
     assert_eq!(guitar.borrow().starts, 1);
+    drop(app);
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let records = shell_records(&text);
+    for action in ["open_connected_editor", "open_offline_editor"] {
+        assert!(
+            records.iter().any(
+                |record| record["action"]["id"] == action && record["disposition"] == "applied"
+            ),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn supported_card_opens_and_refocuses_one_offline_editor() {
+    let (ctx, mut app, source) = fixture();
+    source.usb(false, false);
+    tick(&ctx, &mut app);
+    app.connections.dismiss();
+    let click = |app: &mut Workbench| {
+        frame(&ctx, app, vec![]);
+        frame(&ctx, app, vec![]);
+        let id = ctx
+            .data(|data| {
+                data.get_temp::<egui::Id>(egui::Id::new(("home-supported-offline", "workbench-hd")))
+            })
+            .unwrap();
+        let pos = ctx.read_response(id).unwrap().rect.center();
+        let pointer = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(
+            &ctx,
+            app,
+            vec![egui::Event::PointerMoved(pos), pointer(true)],
+        );
+        frame(&ctx, app, vec![pointer(false)]);
+    };
+    click(&mut app);
+    let selected = app.tabs.active.unwrap();
+    assert_eq!(
+        app.tabs.entries[app.tabs.index(selected).unwrap()]
+            .family
+            .info()
+            .id,
+        "workbench-hd"
+    );
+    assert_eq!(app.tabs.entries.len(), 1);
+    click_sync_label(&ctx, &mut app, "Home");
+    click(&mut app);
+    assert_eq!(app.tabs.active, Some(selected));
+    assert_eq!(app.tabs.entries.len(), 1);
 }
 
 #[test]
@@ -5716,7 +5840,11 @@ fn home_reopens_clean_complete_editors_without_a_read_and_preserves_dirty_close(
         "detection must respect dismissal"
     );
 
-    click_sync_label(&ctx, &mut app, "Open connected editors");
+    click_home_button(&ctx, &mut app, &attached[0].1, false);
+    click_sync_label(&ctx, &mut app, "Home");
+    click_home_button(&ctx, &mut app, &attached[1].1, false);
+    click_sync_label(&ctx, &mut app, "Home");
+    click_home_button(&ctx, &mut app, &attached[0].1, false);
     frame(&ctx, &mut app, vec![]);
     assert_eq!(app.tabs.active, Some(*pod_tab));
     for (id, key) in &attached {
@@ -5776,11 +5904,12 @@ fn guitar_replug_offers_the_closed_editor_on_the_same_attachment() {
     );
     let replugged = frame(&ctx, &mut app, vec![]);
     assert!(has_label(&replugged.shapes, "Guitar: Variax 600 3.10"));
-    assert!(has_label(&replugged.shapes, "Open guitar editor"));
+    assert!(!has_label(&replugged.shapes, "Open guitar editor"));
     assert_eq!(app.tabs.active, pod_tab);
     assert_eq!(entries(&app).len(), 1);
 
-    let opened = click_sync_label(&ctx, &mut app, "Open guitar editor");
+    click_sync_label(&ctx, &mut app, "Home");
+    let opened = click_home_button(&ctx, &mut app, &key, false);
     assert!(!has_label(&opened.shapes, "Device connections"));
     assert_eq!(entries(&app).len(), 2);
     assert_eq!(entries(&app)[1].2.device.key, key);
@@ -5860,7 +5989,7 @@ fn closed_guitar_editor_uses_identity_poll_to_withdraw_and_restore_offer() {
                 tick(&ctx, &mut app);
                 let output = frame(&ctx, &mut app, vec![]);
                 if source.0.borrow().completed.len() > completed
-                    && has_label(&output.shapes, "Open guitar editor") == offered
+                    && app.guitar_editor_offers().next().is_some() == offered
                 {
                     assert_eq!(
                         has_label(&output.shapes, "Guitar: Variax 600 3.10"),
@@ -5920,13 +6049,13 @@ fn noticed_vdi_return_offers_the_closed_guitar_editor_after_verification() {
     assert_eq!(entries(&app).len(), 1);
     assert_eq!(app.tabs.active, pod_tab);
     assert!(has_label(&returned.shapes, "Guitar: Variax 600 3.10"));
-    assert!(has_label(&returned.shapes, "Open guitar editor"));
     let (_, offered) = app.guitar_editor_offers().next().unwrap();
     let offered = offered.clone();
     assert_ne!(offered, previous);
     assert_eq!(&offered.attachment, relay);
 
-    click_sync_label(&ctx, &mut app, "Open guitar editor");
+    click_sync_label(&ctx, &mut app, "Home");
+    click_home_button(&ctx, &mut app, &offered, false);
     let opened = frame(&ctx, &mut app, vec![]);
     assert_eq!(entries(&app).len(), 2);
     assert_eq!(app.tabs.active, Some(guitar_tab));
@@ -6174,14 +6303,14 @@ fn home_only_offers_live_editors_for_verified_devices() {
     tick(&ctx, &mut app);
     assert!(!has_label(
         &frame(&ctx, &mut app, vec![]).shapes,
-        "Open connected editors"
+        "Open live editor"
     ));
     source.usb(true, true);
     tick(&ctx, &mut app);
     click_sync_label(&ctx, &mut app, "Home");
     assert!(!has_label(
         &frame(&ctx, &mut app, vec![]).shapes,
-        "Open connected editors"
+        "Open live editor"
     ));
 
     let attachment = entries(&app)[0].2.device.key.attachment.clone();
@@ -6189,19 +6318,19 @@ fn home_only_offers_live_editors_for_verified_devices() {
     tick(&ctx, &mut app);
     app.connections.dismiss();
     let healthy_pod = frame(&ctx, &mut app, vec![]);
-    assert!(has_label(&healthy_pod.shapes, "Open PODxt Live"));
+    assert!(has_label(&healthy_pod.shapes, "Open live editor"));
     assert!(!has_label(&healthy_pod.shapes, "Retry guitar connection"));
     let y = |label| visible_label_position(&healthy_pod, label).unwrap().y;
-    assert!(y("Connected devices") < y("Open PODxt Live"));
-    assert!(y("Open PODxt Live") < y("Supported devices"));
+    assert!(y("Connected devices") < y("Open live editor"));
+    assert!(y("Open live editor") < y("Supported devices"));
     assert!(y("Supported devices") < y("Variax 300/600"));
 
     source.0.borrow_mut().fail = true;
     tick(&ctx, &mut app);
     let uncertain = frame(&ctx, &mut app, vec![]);
-    assert!(!has_label(&uncertain.shapes, "Open connected editors"));
+    assert!(!has_label(&uncertain.shapes, "Open live editor"));
     assert!(!has_label(&uncertain.shapes, "Retry guitar connection"));
-    assert!(has_label(&uncertain.shapes, "Edit offline"));
+    assert!(has_label(&uncertain.shapes, "Open offline editor"));
 }
 
 #[test]
@@ -6238,13 +6367,13 @@ fn readiness_and_metadata_uncertainty_preserve_both_completed_attachments() {
         );
         assert!(!has_label(
             &frame(&ctx, &mut app, vec![]).shapes,
-            "Open connected editors"
+            "Open live editor"
         ));
 
         set_uncertain(&mut source.0.borrow_mut(), false);
         tick(&ctx, &mut app);
         let restored = frame(&ctx, &mut app, vec![]);
-        assert!(has_label(&restored.shapes, "Open connected editors"));
+        assert!(has_label(&restored.shapes, "Open live editor"));
         assert!(!has_label(&restored.shapes, "Reconnected after disconnect"));
         assert!(app.connections.is_complete(pod_attachment));
         assert!(app.connections.is_complete(guitar_attachment));
@@ -6279,7 +6408,7 @@ fn replacement_requires_live_verification_but_preserves_dirty_editors_and_local_
         .attachment_for_test("8-2.1", "variax");
     click_sync_label(&ctx, &mut app, "Increase test gain");
     click_sync_label(&ctx, &mut app, "Home");
-    click_sync_label(&ctx, &mut app, "Open Variax 300/600");
+    click_home_button(&ctx, &mut app, &old_guitar, false);
     click_sync_label(&ctx, &mut app, "Increase test gain");
     let selected = app.tabs.active;
 
@@ -6373,23 +6502,9 @@ fn narrow_home_connected_actions_accept_tab_shift_tab_enter_and_space() {
     };
     // Let egui advance its interaction rectangles after the toolbar wraps on resize.
     draw(&mut app, vec![], egui::Modifiers::NONE);
-    let narrow = draw(&mut app, vec![], egui::Modifiers::NONE);
-    let action_id = |key: &super::super::detection::DeviceKey, label| {
-        let id = ctx
-            .data(|data| data.get_temp::<egui::Id>(egui::Id::new(("test-connected-open", key))))
-            .unwrap();
-        let position = visible_label_position(&narrow, label).unwrap();
-        assert!(
-            ctx.read_response(id)
-                .unwrap()
-                .rect
-                .expand(2.0)
-                .contains(position)
-        );
-        id
-    };
-    let open_pod = action_id(&pod_key, "Open PODxt Live");
-    let open_guitar = action_id(&guitar_key, "Open Variax 300/600");
+    let _ = draw(&mut app, vec![], egui::Modifiers::NONE);
+    let open_pod = home_button_id(&ctx, &app, &pod_key, false);
+    let open_guitar = home_button_id(&ctx, &app, &guitar_key, false);
     let focused = |id| ctx.memory(|memory| memory.focused() == Some(id));
     let find_focus = |app: &mut Workbench, id, modifiers| {
         for _ in 0..36 {
@@ -6438,6 +6553,7 @@ fn closed_incomplete_editor_recovers_through_a_new_checked_read_on_home() {
     source.usb(true, false);
     tick(&ctx, &mut app);
     let original = entries(&app)[0].1;
+    let key = entries(&app)[0].2.device.key.clone();
     let parent = entries(&app)[0].2.device.key.attachment.clone();
     source.finish(parent, SimulatedGuitar::Silent);
     tick(&ctx, &mut app);
@@ -6445,7 +6561,7 @@ fn closed_incomplete_editor_recovers_through_a_new_checked_read_on_home() {
     click_tab_close(&ctx, &mut app, original);
     assert!(app.tabs.entries.is_empty());
 
-    click_sync_label(&ctx, &mut app, "Open PODxt Live");
+    click_home_button(&ctx, &mut app, &key, false);
     let (.., reopened, tab) = entries(&app)[0];
     assert_ne!(reopened, original);
     assert!(tab.verified_attachment().is_some());
@@ -7123,19 +7239,26 @@ fn device_check_shows_backup_progress_and_failure_with_the_partial_folder() {
 #[cfg(feature = "usb")]
 #[test]
 fn retry_guitar_stays_in_place_while_a_known_loss_is_checked() {
+    use super::super::shell_tests::session_log::shell_records;
+    use variax_workbench::session_log::{SessionLog, Severity};
     let StartupRig {
         ctx,
         mut app,
         source,
         ..
     } = completed_startup_rig();
+    let logs = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(logs.path().into()), Severity::Trace);
+    app.session_log_panel.use_log(log.clone());
     let parent = entries(&app)[1].2.device.key.attachment.clone();
+    let private_path = parent.path.clone();
     simulate_guitar_poll(&ctx, &mut app, &source, &parent, SimulatedGuitar::Silent);
     app.tabs.active = None;
     app.connections.dismiss();
     let lost = frame(&ctx, &mut app, vec![]);
     assert!(has_label(&lost.shapes, "Retry guitar connection"));
-    let before = app.detection_buttons["retry-guitar"];
+    let before = home_retry_rect(&ctx);
     let route = app
         .connection_inventory
         .guitar_retry_routes()
@@ -7143,11 +7266,11 @@ fn retry_guitar_stays_in_place_while_a_known_loss_is_checked() {
         .unwrap();
     assert!(route.refresh_guitar);
 
-    app.refresh_guitar(&ctx, &parent);
+    detection_button(&ctx, &mut app, "retry-guitar");
     for _ in 0..3 {
         let checking = frame(&ctx, &mut app, vec![]);
         assert!(has_label(&checking.shapes, "Retry guitar connection"));
-        assert_eq!(app.detection_buttons["retry-guitar"], before);
+        assert_eq!(home_retry_rect(&ctx), before);
         let route = app
             .connection_inventory
             .guitar_retry_routes()
@@ -7159,6 +7282,15 @@ fn retry_guitar_stays_in_place_while_a_known_loss_is_checked() {
     tick(&ctx, &mut app);
     let recovered = frame(&ctx, &mut app, vec![]);
     assert!(!has_label(&recovered.shapes, "Retry guitar connection"));
+    drop(app);
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    assert!(
+        shell_records(&text)
+            .iter()
+            .any(|record| record["action"]["id"] == "retry_guitar")
+    );
+    assert!(!text.contains(&private_path));
 }
 
 #[cfg(all(feature = "usb", target_os = "linux"))]
@@ -7217,15 +7349,7 @@ fn active_variax_follow_keeps_retry_stable_during_guitar_checks() {
     let lost = frame(&ctx, &mut app, vec![]);
     assert_eq!(app.tabs.active, Some(guitar_tab));
     assert!(app.variax().test_follow_is_enabled());
-    assert!(has_label(&lost.shapes, "Retry guitar connection"));
-    let before = app.detection_buttons["retry-guitar"];
-    let enabled = || {
-        ctx.data(|data| {
-            data.get_temp::<bool>(egui::Id::new("test-retry-guitar-enabled"))
-                .unwrap()
-        })
-    };
-    assert!(enabled());
+    assert!(!has_label(&lost.shapes, "Retry guitar connection"));
     assert!(
         app.connection_inventory
             .guitar_retry_routes()
@@ -7276,9 +7400,7 @@ fn active_variax_follow_keeps_retry_stable_during_guitar_checks() {
         let checking = frame(&ctx, &mut app, vec![]);
         assert_eq!(app.tabs.active, Some(guitar_tab));
         assert!(app.variax().test_follow_is_enabled());
-        assert!(has_label(&checking.shapes, "Retry guitar connection"));
-        assert_eq!(app.detection_buttons["retry-guitar"], before);
-        assert!(!enabled());
+        assert!(!has_label(&checking.shapes, "Retry guitar connection"));
         assert!(
             !app.connection_inventory
                 .guitar_retry_routes()

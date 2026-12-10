@@ -3120,7 +3120,11 @@ impl LivePanel {
         if self.snapshot.tuner_mode {
             ui.weak("Tuner active on POD");
         }
-        self.editor.status(ui);
+        // The shell footer already displays this status unless a higher-priority
+        // waiting notice is occupying it.
+        if self.waiting_status().is_some() {
+            self.editor.status(ui);
+        }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if self.pending_direct_undo().is_some() {
             ui.weak("Undo pending while the live control change finishes…");

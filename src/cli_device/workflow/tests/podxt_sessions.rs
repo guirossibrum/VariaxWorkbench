@@ -40,7 +40,7 @@ fn read_playing(drive: u8, bass: u8) -> Vec<Exchange> {
     steps
 }
 
-fn apply_script(drive: u8, bass: u8) -> Vec<Exchange> {
+pub(super) fn apply_script(drive: u8, bass: u8) -> Vec<Exchange> {
     let mut steps = read_playing(40, 0);
     let packs = steps[3].clone();
     steps.extend([identity(), channel(), tone(40, 0), packs, channel()]);
