@@ -642,7 +642,6 @@ quit --save-as final.l6b
         errors.contains("Tab 1: \"Offline PODxt bank edits\""),
         "{errors}"
     );
-    assert!(errors.contains("PODxt files use Save Copy"), "{errors}");
     let stdout = String::from_utf8(output.stdout).unwrap();
     for status in [
         "Close cancelled.",
@@ -656,7 +655,7 @@ quit --save-as final.l6b
     let original = pod_bank(&fixture.path("original.l6b"));
     let baseline = pod_bank(&fixture.path("baseline.l6b"));
     let final_copy = pod_bank(&fixture.path("final.l6b"));
-    assert_eq!(original.tone(0, 1).unwrap().name(), "New Tone 2");
+    assert_eq!(original.tone(0, 1).unwrap().name(), "Bank draft");
     assert_eq!(baseline.tone(0, 1).unwrap().name(), "Bank draft");
     assert_eq!(final_copy.tone(0, 1).unwrap().name(), "Quit copy");
     assert_eq!(original.tone(1, 0).unwrap(), final_copy.tone(1, 0).unwrap());

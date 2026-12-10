@@ -1,0 +1,300 @@
+//! Offline matrix for the admitted PODxt editor file operations (#574).
+mod common;
+
+use common::workbench_command;
+use std::{fs, path::Path};
+use variax_workbench::pod_preset::{
+    Library, PodBundleLibrary, PodTone, parse_podxt_editor_draft, pod_bundle_from_tones,
+    replace_podxt_draft_tone, save_podxt_draft_copy, save_podxt_draft_open,
+};
+
+const OPAQUE: &[u8] = b"XTRA\0\0\0\x0cunknown-data";
+
+fn with_unknown(mut bytes: Vec<u8>) -> Vec<u8> {
+    bytes.extend_from_slice(OPAQUE);
+    let length = u32::try_from(bytes.len() - 8).unwrap();
+    bytes[4..8].copy_from_slice(&length.to_be_bytes());
+    bytes
+}
+
+fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
+    let tone = PodTone::new_podxt_tone("Matrix Tone").unwrap();
+    let tone = PodTone::parse(with_unknown(tone.as_bytes().to_vec())).unwrap();
+    let bundle = pod_bundle_from_tones(false, &[("Set", vec![tone.clone()])]).unwrap();
+    let collection = with_unknown(bundle.as_bytes().to_vec());
+    let mut fixed = variax_workbench::pod_preset::new_podxt_bundle(true).unwrap();
+    fixed.replace_entry(0, tone.as_bytes().to_vec()).unwrap();
+    vec![
+        ("l6t", tone.as_bytes().to_vec()),
+        ("l6c", collection.clone()),
+        ("vwb", collection),
+        ("vwb", with_unknown(fixed.as_bytes().to_vec())),
+    ]
+}
+
+fn open(bytes: &[u8]) -> (Library, Option<PodBundleLibrary>) {
+    let (library, bundle, retagged) = parse_podxt_editor_draft(bytes.to_vec()).unwrap();
+    assert!(!retagged);
+    (library, bundle)
+}
+
+fn edited(library: &mut Library, bundle: &mut Option<PodBundleLibrary>) -> Vec<u8> {
+    let mut tone = library.tone(0).unwrap().clone();
+    tone.rename("Matrix Edited").unwrap();
+    replace_podxt_draft_tone(library, bundle, 0, tone.as_bytes().to_vec()).unwrap();
+    bundle.as_ref().map_or_else(
+        || library.tone(0).unwrap().as_bytes().to_vec(),
+        |bundle| bundle.as_bytes().to_vec(),
+    )
+}
+
+#[test]
+fn admitted_open_save_save_as_import_and_export_preserve_unknown_chunks() {
+    for (extension, original) in fixtures() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join(format!("input.{extension}"));
+        let copy = root.path().join(format!("copy.{extension}"));
+        let export = root.path().join("list.html");
+        fs::write(&source, &original).unwrap();
+        let (mut library, mut bundle) = open(&fs::read(&source).unwrap());
+        assert!(
+            library
+                .tone(0)
+                .unwrap()
+                .as_bytes()
+                .windows(OPAQUE.len())
+                .any(|w| w == OPAQUE),
+            "{extension} import"
+        );
+        if let Some(bundle) = &bundle {
+            assert_eq!(bundle.as_bytes(), original);
+        }
+        let expected = edited(&mut library, &mut bundle);
+        assert_eq!(
+            expected
+                .windows(OPAQUE.len())
+                .filter(|w| *w == OPAQUE)
+                .count(),
+            if extension == "l6t" { 1 } else { 2 }
+        );
+        save_podxt_draft_copy(&mut library, bundle.as_mut(), 0, &copy).unwrap();
+        assert_eq!(fs::read(&copy).unwrap(), expected, "{extension} Save As");
+        assert_eq!(fs::read(&source).unwrap(), original);
+        assert!(save_podxt_draft_copy(&mut library, bundle.as_mut(), 0, &copy).is_err());
+        assert_eq!(fs::read(&copy).unwrap(), expected);
+        // Save uses the original imported baseline, so use a fresh edit state.
+        let (mut library, mut bundle) = open(&original);
+        let expected = edited(&mut library, &mut bundle);
+        save_podxt_draft_open(&mut library, bundle.as_mut(), 0, &source).unwrap();
+        assert_eq!(fs::read(&source).unwrap(), expected, "{extension} Save");
+        let (reopened, reopened_bundle) = open(&expected);
+        assert_eq!(reopened.tone(0).unwrap().name(), "Matrix Edited");
+        if let Some(bundle) = reopened_bundle {
+            let extracted = root.path().join("exported.l6t");
+            bundle.tone(0, 0).unwrap().save_copy(&extracted).unwrap();
+            assert_eq!(
+                fs::read(&extracted).unwrap(),
+                reopened.tone(0).unwrap().as_bytes()
+            );
+            bundle.save_html(&export).unwrap();
+        } else {
+            reopened.tone(0).unwrap().save_html(&export).unwrap();
+        }
+        assert!(
+            fs::read_to_string(&export)
+                .unwrap()
+                .contains("Matrix Edited")
+        );
+        assert_eq!(
+            fs::read(&source).unwrap(),
+            expected,
+            "{extension} export changed source"
+        );
+    }
+}
+
+fn wrong_target(mut bytes: Vec<u8>, target: u32) -> Vec<u8> {
+    let pinf = bytes
+        .windows(4)
+        .position(|window| window == b"PINF")
+        .unwrap();
+    bytes[pinf + 12..pinf + 16].copy_from_slice(&target.to_be_bytes());
+    bytes
+}
+
+#[test]
+fn wrong_target_cannot_be_imported_or_produce_a_saved_or_exported_file() {
+    for (extension, original) in fixtures() {
+        for target in [0x0007_0004, 0x0003_000b, 0xdead_beef] {
+            let root = tempfile::tempdir().unwrap();
+            let input = wrong_target(original.clone(), target);
+            let source = root.path().join(format!("wrong.{extension}"));
+            fs::write(&source, &input).unwrap();
+            assert!(
+                parse_podxt_editor_draft(fs::read(&source).unwrap()).is_err(),
+                "{extension} {target:08x}"
+            );
+            assert_eq!(fs::read(&source).unwrap(), input);
+            assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+        }
+    }
+    let hd = include_bytes!("fixtures/hd500x-next-fx-defaults-v1/before-ocfz-file-slot5-be.h5e");
+    assert!(parse_podxt_editor_draft(hd.to_vec()).is_err());
+    assert!(
+        parse_podxt_editor_draft(include_bytes!("fixtures/editor-preset.vwm").to_vec()).is_err()
+    );
+}
+
+fn assert_protected(root: &Path, extension: &str, original: &[u8]) {
+    let source = root.join(format!("original.{extension}"));
+    fs::write(&source, original).unwrap();
+    let (mut library, mut bundle) = open(original);
+    let expected = edited(&mut library, &mut bundle);
+    assert!(
+        save_podxt_draft_open(&mut library, bundle.as_mut(), 0, &source).is_err(),
+        "{}",
+        source.display()
+    );
+    assert_eq!(fs::read(&source).unwrap(), original);
+    if let Some(bundle) = &mut bundle {
+        assert!(
+            variax_workbench::pod_preset::save_open_podxt_draft_bundle(
+                &mut library,
+                bundle,
+                &source
+            )
+            .is_err()
+        );
+    } else {
+        assert!(
+            variax_workbench::pod_preset::save_open_podxt_tone(&mut library, 0, &source, false)
+                .is_err()
+        );
+    }
+    assert_eq!(fs::read(&source).unwrap(), original);
+    let copy = root.parent().unwrap().join(format!("copy-{extension}.bin"));
+    save_podxt_draft_copy(&mut library, bundle.as_mut(), 0, &copy).unwrap();
+    assert_eq!(fs::read(copy).unwrap(), expected);
+}
+
+#[test]
+fn save_refuses_protected_backup_capture_vendor_and_installer_sources() {
+    for (extension, original) in fixtures() {
+        for name in [
+            "backup",
+            "backups",
+            "logs",
+            "capture",
+            "captures",
+            "vendor",
+            "extracted",
+            "installers",
+            "firmware",
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let protected = root.path().join(name);
+            fs::create_dir(&protected).unwrap();
+            assert_protected(&protected, extension, &original);
+        }
+        let root = tempfile::tempdir().unwrap();
+        let protected = root.path().join("manifest-protected");
+        fs::create_dir(&protected).unwrap();
+        fs::write(protected.join("MANIFEST.sha256"), b"synthetic manifest\n").unwrap();
+        assert_protected(&protected, extension, &original);
+    }
+}
+
+#[test]
+fn cli_open_edit_save_and_save_as_cover_each_format_without_losing_unknowns() {
+    for (extension, original) in fixtures() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join(format!("input.{extension}"));
+        let copy = root.path().join(format!("copy.{extension}"));
+        let script = root.path().join("session.txt");
+        fs::write(&source, &original).unwrap();
+        fs::write(
+            &script,
+            format!(
+                "open podxt {}\npodxt edit --name 'CLI Matrix'\nsave --confirm\nsave-as {}\nquit\n",
+                source.display(),
+                copy.display()
+            ),
+        )
+        .unwrap();
+        let output = workbench_command!("variax-workbench", root.path().join("app-data"))
+            .arg("session")
+            .arg(&script)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{extension}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let saved = fs::read(&source).unwrap();
+        assert_eq!(fs::read(&copy).unwrap(), saved, "{extension} Save As");
+        assert_eq!(open(&saved).0.tone(0).unwrap().name(), "CLI Matrix");
+        assert_eq!(
+            saved.windows(OPAQUE.len()).filter(|w| *w == OPAQUE).count(),
+            if extension == "l6t" { 1 } else { 2 }
+        );
+    }
+}
+
+#[test]
+fn cli_copy_and_html_export_reject_wrong_targets_without_creating_outputs() {
+    for (extension, original) in fixtures() {
+        let root = tempfile::tempdir().unwrap();
+        for target in [0x0007_0004, 0x0003_000b, 0xdead_beef] {
+            let input = root.path().join(format!("input-{target:08x}.{extension}"));
+            let bytes = wrong_target(original.clone(), target);
+            fs::write(&input, &bytes).unwrap();
+            for command in ["copy", "export"] {
+                let output = root.path().join(format!("{command}-{target:08x}.out"));
+                let result = workbench_command!("variax-workbench", root.path().join("app-data"))
+                    .args(["podxt", command])
+                    .arg(&input)
+                    .arg(&output)
+                    .output()
+                    .unwrap();
+                assert!(
+                    !result.status.success(),
+                    "{extension} {target:08x} {command}"
+                );
+                assert!(!output.exists());
+            }
+            if extension != "l6t" {
+                let output = root.path().join(format!("extract-{target:08x}.l6t"));
+                let result = workbench_command!("variax-workbench", root.path().join("app-data"))
+                    .args(["podxt", "extract"])
+                    .arg(&input)
+                    .arg(&output)
+                    .arg("1:1")
+                    .output()
+                    .unwrap();
+                assert!(!result.status.success(), "{extension} {target:08x} extract");
+                assert!(!output.exists());
+            }
+            assert_eq!(fs::read(&input).unwrap(), bytes);
+        }
+    }
+}
+
+#[test]
+fn odd_unknown_chunk_padding_survives_edit_and_save_as() {
+    let odd = b"XODD\0\0\0\x03xyz\xa5";
+    for (extension, original) in fixtures() {
+        let mut input = original;
+        input.extend_from_slice(odd);
+        let length = u32::try_from(input.len() - 8).unwrap();
+        input[4..8].copy_from_slice(&length.to_be_bytes());
+        let (mut library, mut bundle) = open(&input);
+        let expected = edited(&mut library, &mut bundle);
+        let root = tempfile::tempdir().unwrap();
+        let copy = root.path().join(format!("odd.{extension}"));
+        save_podxt_draft_copy(&mut library, bundle.as_mut(), 0, &copy).unwrap();
+        assert_eq!(fs::read(copy).unwrap(), expected);
+        assert!(expected.windows(odd.len()).any(|window| window == odd));
+        open(&expected);
+    }
+}
