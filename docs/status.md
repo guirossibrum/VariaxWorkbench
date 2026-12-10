@@ -405,8 +405,11 @@ Connections and startup:
 
 Other:
 
-- Rig Check catalogue 1.6, including real device steps. Audio steps
-  8.2–8.5 stay unavailable.
+- Rig Check catalogue 1.7 records each step's evidence source and failure
+  rule. After a failed step, preset-switching and guided cards are withheld,
+  and the final guard reads and releases without restoring a sound. Offline
+  fake tests cover these restrictions; audio steps 8.2–8.5 stay unavailable
+  ([#267](https://github.com/guirossibrum/VariaxWorkbench/issues/267)).
 - HD500X and Spider V30: files and static traces only. No live device.
 - Recording: synthetic audio and WAV files only. No USB audio stream
   has been opened.
