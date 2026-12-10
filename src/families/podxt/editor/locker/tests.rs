@@ -90,6 +90,7 @@ fn file_browser_refresh_preserves_selected_sort_mode() {
 #[derive(Default)]
 struct Child {
     events: Vec<egui::Event>,
+    modifiers: egui::Modifiers,
     closing: bool,
     size: Option<[f32; 2]>,
     frame: Option<(egui::ViewportId, egui::ViewportBuilder, egui::FullOutput)>,
@@ -105,15 +106,17 @@ impl HeadlessLocker {
         let render_child = Rc::clone(&child);
         ctx.set_embed_viewports(false);
         egui::Context::set_immediate_viewport_renderer(move |ctx, mut viewport| {
-            let (events, closing, size) = {
+            let (events, closing, size, modifiers) = {
                 let mut child = render_child.borrow_mut();
                 (
                     std::mem::take(&mut child.events),
                     std::mem::take(&mut child.closing),
                     child.size.unwrap_or(INITIAL_SIZE),
+                    child.modifiers,
                 )
             };
             let mut input = input(size, events);
+            input.modifiers = modifiers;
             input.viewport_id = viewport.ids.this;
             let info = input.viewports.entry(viewport.ids.this).or_default();
             info.parent = Some(viewport.ids.parent);
@@ -201,6 +204,34 @@ impl HeadlessLocker {
                 self.render(ctx, app, events);
             }
         }
+        self.render(ctx, app, vec![]);
+    }
+
+    #[cfg(feature = "usb")]
+    pub(in crate::editor) fn command_click(
+        &self,
+        ctx: &egui::Context,
+        app: &mut Workbench,
+        label: &str,
+    ) {
+        self.render(ctx, app, vec![]);
+        let pos = self.child_position(label);
+        for pressed in [true, false] {
+            let mut child = self.child.borrow_mut();
+            child.modifiers = egui::Modifiers::COMMAND;
+            child.events = vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::COMMAND,
+                },
+            ];
+            drop(child);
+            self.render(ctx, app, vec![]);
+        }
+        self.child.borrow_mut().modifiers = egui::Modifiers::NONE;
         self.render(ctx, app, vec![]);
     }
 }
@@ -748,7 +779,7 @@ fn editor_new_collection_opens_empty_locker_and_saves_after_cancel() {
     assert_eq!(browser.library.bank_name(0), Some("New Folder"));
     assert_eq!(browser.library.preset_count(0), Some(0));
     assert!(browser.source.is_none());
-    headless.click(&ctx, &mut app, true, "Save copy…");
+    headless.click(&ctx, &mut app, true, "Save As…");
     for _ in 0..3 {
         headless.render(&ctx, &mut app, vec![]);
     }
@@ -763,7 +794,7 @@ fn editor_new_collection_opens_empty_locker_and_saves_after_cancel() {
             .source
             .is_none()
     );
-    headless.click(&ctx, &mut app, true, "Save copy…");
+    headless.click(&ctx, &mut app, true, "Save As…");
     for _ in 0..3 {
         headless.render(&ctx, &mut app, vec![]);
     }
@@ -778,7 +809,7 @@ fn editor_new_collection_opens_empty_locker_and_saves_after_cancel() {
             .source
             .is_none()
     );
-    headless.click(&ctx, &mut app, true, "Save copy…");
+    headless.click(&ctx, &mut app, true, "Save As…");
     for _ in 0..3 {
         headless.render(&ctx, &mut app, vec![]);
     }
@@ -874,7 +905,7 @@ fn collection_folder_spaces_survive_gui_save_and_reopen() {
     headless.child.borrow_mut().events = vec![egui::Event::Text("   ".into())];
     headless.render(&ctx, &mut app, vec![]);
     headless.click(&ctx, &mut app, true, "OK");
-    headless.click(&ctx, &mut app, true, "Save copy…");
+    headless.click(&ctx, &mut app, true, "Save As…");
     for _ in 0..3 {
         headless.render(&ctx, &mut app, vec![]);
     }
@@ -1194,4 +1225,124 @@ fn bass_collection_selection_shows_both_warnings_before_opening_copy() {
     );
     assert!(app.podxt().stage.path.is_none());
     assert_eq!(std::fs::read(source).unwrap(), original);
+}
+
+#[test]
+fn library_browser_save_replaces_opened_file_and_close_cancel_keeps_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("browser.l6c");
+    let tone = PodTone::new_podxt_tone("Original").unwrap();
+    let bundle = pod_preset::pod_bundle_from_tones(false, &[("Set", vec![tone])]).unwrap();
+    bundle.save_copy(&path).unwrap();
+    let ctx = egui::Context::default();
+    let mut app = Workbench::new(
+        &ctx,
+        EditorDefaults {
+            artwork: PathBuf::new(),
+            preferences: None,
+            startup_panel: None,
+        },
+    );
+    #[cfg(feature = "usb")]
+    {
+        app.detection = None;
+    }
+    app.new_tab(&super::super::FAMILY);
+    app.podxt_mut().table_view_in_test = true;
+    app.podxt_mut().locker.set_visible(true);
+    app.podxt_mut().locker.files.browser =
+        Some(browser::Browser::new(1, bundle, Some(path.clone())));
+    app.podxt_mut()
+        .locker
+        .files
+        .browser
+        .as_mut()
+        .unwrap()
+        .library
+        .rename_library_tone(0, 0, "Saved")
+        .unwrap();
+    let headless = HeadlessLocker::new(&ctx);
+    for _ in 0..3 {
+        headless.render(&ctx, &mut app, vec![]);
+    }
+    headless.click(&ctx, &mut app, true, "Save");
+    assert_eq!(
+        pod_preset::PodBundleLibrary::parse(std::fs::read(&path).unwrap())
+            .unwrap()
+            .tone(0, 0)
+            .unwrap()
+            .name(),
+        "Saved"
+    );
+    app.podxt_mut()
+        .locker
+        .files
+        .browser
+        .as_mut()
+        .unwrap()
+        .library
+        .rename_library_tone(0, 0, "Pending")
+        .unwrap();
+    headless.click(&ctx, &mut app, true, "Close browser");
+    headless.click(&ctx, &mut app, true, "Cancel");
+    assert!(
+        app.podxt()
+            .locker
+            .files
+            .browser
+            .as_ref()
+            .unwrap()
+            .library
+            .is_dirty()
+    );
+    assert_eq!(
+        pod_preset::PodBundleLibrary::parse(std::fs::read(&path).unwrap())
+            .unwrap()
+            .tone(0, 0)
+            .unwrap()
+            .name(),
+        "Saved"
+    );
+    std::fs::write(&path, b"changed outside editor").unwrap();
+    headless.click(&ctx, &mut app, true, "Close browser");
+    headless.click(&ctx, &mut app, true, "Yes");
+    assert_eq!(std::fs::read(&path).unwrap(), b"changed outside editor");
+    assert!(
+        app.podxt()
+            .locker
+            .files
+            .browser
+            .as_ref()
+            .unwrap()
+            .library
+            .is_dirty()
+    );
+}
+
+#[test]
+fn untouched_unnamed_collection_browser_closes_without_save_prompt() {
+    let ctx = egui::Context::default();
+    let mut app = Workbench::new(
+        &ctx,
+        EditorDefaults {
+            artwork: PathBuf::new(),
+            preferences: None,
+            startup_panel: None,
+        },
+    );
+    #[cfg(feature = "usb")]
+    {
+        app.detection = None;
+    }
+    app.new_tab(&super::super::FAMILY);
+    app.podxt_mut().table_view_in_test = true;
+    app.podxt_mut().locker.set_visible(true);
+    let library = pod_preset::new_empty_podxt_collection().unwrap();
+    app.podxt_mut().locker.files.browser = Some(browser::Browser::new(1, library, None));
+    let headless = HeadlessLocker::new(&ctx);
+    for _ in 0..3 {
+        headless.render(&ctx, &mut app, vec![]);
+    }
+    headless.click(&ctx, &mut app, true, "Close browser");
+    assert!(app.podxt().locker.files.browser.is_none());
 }

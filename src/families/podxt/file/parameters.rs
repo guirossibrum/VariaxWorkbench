@@ -603,7 +603,7 @@ fn source_new_model(slot: u32) -> Option<(u32, bool)> {
     }
 }
 
-// Test-only projection of the PODxt Live selectors used by
+// Projection of the PODxt Live selectors used by
 // L6SharcToneParamMap.GetAllParamIDs, in original order.
 pub(super) struct NormalizationSpec {
     pub slots: Vec<u32>,
@@ -656,9 +656,59 @@ pub(super) fn normalization_model_default(slot: u32) -> Option<(u32, bool, bool)
     Some((id, enabled, fixed_model_id(slot).is_some()))
 }
 
-/// Amp controls registered by the original Live editor, in registration order.
-pub const SOURCE_AMP_CONTROLS: [&str; 6] =
-    ["DRIVE", "BASS", "MID", "TREBLE", "PRESENCE", "CHANVOL"];
+/// Source-verified Live editor controls, in their relative registration order.
+/// Other registered controls require additional model-specific source tracing.
+pub const SOURCE_INITIALIZED_CONTROLS: [&str; 49] = [
+    "DRIVE",
+    "BASS",
+    "MID",
+    "TREBLE",
+    "PRESENCE",
+    "CHANVOL",
+    "CAB_MODEL",
+    "ROOM_LEVEL",
+    "MIC_MODEL",
+    "COMP_THRESH",
+    "COMP_GAIN",
+    "GATE_THRESH",
+    "GATE_DECAY",
+    "STOMP_PARAM2",
+    "STOMP_PARAM3",
+    "STOMP_PARAM4",
+    "STOMP_PARAM5",
+    "STOMP_PARAM6",
+    "STOMP_MODEL",
+    "MOD_SPEED",
+    "MOD_NOTE",
+    "MOD_PARAM2",
+    "MOD_PARAM3",
+    "MOD_PARAM4",
+    "MOD_MIX",
+    "MOD_MODEL",
+    "DELAY_TIME",
+    "DELAY_NOTE",
+    "DELAY_PARAM2",
+    "DELAY_PARAM3",
+    "DELAY_PARAM4",
+    "DELAY_MIX",
+    "DELAY_MODEL",
+    "REVERB_PREDELAY",
+    "REVERB_DECAY",
+    "REVERB_TONE",
+    "REVERB_MIX",
+    "REVERB_MODEL",
+    "EQ_FREQ1",
+    "EQ_GAIN1",
+    "EQ_FREQ2",
+    "EQ_GAIN2",
+    "EQ_FREQ3",
+    "EQ_GAIN3",
+    "EQ_FREQ4",
+    "EQ_GAIN4",
+    "VOL_PEDAL_MIN",
+    "WAH_POSITION",
+    "WAH_MODEL",
+];
 
 impl PodTone {
     /// Apply one `L6SharcToneParamMap.GetParam`-style read to an in-memory tone.

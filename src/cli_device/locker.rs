@@ -32,12 +32,12 @@ pub const HELP: &str = "PODxt Tone Locker in an editor session (podxt device-loc
   bank tones|amp-setups|fx-setups            Select the store bank
   select SLOT                              Select a loaded device slot
   stage-editor SLOT                        Stage the active editor tone
-  stage-clipboard SLOT                     Stage a copied device tone
+  stage-clipboard SLOT...                  Stage into the first selected slot
   drop-file PATH SLOT                      Stage a tone file at a destination
   drop-device SOURCE DESTINATION           Stage a swap between slots
-  drop-device-group DESTINATION SOURCE...  Swap with successive destination slots
+  drop-device-group DESTINATION SOURCE...  Swap in source-selection order
   drop-device-reorder before|after DESTINATION SOURCE...
-  drop-device-copy DESTINATION SOURCE...   Copy into successive destination slots
+  drop-device-copy DESTINATION SOURCE...   Copy in source-selection order
   drop-browser-tones PATH SLOT BANK:TONE...
   drop-browser-banks PATH BANK SOURCE_BANK...
                                            Stage a grouped browser drop
@@ -59,7 +59,7 @@ pub const HELP: &str = "PODxt Tone Locker in an editor session (podxt device-loc
   save-bundle OUTPUT                       Export the current (including staged) bundle
   export-html OUTPUT                       Export the full current library as HTML
   rename SLOT NAME                         Stage a nonempty slot name
-  copy SLOT                                Copy the slot to the Locker clipboard
+  copy SLOT...                             Copy the first selected slot to the Locker clipboard
   open SLOT                                Open a device copy in a new editor tab
   queue selected | queue sync               Queue one selected slot or all staged slots
   queue slots SLOT... --confirm             Queue an explicit multi-selection
@@ -161,6 +161,23 @@ impl Locker {
 
     fn tone(&self, slot: Slot) -> Result<PodTone, String> {
         self.staging.tone(slot, &self.library)
+    }
+
+    fn first_selected_slot(&self, labels: &[String]) -> Result<Slot, String> {
+        let slots = labels
+            .iter()
+            .map(|label| self.slot(label))
+            .collect::<Result<Vec<_>, _>>()?;
+        if slots
+            .iter()
+            .any(|slot| !self.library.contains_key(&slot.address()))
+        {
+            return Err("Read each selected slot first.".into());
+        }
+        slots
+            .first()
+            .copied()
+            .ok_or_else(|| "Select a slot first.".into())
     }
 
     fn stage(&mut self, slot: Slot, tone: &PodTone) -> Result<String, String> {
@@ -303,9 +320,19 @@ impl Locker {
                     self.idle()?;
                     let dest = self.slot(dest)?;
                     if cmd == "drop-file" {
-                        self.stage(dest, &file_tone(label)?)
+                        self.staging.stage_locker_patch_marked(
+                            dest,
+                            &file_tone(label)?,
+                            &self.library,
+                        )?;
+                        Ok(format!(
+                            "{} reviewed. {} staged.\n",
+                            dest.slot_name(),
+                            self.staging.slots.len()
+                        ))
                     } else {
-                        self.staging.swap(self.slot(label)?, dest, &self.library)?;
+                        self.staging
+                            .swap_group(&[self.slot(label)?], dest, &self.library)?;
                         Ok("Swapped slots in the staged library.\n".into())
                     }
                 })();
@@ -322,8 +349,8 @@ impl Locker {
                         .iter()
                         .map(|slot| self.slot(slot))
                         .collect::<Result<Vec<_>, _>>()?;
-                    sources.sort_by_key(|slot| slot.address());
-                    sources.dedup();
+                    let mut seen = std::collections::BTreeSet::new();
+                    sources.retain(|slot| seen.insert(slot.address()));
                     self.staging.swap_group(&sources, target, &self.library)
                 })();
                 trace.podxt_drop(direction, INPUT, outcome(&result));
@@ -352,8 +379,8 @@ impl Locker {
                         .iter()
                         .map(|slot| self.slot(slot))
                         .collect::<Result<Vec<_>, _>>()?;
-                    sources.sort_by_key(|slot| slot.address());
-                    sources.dedup();
+                    let mut seen = std::collections::BTreeSet::new();
+                    sources.retain(|slot| seen.insert(slot.address()));
                     if let Some(edge) = edge {
                         self.staging
                             .reorder_group(&sources, target, edge == "after", &self.library)
@@ -522,22 +549,31 @@ impl Locker {
                 })
             }
             [cmd, path] if cmd == "load-backup" => self.load_backup(Path::new(path)),
-            [cmd, label] if cmd == "copy" => logged(trace, PodxtAction::CopyDeviceTone, || {
-                let slot = self.slot(label)?;
-                self.clipboard = Some(self.tone(slot)?);
-                Ok(format!("Copied {}.\n", slot.slot_name()))
-            }),
+            [cmd, labels @ ..] if cmd == "copy" && !labels.is_empty() => {
+                logged(trace, PodxtAction::CopyDeviceTone, || {
+                    let slot = self.first_selected_slot(labels)?;
+                    self.clipboard = Some(self.tone(slot)?);
+                    Ok(format!("Copied {}.\n", slot.slot_name()))
+                })
+            }
             [cmd, label] if cmd == "stage-editor" => {
                 logged(trace, PodxtAction::StageEditorTone, || {
                     self.idle()?;
                     self.stage(self.slot(label)?, &editor()?)
                 })
             }
-            [cmd, label] if cmd == "stage-clipboard" => {
+            [cmd, labels @ ..] if cmd == "stage-clipboard" && !labels.is_empty() => {
                 logged(trace, PodxtAction::StageClipboardTone, || {
                     self.idle()?;
                     let tone = self.clipboard.clone().ok_or("Copy a device tone first.")?;
-                    self.stage(self.slot(label)?, &tone)
+                    let slot = self.first_selected_slot(labels)?;
+                    self.staging
+                        .stage_locker_patch_marked(slot, &tone, &self.library)?;
+                    Ok(format!(
+                        "{} reviewed. {} staged.\n",
+                        slot.slot_name(),
+                        self.staging.slots.len()
+                    ))
                 })
             }
             [cmd, path, flag] if cmd == "stage-bundle" && flag == "--confirm" => {

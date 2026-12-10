@@ -168,7 +168,29 @@ fn bass_live_individual_open_and_import_translate_without_changing_source() {
         "individual open must detach the original filename"
     );
     assert!(bundle.is_none());
-    assert_eq!(opened.tone(0).unwrap().as_bytes(), tone.as_bytes());
+    let initialized = opened.tone(0).unwrap();
+    assert_eq!(initialized.device_id(), tone.device_id());
+    assert!(!opened.is_dirty(0));
+    for original in tone.models() {
+        let retained = initialized
+            .models()
+            .iter()
+            .find(|model| model.slot == original.slot)
+            .unwrap();
+        assert_eq!(
+            (retained.model_id, retained.enabled),
+            (original.model_id, original.enabled)
+        );
+        for parameter in &original.parameters {
+            assert!(retained.parameters.contains(parameter));
+        }
+    }
+    assert!(
+        initialized
+            .as_bytes()
+            .windows(OPAQUE.len())
+            .any(|w| w == OPAQUE)
+    );
     let script = root.path().join("session.txt");
     let copy = root.path().join("translated.l6t");
     fs::write(

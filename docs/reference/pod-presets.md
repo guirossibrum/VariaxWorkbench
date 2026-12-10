@@ -52,8 +52,26 @@ and amp name, emits a shorter PINF, and may reorder model records; Rust retains
 unknown fields, extended PINF bytes, and its existing model order.
 
 An original X3 file fixture has not been established.
+The bundle-browser Save, Save As, close and focus rows are covered by the
+GUI and session CLI tests in [#611](https://github.com/guirossibrum/VariaxWorkbench/issues/611),
+including failed-save retention and unchanged external data.
 Other librarian actions and their prompts/order remain outside this slice and
 are tracked by [#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573).
+
+## Bundle browser save and close (#611)
+
+Line 6 Edit 3.06 saves a named browser to its current file and opens a file
+chooser for Save As or an unnamed browser. A newly opened, unchanged browser
+is clean even if unnamed. Closing a modified browser offers Cancel, No and Yes; Yes closes only after a successful save. The first browser
+is attached to the librarian; additional browsers detach, and reopening the
+same source raises its existing browser. The GUI and session CLI support these
+flows, with atomic editor Save and non-overwriting Save As.
+
+The Windows and macOS 3.06 decompiled trees contain a `settarget` handler that
+sets all patch IDs to PODxt, but the browser installs no action binding and no
+other class issues the command or calls the bundle method. It is present but
+unreachable in 3.06 and is not offered by this app. It does not translate model
+parameters or present a target list.
 
 ## What was recovered
 
@@ -125,18 +143,19 @@ For PODxt, `L6SharcToneParamMap.GetModelForGroup` and
 `GetSingleSlotModel` / `GetDualSlotModel` use the unset model ID for an absent
 amp, cabinet or effect, and `L6Model.FindParam` creates a zero-valued record.
 The offline editor creates missing records on an explicit edit, and also
-initializes the six amp controls on single-tone open as described below, preserving the unset
-model ID until model selection. Opaque or ambiguous records remain
+initializes the source-verified controls on single-tone open as described below,
+preserving the unset model ID until model selection. Opaque or ambiguous records remain
 uneditable. In an offline PODxt Live editor, absent models use the source's
 model ID, enable and slot values, and a missing parameter is displayed as the
 zero value created by `L6Model.FindParam` and marked “Not stored”; CLI
 `controls` reports the same value and its storage state.
-Opening one offline Live tone also applies the registered Drive, Bass, Mid,
-Treble, Presence and Channel Volume reads to its in-memory patch: an absent
-model and missing integer-zero amp records are created
-without marking the document dirty or writing the source file. A later editor
-save serializes those records; stateless CLI edit applies the same read before
-editing and saving its copy. Other controls and bundle selections remain open.
+Opening one offline Live tone also applies registered reads for the six amp
+controls, cabinet, room, microphone, compressor, gate, Stomp, Mod, Delay,
+Reverb, four EQ bands, volume pedal minimum and wah position/model. It creates missing models and
+integer-zero records in memory without marking the document dirty or writing
+the source file. A later editor save serializes those records; stateless CLI
+edit applies the same reads before saving its copy. Other controls and bundle
+selections remain open.
 An explicit edit retypes a source-created integer-zero float control.
 
 ### Original PODxt Live control registration (#572)
@@ -174,17 +193,33 @@ room overlay, EQ graph, block routing, amp and Variax panels and Tweak list.
 `OnInit` calls `UpdateBlockToggles` before panel setup as well. Those direct
 reads and their timing relative to patch adoption still need an independent
 trace before claiming the complete mutation sequence. The original's read-time
-patch mutation and subsequent save path are connected only for the six amp
-controls on a single offline tone. A synthetic empty-tone comparison with Line
-6 Edit 3.06 `L6IFFUtils.SaveFile` checks the amp `MINF` and integer-zero
-`PARM` chunks. Whole-file bytes were not compared: `L6Patch`'s
+patch mutation and subsequent save path are connected for the controls listed
+above on a single offline tone. A synthetic empty-tone comparison calls both
+getters and uses Line 6 Edit 3.06 `L6IFFUtils.SaveFile`: all 55 resulting
+`MINF` and integer-zero `PARM` chunks match the Rust output as a multiset. Whole-file bytes were not compared: `L6Patch`'s
 writer updates metadata and iterates a model `HashMap`. Other controls,
 bundle selections, and complete original writer ordering remain open.
+
+`L6SharcToneParamMap.GetModelParamForGroup` calls `GetFXParam`, whose selector
+switch maps the registered effect controls to parameter IDs and calls
+`L6Model.FindParam`. PODxt keeps creation enabled for Stomp as well as Mod,
+Delay and Reverb. This does not supply firmware companion defaults.
+`L6Editor.SetCurrentPatch` adopts the selected patch and then calls
+`UpdateAllControls`; `_UpdateAllControls` runs the router before the initialized
+editor's `OnUpdateAll`. `OnUpdateAll` updates the overlays, EQ graph, block
+routing, amp and Variax panels and Tweak list in that order. `UpdateRoomOverlay`
+reads the cab model and amp enable; `UpdateEQ` reads the eight band controls;
+`UpdateBlockToggles` reads pedal and effect routes; `UpdateAmpPanel` reads amp
+enable; and `UpdateTweakParamMap` reads four effect models before the Tweak
+list asks for definitions selected by model layouts. The initial `OnInit`
+block-toggle update occurs before `SetupAllPanels` and may refer to an earlier
+current patch. The Tweak-selected reads, routing reads and their complete
+mutation effects still need independent fixtures before claiming full parity.
 
 | Domain | Line 6 Edit 3.06 source | Offline status and remaining scope |
 | --- | --- | --- |
 | Amp | `L6PODxtParamMap.GetAmpModelList`; `L6SharcToneParamMap.GetAmpParam` / `GetAmpParamDef`; `L6SharcTonePercentFormat.FromString`; `L6ValueRange.DeNormalize` | Partial: model selection and six existing percent records; finite typed percent inputs clip to 0–100 in GUI and CLI. Missing-model and missing-record views, explicit edits and single-tone amp initialization are covered; other source initialization persistence, nonfinite input and companion defaults remain pending. |
-| Cab | `L6PODxtParamMap.GetCabModelList`; `L6SharcToneParamMap.GetCabParam` / `GetCabParamDef` and `GetAIRParam` / `GetAIRParamDef`; `L6SharcTonePercentFormat.FromString`; `L6ValueRange.DeNormalize` | Partial: existing model selection and room level; finite typed room percentages clip to 0–100 in GUI and CLI. Missing-model and record edits are covered; nonfinite input, source initialization on read and companion defaults remain pending. |
+| Cab | `L6PODxtParamMap.GetCabModelList`; `L6SharcToneParamMap.GetCabParam` / `GetCabParamDef` and `GetAIRParam` / `GetAIRParamDef`; `L6SharcTonePercentFormat.FromString`; `L6ValueRange.DeNormalize` | Partial: existing model selection and room level; finite typed room percentages clip to 0–100 in GUI and CLI. Missing-model and record edits are covered; nonfinite input, other source initialization and companion defaults remain pending. |
 | Mic | `L6SharcToneParamMap.GetCabParamDef`; `L6SharcToneEditor.SetupMicPanel` | Partial: existing ordinal selection and cab-specific labels; missing or ambiguous record repair pending. |
 | Stomp | `L6PODxtParamMap.GetStompModelList`; `L6SharcToneParamMap.SetupStompLayouts` / `GetFXParamDef`; `L6SharcTonePercentFormat.FromString` | Partial: existing model, percent controls, SYNWAVE, Harmony and Whammy; finite typed percent inputs clip to 0–100; other records and model companions need evidence. |
 | Mod | `L6SharcToneParamMap.SetupModLayouts` / `GetFXParamDef`; `L6SharcTonePercentFormat.FromString`; `L6AX3ParamFormats.Init`; `L6RangeFormat.TranslateFromDisplayedValue` / `TranslateToDisplayedValue` | Partial: existing model, speed/note, mix and mapped controls; speed clips to 0.1–15 Hz and finite typed percent inputs clip to 0–100; P5 has no Live layout, companions pending. |

@@ -130,6 +130,24 @@ fn podxt_session_saves_the_initialized_drive_without_dirtying_the_source() {
     );
     assert_eq!(fs::read(fixture.path("empty.l6t")).unwrap(), bytes);
     let saved = PodTone::parse(fs::read(fixture.path("initialized.l6t")).unwrap()).unwrap();
+    for slot in [
+        0x0003_0001,
+        0x0003_0003,
+        0x0005_0000,
+        0x0002_0000,
+        0x0003_0004,
+        0x0002_0001,
+        0x0002_0002,
+        0x0002_0003,
+        0x0002_0004,
+        0x0002_0005,
+        0x0002_0006,
+    ] {
+        assert!(
+            saved.models().iter().any(|model| model.slot == slot),
+            "missing initialized model {slot:x}"
+        );
+    }
     for key in ["DRIVE", "BASS", "MID", "TREBLE", "PRESENCE", "CHANVOL"] {
         let control = saved.editor_control(key, 0).unwrap();
         assert_eq!(control.bits, Some(0), "{key}");
@@ -1487,4 +1505,53 @@ fn bass_translation_warning_preference_can_be_hidden_and_restored() {
         "{text}"
     );
     assert_eq!(fs::read(fixture.path("bass.l6t")).unwrap(), bytes);
+}
+
+#[test]
+fn podxt_library_browser_saves_named_and_closes_with_each_decision() {
+    let fixture = Fixture::new();
+    for name in ["save.l6c", "close-save.vwb", "discard.l6c"] {
+        let tone = PodTone::new_podxt_tone("Original").unwrap();
+        let bundle =
+            variax_workbench::pod_preset::pod_bundle_from_tones(false, &[("Set", vec![tone])])
+                .unwrap();
+        bundle.save_copy(&fixture.path(name)).unwrap();
+    }
+    let output = success(fixture.script(
+        "new podxt tone editor.l6t\n\
+         podxt library-browser open save.l6c\n\
+         podxt library-browser rename-tone 1 1:1 'Saved'\n\
+         podxt library-browser save 1 --confirm\n\
+         podxt library-browser close 1\n\
+         podxt library-browser open close-save.vwb\n\
+         podxt library-browser rename-tone 2 1:1 'Closed saved'\n\
+         podxt library-browser close 2 --cancel\n\
+         podxt library-browser close 2 --save --confirm\n\
+         podxt library-browser open discard.l6c\n\
+         podxt library-browser rename-tone 3 1:1 'Discarded'\n\
+         podxt library-browser close 3 --discard --confirm\n\
+         quit\n",
+    ));
+    assert!(output.contains("remains open"));
+    assert_eq!(
+        pod_bank(&fixture.path("save.l6c"))
+            .tone(0, 0)
+            .unwrap()
+            .name(),
+        "Saved"
+    );
+    assert_eq!(
+        pod_bank(&fixture.path("close-save.vwb"))
+            .tone(0, 0)
+            .unwrap()
+            .name(),
+        "Closed saved"
+    );
+    assert_eq!(
+        pod_bank(&fixture.path("discard.l6c"))
+            .tone(0, 0)
+            .unwrap()
+            .name(),
+        "Original"
+    );
 }

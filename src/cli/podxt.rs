@@ -255,7 +255,7 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
                 if let Document::Tone(tone) = &mut document
                     && tone.container() == variax_workbench::pod_preset::ContainerKind::L6pa
                 {
-                    for key in variax_workbench::pod_preset::SOURCE_AMP_CONTROLS {
+                    for key in variax_workbench::pod_preset::SOURCE_INITIALIZED_CONTROLS {
                         let _ = tone.initialize_source_read(key);
                     }
                 }

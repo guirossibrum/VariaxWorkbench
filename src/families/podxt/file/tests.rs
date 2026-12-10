@@ -12897,3 +12897,163 @@ fn source_initialization_keeps_existing_user_edits_dirty() {
         Some(0)
     );
 }
+
+#[test]
+fn opening_a_single_tone_initializes_source_verified_control_groups() {
+    // Synthetic Line 6 Edit GetParamDefinition/GetParam observations after
+    // these registered selectors: model IDs, flags and integer-zero records.
+    let source = table_test_tone().into_bytes();
+    let (mut library, bundle, _) = parse_podxt_editor_draft(source.clone()).unwrap();
+    assert!(bundle.is_none());
+    assert!(!library.is_dirty(0));
+    let tone = library.tone(0).unwrap();
+    for (slot, model_id, enabled, ids) in [
+        (0x0003_0001, u32::MAX, true, &[0x0000_0000][..]),
+        (0x0003_0003, 0x020b_0002, false, &[0x0010_0000]),
+        (0x0005_0000, 0x020b_0001, false, &[0x0010_0000, 0x0010_0001]),
+        (0x0002_0000, 0x020b_0000, false, &[0, 3]),
+        (
+            0x0003_0004,
+            0x020c_0002,
+            false,
+            &[
+                0x0010_0000,
+                0x0010_0001,
+                0x0010_0002,
+                0x0010_0003,
+                0x0010_0004,
+                0x0010_0005,
+                0x0010_0006,
+                0x0010_0007,
+            ],
+        ),
+        (0x0002_0001, 0x0207_0000, true, &[0x0010_0004]),
+        (0x0002_0002, 0x0206_0000, false, &[1]),
+    ] {
+        let model = tone
+            .models()
+            .iter()
+            .find(|model| model.slot == slot)
+            .unwrap_or_else(|| panic!("missing model {slot:x}"));
+        assert_eq!(
+            (model.model_id, model.enabled),
+            (model_id, Some(enabled)),
+            "{slot:x}"
+        );
+        for id in ids {
+            assert!(model.parameters.iter().any(|p| matches!(p, ModelParameter::Recorded { id: observed, value: ParameterValue::Int { bits: 0 }, .. } if observed == id)), "missing parameter {slot:x}:{id:x}");
+        }
+    }
+    let path = tempfile::tempdir().unwrap();
+    let source_path = path.path().join("source.l6t");
+    let copy = path.path().join("copy.l6t");
+    std::fs::write(&source_path, &source).unwrap();
+    save_podxt_draft_copy(&mut library, None, 0, &copy).unwrap();
+    assert_eq!(std::fs::read(source_path).unwrap(), source);
+    let saved = PodTone::parse(std::fs::read(copy).unwrap()).unwrap();
+    assert_eq!(saved.models().len(), 12);
+    assert!(!library.is_dirty(0));
+}
+
+#[test]
+fn opening_a_single_tone_initializes_registered_effect_groups() {
+    let source = table_test_tone().into_bytes();
+    let (mut library, _, _) = parse_podxt_editor_draft(source.clone()).unwrap();
+    assert!(!library.is_dirty(0));
+    let tone = library.tone(0).unwrap();
+    for (slot, ids) in [
+        (
+            0x0002_0003,
+            &[
+                0x0010_0001,
+                0x0010_0002,
+                0x0010_0003,
+                0x0010_0004,
+                0x0010_0005,
+            ][..],
+        ),
+        (
+            0x0002_0004,
+            &[
+                0x0010_0000,
+                0x0020_0000,
+                0x0010_0001,
+                0x0010_0002,
+                0x0010_0003,
+                0x0001_0001,
+            ],
+        ),
+        (
+            0x0002_0005,
+            &[
+                0x0010_0000,
+                0x0020_0000,
+                0x0010_0001,
+                0x0010_0002,
+                0x0010_0003,
+                0x0001_0001,
+            ],
+        ),
+        (
+            0x0002_0006,
+            &[0x0010_0001, 0x0010_0000, 0x0010_0002, 0x0001_0002],
+        ),
+    ] {
+        let model = tone
+            .models()
+            .iter()
+            .find(|model| model.slot == slot)
+            .unwrap_or_else(|| panic!("missing effect {slot:x}"));
+        assert_eq!(
+            (model.model_id, model.enabled),
+            (u32::MAX, Some(false)),
+            "{slot:x}"
+        );
+        for id in ids {
+            assert!(model.parameters.iter().any(|p| matches!(p, ModelParameter::Recorded { id: observed, value: ParameterValue::Int { bits: 0 }, .. } if observed == id)), "missing effect parameter {slot:x}:{id:x}");
+        }
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let original = folder.path().join("source.l6t");
+    let copy = folder.path().join("copy.l6t");
+    std::fs::write(&original, &source).unwrap();
+    save_podxt_draft_copy(&mut library, None, 0, &copy).unwrap();
+    assert_eq!(std::fs::read(original).unwrap(), source);
+    let saved = PodTone::parse(std::fs::read(copy).unwrap()).unwrap();
+    for slot in 0x0002_0003..=0x0002_0006 {
+        assert!(saved.models().iter().any(|model| model.slot == slot));
+    }
+    assert!(!library.is_dirty(0));
+}
+
+#[test]
+fn effect_source_initialization_preserves_existing_model_and_value() {
+    let mut tone = table_test_tone();
+    tone.set_table_model("STOMP_MODEL", 0x0205_0000, 0, true, &UnknownPodDefaults)
+        .unwrap();
+    tone.set_table_parameter("STOMP_PARAM2", 0.25_f32.to_bits())
+        .unwrap();
+    let source = tone.into_bytes();
+    let (library, _, _) = parse_podxt_editor_draft(source.clone()).unwrap();
+    assert!(!library.is_dirty(0));
+    let initialized = library.tone(0).unwrap();
+    let stomp = initialized
+        .models()
+        .iter()
+        .find(|model| model.slot == 0x0002_0003)
+        .unwrap();
+    assert_eq!(stomp.model_id, 0x0205_0000);
+    assert_eq!(
+        initialized.editor_control("STOMP_PARAM2", 15).unwrap().bits,
+        Some(0.25_f32.to_bits())
+    );
+    assert!(stomp.parameters.iter().any(|p| matches!(
+        p,
+        ModelParameter::Recorded {
+            id: 0x0010_0005,
+            value: ParameterValue::Int { bits: 0 },
+            ..
+        }
+    )));
+    assert_ne!(initialized.as_bytes(), source);
+}

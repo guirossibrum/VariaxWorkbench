@@ -691,6 +691,7 @@ pub enum PodxtAction {
     DeleteLibraryItems,
     MoveLibraryItem,
     UnlockLibrary,
+    SaveLibrary,
     SaveLibraryCopy,
     SaveSelectedLockerTones,
     CloseLibraryBrowser,
