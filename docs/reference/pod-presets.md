@@ -126,13 +126,11 @@ uneditable. In an offline PODxt Live editor, absent models use the source's
 model ID, enable and slot values, and a missing parameter is displayed as the
 zero value created by `L6Model.FindParam` and marked “Not stored”; CLI
 `controls` reports the same value and its storage state.
-Opening one offline Live tone also applies registered reads for the six amp
-controls, cabinet, room, microphone, compressor, gate, Stomp, Mod, Delay,
-Reverb, four EQ bands, volume pedal minimum and wah position/model. It creates missing models and
-integer-zero records in memory without marking the document dirty or writing
-the source file. A later editor save serializes those records; stateless CLI
-edit applies the same reads before saving its copy. Other controls and bundle
-selections remain open.
+Opening one offline Live tone applies the 83 registered selector reads to its
+in-memory patch. Missing models and integer-zero records are created without
+marking the document dirty or writing the source file. A later editor save
+serializes those records; stateless CLI edit applies the same reads before
+saving its copy. Bundle and live-editor selections remain open.
 An explicit edit retypes a source-created integer-zero float control.
 
 ### Original PODxt Live control registration (#572)
@@ -167,13 +165,12 @@ uses `GetModelForGroup` and `GetModelParamForGroup`. `L6Model.FindParam` adds a
 missing integer-zero record. After the router pass, initialized editors call
 `L6SharcToneEditor.OnUpdateAll`, which also reads controls while updating the
 room overlay, EQ graph, block routing, amp and Variax panels and Tweak list.
-`OnInit` calls `UpdateBlockToggles` before panel setup as well. Those direct
-reads and their timing relative to patch adoption still need an independent
-trace before claiming the complete mutation sequence. The original's read-time
-patch mutation and subsequent save path are connected for the controls listed
-above on a single offline tone. A synthetic empty-tone comparison calls both
-getters and uses Line 6 Edit 3.06 `L6IFFUtils.SaveFile`: all 55 resulting
-`MINF` and integer-zero `PARM` chunks match the Rust output as a multiset. Whole-file bytes were not compared: `L6Patch`'s
+`OnInit` calls `UpdateBlockToggles` before panel setup as well. A synthetic
+empty-tone comparison calls both getters for all 83 selectors and uses Line 6
+Edit 3.06 `L6IFFUtils.SaveFile`: all 76 resulting `MINF` and integer-zero
+`PARM` chunks match the Rust output as a multiset. A representative 46
+post-router room, EQ, overlay, routing, amp and Tweak reads added no chunks
+after that router pass. This does not cover every model-dependent path. Whole-file bytes were not compared: `L6Patch`'s
 writer updates metadata and iterates a model `HashMap`. Other controls,
 bundle selections, and complete original writer ordering remain open.
 
@@ -190,8 +187,11 @@ reads the cab model and amp enable; `UpdateEQ` reads the eight band controls;
 enable; and `UpdateTweakParamMap` reads four effect models before the Tweak
 list asks for definitions selected by model layouts. The initial `OnInit`
 block-toggle update occurs before `SetupAllPanels` and may refer to an earlier
-current patch. The Tweak-selected reads, routing reads and their complete
-mutation effects still need independent fixtures before claiming full parity.
+current patch. The empty-tone oracle covers representative Tweak-selected and routing reads.
+An offline fixture checks that all selectors in the 84 recorded Live effect
+Tweak layouts are already initialized and do not add records when read. Other
+model-specific post-router behavior and complete mutation effects still need
+independent fixtures before claiming full parity.
 
 | Domain | Line 6 Edit 3.06 source | Offline status and remaining scope |
 | --- | --- | --- |

@@ -2826,6 +2826,7 @@ fn cli_edit_serializes_the_source_initialized_drive_without_touching_input() {
     ]));
     let tone = PodTone::parse(fs::read(output).unwrap()).unwrap();
     for slot in [
+        0x0001_0000,
         0x0003_0001,
         0x0003_0003,
         0x0005_0000,

@@ -131,6 +131,7 @@ fn podxt_session_saves_the_initialized_drive_without_dirtying_the_source() {
     assert_eq!(fs::read(fixture.path("empty.l6t")).unwrap(), bytes);
     let saved = PodTone::parse(fs::read(fixture.path("initialized.l6t")).unwrap()).unwrap();
     for slot in [
+        0x0001_0000,
         0x0003_0001,
         0x0003_0003,
         0x0005_0000,
