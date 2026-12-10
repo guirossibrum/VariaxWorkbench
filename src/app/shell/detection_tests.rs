@@ -5258,9 +5258,9 @@ fn home_opens_exact_live_editors_and_keeps_offline_editors_separate() {
     let y = |label| visible_label_position(&home, label).unwrap().y;
     assert!(y("Open PODxt Live") < y(open_guitar));
     assert!(y(open_guitar) < y("Open connected editors"));
-    assert!(y("Connecting") < y("Open PODxt Live"));
-    assert!(y("Open connected editors") < y("Supported"));
-    assert!(y("Supported") < y("Edit offline"));
+    assert!(y("Connected devices") < y("Open PODxt Live"));
+    assert!(y("Open connected editors") < y("Supported devices"));
+    assert!(y("Supported devices") < y("Edit offline"));
     assert!(!visible("Refresh guitar"));
     assert!(!visible("Retry guitar connection"));
 
@@ -5756,9 +5756,9 @@ fn home_only_offers_live_editors_for_verified_devices() {
     assert!(has_label(&healthy_pod.shapes, "Open PODxt Live"));
     assert!(!has_label(&healthy_pod.shapes, "Retry guitar connection"));
     let y = |label| visible_label_position(&healthy_pod, label).unwrap().y;
-    assert!(y("Connecting") < y("Open PODxt Live"));
-    assert!(y("Open PODxt Live") < y("Supported"));
-    assert!(y("Supported") < y("Variax 300/600"));
+    assert!(y("Connected devices") < y("Open PODxt Live"));
+    assert!(y("Open PODxt Live") < y("Supported devices"));
+    assert!(y("Supported devices") < y("Variax 300/600"));
 
     source.0.borrow_mut().fail = true;
     tick(&ctx, &mut app);
