@@ -440,6 +440,8 @@ pub(super) struct FileBrowser {
     file_dialog_focus: bool,
     folders: Vec<PathBuf>,
     pub(super) file: Option<PathBuf>,
+    selected_files: std::collections::BTreeSet<PathBuf>,
+    file_anchor: Option<PathBuf>,
     pub(super) clipboard: Option<PodTone>,
     status: String,
 }
@@ -455,8 +457,8 @@ enum FileDialog {
         log: diagnostics::CommandLog,
     },
     Delete {
-        path: PathBuf,
-        folder_confirmed: bool,
+        queue: pod_preset::FileDeleteQueue,
+        step: Option<pod_preset::DeleteStep>,
         log: diagnostics::CommandLog,
     },
 }
@@ -714,6 +716,15 @@ impl FileBrowser {
             .collect();
         pod_preset::sort_podxt_paths(&mut files, self.sort_by_type);
         pod_preset::sort_podxt_paths(&mut folders, self.sort_by_type);
+        self.selected_files
+            .retain(|path| files.contains(path) || folders.contains(path));
+        if self
+            .file
+            .as_ref()
+            .is_some_and(|path| !files.contains(path) && !folders.contains(path))
+        {
+            self.file = None;
+        }
         self.files = files;
         self.folders = folders;
         Ok(())
@@ -827,6 +838,7 @@ impl FileBrowser {
         let mut activate_file = false;
         let mut clicks =
             crate::editor::shell::LibrarianClicks::new(ui.ctx(), ui.id().with("file-click"));
+        let order: Vec<PathBuf> = self.folders.iter().chain(&self.files).cloned().collect();
         let _area = egui::ScrollArea::vertical()
             .id_salt("locker-files")
             .max_height(list_height(ui))
@@ -834,9 +846,17 @@ impl FileBrowser {
                 for dir in &self.folders {
                     let label =
                         format!("{}/", dir.file_name().unwrap_or_default().to_string_lossy());
-                    let response = ui.selectable_label(self.file.as_ref() == Some(dir), label);
+                    let response = ui.selectable_label(self.selected_files.contains(dir), label);
                     if let Some(input) = diagnostics::click_input(&response) {
-                        self.file = Some(dir.clone());
+                        select_file(
+                            &mut self.selected_files,
+                            &mut self.file_anchor,
+                            dir,
+                            &order,
+                            ui.input(|i| i.modifiers),
+                        );
+                        self.file = (self.selected_files.len() == 1)
+                            .then(|| self.selected_files.first().unwrap().clone());
                         if clicks.double_click(&response, dir) {
                             let log = diagnostics::CommandLog::begin(
                                 ui.ctx(),
@@ -856,7 +876,7 @@ impl FileBrowser {
                 }
                 for (index, path) in self.files.iter().enumerate() {
                     let response = ui.selectable_label(
-                        self.file.as_ref() == Some(path),
+                        self.selected_files.contains(path),
                         path.file_name().unwrap_or_default().to_string_lossy(),
                     );
                     let response = response.interact(egui::Sense::click_and_drag());
@@ -869,8 +889,16 @@ impl FileBrowser {
                         let old = self.file.as_ref().and_then(|selected| {
                             self.files.iter().position(|path| path == selected)
                         });
-                        self.file = Some(path.clone());
-                        activate_file = clicks.double_click(&response, path);
+                        select_file(
+                            &mut self.selected_files,
+                            &mut self.file_anchor,
+                            path,
+                            &order,
+                            ui.input(|i| i.modifiers),
+                        );
+                        self.file = (self.selected_files.len() == 1)
+                            .then(|| self.selected_files.first().unwrap().clone());
+                        activate_file = self.file.is_some() && clicks.double_click(&response, path);
                         diagnostics::selection(
                             ui.ctx(),
                             PodxtSelection::LockerFile {
@@ -978,35 +1006,40 @@ impl FileBrowser {
                     log,
                 });
             }
-            if let Some(path) = self.file.clone() {
-                if let Some(log) = ui
+            if let Some(path) = self.file.clone()
+                && let Some(log) = ui
                     .button("Rename…")
                     .podxt_command(PodxtAction::RenameLockerPath)
-                {
-                    self.status.clear();
-                    self.file_dialog_focus = true;
-                    let name = path
-                        .file_stem()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned();
-                    self.file_dialog = Some(FileDialog::Rename {
-                        path: path.clone(),
-                        name,
-                        log,
-                    });
-                }
-                if let Some(log) = ui
+            {
+                self.status.clear();
+                self.file_dialog_focus = true;
+                let name = path
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                self.file_dialog = Some(FileDialog::Rename {
+                    path: path.clone(),
+                    name,
+                    log,
+                });
+            }
+            if !self.selected_files.is_empty()
+                && let Some(log) = ui
                     .button("Delete…")
                     .podxt_command(PodxtAction::DeleteLockerPath)
-                {
-                    self.status.clear();
-                    self.file_dialog = Some(FileDialog::Delete {
-                        path,
-                        folder_confirmed: false,
-                        log,
-                    });
-                }
+            {
+                self.status.clear();
+                let paths = order
+                    .iter()
+                    .filter(|path| self.selected_files.contains(*path))
+                    .cloned()
+                    .collect();
+                self.file_dialog = Some(FileDialog::Delete {
+                    queue: pod_preset::FileDeleteQueue::new(paths),
+                    step: None,
+                    log,
+                });
             }
             if let Some(log) = ui
                 .button("New empty collection")
@@ -1124,70 +1157,186 @@ impl FileBrowser {
     }
 
     fn show_file_dialog(&mut self, ctx: &egui::Context) {
+        use pod_preset::{DeleteStep, FolderDecision};
         let Some(mut dialog) = self.file_dialog.take() else {
             return;
         };
         let modal = egui::Modal::new(egui::Id::new("podxt-file-management")).show(ctx, |ui| {
+            let mut answer = None;
             match &mut dialog {
-                FileDialog::New { name, .. } => { ui.heading("New Folder"); ui.label("Enter a name for the new folder:"); file_name_entry(ui, name, &mut self.file_dialog_focus, PodxtAction::NewLockerFolder); }
-                FileDialog::Rename { name, .. } => { ui.heading("Rename"); ui.label("Enter a new name for the file:"); file_name_entry(ui, name, &mut self.file_dialog_focus, PodxtAction::RenameLockerPath); }
-                FileDialog::Delete { path, folder_confirmed, .. } => {
-                    if *folder_confirmed { ui.heading("Delete Folder"); ui.label(format!("'{}' is a folder. If it is deleted, all contents will be erased. Proceed?", path.file_name().unwrap_or_default().to_string_lossy())); }
-                    else { ui.heading("Delete Files"); ui.label("Are you sure you want to delete the selected files?"); }
+                FileDialog::New { name, .. } => {
+                    ui.heading("New Folder");
+                    ui.label("Enter a name for the new folder:");
+                    file_name_entry(
+                        ui,
+                        name,
+                        &mut self.file_dialog_focus,
+                        PodxtAction::NewLockerFolder,
+                    );
+                }
+                FileDialog::Rename { name, .. } => {
+                    ui.heading("Rename");
+                    ui.label("Enter a new name for the file:");
+                    file_name_entry(
+                        ui,
+                        name,
+                        &mut self.file_dialog_focus,
+                        PodxtAction::RenameLockerPath,
+                    );
+                }
+                FileDialog::Delete {
+                    queue,
+                    step: Some(DeleteStep::Folder(path)),
+                    ..
+                } => {
+                    ui.heading("Delete Folder");
+                    ui.label(format!(
+                        "'{}' is a folder. If it is deleted, all contents will be erased. Proceed?",
+                        path.file_name().unwrap_or_default().to_string_lossy()
+                    ));
+                    ui.horizontal(|ui| {
+                        if queue.multiple()
+                            && diagnostics::click_input(&ui.button("Yes to all")).is_some()
+                        {
+                            answer = Some(FolderDecision::YesToAll);
+                        }
+                        if diagnostics::click_input(&ui.button("Yes")).is_some() {
+                            answer = Some(FolderDecision::Yes);
+                        }
+                        if diagnostics::click_input(&ui.button("No")).is_some() {
+                            answer = Some(FolderDecision::No);
+                        }
+                        if queue.multiple()
+                            && diagnostics::click_input(&ui.button("No to all")).is_some()
+                        {
+                            answer = Some(FolderDecision::NoToAll);
+                        }
+                        if queue.multiple()
+                            && diagnostics::click_input(&ui.button("Cancel")).is_some()
+                        {
+                            answer = Some(FolderDecision::Cancel);
+                        }
+                    });
+                    return (false, false, answer);
+                }
+                FileDialog::Delete { .. } => {
+                    ui.heading("Delete Files");
+                    ui.label("Are you sure you want to delete the selected files?");
                 }
             }
-            if !self.status.is_empty() { ui.label(&self.status); }
+            if !self.status.is_empty() {
+                ui.label(&self.status);
+            }
             ui.horizontal(|ui| {
-                let cancel = diagnostics::click_input(&ui.button(if matches!(dialog, FileDialog::Delete { folder_confirmed: true, .. }) { "No" } else { "Cancel" })).is_some();
-                let ok = diagnostics::click_input(&ui.button(if matches!(dialog, FileDialog::Delete { .. }) { "Yes" } else { "OK" })).is_some()
-                    || (!matches!(dialog, FileDialog::Delete { .. }) && ui.input(|input| input.key_pressed(egui::Key::Enter)));
-                (cancel, ok)
-            }).inner
+                let cancel = diagnostics::click_input(&ui.button("Cancel")).is_some();
+                let ok = diagnostics::click_input(&ui.button(
+                    if matches!(dialog, FileDialog::Delete { .. }) {
+                        "Yes"
+                    } else {
+                        "OK"
+                    },
+                ))
+                .is_some()
+                    || (!matches!(dialog, FileDialog::Delete { .. })
+                        && ui.input(|input| input.key_pressed(egui::Key::Enter)));
+                (cancel, ok, answer)
+            })
+            .inner
         });
-        let (cancel, ok) = modal.inner;
+        let (cancel, ok, answer) = modal.inner;
+        if let Some(decision) = answer {
+            diagnostics::record(
+                ctx,
+                match decision {
+                    FolderDecision::Yes => PodxtAction::ConfirmLockerFolder,
+                    FolderDecision::YesToAll => PodxtAction::ConfirmAllLockerFolders,
+                    FolderDecision::No => PodxtAction::SkipLockerFolder,
+                    FolderDecision::NoToAll => PodxtAction::SkipAllLockerFolders,
+                    FolderDecision::Cancel => PodxtAction::CancelLockerDelete,
+                },
+                if decision == FolderDecision::Cancel {
+                    Disposition::Cancelled
+                } else {
+                    Disposition::Applied
+                },
+            );
+        }
         let log = match &dialog {
             FileDialog::New { log, .. }
             | FileDialog::Rename { log, .. }
             | FileDialog::Delete { log, .. } => log.clone(),
         };
         if cancel || modal.should_close() {
+            if matches!(dialog, FileDialog::Delete { step: Some(_), .. }) {
+                self.selected_files.clear();
+                self.file_anchor = None;
+                self.file = None;
+                let _ = self.refresh_files();
+            }
             log.record(Disposition::Cancelled);
-            return;
-        }
-        if !ok {
-            self.file_dialog = Some(dialog);
             return;
         }
         let Some(directory) = self.directory.clone() else {
             log.result(false);
             return;
         };
+        let view = variax_workbench::document::LibraryDirectory::podxt(directory);
+        if let FileDialog::Delete { queue, step, .. } = &mut dialog {
+            let trash = |path: &std::path::Path| view.delete(&[path.to_path_buf()]);
+            if let Some(decision) = answer {
+                if queue.decide(decision, trash) == DeleteStep::Cancelled {
+                    log.record(Disposition::Cancelled);
+                    self.selected_files.clear();
+                    self.file_anchor = None;
+                    self.file = None;
+                    self.status = queue.errors().join("\n");
+                    let _ = self.refresh_files();
+                    return;
+                }
+            } else if !ok {
+                self.file_dialog = Some(dialog);
+                return;
+            }
+            match queue.advance(|path| path.is_dir(), trash) {
+                DeleteStep::Folder(path) => {
+                    *step = Some(DeleteStep::Folder(path));
+                    self.file_dialog = Some(dialog);
+                }
+                DeleteStep::Finished => {
+                    let errors = queue.errors().join("\n");
+                    let result = self.refresh_files();
+                    self.selected_files.clear();
+                    self.file_anchor = None;
+                    self.file = None;
+                    log.result(errors.is_empty() && result.is_ok());
+                    self.status = if errors.is_empty() {
+                        result.err().unwrap_or_default()
+                    } else {
+                        errors
+                    };
+                }
+                DeleteStep::Cancelled => unreachable!(),
+            }
+            return;
+        }
+        if !ok {
+            self.file_dialog = Some(dialog);
+            return;
+        }
         if matches!(&dialog, FileDialog::New { name, .. } | FileDialog::Rename { name, .. } if name.is_empty())
         {
             self.status = "You must enter a name!".into();
             self.file_dialog = Some(dialog);
             return;
         }
-        let view = variax_workbench::document::LibraryDirectory::podxt(directory);
         let result = match &mut dialog {
             FileDialog::New { name, .. } => view.create_folder(name),
             FileDialog::Rename { path, name, .. } => view.rename(path, name).map(|path| {
+                self.selected_files = [path.clone()].into();
+                self.file_anchor = Some(path.clone());
                 self.file = Some(path);
             }),
-            FileDialog::Delete {
-                path,
-                folder_confirmed,
-                ..
-            } => {
-                if path.is_dir() && !*folder_confirmed {
-                    *folder_confirmed = true;
-                    self.file_dialog = Some(dialog);
-                    return;
-                }
-                view.delete(std::slice::from_ref(path)).map(|()| {
-                    self.file = None;
-                })
-            }
+            FileDialog::Delete { .. } => unreachable!(),
         };
         if let Err(error) = result {
             self.status = if error.contains("File exists") || error.contains("already exists") {
@@ -1208,12 +1357,40 @@ impl FileBrowser {
         let result = self.refresh_files();
         if result.is_ok() {
             self.file = None;
+            self.selected_files.clear();
+            self.file_anchor = None;
         } else {
             self.directory = previous;
         }
         log.result(result.is_ok());
         self.remember(result, "");
     }
+}
+
+fn select_file(
+    selected: &mut std::collections::BTreeSet<PathBuf>,
+    anchor: &mut Option<PathBuf>,
+    path: &PathBuf,
+    order: &[PathBuf],
+    modifiers: egui::Modifiers,
+) {
+    if modifiers.shift
+        && let Some(previous) = anchor.as_ref()
+        && let (Some(a), Some(b)) = (
+            order.iter().position(|p| p == previous),
+            order.iter().position(|p| p == path),
+        )
+    {
+        *selected = order[a.min(b)..=a.max(b)].iter().cloned().collect();
+        return;
+    }
+    if !modifiers.command {
+        selected.clear();
+    }
+    if !selected.insert(path.clone()) {
+        selected.remove(path);
+    }
+    *anchor = Some(path.clone());
 }
 
 fn file_name_entry(ui: &mut egui::Ui, name: &mut String, focus: &mut bool, action: PodxtAction) {
