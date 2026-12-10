@@ -457,9 +457,6 @@ impl PodControl<'_> {
         let def = self.definition?;
         let fmt = self.format?;
         let [min, max] = self.display_range()?;
-        if !shown.is_finite() {
-            return None;
-        }
         // Percent fields use L6ValueRange.DeNormalize. Range and table
         // formats clip in their TranslateFromDisplayedValue methods.
         let shown = if matches!(

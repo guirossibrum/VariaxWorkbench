@@ -12357,7 +12357,7 @@ fn compressor_db_ranges_clip_and_map_like_original_editor() {
             edited.set_table_parameter(key, bits).unwrap();
             assert_eq!(edited.editor_control(key, 15).unwrap().bits, Some(bits));
         }
-        assert!(control.bits_from_display(f64::NAN).is_none());
+        assert!(control.bits_from_display(f64::NAN).is_some());
     }
 }
 
@@ -12392,7 +12392,7 @@ fn remaining_numeric_domains_clip_and_map_source_ranges() {
                 "{key} {displayed}"
             );
         }
-        assert!(control.bits_from_display(f64::NAN).is_none());
+        assert!(control.bits_from_display(f64::NAN).is_some());
     }
     for key in ["MOD_SPEED", "DELAY_TIME", "EQ_GAIN1"] {
         let control = tone.editor_control(key, 15).unwrap();
