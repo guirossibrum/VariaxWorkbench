@@ -48,6 +48,8 @@ impl FakePcm {
                 instrument: ProductProfile::Variax600,
                 record_send: RecordRoute::SendCleanGuitar,
                 channel_map: ChannelMap { left: 0, right: 1 },
+                max_packet_in: 60,
+                max_packet_out: 60,
             }),
             params: Ok(AlsaCaptureParams {
                 pcm: AlsaNegotiatedPcm {
@@ -254,6 +256,47 @@ fn geometry_is_checked_before_allocating_or_starting() {
             cause,
             &[Call::Verify, Call::Negotiate, Call::Close],
         );
+    }
+}
+
+#[test]
+fn packet_bound_uses_both_observed_endpoints_before_start() {
+    // The fixture buffer is 22 frames of six bytes = 132 bytes.
+    for (input, output, accepted) in [
+        (66, 1, true),
+        (1, 66, true),
+        (67, 1, false),
+        (1, 67, false),
+        (0, 1, false),
+        (1, 0, false),
+        (u32::MAX, 1, false),
+    ] {
+        let mut pcm = FakePcm::new();
+        let route = pcm.route.as_mut().unwrap();
+        route.max_packet_in = input;
+        route.max_packet_out = output;
+        let trace = pcm.trace.clone();
+        if accepted {
+            let mut stream = AlsaCaptureStream::start(pcm, plan(), GENERATION).unwrap();
+            stream.stop().unwrap();
+            assert_eq!(
+                *trace.borrow(),
+                [
+                    Call::Verify,
+                    Call::Negotiate,
+                    Call::Start,
+                    Call::Drop,
+                    Call::Close
+                ]
+            );
+        } else {
+            assert_rejected(
+                pcm,
+                plan(),
+                AlsaStartFailure::PacketBufferMinimum,
+                &[Call::Verify, Call::Negotiate, Call::Close],
+            );
+        }
     }
 }
 
