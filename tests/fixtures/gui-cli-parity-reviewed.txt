@@ -81,7 +81,9 @@ src/families/podxt/editor/live_panel/locker.rs Locker::sync Button::new*6 button
 src/families/podxt/editor/live_panel/locker.rs Locker::toolbar Button::new*4
 src/families/podxt/editor/live_panel/locker.rs Locker::transfers button*4
 src/families/podxt/editor/live_panel/store.rs StorePanel::show Button::new*2 ComboBox::from_label*2 button*2 changed click_input*4 clicked collapsing selectable_value*2 text_edit_singleline
-src/families/podxt/editor/locker.rs FileBrowser::show Button::new Sense::click Sense::click_and_drag button*10 click_input*2 clicked dnd_release_payload dnd_set_drag_payload selectable_label
+src/families/podxt/editor/locker.rs FileBrowser::show Button::new Sense::click Sense::click_and_drag button*12 click_input*3 clicked dnd_release_payload dnd_set_drag_payload selectable_label*2
+src/families/podxt/editor/locker.rs FileBrowser::show_file_dialog button*2 click_input*2 key_pressed should_close
+src/families/podxt/editor/locker.rs file_name_entry TextEdit::singleline changed
 src/families/podxt/editor/locker.rs FileBrowser::show_detached open(&mut)
 src/families/podxt/editor/locker.rs LockerWindow::finish_drag any_released
 src/families/podxt/editor/locker.rs LockerWindow::saved_library button click_input selectable_label

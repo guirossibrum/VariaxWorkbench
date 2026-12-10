@@ -291,6 +291,37 @@ fn create_edit_copy_and_report_a_tone_through_the_shared_editor() {
 }
 
 #[test]
+fn file_management_creates_and_renames_without_overwrite() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    let source = dir.path().join("source.l6c");
+    let occupied = dir.path().join("occupied.l6c");
+    fs::write(&source, b"synthetic source").unwrap();
+    fs::write(&occupied, b"keep").unwrap();
+    success(cli(["files", "mkdir", path, "New Folder"]));
+    assert!(dir.path().join("New Folder").is_dir());
+    assert!(!cli(["files", "mkdir", path, "New Folder"]).status.success());
+    assert!(
+        !cli(["files", "rename", path, "source.l6c", "occupied"])
+            .status
+            .success()
+    );
+    assert_eq!(fs::read(&source).unwrap(), b"synthetic source");
+    assert_eq!(fs::read(&occupied).unwrap(), b"keep");
+    success(cli(["files", "rename", path, "source.l6c", "renamed"]));
+    assert_eq!(
+        fs::read(dir.path().join("renamed.l6c")).unwrap(),
+        b"synthetic source"
+    );
+    assert!(
+        !cli(["files", "delete", path, "New Folder", "--confirm"])
+            .status
+            .success()
+    );
+    assert!(dir.path().join("New Folder").is_dir());
+}
+
+#[test]
 fn file_listing_sorts_names_or_types_without_changing_files() {
     let dir = tempfile::tempdir().unwrap();
     for name in ["z.l6c", "A.vwb", "b.L6C"] {
@@ -2717,4 +2748,30 @@ fn cli_controls_reports_source_zero_for_missing_parameter_without_changing_file(
         .unwrap_or_else(|| panic!("missing DRIVE in {output}"));
     assert!(drive.contains("(initialized; not stored)"), "{drive}");
     assert_eq!(fs::read(source).unwrap(), before);
+}
+
+#[test]
+fn cli_edit_serializes_the_source_initialized_drive_without_touching_input() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("empty-patch.l6t");
+    let output = temp.path().join("edited.l6t");
+    let mut bytes = PodTone::new_podxt_tone("Empty patch").unwrap().into_bytes();
+    let patch = bytes.windows(4).position(|part| part == b"PATC").unwrap();
+    let length = u32::from_be_bytes(bytes[patch - 4..patch].try_into().unwrap()) as usize;
+    let removed = length - 4;
+    bytes.drain(patch + 4..patch + length);
+    bytes[patch - 4..patch].copy_from_slice(&4_u32.to_be_bytes());
+    let root = u32::from_be_bytes(bytes[4..8].try_into().unwrap());
+    bytes[4..8].copy_from_slice(&(root - removed as u32).to_be_bytes());
+    fs::write(&source, &bytes).unwrap();
+    success(cli([
+        "edit",
+        source.to_str().unwrap(),
+        output.to_str().unwrap(),
+        "--name",
+        "Renamed",
+    ]));
+    let tone = PodTone::parse(fs::read(output).unwrap()).unwrap();
+    assert_eq!(tone.editor_control("DRIVE", 0).unwrap().bits, Some(0));
+    assert_eq!(fs::read(source).unwrap(), bytes);
 }

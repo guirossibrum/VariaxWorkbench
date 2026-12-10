@@ -114,6 +114,26 @@ fn podxt_session_tracks_attached_and_detached_browsers_by_source() {
 }
 
 #[test]
+fn podxt_session_saves_the_initialized_drive_without_dirtying_the_source() {
+    let fixture = Fixture::new();
+    let mut bytes = PodTone::new_podxt_tone("Empty patch").unwrap().into_bytes();
+    let patch = bytes.windows(4).position(|part| part == b"PATC").unwrap();
+    let length = u32::from_be_bytes(bytes[patch - 4..patch].try_into().unwrap()) as usize;
+    let removed = length - 4;
+    bytes.drain(patch + 4..patch + length);
+    bytes[patch - 4..patch].copy_from_slice(&4_u32.to_be_bytes());
+    let root = u32::from_be_bytes(bytes[4..8].try_into().unwrap());
+    bytes[4..8].copy_from_slice(&(root - removed as u32).to_be_bytes());
+    fs::write(fixture.path("empty.l6t"), &bytes).unwrap();
+    success(
+        fixture.script("open podxt empty.l6t\npodxt controls\nsave-as initialized.l6t\nquit\n"),
+    );
+    assert_eq!(fs::read(fixture.path("empty.l6t")).unwrap(), bytes);
+    let saved = PodTone::parse(fs::read(fixture.path("initialized.l6t")).unwrap()).unwrap();
+    assert_eq!(saved.editor_control("DRIVE", 0).unwrap().bits, Some(0));
+}
+
+#[test]
 fn podxt_session_reverts_the_selected_tone_and_the_locker_browser() {
     let fixture = Fixture::new();
     let original = PodTone::new_podxt_tone("Opened tone").unwrap();

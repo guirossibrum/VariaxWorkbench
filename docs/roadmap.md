@@ -4,7 +4,7 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 ## Pending implementation or validation
 
-- [ ] [#572](https://github.com/guirossibrum/VariaxWorkbench/issues/572) still needs original read-time initialization persistence and the firmware companion catalogue; offline controls show source-initialized values without changing the file.
+- [ ] [#572](https://github.com/guirossibrum/VariaxWorkbench/issues/572) still needs read-time initialization and serialization for controls beyond Drive and for bundle selections, plus the firmware companion catalogue.
 
 - [ ] [#583](https://github.com/guirossibrum/VariaxWorkbench/issues/583) awaits the owner's PODxt Live retest of repeated and different channel selections.
 

@@ -1301,3 +1301,21 @@ fn offline_editor_displays_source_zero_without_writing_the_open_tone() {
     gui.key(Key::Enter);
     assert_eq!(gui.bits(0, "DRIVE"), Some(0.5_f32.to_bits()));
 }
+
+#[test]
+fn opening_a_single_tone_initializes_drive_without_marking_it_dirty() {
+    let mut bytes = PodTone::new_podxt_tone("Empty patch").unwrap().into_bytes();
+    let patch = bytes.windows(4).position(|part| part == b"PATC").unwrap();
+    let length = u32::from_be_bytes(bytes[patch - 4..patch].try_into().unwrap()) as usize;
+    let removed = length - 4;
+    bytes.drain(patch + 4..patch + length);
+    bytes[patch - 4..patch].copy_from_slice(&4_u32.to_be_bytes());
+    let root = u32::from_be_bytes(bytes[4..8].try_into().unwrap());
+    bytes[4..8].copy_from_slice(&(root - removed as u32).to_be_bytes());
+    let mut gui = StageGui::from_bytes(VIEWPORTS[0], bytes.clone());
+    gui.app.podxt_mut().stage.block = Block::Amp;
+    gui.frame(vec![]);
+    assert_eq!(gui.bits(0, "DRIVE"), Some(0));
+    assert!(!gui.app.podxt().pod_library.is_dirty(0));
+    assert_ne!(gui.tone(0).as_bytes(), bytes);
+}

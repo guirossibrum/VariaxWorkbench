@@ -462,6 +462,9 @@ gui_inventory! {
         GoToLockerParent,
         EnterLockerFolder,
         ChooseFileFolder,
+        NewLockerFolder,
+        RenameLockerPath,
+        DeleteLockerPath,
         SortLockerFiles,
       ];
       workbench(W::PodxtBackupList) => [

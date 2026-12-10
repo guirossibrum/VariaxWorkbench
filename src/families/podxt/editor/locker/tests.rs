@@ -315,6 +315,64 @@ fn tone_locker_opens_by_keyboard_and_keeps_file_and_editor_state_across_close_ro
 }
 
 #[test]
+fn file_browser_new_folder_dialog_creates_and_refuses_collisions() {
+    let ctx = egui::Context::default();
+    let mut app = Workbench::new(
+        &ctx,
+        EditorDefaults {
+            artwork: PathBuf::new(),
+            preferences: None,
+            startup_panel: None,
+        },
+    );
+    app.theme_polled = Instant::now();
+    #[cfg(feature = "usb")]
+    {
+        app.detection = None;
+    }
+    app.new_tab(&super::super::FAMILY);
+    app.podxt_mut().table_view_in_test = true;
+    let folder = tempfile::tempdir().unwrap();
+    app.dialogs = Box::new(FakeDialogs {
+        folder: [Some(folder.path().to_path_buf())].into(),
+        ..Default::default()
+    });
+    let locker = HeadlessLocker::new(&ctx);
+    locker.click(&ctx, &mut app, false, "Tone Locker");
+    locker.click(&ctx, &mut app, true, "Choose folder…");
+    locker.click(&ctx, &mut app, true, "New folder…");
+    assert!(
+        locker
+            .labels()
+            .contains(&"Enter a name for the new folder:".into())
+    );
+    locker.click(&ctx, &mut app, true, "OK");
+    assert!(folder.path().join("New Folder").is_dir());
+    locker.click(&ctx, &mut app, true, "New folder…");
+    locker.click(&ctx, &mut app, true, "OK");
+    assert!(folder.path().join("New Folder").is_dir());
+    assert!(locker.labels().iter().any(|label| label.contains("exists")));
+    locker.click(&ctx, &mut app, true, "Cancel");
+    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
+    locker.click(&ctx, &mut app, true, "New Folder/");
+    locker.click(&ctx, &mut app, true, "Delete…");
+    assert!(
+        locker
+            .labels()
+            .contains(&"Are you sure you want to delete the selected files?".into())
+    );
+    locker.click(&ctx, &mut app, true, "Yes");
+    assert!(
+        locker
+            .labels()
+            .iter()
+            .any(|label| label.contains("all contents will be erased"))
+    );
+    locker.click(&ctx, &mut app, true, "No");
+    assert!(folder.path().join("New Folder").is_dir());
+}
+
+#[test]
 fn tone_locker_browses_imported_amp_and_fx_setups_offline() {
     let ctx = egui::Context::default();
     let mut app = Workbench::new(

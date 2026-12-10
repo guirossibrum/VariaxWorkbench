@@ -252,6 +252,11 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
             }
             let mut fx_loop_edits = Vec::new();
             let result = write_document(input, output, |mut document, path| {
+                if let Document::Tone(tone) = &mut document
+                    && tone.container() == variax_workbench::pod_preset::ContainerKind::L6pa
+                {
+                    let _ = tone.initialize_source_read("DRIVE");
+                }
                 document.edit(options.entry, |tone| {
                     options.apply(tone, &mut fx_loop_edits)
                 })?;
@@ -303,6 +308,42 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
         }
         (W::PodxtExport, [input, output]) => write_document(input, output, Document::save_html),
         (W::PodxtFiles, args) => {
+            use variax_workbench::document::LibraryDirectory;
+            match args {
+                [action, dir, name] if action == "mkdir" => {
+                    return LibraryDirectory::podxt(Path::new(dir).to_path_buf())
+                        .create_folder(utf8(name)?)
+                        .map_err(Into::into);
+                }
+                [action, dir, item, name] if action == "rename" => {
+                    let view = LibraryDirectory::podxt(Path::new(dir).to_path_buf());
+                    return view
+                        .rename(&Path::new(dir).join(item), utf8(name)?)
+                        .map(|_| ())
+                        .map_err(Into::into);
+                }
+                [action, dir, item, confirm, flags @ ..]
+                    if action == "delete" && confirm == "--confirm" =>
+                {
+                    let path = Path::new(dir).join(item);
+                    if path.is_dir() && !matches!(flags, [flag] if flag == "--include-folders") {
+                        return Err(CommandError::refused(
+                            "Moving a folder and its contents to the Trash requires --include-folders.",
+                        ));
+                    }
+                    if !flags.is_empty() && !matches!(flags, [flag] if flag == "--include-folders")
+                    {
+                        return Err(usage());
+                    }
+                    return LibraryDirectory::podxt(Path::new(dir).to_path_buf())
+                        .delete(&[path])
+                        .map_err(Into::into);
+                }
+                [action, ..] if action == "mkdir" || action == "rename" || action == "delete" => {
+                    return Err(usage());
+                }
+                _ => {}
+            }
             let (directory, by_type) = match args {
                 [directory] => (Path::new(directory).to_path_buf(), false),
                 [directory, flag] if flag == "--sort-type" => {
