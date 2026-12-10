@@ -38,8 +38,8 @@ are tracked by [#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573
 ## Bundle browser save and close (#611)
 
 Line 6 Edit 3.06 saves a named browser to its current file and opens a file
-chooser for Save As or an unnamed browser. Closing a modified browser offers
-Cancel, No and Yes; Yes closes only after a successful save. The first browser
+chooser for Save As or an unnamed browser. A newly opened, unchanged browser
+is clean even if unnamed. Closing a modified browser offers Cancel, No and Yes; Yes closes only after a successful save. The first browser
 is attached to the librarian; additional browsers detach, and reopening the
 same source raises its existing browser. The GUI and session CLI support these
 flows, with atomic editor Save and non-overwriting Save As.

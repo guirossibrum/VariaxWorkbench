@@ -124,7 +124,7 @@ impl Browser {
     }
 
     pub(in super::super) fn dirty(&self) -> bool {
-        self.source.is_none() || self.library.is_dirty()
+        self.library.is_dirty()
     }
 
     pub(in super::super) fn single(&self) -> Option<Item> {

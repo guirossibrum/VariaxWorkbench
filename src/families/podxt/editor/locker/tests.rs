@@ -1287,3 +1287,31 @@ fn library_browser_save_replaces_opened_file_and_close_cancel_keeps_edits() {
             .is_dirty()
     );
 }
+
+#[test]
+fn untouched_unnamed_collection_browser_closes_without_save_prompt() {
+    let ctx = egui::Context::default();
+    let mut app = Workbench::new(
+        &ctx,
+        EditorDefaults {
+            artwork: PathBuf::new(),
+            preferences: None,
+            startup_panel: None,
+        },
+    );
+    #[cfg(feature = "usb")]
+    {
+        app.detection = None;
+    }
+    app.new_tab(&super::super::FAMILY);
+    app.podxt_mut().table_view_in_test = true;
+    app.podxt_mut().locker.set_visible(true);
+    let library = pod_preset::new_empty_podxt_collection().unwrap();
+    app.podxt_mut().locker.files.browser = Some(browser::Browser::new(1, library, None));
+    let headless = HeadlessLocker::new(&ctx);
+    for _ in 0..3 {
+        headless.render(&ctx, &mut app, vec![]);
+    }
+    headless.click(&ctx, &mut app, true, "Close browser");
+    assert!(app.podxt().locker.files.browser.is_none());
+}
