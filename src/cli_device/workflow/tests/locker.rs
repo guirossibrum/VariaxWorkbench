@@ -21,6 +21,31 @@ fn words(args: &[&str]) -> Vec<String> {
     args.iter().map(|arg| (*arg).to_owned()).collect()
 }
 
+#[test]
+fn device_bank_drop_rejects_mismatched_types_and_accepts_self_drop() {
+    let temp = tempfile::tempdir().unwrap();
+    let backup = store::backup(temp.path());
+    let trace = Trace::begin(Endpoint::Podxt);
+    let mut locker = Locker::default();
+    cmd(
+        &mut locker,
+        &trace,
+        &["load-backup", backup.to_str().unwrap()],
+    );
+    assert!(
+        cmd(&mut locker, &trace, &["drop-device-bank", "tones", "tones"]).contains("unchanged")
+    );
+    assert!(
+        command(
+            &mut locker,
+            &trace,
+            &["drop-device-bank", "tones", "fx-setups"]
+        )
+        .is_err()
+    );
+    assert!(!locker.dirty());
+}
+
 fn command(locker: &mut Locker, trace: &Trace, args: &[&str]) -> Result<String, String> {
     locker
         .command(&words(args), || panic!("unexpected editor tone"), trace)

@@ -32,6 +32,7 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 ## Verified offline, hardware still pending
 
 - PODxt in-tree grouped drag swap, insertion and copy preserve selection order; identical valid swaps and file drops mark slots unsynchronized. Offline fake-snapshot GUI and CLI coverage performs no device sends ([#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573)).
+- PODxt OS file drops open a single tone or library by type without choosing a device row; fixed device-bank self-drops are no-ops and different patch types are rejected. Synthetic GUI and CLI tests cover the offline paths ([#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573), [#612](https://github.com/guirossibrum/VariaxWorkbench/issues/612)).
 
 - PODxt device-tree clipboard copy and paste use the first selected slot, including multi-selection, and mark an identical pasted slot unsynchronized; fake snapshots and CLI tests verify no device send ([#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573)).
 

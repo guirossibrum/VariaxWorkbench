@@ -35,6 +35,7 @@ pub const HELP: &str = "PODxt Tone Locker in an editor session (podxt device-loc
   stage-clipboard SLOT...                  Stage into the first selected slot
   drop-file PATH SLOT                      Stage a tone file at a destination
   drop-device SOURCE DESTINATION           Stage a swap between slots
+  drop-device-bank SOURCE DESTINATION      Drop a device bank onto a bank
   drop-device-group DESTINATION SOURCE...  Swap in source-selection order
   drop-device-reorder before|after DESTINATION SOURCE...
   drop-device-copy DESTINATION SOURCE...   Copy in source-selection order
@@ -338,6 +339,25 @@ impl Locker {
                 })();
                 trace.podxt_drop(direction, INPUT, outcome(&result));
                 return result.map(Output::Text);
+            }
+            [cmd, source, target] if cmd == "drop-device-bank" => {
+                let direction = PodxtDropDirection::DeviceToDevice;
+                trace.podxt_drop(direction, INPUT, Disposition::Accepted);
+                let result = (|| {
+                    self.idle()?;
+                    self.staging
+                        .drop_device_bank(locker_bank(source)?, locker_bank(target)?)
+                })();
+                trace.podxt_drop(
+                    direction,
+                    INPUT,
+                    if result.is_ok() {
+                        Disposition::NoOp
+                    } else {
+                        Disposition::Failed
+                    },
+                );
+                return result.map(|()| Output::Text("Bank unchanged.\n".into()));
             }
             [cmd, target, sources @ ..] if cmd == "drop-device-group" && !sources.is_empty() => {
                 let direction = PodxtDropDirection::DeviceToDevice;
