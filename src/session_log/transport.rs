@@ -446,6 +446,13 @@ mod tests {
         let operation = Operation::with_log(&log, Endpoint::Workbench);
         let cases = [
             (
+                Boundary::UsbSettle,
+                Outcome::Succeeded,
+                "UsbSettle",
+                "Succeeded",
+                "TRACE",
+            ),
+            (
                 Boundary::ForegroundAdmission,
                 Outcome::Busy,
                 "ForegroundAdmission",

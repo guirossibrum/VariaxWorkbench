@@ -184,6 +184,13 @@ impl UsbInterfaceLink {
 }
 
 impl<Rig> UsbInterfaceLink<Rig> {
+    /// Start the existing interface-1 input without sending a request.
+    pub fn arm_passive_variax_input(&mut self) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        self.arm_variax_input()?;
+        Ok(())
+    }
+
     fn open_device(
         spec: InterfaceSpec,
         device: &rusb::Device<rusb::GlobalContext>,

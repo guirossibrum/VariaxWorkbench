@@ -204,10 +204,12 @@ fn identify_guitar<L: Link>(
         })?;
         let mut quiet = Quiet;
         let mut session = Session::new(&mut link, &GuitarIdentityOnly, &mut quiet);
-        let silence_delay = if matches!(kind, JobKind::Initial | JobKind::DiscoverGuitar) {
-            session.link.route_caps().variax_identity_silence
-        } else {
-            None
+        let silence_delay = match kind {
+            JobKind::Initial | JobKind::DiscoverGuitar => {
+                session.link.route_caps().variax_identity_silence
+            }
+            JobKind::PollLinuxGuitar => Some(std::time::Duration::ZERO),
+            _ => None,
         };
         let reply = variax::identify_if_present_cancellable_classified(
             &mut session,

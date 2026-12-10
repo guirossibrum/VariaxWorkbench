@@ -54,10 +54,12 @@ key. Both host inputs terminate at the PODxt.
 
 **Linux notice handling and fallback.** A validated loss withdraws
 current guitar proof while leaving the PODxt verified and the editor open.
-A return notice schedules one guitar-only identity exchange. In the absence
-of usable notices, Workbench schedules the same bounded read-only identity
-exchange three seconds after a clean silent result, and eight seconds after
-a verified result. The ordered receiver runs a due check while idle under
+A return notice schedules one guitar-only identity exchange. While the
+interface-1 listener is held, the shared Linux and macOS policy checks
+identity every 500 ms, resends once after silence, and retains input between
+checks. Host transfers suspend these checks; editor commands postpone the
+next check for one second. A replug hint schedules a fresh verified identity
+without treating the hint as identity proof. The ordered receiver runs work under
 its existing rig lease, with the ALSA descriptor retained. It checks the
 attachment and its enabled input-loss monitor before more ordered work. A
 checked standalone exchange still applies when the ordered route is
@@ -65,12 +67,10 @@ unavailable. Real release, revoked presence and input loss end recall
 coverage. On a paired Linux startup the guitar sweep finishes before the
 PODxt bank read establishes coverage. Variax preset Follow waits for the
 paired startup bank and acquires the rig without preempting the ordered
-receiver. The VDI watcher continues through that receiver. A silent Mac paired idle timed check now withdraws a previously verified
-guitar while keeping the PODxt and editor document. The timed check sends one
-identity request with a three-second window; the existing orphan-tail resend
-remains available. Initial discovery keeps its existing retry and POD-only
-behavior. Immediate interface-1 burst-triggered return remains pending #565.
-The ordinary
+receiver. The VDI watcher continues through that receiver. A Mac paired idle
+timed check withdraws a previously verified guitar only after its same-open
+resend also goes unanswered; it keeps the PODxt and editor document. Initial
+discovery keeps its existing retry and POD-only behavior. The ordinary
 identity window is three seconds. An orphan tail can permit the
 existing single resend. Background checking needs one ready, verified
 PODxt Live 3.01, supported USB access and the expected bound interface 1

@@ -21,6 +21,7 @@ use variax_workbench::session_log::{
 // An idle receive on the shared link must yield promptly to editor sends.
 pub(super) const EDITOR_RECEIVE_WAIT: Duration = Duration::from_millis(8);
 const USB_INTERFACE_PRESENCE_INTERVAL: Duration = Duration::from_millis(500);
+const PRESENCE_AFTER_EDIT: Duration = Duration::from_secs(1);
 
 pub(super) const RECONNECTING: &str = "Reconnecting…";
 
@@ -142,7 +143,6 @@ impl Held {
         self.record_session(ConnectionOutcome::Verified);
         let _armed = Armed(self);
         let mut reported_connected = false;
-        let mut silent_checks = 0u8;
         let standalone = session.link.route_class().is_variax_usb_interface();
         let interval = if standalone {
             USB_INTERFACE_PRESENCE_INTERVAL
@@ -151,6 +151,11 @@ impl Held {
         };
         let mut next_presence = session.link.elapsed() + interval;
         while !cancelled() {
+            if let Ok(command) = receive.try_recv() {
+                command(session, cancelled);
+                session.sent.clear();
+                next_presence = session.link.elapsed() + PRESENCE_AFTER_EDIT;
+            }
             if session.link.elapsed() >= next_presence {
                 if standalone {
                     if session.link.physical_variax_presence()? == Some(false) {
@@ -159,7 +164,6 @@ impl Held {
                     }
                     next_presence = session.link.elapsed() + interval;
                 } else {
-                    next_presence = session.link.elapsed() + interval;
                     let guard = self.presence_gate.as_ref().map(|gate| gate.try_read());
                     if !matches!(guard, Some(Err(_)))
                         && !self.check_presence(
@@ -167,16 +171,12 @@ impl Held {
                             cancelled,
                             &mut publish,
                             &mut reported_connected,
-                            &mut silent_checks,
                         )?
                     {
                         break;
                     }
+                    next_presence = session.link.elapsed() + interval;
                 }
-            }
-            if let Ok(command) = receive.try_recv() {
-                command(session, cancelled);
-                session.sent.clear();
             }
             if !cancelled()
                 && !variax::poll_follow_updates(
@@ -198,7 +198,6 @@ impl Held {
         cancelled: &dyn Fn() -> bool,
         publish: &mut impl FnMut(FollowUpdate),
         reported_connected: &mut bool,
-        silent_checks: &mut u8,
     ) -> Result<bool, String> {
         let missing = Cell::new(false);
         let mut run = || {
@@ -238,14 +237,8 @@ impl Held {
         } else {
             run()
         };
-        if missing.get() && matches!(result, Ok(false)) {
-            *silent_checks = silent_checks.saturating_add(1);
-            if *silent_checks < 2 {
-                return Ok(true);
-            }
+        if missing.get() {
             publish(FollowUpdate::Disconnected);
-        } else if matches!(result, Ok(true)) {
-            *silent_checks = 0;
         }
         result
     }
@@ -386,6 +379,7 @@ mod tests {
         requests: Vec<Duration>,
         checks: Cell<Vec<Duration>>,
         reply: Option<Vec<u8>>,
+        reply_on: usize,
     }
 
     impl Link for PresenceWire {
@@ -416,7 +410,7 @@ mod tests {
         fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
             assert_eq!(bytes, line6_devices::identity::REQUEST);
             self.requests.push(self.elapsed);
-            if self.requests.len() == 1 {
+            if self.requests.len() == self.reply_on {
                 let mut input = variax_workbench::identity_stage::guitar_reply();
                 input.extend([0xb0, 7, 64]);
                 self.reply = Some(input);
@@ -427,6 +421,42 @@ mod tests {
         fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
             self.elapsed += wait;
             Ok(self.reply.take())
+        }
+    }
+
+    #[test]
+    fn a_silent_check_retries_once_on_the_same_open_before_disconnect() {
+        use line6_devices::session::RouteClass;
+        for route in [
+            RouteClass::LinuxVariaxViaPodxtUsb,
+            RouteClass::MacVariaxViaPodxtUsb,
+        ] {
+            let mut wire = PresenceWire {
+                route,
+                elapsed: Duration::ZERO,
+                requests: Vec::new(),
+                checks: Cell::default(),
+                reply: None,
+                reply_on: 2,
+            };
+            let mut quiet = Quiet;
+            let mut session = Session::new(&mut wire as &mut dyn Link, &AllowAll, &mut quiet);
+            let mut updates = Vec::new();
+            let mut connected = false;
+            assert!(
+                variax::check_follow_presence(
+                    &mut session,
+                    || false,
+                    |update| updates.push(update),
+                    &mut connected
+                )
+                .unwrap()
+            );
+            assert_eq!(
+                wire.requests,
+                [Duration::ZERO, variax::FOLLOW_PRESENCE_INTERVAL]
+            );
+            assert!(!updates.contains(&FollowUpdate::Disconnected));
         }
     }
 
@@ -445,6 +475,7 @@ mod tests {
                 requests: Vec::new(),
                 checks: Cell::default(),
                 reply: None,
+                reply_on: 1,
             };
             let mut quiet = Quiet;
             let mut session = Session::new(&mut wire as &mut dyn Link, &AllowAll, &mut quiet);
@@ -454,16 +485,18 @@ mod tests {
 
             let interval = variax::FOLLOW_PRESENCE_INTERVAL;
             assert_eq!(wire.requests.len(), 3, "{route:?}");
-            assert_eq!(wire.requests[0], interval);
+            assert!((interval..interval + EDITOR_RECEIVE_WAIT).contains(&wire.requests[0]));
             assert!(
-                (interval..interval + EDITOR_RECEIVE_WAIT * 2)
-                    .contains(&(wire.requests[1] - wire.requests[0]))
+                (interval..interval + Duration::from_millis(120))
+                    .contains(&(wire.requests[1] - wire.requests[0])),
+                "{:?}",
+                wire.requests
             );
             assert!(
                 (interval..interval + EDITOR_RECEIVE_WAIT * 2)
                     .contains(&(wire.requests[2] - wire.requests[1]))
             );
-            assert_eq!(wire.elapsed - wire.requests[2], Duration::from_secs(3));
+            assert_eq!(wire.elapsed - wire.requests[2], interval);
             assert!(wire.checks.take().is_empty());
             assert_eq!(
                 updates,
@@ -501,6 +534,7 @@ mod tests {
                 requests: Vec::new(),
                 checks: Cell::default(),
                 reply: None,
+                reply_on: 1,
             };
             let mut quiet = Quiet;
             let mut session = Session::new(&mut wire as &mut dyn Link, &AllowAll, &mut quiet);
@@ -520,6 +554,105 @@ mod tests {
     }
 
     #[test]
+    fn held_presence_waits_one_second_after_an_editor_command() {
+        use line6_devices::session::RouteClass;
+        use std::sync::atomic::AtomicU64;
+        type Writes = Arc<Mutex<Vec<(u64, Vec<u8>)>>>;
+        struct EditWire {
+            time: Arc<AtomicU64>,
+            writes: Writes,
+            reply: Option<Vec<u8>>,
+        }
+        impl Link for EditWire {
+            fn path(&self) -> Path {
+                Path::VariaxViaPodxt
+            }
+            fn route_class(&self) -> RouteClass {
+                RouteClass::MacVariaxViaPodxtUsb
+            }
+            fn elapsed(&self) -> Duration {
+                Duration::from_millis(self.time.load(Ordering::Acquire))
+            }
+            fn pause(&mut self, duration: Duration) {
+                self.time
+                    .fetch_add(duration.as_millis() as u64, Ordering::AcqRel);
+            }
+            fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+                self.writes
+                    .lock()
+                    .unwrap()
+                    .push((self.time.load(Ordering::Acquire), bytes.to_vec()));
+                if bytes == line6_devices::identity::REQUEST {
+                    self.reply = Some(variax_workbench::identity_stage::guitar_reply());
+                }
+                Ok(())
+            }
+            fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+                if let Some(reply) = self.reply.take() {
+                    return Ok(Some(reply));
+                }
+                self.time
+                    .fetch_add(wait.as_millis() as u64, Ordering::AcqRel);
+                thread::sleep(Duration::from_micros(100));
+                Ok(None)
+            }
+        }
+        let held = Held::default();
+        let stop = Arc::new(AtomicBool::new(false));
+        let time = Arc::new(AtomicU64::new(0));
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        thread::scope(|scope| {
+            let stop_worker = Arc::clone(&stop);
+            let time_worker = Arc::clone(&time);
+            let writes_worker = Arc::clone(&writes);
+            let held_worker = &held;
+            scope.spawn(move || {
+                let mut wire = EditWire {
+                    time: time_worker,
+                    writes: writes_worker,
+                    reply: None,
+                };
+                let mut quiet = Quiet;
+                let mut session = Session::new(&mut wire as &mut dyn Link, &AllowAll, &mut quiet);
+                held_worker
+                    .serve(
+                        &mut session,
+                        &|| stop_worker.load(Ordering::Acquire),
+                        |_| {},
+                    )
+                    .unwrap();
+            });
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !held.ready() {
+                assert!(Instant::now() < deadline);
+                thread::yield_now();
+            }
+            held.exchange(AllowAll, &stop, None, |session, _| {
+                session.link.write(&[0xb0, 79, 1])
+            })
+            .unwrap();
+            loop {
+                let events = writes.lock().unwrap();
+                let edit = events
+                    .iter()
+                    .position(|(_, bytes)| bytes == &[0xb0, 79, 1])
+                    .unwrap();
+                if let Some((at, _)) = events[edit + 1..]
+                    .iter()
+                    .find(|(_, bytes)| bytes == &line6_devices::identity::REQUEST)
+                {
+                    assert!(*at >= events[edit].0 + 1000);
+                    break;
+                }
+                drop(events);
+                assert!(Instant::now() < deadline);
+                thread::yield_now();
+            }
+            stop.store(true, Ordering::Release);
+        });
+    }
+
+    #[test]
     fn held_usb_interface_keeps_the_half_second_physical_poll() {
         use line6_devices::session::RouteClass;
 
@@ -533,6 +666,7 @@ mod tests {
                 requests: Vec::new(),
                 checks: Cell::default(),
                 reply: None,
+                reply_on: 1,
             };
             let mut quiet = Quiet;
             let mut session = Session::new(&mut wire as &mut dyn Link, &AllowAll, &mut quiet);

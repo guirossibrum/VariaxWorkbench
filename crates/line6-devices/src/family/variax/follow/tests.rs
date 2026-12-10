@@ -413,7 +413,7 @@ fn cancellation_with_a_failed_session_off_still_releases_the_bridge() {
 fn an_assembler_error_still_closes_the_session_and_bridge() {
     let malformed = [vec![0xf0], vec![0; 8192]].concat();
     let mut quiet = Quiet;
-    let mut session = Session::new(script(packets(&malformed)), &READS, &mut quiet);
+    let mut session = Session::new(script(vec![malformed]), &READS, &mut quiet);
     let error = follow_on(
         &mut session,
         None,
@@ -574,6 +574,7 @@ fn continuous_follow_checks_presence_in_band_and_releases_after_silence() {
             (BRIDGE_ON.into(), vec![]),
             (SESSION_ON.into(), vec![]),
             (IDENTITY.into(), vec![reply_with_input]),
+            (IDENTITY.into(), vec![]),
             (IDENTITY.into(), vec![]),
             (SESSION_OFF.into(), vec![]),
             (BRIDGE_OFF.into(), vec![]),

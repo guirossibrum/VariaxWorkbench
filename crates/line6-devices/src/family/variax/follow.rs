@@ -15,7 +15,7 @@ use crate::{
 };
 
 /// Cadence for attachment presence checks on a held PODxt Variax link.
-pub const FOLLOW_PRESENCE_INTERVAL: Duration = Duration::from_secs(8);
+pub const FOLLOW_PRESENCE_INTERVAL: Duration = Duration::from_millis(500);
 
 /// A passive indication that warrants a fresh identity check. This is not
 /// itself proof of a connected guitar and never sends a device message.
@@ -476,33 +476,43 @@ pub fn check_follow_presence<L: Link>(
         if cancelled() {
             return Ok(false);
         }
-        Trace::Identity
-            .event()
-            .send(session, VariaxRequest::Identity, Reason::SendFailed)?;
-        let deadline = session.link.elapsed() + super::WINDOW;
-        while !cancelled() {
-            let left = deadline.saturating_sub(session.link.elapsed());
-            if left.is_zero() {
-                break;
-            }
-            let mut verified = false;
-            for event in session.poll(left.min(POLL))?.into_iter().flatten() {
-                if cancelled() {
-                    return Ok(false);
+        for _ in 0..2 {
+            Trace::Identity
+                .event()
+                .send(session, VariaxRequest::Identity, Reason::SendFailed)?;
+            let deadline = session.link.elapsed() + FOLLOW_PRESENCE_INTERVAL;
+            while !cancelled() {
+                let left = deadline.saturating_sub(session.link.elapsed());
+                if left.is_zero() {
+                    break;
                 }
-                if let Event::Sysex(bytes) = &event
-                    && let Some(identity) = crate::identity::Identity::parse(bytes)
-                {
-                    verified |= identity.is_line6()
-                        && identity.family == super::IDENTITY_FAMILY
-                        && identity.member == 4
-                        && identity.version == *b"0310";
-                } else if !publish_follow_event(session, &event, &mut publish, reported_connected) {
-                    return Ok(false);
+                let mut verified = false;
+                for event in session.poll(left.min(POLL))?.into_iter().flatten() {
+                    if cancelled() {
+                        return Ok(false);
+                    }
+                    if let Event::Sysex(bytes) = &event
+                        && let Some(identity) = crate::identity::Identity::parse(bytes)
+                    {
+                        verified |= identity.is_line6()
+                            && identity.family == super::IDENTITY_FAMILY
+                            && identity.member == 4
+                            && identity.version == *b"0310";
+                    } else if !publish_follow_event(
+                        session,
+                        &event,
+                        &mut publish,
+                        reported_connected,
+                    ) {
+                        return Ok(false);
+                    }
+                }
+                if verified {
+                    return Ok(true);
                 }
             }
-            if verified {
-                return Ok(true);
+            if cancelled() {
+                return Ok(false);
             }
         }
         if !cancelled() {
@@ -523,7 +533,9 @@ fn publish_follow_event<L: Link>(
     publish: &mut impl FnMut(FollowUpdate),
     reported_connected: &mut bool,
 ) -> bool {
-    match decode_follow_event(event) {
+    let update = decode_follow_event(event)
+        .or_else(|| reconnect_presence_hint(event).then_some(FollowUpdate::Connected));
+    match update {
         Some(FollowUpdate::Connected) if *reported_connected => {}
         Some(update) => {
             observation(update).record(session, Outcome::Reply);

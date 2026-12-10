@@ -756,20 +756,20 @@ impl Bridge {
                                 "Guitar identity reply incomplete; checking again.".into();
                         }
                     }
-                    // A single missed timed reply does not invalidate an
-                    // already verified guitar. A real disconnect notice still does.
-                    Guitar::Silent if mac && self.last_notice == Some(Notice::Disconnected) => {
+                    // A silent Mac timed result has exhausted its same-open resend.
+                    Guitar::Silent
+                        if mac
+                            && (self.last_notice == Some(Notice::Disconnected)
+                                || kind == JobKind::PollLinuxGuitar
+                                    && matches!(
+                                        self.guitar,
+                                        Some((_, GuitarIdentity::Verified(_)))
+                                    )) =>
+                    {
                         self.guitar = None;
                         self.guitar_verification_uncertain = false;
                         self.last_notice = Some(Notice::Disconnected);
                         self.status = "Guitar disconnected".into();
-                    }
-                    Guitar::Silent
-                        if mac
-                            && kind == JobKind::PollLinuxGuitar
-                            && matches!(self.guitar, Some((_, GuitarIdentity::Verified(_)))) =>
-                    {
-                        self.status = "Guitar presence check unanswered; checking again.".into();
                     }
                     Guitar::Silent => {
                         if self.guitar.is_some() {
@@ -2650,6 +2650,14 @@ impl DetectionService {
             .get_mut(&key.path)
             .and_then(|attachment| attachment.bridge.as_mut())
             .expect("current relay");
+        for notice in bridge.companion.take_monitor_notices() {
+            if notice == Notice::Connected {
+                // A short unplug can leave the previous connected notice in
+                // place; a new burst still requires a fresh verification.
+                bridge.last_notice = None;
+            }
+            bridge.observe_notice(notice);
+        }
         if bridge.suspended
             || bridge.driver_unbound
             || bridge.running.is_some()
@@ -2698,9 +2706,6 @@ impl DetectionService {
         let worker_trace = trace.clone();
         let trace_job = job.clone();
         let timed = kind.is_linux_poll();
-        let retain_verified_on_silence = key.registry_id.is_some()
-            && kind == JobKind::PollLinuxGuitar
-            && matches!(bridge.guitar, Some((_, GuitarIdentity::Verified(_))));
         let operation = if timed {
             Operation::TimedCheck(
                 diagnostics::timed_purpose(&job)
@@ -2761,8 +2766,11 @@ impl DetectionService {
                     && let Outcome::Finished { guitar, .. } = &outcome
                 {
                     match guitar {
-                        Guitar::Silent if retain_verified_on_silence => {
-                            // One silent poll does not revoke the current guitar.
+                        Guitar::Silent
+                            if trace_job.attachment.registry_id.is_some()
+                                && kind == JobKind::PollLinuxGuitar =>
+                        {
+                            companion.retire_guitar_after_identity();
                         }
                         Guitar::Silent | Guitar::Incomplete => {
                             companion.withhold_guitar_verification();

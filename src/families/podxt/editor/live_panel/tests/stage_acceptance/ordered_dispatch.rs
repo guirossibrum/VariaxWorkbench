@@ -2096,6 +2096,7 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
                 .unwrap()
                 .make_linux_guitar_poll_due(&parent);
             expected.push(VariaxRequest::Identity.bytes());
+            expected.push(VariaxRequest::Identity.bytes());
             let deadline = Instant::now() + WAIT;
             loop {
                 assert!(Instant::now() < deadline, "actual detach did not appear");
