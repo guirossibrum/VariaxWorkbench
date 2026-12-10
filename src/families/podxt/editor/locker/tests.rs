@@ -281,11 +281,6 @@ fn tone_locker_opens_by_keyboard_and_keeps_file_and_editor_state_across_close_ro
     locker.click(&ctx, &mut app, true, "Read full library");
     assert!(locker.labels().contains(&"FX Setups · Not loaded".into()));
     locker.click(&ctx, &mut app, true, "Choose folder…");
-    assert!(!app.podxt().locker.files.sort_by_type);
-    locker.click(&ctx, &mut app, true, "Files");
-    assert!(!app.podxt().locker.files.sort_by_type);
-    locker.click(&ctx, &mut app, true, "Files");
-    assert!(app.podxt().locker.files.sort_by_type);
     locker.click(&ctx, &mut app, true, "local.l6t");
     locker.click(&ctx, &mut app, true, "Copy file tone");
     locker.click(&ctx, &mut app, true, "Open in editor");

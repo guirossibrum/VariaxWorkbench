@@ -46,6 +46,7 @@ src/families/hd500x/editor/mod.rs HdEditor::hd_editor_panel CollapsingHeader::ne
 src/families/hd500x/editor/mod.rs HdEditor::hd_quit_dialog button*24 button_input*24
 src/families/podxt/editor/diagnostics.rs Response::podxt_cancelled click_input
 src/families/podxt/editor/diagnostics.rs Response::podxt_command click_input
+src/families/podxt/editor/diagnostics.rs Response::podxt_double_command double_clicked
 src/families/podxt/editor/diagnostics.rs click_input clicked clicked_by key_pressed*2
 src/families/podxt/editor/diagnostics.rs drag_start drag_started
 src/families/podxt/editor/diagnostics.rs file_option click_input
@@ -80,7 +81,7 @@ src/families/podxt/editor/live_panel/locker.rs Locker::sync Button::new*6 button
 src/families/podxt/editor/live_panel/locker.rs Locker::toolbar Button::new*4
 src/families/podxt/editor/live_panel/locker.rs Locker::transfers button*4
 src/families/podxt/editor/live_panel/store.rs StorePanel::show Button::new*2 ComboBox::from_label*2 button*2 changed click_input*4 clicked collapsing selectable_value*2 text_edit_singleline
-src/families/podxt/editor/locker.rs FileBrowser::show Button::new Sense::click_and_drag button*11 click_input*2 clicked dnd_release_payload dnd_set_drag_payload selectable_label
+src/families/podxt/editor/locker.rs FileBrowser::show Button::new Sense::click Sense::click_and_drag button*10 click_input*2 clicked dnd_release_payload dnd_set_drag_payload selectable_label
 src/families/podxt/editor/locker.rs FileBrowser::show_detached open(&mut)
 src/families/podxt/editor/locker.rs LockerWindow::finish_drag any_released
 src/families/podxt/editor/locker.rs LockerWindow::saved_library button click_input selectable_label

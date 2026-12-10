@@ -138,6 +138,61 @@ impl PodxtClick for egui::Response {
     }
 }
 
+#[cfg(test)]
+mod double_click_tests {
+    use super::*;
+
+    #[test]
+    fn header_command_requires_double_click() {
+        let ctx = egui::Context::default();
+        let mut position = egui::Pos2::ZERO;
+        let mut triggered = 0;
+        for (frame, pressed) in [None, Some(true), Some(false), Some(true), Some(false)]
+            .into_iter()
+            .enumerate()
+        {
+            let events = pressed
+                .map(|pressed| {
+                    vec![
+                        egui::Event::PointerMoved(position),
+                        egui::Event::PointerButton {
+                            pos: position,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ]
+                })
+                .unwrap_or_default();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(400.0, 300.0),
+                )),
+                time: Some(frame as f64 * 0.05),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let response = ui.add(egui::Label::new("Files").sense(egui::Sense::click()));
+                    position = response.rect.center();
+                    if response
+                        .podxt_double_command(PodxtAction::SortLockerFiles)
+                        .is_some()
+                    {
+                        triggered += 1;
+                    }
+                });
+            });
+            if frame < 4 {
+                assert_eq!(triggered, 0);
+            }
+        }
+        assert_eq!(triggered, 1);
+    }
+}
+
 pub(super) fn selection(
     ctx: &egui::Context,
     selection: PodxtSelection,
