@@ -31,6 +31,7 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- The PODxt file browser and CLI list tone files by name or extension, with offline synthetic ordering checks ([#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573)).
 - PODxt file compatibility first slice: six tests cover four synthetic tone/collection/fixed-bank extension cases across five file actions, unknown chunks, 12 target mutations, two foreign fixtures and 40 protected-source cases. Line 6 Edit Java reopens all four edited and copied cases; odd-chunk, Bass translation ([#605](https://github.com/guirossibrum/VariaxWorkbench/issues/605)) and the missing X3 fixture remain documented ([#574](https://github.com/guirossibrum/VariaxWorkbench/issues/574)).
 - The twelve-string tuning controls fit the compact original-style band. Workbench 1.75 `modules.variax.editor.L6VariaxEditor` uses eight-point, format-stripped value labels and icon reset and lock controls; the app retains full reset wording in its tooltip and accessible name. Offline rendered and interaction checks cover compact and wide sizes; native visual acceptance remains pending ([#592](https://github.com/guirossibrum/VariaxWorkbench/issues/592)).
 

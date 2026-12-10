@@ -64,6 +64,26 @@ pub fn list_podxt_files(directory: &Path) -> std::io::Result<Vec<std::path::Path
                 })
         })
         .collect();
-    files.sort();
+    sort_podxt_paths(&mut files, false);
     Ok(files)
+}
+
+/// Match the file browser's name or extension ordering without touching files.
+pub fn sort_podxt_paths(paths: &mut [std::path::PathBuf], by_type: bool) {
+    paths.sort_by_key(|path| {
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_lowercase();
+        let extension = if by_type {
+            path.extension()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_lowercase()
+        } else {
+            String::new()
+        };
+        (extension, name)
+    });
 }

@@ -701,6 +701,7 @@ pub enum PodxtAction {
     EnterLockerFolder,
     CloseToneLocker,
     ChooseFileFolder,
+    SortLockerFiles,
     SelectLockerFile,
     OpenLockerFile,
     AuditionLockerFile,

@@ -462,6 +462,7 @@ gui_inventory! {
         GoToLockerParent,
         EnterLockerFolder,
         ChooseFileFolder,
+        SortLockerFiles,
       ];
       workbench(W::PodxtBackupList) => [
         ImportLibraryBackup,
