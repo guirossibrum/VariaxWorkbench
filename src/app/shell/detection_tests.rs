@@ -3498,6 +3498,119 @@ fn startup_rig_with_fake_downloads() -> StartupRig {
 }
 
 #[test]
+fn completed_paired_sync_opens_once_without_stealing_the_active_editor() {
+    use super::super::shell_tests::session_log::shell_records;
+    use variax_workbench::session_log::{SessionLog, Severity};
+    let folder = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(folder.path().into()), Severity::Trace);
+    let StartupRig {
+        ctx,
+        mut app,
+        pod,
+        guitar,
+        ..
+    } = startup_rig_with_log(Some(log.clone()));
+    let pod_tab = entries(&app)[0].1;
+    let guitar_tab = entries(&app)[1].1;
+    pod.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Ok(())));
+    frame(&ctx, &mut app, vec![]);
+    app.connection_inventory.expire_auto_open_for_test();
+    frame(&ctx, &mut app, vec![]);
+    assert!(!app.startup_connection);
+    assert_eq!(app.tabs.active, Some(pod_tab));
+    assert_eq!(entries(&app).len(), 2);
+    frame(&ctx, &mut app, vec![]);
+    assert_eq!(guitar.borrow().starts, 1);
+    guitar.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Ok(())));
+    frame(&ctx, &mut app, vec![]);
+    app.connection_inventory.expire_auto_open_for_test();
+    frame(&ctx, &mut app, vec![]);
+    assert_eq!(app.tabs.active, Some(pod_tab));
+    assert_eq!(entries(&app)[1].1, guitar_tab);
+    frame(&ctx, &mut app, vec![]);
+    drop(app);
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let opened = shell_records(&text)
+        .into_iter()
+        .filter(|record| {
+            record["action"]["id"] == "open_connected_editor"
+                && record["action"]["input"] == "window"
+        })
+        .count();
+    assert_eq!(opened, 2, "{text}");
+}
+
+#[test]
+fn disconnect_before_auto_open_drops_the_pending_generation() {
+    let StartupRig {
+        ctx,
+        mut app,
+        source,
+        pod,
+        ..
+    } = startup_rig_with_fake_downloads();
+    pod.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Ok(())));
+    frame(&ctx, &mut app, vec![]);
+    let active = app.tabs.active;
+    source.usb(false, false);
+    tick(&ctx, &mut app);
+    source.usb(true, false);
+    tick(&ctx, &mut app);
+    app.connection_inventory.expire_auto_open_for_test();
+    frame(&ctx, &mut app, vec![]);
+    assert!(app.startup_connection);
+    assert_eq!(app.tabs.active, active);
+}
+
+#[test]
+fn unsupported_device_at_completion_boundary_is_not_opened() {
+    let StartupRig {
+        ctx, mut app, pod, ..
+    } = startup_rig_with_fake_downloads();
+    pod.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Ok(())));
+    frame(&ctx, &mut app, vec![]);
+    let active = app.tabs.active;
+    app.tabs.entries[0].device.as_mut().unwrap().device.support = DeviceSupport::FileEditingOnly;
+    app.connection_inventory.expire_auto_open_for_test();
+    frame(&ctx, &mut app, vec![]);
+    assert!(app.startup_connection);
+    assert_eq!(app.tabs.active, active);
+    assert_eq!(
+        app.connection_inventory.pending_auto_open_count_for_test(),
+        0
+    );
+}
+
+#[test]
+fn pod_only_sync_opens_its_existing_tab_without_a_second_read() {
+    let (ctx, mut app, source) = fixture();
+    app.startup_connection = true;
+    source.usb(true, false);
+    tick(&ctx, &mut app);
+    let attachment = app.detection.as_ref().unwrap().attachment_key("8-2.1");
+    let state = Rc::new(RefCell::new(FakeSync::default()));
+    app.tabs.entries[0].editor = Box::new(SyncEditor {
+        state: state.clone(),
+        total: 128.try_into().unwrap(),
+        consent: false,
+    });
+    source.finish(attachment, SimulatedGuitar::Silent);
+    tick(&ctx, &mut app);
+    assert_eq!(state.borrow().starts, 1);
+    let tab = entries(&app)[0].1;
+    state.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Ok(())));
+    frame(&ctx, &mut app, vec![]);
+    app.connection_inventory.expire_auto_open_for_test();
+    frame(&ctx, &mut app, vec![]);
+    assert!(!app.startup_connection);
+    assert_eq!(app.tabs.active, Some(tab));
+    assert_eq!(entries(&app).len(), 1);
+    assert_eq!(state.borrow().starts, 1);
+}
+
+#[test]
 fn guitar_reconnect_identity_requires_the_same_host_model_and_firmware() {
     let StartupRig {
         mut app, guitar, ..
@@ -5692,6 +5805,44 @@ fn known_usb_return_restores_a_parked_editor_without_resync() {
     assert_eq!(entries(&app).len(), 2);
     assert!(app.tabs.index(pod_tab).is_some());
     assert!(app.tabs.index(guitar_tab).is_some());
+    assert_eq!(pod.borrow().starts, 1);
+    assert_eq!(guitar.borrow().starts, 1);
+}
+
+#[test]
+fn replugged_verified_session_library_reuses_the_existing_editor_without_focus_steal() {
+    let StartupRig {
+        ctx,
+        mut app,
+        source,
+        pod,
+        guitar,
+        ..
+    } = completed_startup_rig();
+    app.connection_inventory.expire_auto_open_for_test();
+    frame(&ctx, &mut app, vec![]);
+    let pod_tab = entries(&app)[0].1;
+    let guitar_tab = entries(&app)[1].1;
+    app.tabs.active = Some(guitar_tab);
+    source.usb(false, false);
+    tick(&ctx, &mut app);
+    source.usb(true, false);
+    tick(&ctx, &mut app);
+    let returning = app.detection.as_ref().unwrap().attachment_key("8-2.1");
+    source.guitar(returning);
+    tick(&ctx, &mut app);
+    frame(&ctx, &mut app, vec![]);
+    assert!(app.connection_inventory.pending_auto_open_count_for_test() > 0);
+    app.connection_inventory.expire_auto_open_for_test();
+    frame(&ctx, &mut app, vec![]);
+    assert_eq!(
+        app.connection_inventory.pending_auto_open_count_for_test(),
+        0
+    );
+    assert_eq!(entries(&app).len(), 2);
+    assert_eq!(entries(&app)[0].1, pod_tab);
+    assert_eq!(entries(&app)[1].1, guitar_tab);
+    assert_eq!(app.tabs.active, Some(guitar_tab));
     assert_eq!(pod.borrow().starts, 1);
     assert_eq!(guitar.borrow().starts, 1);
 }
