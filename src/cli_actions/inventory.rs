@@ -331,6 +331,8 @@ gui_inventory! {
         RevertFileEdits,
         ConfirmFileRevert,
         CancelFileRevert,
+        ConfirmTranslationWarning,
+        ToggleTranslationWarning,
         OpenToneSettings,
         CopyCurrentSettings,
         PasteCurrentSettings,

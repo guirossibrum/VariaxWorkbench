@@ -465,6 +465,11 @@ The imported backup commands take a directory per invocation. Persistence
 of the selected startup library remains on
 [#345](https://github.com/guirossibrum/VariaxWorkbench/issues/345).
 
+In PODxt sessions, opening a Bass PODxt Live tone prints the translation
+warning and creates an untitled PODxt Live draft. `podxt translation-warning
+show|hide` controls the optional warning; clearing optional dialogs restores it.
+Older file repairs remain pending on [#606](https://github.com/guirossibrum/VariaxWorkbench/issues/606).
+
 Individual PODxt, PODxt Pro and PODxt Live files keep the stored target,
 version and unknown chunks with `podxt copy` or a normal editor save.
 `podxt inspect FILE` displays the stored product. Use

@@ -72,6 +72,7 @@ pub(super) const HELP: &str = "PODxt commands for the active tab (positions are 
   podxt locker-save-copy BACKUP BANK:TONE FILE
                                         Save an independent file copy of a stored tone
   podxt locker-copy-file INDEX FILE     Copy a listed file to a new path
+  podxt translation-warning show|hide  Set optional translation warnings
   podxt locker-preview-drop file|device BACKUP SOURCE TARGET FILE
                                         Save the staged payload for offline inspection
   podxt locker-cancel-drop file|device  Cancel a drag without modifying its source
@@ -80,11 +81,21 @@ Use save-as FILE for a new copy. Close and Quit save copies through --save-as FI
 ";
 
 const INPUT: PodxtCommandInput = PodxtCommandInput::Cli;
+const TRANSLATION_WARNING: &str = "Warning: Some models in this tone are not supported by PODxt Live and were replaced with substitutes.\n";
+
+fn show_translation_warning() -> bool {
+    use variax_workbench::variax_preferences::{
+        EditorFamily, default_data_root, optional_dialog_hidden,
+    };
+    let path = default_data_root().join("editor-preferences.txt");
+    !optional_dialog_hidden(&path, EditorFamily::Podxt, "translation_warning")
+}
 
 struct Draft {
     source: PathBuf,
     device_document: bool,
     named_file: bool,
+    bass_translation: bool,
     library: Library,
     bundle: Option<PodBundleLibrary>,
     history: PodxtToneHistory,
@@ -153,9 +164,12 @@ fn initial_download_draft(
 
 impl Draft {
     fn open(path: &Path) -> Result<Self, ToneError> {
-        let (library, bundle, retagged) = parse_podxt_editor_draft(read_podxt_file(path)?)?;
-        let named_file = !retagged;
-        Ok(Self::from_document(path, library, bundle, named_file))
+        let bytes = read_podxt_file(path)?;
+        let bass_translation = PodTone::needs_bass_live_translation(&bytes);
+        let (library, bundle, retagged) = parse_podxt_editor_draft(bytes)?;
+        let mut draft = Self::from_document(path, library, bundle, !retagged);
+        draft.bass_translation = bass_translation;
+        Ok(draft)
     }
 
     fn from_bytes(path: &Path, bytes: Vec<u8>) -> Result<Self, ToneError> {
@@ -175,6 +189,7 @@ impl Draft {
             source: path.to_owned(),
             device_document: false,
             named_file,
+            bass_translation: false,
             selected: (!library.is_empty()).then_some(0),
             library,
             bundle,
@@ -478,12 +493,21 @@ impl Draft {
                 return Err(error);
             }
         };
+        let translated = candidate.bass_translation && show_translation_warning();
+        if translated {
+            record(
+                operation,
+                PodxtAction::ConfirmTranslationWarning,
+                Disposition::Accepted,
+            );
+        }
+        let warning = if translated { TRANSLATION_WARNING } else { "" };
         if matches!(resolution, Resolution::Report) {
             let pending = self.pending_changes();
             if !pending.is_empty() {
                 record(operation, action, Disposition::Blocked);
                 return Err(format!(
-                    "Opening another file requires --save --confirm, --save-as FILE, --discard --confirm, or --cancel.\n  {}",
+                    "{warning}Opening another file requires --save --confirm, --save-as FILE, --discard --confirm, or --cancel.\n  {}",
                     pending.join("\n  ")
                 ));
             }
@@ -499,7 +523,7 @@ impl Draft {
                 };
                 record(operation, save_action, outcome(&result));
                 if !named || !continue_after_failed_named_ask_save() {
-                    result.map_err(|error| ask_save_write_error(&error))?;
+                    result.map_err(|error| format!("{warning}{}", ask_save_write_error(&error)))?;
                 }
             }
             Resolution::Discard => {
@@ -519,7 +543,10 @@ impl Draft {
             self.playing_snapshot = Some(snapshot);
         }
         record(operation, action, Disposition::Applied);
-        Ok(format!("Opened {:?} in the active tab.\n", self.source))
+        Ok(format!(
+            "{warning}Opened {:?} in the active tab.\n",
+            self.source
+        ))
     }
 
     fn library_browser(
@@ -782,6 +809,19 @@ pub(super) fn create(kind: &str, path: &Path, options: &[String]) -> Result<(), 
 }
 
 impl Document for Draft {
+    fn open_notice(&self, operation: &Operation) -> Option<&'static str> {
+        if self.bass_translation && show_translation_warning() {
+            record(
+                operation,
+                PodxtAction::ConfirmTranslationWarning,
+                Disposition::Accepted,
+            );
+            Some(TRANSLATION_WARNING)
+        } else {
+            None
+        }
+    }
+
     fn family(&self) -> Family {
         Family::Podxt
     }
@@ -1095,6 +1135,27 @@ impl Document for Draft {
             }
             [command, args @ ..] if command == "edit" => self.edit(args, operation),
             [command, args @ ..] if command == "swap-settings" => self.swap(args, operation),
+            [command, setting]
+                if command == "translation-warning"
+                    && matches!(setting.as_str(), "show" | "hide") =>
+            {
+                use variax_workbench::variax_preferences::{
+                    EditorFamily, default_data_root, set_optional_dialog_hidden,
+                };
+                let path = default_data_root().join("editor-preferences.txt");
+                set_optional_dialog_hidden(
+                    &path,
+                    EditorFamily::Podxt,
+                    "translation_warning",
+                    setting == "hide",
+                )?;
+                record(
+                    operation,
+                    PodxtAction::ToggleTranslationWarning,
+                    Disposition::Applied,
+                );
+                Ok(format!("Translation warnings set to {setting}.\n"))
+            }
             [command] if command == "file-actions" => {
                 record(operation, PodxtAction::FileActions, Disposition::Applied);
                 Ok("File actions: inspect, edit, save, save-as, save-tone, copy-settings, paste-settings, copy-settings-to-swap, paste-settings-from-swap, swap-settings, undo, redo, revert, open and close.\n".into())
