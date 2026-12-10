@@ -252,6 +252,11 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
             }
             let mut fx_loop_edits = Vec::new();
             let result = write_document(input, output, |mut document, path| {
+                if let Document::Tone(tone) = &mut document
+                    && tone.container() == variax_workbench::pod_preset::ContainerKind::L6pa
+                {
+                    let _ = tone.initialize_source_read("DRIVE");
+                }
                 document.edit(options.entry, |tone| {
                     options.apply(tone, &mut fx_loop_edits)
                 })?;

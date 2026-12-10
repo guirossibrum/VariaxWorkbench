@@ -6,12 +6,14 @@ pub(super) struct StoredTone {
     pub(super) tone: PodTone,
     /// Bytes last imported or successfully saved. Compared with the applied tone.
     pub(super) saved: Vec<u8>,
+    /// Saved tone after source-style reads, used only for dirty comparison.
+    pub(super) clean: Option<Vec<u8>>,
     pub(super) applied_models: bool,
 }
 
 impl StoredTone {
     fn dirty(&self) -> bool {
-        self.applied_models || self.tone.as_bytes() != self.saved.as_slice()
+        self.applied_models || self.tone.as_bytes() != self.clean.as_deref().unwrap_or(&self.saved)
     }
 }
 
@@ -39,6 +41,7 @@ impl Library {
         let saved = tone.as_bytes().to_vec();
         self.tones.push(StoredTone {
             tone,
+            clean: None,
             saved,
             applied_models: false,
         });
@@ -55,6 +58,26 @@ impl Library {
 
     pub fn tone(&self, index: usize) -> Option<&PodTone> {
         self.tones.get(index).map(|entry| &entry.tone)
+    }
+
+    /// Apply a source read without treating its automatic initialization as an edit.
+    pub fn initialize_source_read(
+        &mut self,
+        index: usize,
+        key: &str,
+    ) -> Result<PodSourceRead, ToneError> {
+        let entry = self
+            .tones
+            .get_mut(index)
+            .ok_or_else(|| ToneError::format("tone index is outside the library"))?;
+        let mut tone = entry.tone.clone();
+        let mut clean = PodTone::parse(entry.clean.as_deref().unwrap_or(&entry.saved).to_vec())?;
+        let result = tone.initialize_source_read(key)?;
+        clean.initialize_source_read(key)?;
+        entry.tone = tone;
+        let clean = clean.into_bytes();
+        entry.clean = (clean != entry.saved).then_some(clean);
+        Ok(result)
     }
 
     #[cfg(feature = "gui")]
@@ -442,6 +465,7 @@ impl Library {
             .get_mut(index)
             .ok_or_else(|| ToneError::format("tone index is outside the library"))?;
         entry.saved = entry.tone.as_bytes().to_vec();
+        entry.clean = None;
         entry.applied_models = false;
         Ok(())
     }
@@ -452,8 +476,9 @@ impl Library {
             .tones
             .get_mut(index)
             .ok_or_else(|| ToneError::format("tone index is outside the library"))?;
-        if entry.tone.as_bytes() != entry.saved.as_slice() {
-            entry.tone = PodTone::parse(entry.saved.clone())?;
+        let clean = entry.clean.as_deref().unwrap_or(&entry.saved);
+        if entry.tone.as_bytes() != clean {
+            entry.tone = PodTone::parse(clean.to_vec())?;
         }
         entry.applied_models = false;
         Ok(())
