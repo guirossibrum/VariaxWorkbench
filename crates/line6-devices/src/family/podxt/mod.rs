@@ -1715,6 +1715,7 @@ fn read_library_impl<L: Link>(
     let (identity_reply, _) = identify_podxt_checked(session, check_stop, check_identity)?;
     let before = read_edit_buffer_checked(session, check_stop)?;
     let mut entries = Vec::new();
+    session.observe_stage(crate::session::Stage::BulkRead, Outcome::Started);
     let sweep = (|| {
         for &kind in kinds {
             session.observe_podxt(Fact::Bank { kind }, Outcome::Started);
@@ -1738,6 +1739,14 @@ fn read_library_impl<L: Link>(
         }
         Ok(None)
     })();
+    session.observe_stage(
+        crate::session::Stage::BulkRead,
+        if matches!(&sweep, Ok(None)) {
+            Outcome::Succeeded
+        } else {
+            Outcome::Failed
+        },
+    );
     let (stopped, after) = match sweep {
         Ok(stopped) => (stopped, read_edit_buffer_checked(session, check_stop)),
         Err(error) if stopping.is_some() => (

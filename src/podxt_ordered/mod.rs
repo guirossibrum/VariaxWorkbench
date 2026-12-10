@@ -691,6 +691,7 @@ impl RecallEcho {
                 route,
                 request_kind: None,
                 send_size: None,
+                received_bytes: None,
                 reply_kind: Some(reply),
                 sequence: None,
             });

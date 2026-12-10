@@ -68,6 +68,8 @@ pub enum Stage {
     Open,
     Release,
     Boundary(Boundary),
+    /// Start or finish a bounded library read.
+    BulkRead,
     IdentityInput {
         before_request: bool,
         counts: IdentityInput,
@@ -299,6 +301,8 @@ pub struct Observation {
     pub route: RouteClass,
     pub request_kind: Option<RequestKind>,
     pub send_size: Option<SendSize>,
+    /// Byte count of a received packet, without its contents.
+    pub received_bytes: Option<usize>,
     pub reply_kind: Option<ReplyKind>,
     pub sequence: Option<u64>,
 }
@@ -379,6 +383,7 @@ pub(crate) fn record_boundary(
         route,
         request_kind: None,
         send_size: None,
+        received_bytes: None,
         reply_kind: None,
         sequence: None,
     });

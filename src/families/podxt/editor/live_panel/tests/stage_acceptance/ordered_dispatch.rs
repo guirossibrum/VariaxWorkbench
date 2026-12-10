@@ -1185,39 +1185,37 @@ fn linux_sidebar_uses_one_receiver_from_retained_bank_through_clean_round_trip()
     });
     let bank_id = &rows[bank]["operation"];
     assert_eq!(*bank_id, serde_json::to_value(startup_operation).unwrap());
-    assert!(rows[..bank].iter().any(|row| row["operation"] == *bank_id
-        && row["observation"]["request"] == "PodxtLibraryRead"
-        && row["observation"]["outcome"] == "Reply"
-        && row["observation"]["request_kind"] == "PodxtStoredTone"
-        && row["observation"]["reply_kind"] == "PodxtTone"));
-    let stored: Vec<_> = rows[..bank]
+    let summary = rows[..bank]
+        .iter()
+        .find(|row| row["operation"] == *bank_id && row["category"] == "bulk_read_finished")
+        .expect("bulk summary");
+    assert_eq!(summary["requests"]["PodxtStoredTone"], 299);
+    assert_eq!(summary["replies"]["PodxtTone"], 299);
+    assert!(summary["received_bytes"].as_u64().unwrap() > 0);
+    let bulk_rows = rows[..bank]
         .iter()
         .filter(|row| {
-            row["operation"] == *bank_id && row["observation"]["request_kind"] == "PodxtStoredTone"
+            row["operation"] == *bank_id
+                && (row["category"] == "bulk_read_started"
+                    || row["category"] == "bulk_read_finished"
+                    || row["observation"]["request_kind"] == "PodxtStoredTone")
         })
-        .collect();
-    for (stage, outcome) in [
-        ("Send", "Sent"),
-        ("Poll", "Packet"),
-        ("WaitForReply", "Reply"),
-    ] {
-        assert_eq!(
-            stored
-                .iter()
-                .filter(|row| row["observation"]["stage"] == stage
-                    && row["observation"]["outcome"] == outcome)
-                .count(),
-            299
-        );
-    }
-    assert!(!stored.iter().any(|row| matches!(
-        (
-            row["observation"]["stage"].as_str(),
-            row["observation"]["outcome"].as_str()
-        ),
-        (Some("Poll"), Some("Started" | "NoPacket"))
-            | (Some("Continuity"), Some("Started" | "Succeeded"))
-    )));
+        .count();
+    assert!(bulk_rows < 20, "{bulk_rows} bulk read records");
+    let start = position(&rows, |row| {
+        row["operation"] == *bank_id && row["category"] == "bulk_read_started"
+    });
+    let end = position(&rows, |row| {
+        row["operation"] == *bank_id && row["category"] == "bulk_read_finished"
+    });
+    let transfer_rows = rows[start..=end]
+        .iter()
+        .filter(|row| row["operation"] == *bank_id)
+        .count();
+    assert!(
+        transfer_rows < 20,
+        "{transfer_rows} records during bulk read"
+    );
     for target in [a, b] {
         let operation = operation_for(&rows, target);
         assert!(

@@ -655,6 +655,7 @@ impl IdentityTrace {
             request_kind: Some(RequestKind::Identity),
             send_size: (stage == Stage::Send)
                 .then(|| SendSize::new(&IDENTITY_REQUEST, self.usb_packets, None)),
+            received_bytes: None,
             reply_kind: reply,
             sequence: Some(sequence),
         });

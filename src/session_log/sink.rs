@@ -784,6 +784,7 @@ mod tests {
                 route: RouteClass::LinuxVariaxViaPodxtUsb,
                 request_kind,
                 send_size: None,
+                received_bytes: None,
                 reply_kind: None,
                 sequence: None,
             })

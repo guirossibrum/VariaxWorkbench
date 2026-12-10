@@ -1,6 +1,11 @@
 //! Serialize payload-free observations from the shared device crate.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, VecDeque},
+    rc::Rc,
+    time::Instant,
+};
 
 use line6_devices::session::{
     self, Boundary, Observation, Outcome, ReplyKind, RequestKind, RouteClass, Stage,
@@ -33,6 +38,7 @@ impl From<RouteClass> for ConnectionRoute {
 thread_local! {
     static DEVICE_OBSERVER: RefCell<Option<Operation>> = const { RefCell::new(None) };
     static DEVICE_CHECK_STAGE: RefCell<Option<Operation>> = const { RefCell::new(None) };
+    static BULK_READ: RefCell<Option<BulkRead>> = const { RefCell::new(None) };
 }
 
 impl Operation {
@@ -86,6 +92,11 @@ impl Operation {
                 if idle_poll(&observation) || !retain(&observation) {
                     return;
                 }
+                if BULK_READ.with_borrow(Option::is_some) {
+                    flush_repeats(&operation, &callback_pending);
+                    operation.transport(observation);
+                    return;
+                }
                 if routine_repeat(&observation) {
                     let key = repeat_key(&observation);
                     let mut items = callback_pending.borrow_mut();
@@ -119,6 +130,170 @@ impl Operation {
         flush_repeats(&self.clone(), &pending);
         result
     }
+}
+
+struct BulkRead {
+    started: Instant,
+    requests: BTreeMap<&'static str, u64>,
+    replies: BTreeMap<&'static str, u64>,
+    received_bytes: u64,
+    slowest_ms: u64,
+    slowest_request: Option<&'static str>,
+    slowest_sequence: Option<u64>,
+    ring: VecDeque<Observation>,
+}
+
+/// Collect on the executing thread so direct `Log` observations and the
+/// thread-local observer share the same transfer boundary.
+pub(super) fn collect_bulk(operation: &Operation, observation: Observation) -> bool {
+    use line6_devices::family::podxt::diagnostic::Observation as PodxtFact;
+    use line6_devices::family::variax::diagnostic::Operation as VariaxOperation;
+    let marker = matches!(observation.stage, Stage::BulkRead)
+        || matches!(observation.stage, Stage::Variax(fact) if fact.operation == VariaxOperation::LibrarySweep);
+    if marker && observation.outcome == Outcome::Started {
+        return BULK_READ.with_borrow_mut(|slot| {
+            if slot.is_some() {
+                return false;
+            }
+            *slot = Some(BulkRead {
+                started: Instant::now(),
+                requests: BTreeMap::new(),
+                replies: BTreeMap::new(),
+                received_bytes: 0,
+                slowest_ms: 0,
+                slowest_request: None,
+                slowest_sequence: None,
+                ring: VecDeque::with_capacity(50),
+            });
+            operation.record(super::Severity::Info, super::Event::BulkReadStarted);
+            !matches!(observation.stage, Stage::Variax(_))
+        });
+    }
+    if marker
+        && matches!(
+            observation.outcome,
+            Outcome::Succeeded | Outcome::Failed | Outcome::Rejected | Outcome::Cancelled
+        )
+    {
+        let finished = BULK_READ.with_borrow_mut(Option::take);
+        if let Some(bulk) = finished {
+            if observation.outcome != Outcome::Succeeded {
+                for item in bulk.ring {
+                    operation.transport_event(item, super::Event::Transport { observation: item });
+                }
+            }
+            operation.record(
+                if observation.outcome == Outcome::Succeeded {
+                    super::Severity::Info
+                } else {
+                    super::Severity::Warn
+                },
+                super::Event::BulkReadFinished {
+                    success: observation.outcome == Outcome::Succeeded,
+                    elapsed_ms: millis(bulk.started.elapsed()),
+                    requests: super::BulkCounts::new(bulk.requests, super::BULK_REQUEST_KINDS),
+                    replies: super::BulkCounts::new(bulk.replies, super::BULK_REPLY_KINDS),
+                    received_bytes: bulk.received_bytes,
+                    slowest_ms: bulk.slowest_ms,
+                    slowest_request: bulk.slowest_request,
+                    slowest_sequence: bulk.slowest_sequence,
+                },
+            );
+            return !matches!(observation.stage, Stage::Variax(_));
+        }
+        return false;
+    }
+    let mut flush = Vec::new();
+    let handled = BULK_READ.with_borrow_mut(|slot| {
+        let Some(bulk) = slot.as_mut() else {
+            return false;
+        };
+        let read = matches!(
+            observation.request_kind,
+            Some(
+                RequestKind::PodxtStoredTone
+                    | RequestKind::VariaxMetadataFirst
+                    | RequestKind::VariaxMetadataSecond
+                    | RequestKind::VariaxBankName
+                    | RequestKind::VariaxPresetSpan
+                    | RequestKind::VariaxSlotRead
+            )
+        );
+        let anomaly = matches!(
+            observation.outcome,
+            Outcome::Timeout
+                | Outcome::Incomplete
+                | Outcome::OrphanQuiet
+                | Outcome::Rejected
+                | Outcome::Failed
+                | Outcome::Blocked
+                | Outcome::Cancelled
+                | Outcome::Quarantined
+        ) || observation.stage == Stage::Retry
+            || matches!(
+                observation.stage,
+                Stage::Podxt(
+                    PodxtFact::Retry { .. }
+                        | PodxtFact::UnexpectedMessage { .. }
+                        | PodxtFact::StoredReadFailed { .. }
+                )
+            )
+            || matches!(observation.stage, Stage::Variax(fact) if fact.retry);
+        if anomaly {
+            if read {
+                bulk.received_bytes = bulk
+                    .received_bytes
+                    .saturating_add(observation.received_bytes.unwrap_or(0) as u64);
+            }
+            flush.extend(bulk.ring.drain(..));
+            return false;
+        }
+        if matches!(observation.stage, Stage::Podxt(fact) if !matches!(fact, PodxtFact::Attempt { .. }))
+            || matches!(observation.stage, Stage::Variax(fact) if !matches!(fact.operation,
+                VariaxOperation::MetadataFirst | VariaxOperation::MetadataSecond |
+                VariaxOperation::BufferSpan | VariaxOperation::ProgramChecksum |
+                VariaxOperation::PresetRead | VariaxOperation::BankRead | VariaxOperation::SlotRead))
+            || matches!(observation.stage, Stage::Open | Stage::Release | Stage::Cleanup) {
+            return false;
+        }
+        if observation.request_kind.is_some() && !read {
+            return false;
+        }
+        if observation.stage == Stage::Send
+            && observation.outcome == Outcome::Sent
+            && let Some(kind) = observation.request_kind
+        {
+            *bulk.requests.entry(request_name(kind)).or_default() += 1;
+        }
+        if observation.stage == Stage::WaitForReply && observation.outcome == Outcome::Reply {
+            if let Some(kind) = observation.reply_kind {
+                *bulk.replies.entry(reply_name(kind)).or_default() += 1;
+            }
+            let duration = observation.duration.map_or(0, millis);
+            if bulk.slowest_request.is_none() || duration > bulk.slowest_ms {
+                bulk.slowest_ms = duration;
+                bulk.slowest_request = observation.request_kind.map(request_name);
+                bulk.slowest_sequence = observation.sequence;
+            }
+        }
+        bulk.received_bytes = bulk
+            .received_bytes
+            .saturating_add(observation.received_bytes.unwrap_or(0) as u64);
+        if !matches!(
+            (observation.stage, observation.outcome),
+            (Stage::Poll, Outcome::Started | Outcome::NoPacket)
+        ) {
+            if bulk.ring.len() == 50 {
+                bulk.ring.pop_front();
+            }
+            bulk.ring.push_back(observation);
+        }
+        true
+    });
+    for item in flush {
+        operation.transport_event(item, super::Event::Transport { observation: item });
+    }
+    handled
 }
 
 struct Pending {
@@ -210,6 +385,7 @@ fn stage_name(stage: Stage) -> &'static str {
         Stage::Open => "Open",
         Stage::Release => "Release",
         Stage::Boundary(_) => "Boundary",
+        Stage::BulkRead => "BulkRead",
         Stage::IdentityInput { .. } => "IdentityInput",
         Stage::Podxt(_) => "Podxt",
         Stage::Variax(_) => "Variax",
@@ -359,6 +535,7 @@ pub(super) fn serialize_observation<S: Serializer>(
         + usize::from(podxt.is_some())
         + usize::from(boundary.is_some())
         + usize::from(identity_input.is_some())
+        + usize::from(observation.received_bytes.is_some())
         + 3 * usize::from(observation.send_size.is_some());
     let mut record = serializer.serialize_struct("TransportObservation", fields)?;
     record.serialize_field("stage", stage_name(observation.stage))?;
@@ -377,6 +554,9 @@ pub(super) fn serialize_observation<S: Serializer>(
         record.serialize_field("payload_bytes", &size.payload_bytes)?;
         record.serialize_field("usb_packets", &size.usb_packets)?;
         record.serialize_field("changed_words", &size.changed_words)?;
+    }
+    if let Some(bytes) = observation.received_bytes {
+        record.serialize_field("received_bytes", &bytes)?;
     }
     if orphan_quiet {
         // An orphaned fragment has no complete reply header. The active
@@ -424,6 +604,7 @@ mod tests {
             route: RouteClass::LinuxUsbInterrupt,
             request_kind: Some(RequestKind::Identity),
             send_size: None,
+            received_bytes: None,
             reply_kind: None,
             sequence: Some(7),
         };
@@ -490,6 +671,7 @@ mod tests {
                 route: RouteClass::LinuxUsbInterrupt,
                 request_kind: None,
                 send_size: None,
+                received_bytes: None,
                 reply_kind: None,
                 sequence: None,
             });
@@ -502,6 +684,7 @@ mod tests {
             route: RouteClass::LinuxUsbInterrupt,
             request_kind: None,
             send_size: None,
+            received_bytes: None,
             reply_kind: None,
             sequence: None,
         });
