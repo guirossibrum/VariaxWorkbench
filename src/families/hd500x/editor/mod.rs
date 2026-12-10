@@ -2415,6 +2415,7 @@ impl FamilyTab for HdEditor {
     fn show(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>) {
         #[cfg(test)]
         self.hd_buttons.clear();
+        ui.horizontal_wrapped(|ui| services.show_family_actions(ui, self));
         self.show_hd_panel(services, ui);
     }
     fn pending_changes(&self) -> crate::editor::tabs::PendingChanges {

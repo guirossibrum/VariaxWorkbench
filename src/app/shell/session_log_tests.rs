@@ -369,6 +369,39 @@ fn home_open_and_shortcut_log_picker_admission_cancel_and_failure_without_privat
 }
 
 #[test]
+fn variax_tab_save_as_keeps_the_typed_shell_log_and_redacts_the_document() {
+    let ctx = egui::Context::default();
+    let mut app = empty_shell(&ctx);
+    let root = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(root.path().join("logs")), Severity::Trace);
+    app.session_log_panel.use_log(log.clone());
+    app.new_tab(registry::LEGACY_STARTUP);
+    app.dialogs = Box::new(FakeDialogs {
+        save: [None].into(),
+        ..Default::default()
+    });
+    click(&mut app, &ctx, "Save As…");
+    frame(&mut app, &ctx, vec![]);
+    assert!(!app.picker.is_open());
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let records = shell_records(&text);
+    let save: Vec<_> = records
+        .iter()
+        .filter(|record| record["action"]["id"] == "save_as")
+        .collect();
+    assert_eq!(save.len(), 2, "{text}");
+    for (record, disposition) in save.iter().zip(["queued", "cancelled"]) {
+        assert_eq!(record["action"]["input"], "button");
+        assert_eq!(record["endpoint"], "variax");
+        assert_eq!(record["disposition"], disposition);
+    }
+    assert_eq!(save[0]["operation"], save[1]["operation"]);
+    assert!(!text.contains("category\":\"transport"));
+}
+
+#[test]
 fn in_editor_shortcuts_keep_the_tab_and_record_open_and_save_as_picker_cancellation() {
     let ctx = egui::Context::default();
     let mut app = empty_shell(&ctx);

@@ -167,7 +167,15 @@ fn compact_toolbar_keeps_route_in_footer_and_device_actions_keyboard_reachable()
             assert!(band.height() <= BOTTOM_TUNING_HEIGHT);
             assert!(band.height() >= 140.0, "{size:?} at {density}x: {band:?}");
             for &label in ACTIONS {
-                assert!(header.contains_rect(full_bounds(label)), "{label:?}");
+                let bounds = full_bounds(label);
+                if ["Save", "Save As…", "New Variax file", "Guitar actions"].contains(&label) {
+                    assert!(
+                        !header.intersects(bounds),
+                        "{label:?} should be in the guitar toolbar"
+                    );
+                } else {
+                    assert!(header.contains_rect(bounds), "{label:?}");
+                }
             }
             let route = full_bounds(ROUTE);
             let status = full_bounds("Opened the built-in example banks.");
@@ -712,6 +720,15 @@ fn bank_selection_and_file_actions_share_a_compact_header_at_supported_sizes() {
             let model_actions = visible("Model actions");
             let library_actions = visible("Library actions");
             assert!(model_actions.y_range().contains(library_actions.center().y));
+            if size.x >= 1440.0 {
+                for label in ["Save", "Save As…", "New Variax file"] {
+                    let control = visible(label);
+                    assert!(
+                        model_actions.y_range().contains(control.center().y),
+                        "{label} should share the model-actions row"
+                    );
+                }
+            }
             let editor = app.variax();
             let slot_top = editor.bank_slots[&0].top();
             assert!(model_actions.bottom() - slot_top <= 100.0);

@@ -516,6 +516,8 @@ impl Workbench {
             close_discards,
             close_saving: None,
             operation: None,
+            family_actions_enabled: true,
+            requested_action: None,
             #[cfg(test)]
             prompt_buttons: &mut self.pending_buttons,
         };
@@ -1371,7 +1373,7 @@ impl Workbench {
                 ui.push_id((editor_commands_enabled, editor_actions_enabled), |ui| {
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(theme::SPACE_4, theme::SPACE_4);
-                        ui.spacing_mut().button_padding = egui::vec2(6.0, 2.0);
+                        ui.spacing_mut().button_padding = egui::vec2(5.0, 2.0);
                         ui.spacing_mut().interact_size = egui::vec2(24.0, 28.0);
                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                         ui.style_mut().text_styles.insert(
@@ -1390,7 +1392,6 @@ impl Workbench {
                         });
                         self.editor_window_menu(ui, active_family);
                         self.editor_help_menu(ui, active_family);
-                        self.editor_actions(ui, ctx, editor_commands_enabled);
                     });
                 });
             });
@@ -1696,10 +1697,16 @@ impl Workbench {
                 }
             });
         let closing = self.close_blocks_active_editor();
+        let actions_allowed = !closing && !self.has_other_prompt();
         let mut cancel_sync = None;
+        let mut requested_action = None;
         egui::CentralPanel::default().show(ctx, |ui| {
             if self.tabs.active.is_some() {
                 self.with_active(|entry, services| {
+                    services.family_actions_enabled = actions_allowed
+                        && !services.picker.is_open()
+                        && !entry.editor.file_menu_busy()
+                        && !entry.editor.blocking_prompt();
                     ui.push_id((entry.family.info().id, entry.id), |ui| {
                         ui.add_enabled_ui(!closing && !services.picker.is_open(), |ui| {
                             if let Some((key, labels, phase, show_file, managed)) = &active_sync {
@@ -1708,6 +1715,10 @@ impl Workbench {
                                 }
                                 if *show_file {
                                     entry.editor.show(ui, services);
+                                } else {
+                                    ui.horizontal_wrapped(|ui| {
+                                        services.show_family_actions(ui, entry.editor.as_mut());
+                                    });
                                 }
                             } else {
                                 if entry.editor.sync_library_empty()
@@ -1723,11 +1734,13 @@ impl Workbench {
                             }
                         })
                     });
+                    requested_action = services.requested_action.take();
                 });
             } else {
                 self.home_page(ui);
             }
         });
+        self.dispatch_editor_action(ctx, requested_action);
         if let Some((key, managed)) = cancel_sync {
             if managed {
                 self.cancel_tab_connection_sync(&key, ctx);
@@ -1832,17 +1845,7 @@ impl Workbench {
         self.open_commands(ui, false);
     }
 
-    fn editor_actions(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, allowed: bool) {
-        let mut action = None;
-        self.with_active(|entry, services| {
-            let enabled = allowed
-                && !services.picker.is_open()
-                && !entry.editor.file_menu_busy()
-                && !entry.editor.blocking_prompt();
-            toolbar_enabled_ui(ui, enabled, |ui| {
-                action = entry.editor.actions(ui, services)
-            });
-        });
+    fn dispatch_editor_action(&mut self, ctx: &egui::Context, action: Option<ShellAction>) {
         use variax_workbench::workbench_hd_preview::FileKind::{Bank, Bundle, Preset};
         match action {
             Some(ShellAction::RescanWb2DeviceInfo) => {

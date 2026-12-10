@@ -387,7 +387,10 @@ Connections and startup:
   settle. Rendered editor row and CLI `--slot` tests exercise the same
   selection with an injected verified guitar and retain the previous draft
   selection on a failed send. Normal file editing remains offline.
-- One compact header on Home and the editor tabs (#455). Layout checks only.
+- The shared header contains app-wide actions; family actions sit in their
+  editor toolbars. Headless geometry checks cover a single shared row at 960 px
+  and stable tab position across families; native layout retest remains
+  pending ([#455](https://github.com/guirossibrum/VariaxWorkbench/issues/455)).
 
 Other:
 
