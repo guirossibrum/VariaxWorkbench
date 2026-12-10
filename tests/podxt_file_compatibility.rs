@@ -4,8 +4,8 @@ mod common;
 use common::workbench_command;
 use std::{fs, path::Path};
 use variax_workbench::pod_preset::{
-    Library, PodBundleLibrary, PodTone, parse_podxt_editor_draft, pod_bundle_from_tones,
-    replace_podxt_draft_tone, save_podxt_draft_copy, save_podxt_draft_open,
+    BassPodCollection, Library, PodBundleLibrary, PodTone, parse_podxt_editor_draft,
+    pod_bundle_from_tones, replace_podxt_draft_tone, save_podxt_draft_copy, save_podxt_draft_open,
 };
 
 const OPAQUE: &[u8] = b"XTRA\0\0\0\x0cunknown-data";
@@ -205,22 +205,46 @@ fn bass_live_individual_open_and_import_translate_without_changing_source() {
     );
 }
 
-// Line 6 Edit translates a selected Bass member after opening the collection;
-// the current collection browser rejects it until #608 adds that workflow.
 #[test]
-fn bass_collection_members_remain_refused_pending_selected_member_translation() {
+fn bass_collection_member_browsing_and_translation_keep_the_collection() {
     for (extension, original) in fixtures().into_iter().filter(|(ext, _)| *ext != "l6t") {
         let input = wrong_target(original, 0x0003_000b);
-        let preserved = input.clone();
+        let collection = BassPodCollection::parse(&input).unwrap();
+        let member = collection.member(0, 0).unwrap();
+        let (tone, translated) = PodTone::import_editor_tone(member.to_vec()).unwrap();
+        assert!(translated);
+        assert_eq!(tone.device_id(), 0x3000a);
+        // The editable collection API still refuses foreign members.
+        assert!(PodBundleLibrary::parse(input.clone()).is_err());
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join(format!("bass.{extension}"));
+        let result = root.path().join("converted.l6t");
+        let script = root.path().join("session.txt");
+        fs::write(&source, &input).unwrap();
+        fs::write(&script, format!("new podxt tone initial.l6t\npodxt collection-list {}\npodxt collection-open {} 1:1\nsave-as {}\nquit\n", source.display(), source.display(), result.display())).unwrap();
+        let output = workbench_command!("variax-workbench", root.path().join("app-data"))
+            .arg("session")
+            .arg(&script)
+            .current_dir(root.path())
+            .output()
+            .unwrap();
         assert!(
-            parse_podxt_editor_draft(input.clone()).is_err(),
-            "{extension}"
+            output.status.success(),
+            "{extension}: {}",
+            String::from_utf8_lossy(&output.stderr)
         );
-        assert!(
-            PodBundleLibrary::parse(input.clone()).is_err(),
-            "{extension}"
+        let text = String::from_utf8(output.stdout).unwrap();
+        let first = text.find("not the original collection").unwrap();
+        let second = text.find("models in this tone are not supported").unwrap();
+        assert!(first < second, "{text}");
+        assert!(text.contains("1:1"));
+        assert_eq!(fs::read(&source).unwrap(), input);
+        assert_eq!(
+            PodTone::parse(fs::read(result).unwrap())
+                .unwrap()
+                .device_id(),
+            0x3000a
         );
-        assert_eq!(input, preserved);
     }
 }
 
@@ -376,4 +400,42 @@ fn odd_unknown_chunk_padding_survives_edit_and_save_as() {
         assert!(expected.windows(odd.len()).any(|window| window == odd));
         open(&expected);
     }
+}
+
+#[test]
+fn collection_warning_and_translation_warning_are_independently_optional() {
+    let (_, original) = fixtures()
+        .into_iter()
+        .find(|(extension, _)| *extension == "l6c")
+        .unwrap();
+    let original = wrong_target(original, 0x3000b);
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("bass.l6c");
+    fs::write(&source, &original).unwrap();
+    let script = root.path().join("session.txt");
+    fs::write(&script, format!("new podxt tone initial.l6t\npodxt collection-warning hide\npodxt collection-open {} 1:1\npodxt collection-warning show\npodxt translation-warning hide\npodxt collection-open {} 1:1\nquit\n", source.display(), source.display())).unwrap();
+    let output = workbench_command!("variax-workbench", root.path().join("app-data"))
+        .arg("session")
+        .arg(&script)
+        .current_dir(root.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        text.matches("not the original collection").count(),
+        1,
+        "{text}"
+    );
+    assert_eq!(
+        text.matches("models in this tone are not supported")
+            .count(),
+        1,
+        "{text}"
+    );
+    assert_eq!(fs::read(source).unwrap(), original);
 }

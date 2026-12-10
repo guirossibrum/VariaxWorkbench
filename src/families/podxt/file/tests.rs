@@ -12786,7 +12786,21 @@ fn editor_draft_initializes_drive_without_dirtying_or_overwriting_source() {
     save_podxt_draft_copy(&mut library, None, 0, &output).unwrap();
     assert_eq!(std::fs::read(&original).unwrap(), source);
     let saved = PodTone::parse(std::fs::read(output).unwrap()).unwrap();
-    assert_eq!(saved.editor_control("DRIVE", 0).unwrap().bits, Some(0));
+    let amp = saved
+        .models()
+        .iter()
+        .find(|model| model.slot == 0x0003_0000)
+        .unwrap();
+    for id in [
+        0x0010_0003,
+        0x0010_0000,
+        0x0010_0001,
+        0x0010_0002,
+        0x0010_0004,
+        0x0010_0005,
+    ] {
+        assert!(amp.parameters.iter().any(|p| matches!(p, ModelParameter::Recorded { id: observed, value: ParameterValue::Int { bits: 0 }, .. } if *observed == id)), "missing integer-zero amp parameter {id:x}");
+    }
     assert!(!library.is_dirty(0));
 }
 

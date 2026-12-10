@@ -8,11 +8,11 @@ use std::{
 use variax_workbench::{
     document::{ask_save_write_error, continue_after_failed_named_ask_save},
     pod_preset::{
-        Library, PodBundleLibrary, PodTone, PodxtBundleHistory, PodxtSettingsBuffer, PodxtSwap,
-        PodxtToneHistory, ToneError, list_podxt_files, new_podxt_bundle_with_author,
-        parse_podxt_draft, parse_podxt_editor_draft, podxt_bundle_tones,
-        podxt_pending_file_changes, read_podxt_file, replace_podxt_draft_tone, revert_podxt_draft,
-        save_open_podxt_tone, save_podxt_draft_copy,
+        BassPodCollection, Library, PodBundleLibrary, PodTone, PodxtBundleHistory,
+        PodxtSettingsBuffer, PodxtSwap, PodxtToneHistory, ToneError, list_podxt_files,
+        new_podxt_bundle_with_author, parse_podxt_draft, parse_podxt_editor_draft,
+        podxt_bundle_tones, podxt_pending_file_changes, read_podxt_file, replace_podxt_draft_tone,
+        revert_podxt_draft, save_open_podxt_tone, save_podxt_draft_copy,
     },
     podxt_live_actions::linked_variax::Panel,
     session_log::{
@@ -72,6 +72,9 @@ pub(super) const HELP: &str = "PODxt commands for the active tab (positions are 
   podxt locker-save-copy BACKUP BANK:TONE FILE
                                         Save an independent file copy of a stored tone
   podxt locker-copy-file INDEX FILE     Copy a listed file to a new path
+  podxt collection-list FILE           List collection members
+  podxt collection-open FILE BANK:TONE [--discard --confirm]  Open a translated member
+  podxt collection-warning show|hide   Set the collection translation warning
   podxt translation-warning show|hide  Set optional translation warnings
   podxt locker-preview-drop file|device BACKUP SOURCE TARGET FILE
                                         Save the staged payload for offline inspection
@@ -83,12 +86,18 @@ Use save-as FILE for a new copy. Close and Quit save copies through --save-as FI
 const INPUT: PodxtCommandInput = PodxtCommandInput::Cli;
 const TRANSLATION_WARNING: &str = "Warning: Some models in this tone are not supported by PODxt Live and were replaced with substitutes.\n";
 
-fn show_translation_warning() -> bool {
+const COLLECTION_WARNING: &str = "This tone needs translation. Changes affect the translated copy, not the original collection.\n";
+
+fn show_warning(key: &str) -> bool {
     use variax_workbench::variax_preferences::{
         EditorFamily, default_data_root, optional_dialog_hidden,
     };
     let path = default_data_root().join("editor-preferences.txt");
-    !optional_dialog_hidden(&path, EditorFamily::Podxt, "translation_warning")
+    !optional_dialog_hidden(&path, EditorFamily::Podxt, key)
+}
+
+fn show_translation_warning() -> bool {
+    show_warning("translation_warning")
 }
 
 struct Draft {
@@ -96,6 +105,7 @@ struct Draft {
     device_document: bool,
     named_file: bool,
     bass_translation: bool,
+    collection_translation: bool,
     library: Library,
     bundle: Option<PodBundleLibrary>,
     history: PodxtToneHistory,
@@ -172,6 +182,14 @@ impl Draft {
         Ok(draft)
     }
 
+    fn from_collection_member(path: &Path, bytes: Vec<u8>) -> Result<Self, ToneError> {
+        let (library, bundle, _) = parse_podxt_editor_draft(bytes)?;
+        let mut draft = Self::from_document(path, library, bundle, false);
+        draft.bass_translation = true;
+        draft.collection_translation = true;
+        Ok(draft)
+    }
+
     fn from_bytes(path: &Path, bytes: Vec<u8>) -> Result<Self, ToneError> {
         let (library, bundle) = parse_podxt_draft(bytes)?;
         Ok(Self::from_document(path, library, bundle, false))
@@ -190,6 +208,7 @@ impl Draft {
             device_document: false,
             named_file,
             bass_translation: false,
+            collection_translation: false,
             selected: (!library.is_empty()).then_some(0),
             library,
             bundle,
@@ -493,6 +512,15 @@ impl Draft {
                 return Err(error);
             }
         };
+        let collection =
+            candidate.collection_translation && show_warning("collection_translation_warning");
+        if collection {
+            record(
+                operation,
+                PodxtAction::ConfirmTranslationWarning,
+                Disposition::Accepted,
+            );
+        }
         let translated = candidate.bass_translation && show_translation_warning();
         if translated {
             record(
@@ -501,7 +529,11 @@ impl Draft {
                 Disposition::Accepted,
             );
         }
-        let warning = if translated { TRANSLATION_WARNING } else { "" };
+        let warning = format!(
+            "{}{}",
+            if collection { COLLECTION_WARNING } else { "" },
+            if translated { TRANSLATION_WARNING } else { "" }
+        );
         if matches!(resolution, Resolution::Report) {
             let pending = self.pending_changes();
             if !pending.is_empty() {
@@ -1135,6 +1167,60 @@ impl Document for Draft {
             }
             [command, args @ ..] if command == "edit" => self.edit(args, operation),
             [command, args @ ..] if command == "swap-settings" => self.swap(args, operation),
+            [command, path] if command == "collection-list" => {
+                let path = output_path(path)?;
+                let bytes = read_podxt_file(path).map_err(|error| error.detail())?;
+                let collection =
+                    BassPodCollection::parse(&bytes).map_err(|error| error.detail())?;
+                let mut text = String::new();
+                for (bank, group) in collection.banks().iter().enumerate() {
+                    for (slot, tone) in group.entries.iter().enumerate() {
+                        writeln!(text, "{}:{}  {}", bank + 1, slot + 1, tone.name).unwrap();
+                    }
+                }
+                record(
+                    operation,
+                    PodxtAction::OpenLibraryBrowser,
+                    Disposition::Applied,
+                );
+                Ok(text)
+            }
+            [command, path, slot, args @ ..] if command == "collection-open" => {
+                let path = output_path(path)?;
+                let (bank, tone) = slot.split_once(':').ok_or("Use BANK:TONE.")?;
+                let (bank, tone) = (position(bank)?, position(tone)?);
+                let bytes = read_podxt_file(path).map_err(|error| error.detail())?;
+                let collection =
+                    BassPodCollection::parse(&bytes).map_err(|error| error.detail())?;
+                let member = collection
+                    .member(bank, tone)
+                    .ok_or("Select a Bass PODxt Live tone.")?
+                    .to_vec();
+                self.replace_with(args, PodxtAction::OpenLockerFile, operation, || {
+                    Draft::from_collection_member(path, member).map_err(|error| error.detail())
+                })
+            }
+            [command, setting]
+                if command == "collection-warning"
+                    && matches!(setting.as_str(), "show" | "hide") =>
+            {
+                use variax_workbench::variax_preferences::{
+                    EditorFamily, default_data_root, set_optional_dialog_hidden,
+                };
+                let path = default_data_root().join("editor-preferences.txt");
+                set_optional_dialog_hidden(
+                    &path,
+                    EditorFamily::Podxt,
+                    "collection_translation_warning",
+                    setting == "hide",
+                )?;
+                record(
+                    operation,
+                    PodxtAction::ToggleTranslationWarning,
+                    Disposition::Applied,
+                );
+                Ok(format!("Collection warnings set to {setting}.\n"))
+            }
             [command, setting]
                 if command == "translation-warning"
                     && matches!(setting.as_str(), "show" | "hide") =>

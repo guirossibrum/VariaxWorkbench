@@ -143,7 +143,7 @@ impl LibraryDirectory {
     }
 
     fn check_item(&self, path: &Path) -> Result<bool, String> {
-        if path.parent() != Some(self.current()) {
+        if path.parent() != Some(self.current()) || path.file_name().is_none() {
             return Err("Select a file or folder in the current library directory.".into());
         }
         let metadata = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
@@ -154,6 +154,11 @@ impl LibraryDirectory {
         } else {
             Err("Select a Workbench file or a folder.".into())
         }
+    }
+
+    /// Check that a selected item belongs to this browser before acting on it.
+    pub fn item_is_directory(&self, path: &Path) -> Result<bool, String> {
+        self.check_item(path)
     }
 
     fn accepts_file(&self, path: &Path) -> bool {
@@ -229,6 +234,7 @@ mod tests {
             ))
             .is_err()
         );
+        assert!(view.item_is_directory(&temp.path().join("..")).is_err());
     }
 
     #[test]

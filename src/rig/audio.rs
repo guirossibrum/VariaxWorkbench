@@ -310,6 +310,7 @@ pub enum EndpointUse {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SampleFormat {
     S24ThreeByteLe,
+    S24In32Le,
     S16Le,
     Float32,
 }

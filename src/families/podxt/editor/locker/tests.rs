@@ -3,6 +3,62 @@ use crate::editor::FakeDialogs;
 use std::{cell::RefCell, rc::Rc};
 
 #[test]
+fn file_selection_supports_toggle_and_ordered_ranges() {
+    let order: Vec<PathBuf> = ["a", "b", "c", "d"]
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    let mut selected = std::collections::BTreeSet::new();
+    let mut anchor = None;
+    select_file(
+        &mut selected,
+        &mut anchor,
+        &order[1],
+        &order,
+        egui::Modifiers::NONE,
+    );
+    select_file(
+        &mut selected,
+        &mut anchor,
+        &order[3],
+        &order,
+        egui::Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        selected.iter().cloned().collect::<Vec<_>>(),
+        order[1..].to_vec()
+    );
+    select_file(
+        &mut selected,
+        &mut anchor,
+        &order[2],
+        &order,
+        egui::Modifiers {
+            command: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        selected.iter().cloned().collect::<Vec<_>>(),
+        [order[1].clone(), order[3].clone()]
+    );
+    select_file(
+        &mut selected,
+        &mut anchor,
+        &order[0],
+        &order,
+        egui::Modifiers::NONE,
+    );
+    assert_eq!(
+        selected.iter().cloned().collect::<Vec<_>>(),
+        [order[0].clone()]
+    );
+}
+
+#[test]
 fn file_browser_refresh_preserves_selected_sort_mode() {
     let dir = tempfile::tempdir().unwrap();
     for name in ["z.l6c", "A.vwb", "b.L6C"] {
@@ -312,6 +368,47 @@ fn tone_locker_opens_by_keyboard_and_keeps_file_and_editor_state_across_close_ro
     assert_eq!(app.podxt().pod_library.tone(0).unwrap().as_bytes(), edited);
     assert_eq!(fs::read(&path).unwrap(), bytes);
     assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn multi_folder_dialog_offers_individual_and_all_decisions() {
+    let ctx = egui::Context::default();
+    let mut app = Workbench::new(
+        &ctx,
+        EditorDefaults {
+            artwork: PathBuf::new(),
+            preferences: None,
+            startup_panel: None,
+        },
+    );
+    app.theme_polled = Instant::now();
+    #[cfg(feature = "usb")]
+    {
+        app.detection = None;
+    }
+    app.new_tab(&super::super::FAMILY);
+    app.podxt_mut().table_view_in_test = true;
+    let folder = tempfile::tempdir().unwrap();
+    let first = folder.path().join("First");
+    let second = folder.path().join("Second");
+    std::fs::create_dir(&first).unwrap();
+    std::fs::create_dir(&second).unwrap();
+    app.dialogs = Box::new(FakeDialogs {
+        folder: [Some(folder.path().to_path_buf())].into(),
+        ..Default::default()
+    });
+    let locker = HeadlessLocker::new(&ctx);
+    locker.click(&ctx, &mut app, false, "Tone Locker");
+    locker.click(&ctx, &mut app, true, "Choose folder…");
+    app.podxt_mut().locker.files.selected_files = [first.clone(), second.clone()].into();
+    locker.click(&ctx, &mut app, true, "Delete…");
+    locker.click(&ctx, &mut app, true, "Yes");
+    assert!(locker.labels().contains(&"Yes to all".into()));
+    assert!(locker.labels().contains(&"No to all".into()));
+    locker.click(&ctx, &mut app, true, "No");
+    assert!(locker.labels().iter().any(|label| label.contains("Second")));
+    locker.click(&ctx, &mut app, true, "No to all");
+    assert!(first.is_dir() && second.is_dir());
 }
 
 #[test]
@@ -1034,4 +1131,67 @@ fn mixed_podxt_large_collection_scrolls_to_last_entry() {
     );
     assert!(app.podxt().locker.files.browser.is_none());
     assert_eq!(std::fs::read(source).unwrap(), bytes);
+}
+
+#[test]
+fn bass_collection_selection_shows_both_warnings_before_opening_copy() {
+    let tone = PodTone::new_podxt_tone("Bass source").unwrap();
+    let bundle = pod_preset::pod_bundle_from_tones(false, &[("Set", vec![tone])]).unwrap();
+    let mut original = bundle.as_bytes().to_vec();
+    let target = original.windows(4).position(|w| w == b"PINF").unwrap() + 12;
+    original[target..target + 4].copy_from_slice(&0x3000bu32.to_be_bytes());
+    let folder = tempfile::tempdir().unwrap();
+    let source = folder.path().join("bass.l6c");
+    std::fs::write(&source, &original).unwrap();
+    let ctx = egui::Context::default();
+    let mut app = Workbench::new(
+        &ctx,
+        EditorDefaults {
+            artwork: PathBuf::new(),
+            preferences: None,
+            startup_panel: None,
+        },
+    );
+    #[cfg(feature = "usb")]
+    {
+        app.detection = None;
+    }
+    app.new_tab(&super::super::FAMILY);
+    app.podxt_mut().table_view_in_test = true;
+    app.podxt_mut().locker.set_visible(true);
+    app.podxt_mut().locker.files.file = Some(source.clone());
+    let headless = HeadlessLocker::new(&ctx);
+    for _ in 0..3 {
+        headless.render(&ctx, &mut app, vec![]);
+    }
+    headless.click(&ctx, &mut app, true, "Browse library");
+    for _ in 0..3 {
+        headless.render(&ctx, &mut app, vec![]);
+    }
+    headless.click(&ctx, &mut app, true, "1:1 · Bass source");
+    let output = headless.render(&ctx, &mut app, vec![]);
+    assert!(
+        visible_text(&output)
+            .iter()
+            .any(|(s, _)| s.contains("not the original collection"))
+    );
+    assert!(
+        !visible_text(&output)
+            .iter()
+            .any(|(s, _)| s.contains("Some models in this tone"))
+    );
+    headless.click(&ctx, &mut app, false, "OK");
+    let output = headless.render(&ctx, &mut app, vec![]);
+    assert!(
+        visible_text(&output)
+            .iter()
+            .any(|(s, _)| s.contains("Some models in this tone"))
+    );
+    headless.click(&ctx, &mut app, false, "OK");
+    assert_eq!(
+        app.podxt().pod_library.tone(0).unwrap().device_id(),
+        0x3000a
+    );
+    assert!(app.podxt().stage.path.is_none());
+    assert_eq!(std::fs::read(source).unwrap(), original);
 }

@@ -7,12 +7,14 @@ use std::io::Read;
 use std::{ops::Range, path::Path};
 
 mod bank;
+mod bass_collection;
 mod controls;
 mod draft;
 mod edit;
 mod history;
 mod iff_edit;
 mod library;
+mod library_delete;
 mod metadata;
 mod mixed_view;
 mod model_packs;
@@ -23,10 +25,12 @@ pub(crate) mod tests;
 mod tone;
 
 pub use bank::*;
+pub use bass_collection::*;
 pub use controls::*;
 pub use draft::*;
 pub use history::*;
 pub use library::*;
+pub use library_delete::*;
 pub use metadata::*;
 pub use mixed_view::*;
 pub use model_packs::{podxt_model_is_installed, podxt_model_pack};
