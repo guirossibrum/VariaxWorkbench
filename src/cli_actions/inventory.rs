@@ -429,6 +429,7 @@ gui_inventory! {
         DeleteLibraryItems,
         MoveLibraryItem,
         UnlockLibrary,
+        SaveLibrary,
         SaveLibraryCopy,
         CloseLibraryBrowser,
         CancelLibraryClose,

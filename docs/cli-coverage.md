@@ -467,6 +467,10 @@ The imported backup commands take a directory per invocation. Persistence
 of the selected startup library remains on
 [#345](https://github.com/guirossibrum/VariaxWorkbench/issues/345).
 
+`podxt library-browser save ID --confirm` saves a named browser, and its
+`close ID` accepts `--save --confirm`, `--discard --confirm`, or `--cancel`.
+Save As remains the non-overwriting `save-copy` command.
+
 `podxt collection-list FILE` and `podxt collection-open FILE BANK:TONE` browse
 and open a Bass PODxt Live collection member. `podxt collection-warning
 show|hide` controls the separate collection-preservation warning.
