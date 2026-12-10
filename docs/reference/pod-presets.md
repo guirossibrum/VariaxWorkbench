@@ -9,11 +9,11 @@ nor these offline edits establish device-accepted ranges or physical behavior.
 
 ## File compatibility matrix (#574, first slice)
 
-Six offline tests cover four synthetic cases: `.l6t`, `.l6c`, a collection
+Eight offline tests cover four synthetic cases: `.l6t`, `.l6c`, a collection
 `.vwb`, and a fixed-bank `.vwb`. Each covers editor open/import, Save, Save As,
 and HTML export (20 case/action cells), plus binary extraction for bundles.
 They preserve unknown chunks and test collisions, 40 protected-source cases,
-12 wrong-target mutations and actual synthetic Variax/HD files. The startup
+eight wrong-target mutations and actual synthetic Variax/HD files. The startup
 backup offer and verified backup extraction have separate fake/offline tests;
 no backup or device I/O is performed by the matrix. The original Java reader
 reopens all four edited files and their Save As copies with the same known-field
@@ -21,8 +21,12 @@ projection; it is not a byte-preservation oracle. Its
 `L6PatchUtils.LoadPatchObject`/`LoadPatch`, `L6BundleBrowser.Save`, and
 `L6ToneCompatibilityFilter.GetCompatibility` are the reference operations.
 In this oracle Java rejects odd unknown chunks with EOFException while Rust
-preserves them; Java offers translation of Bass PODxt Live while this app
-rejects that target ([#605](https://github.com/guirossibrum/VariaxWorkbench/issues/605)).
+preserves them. Bass PODxt Live individual tones are translated into untitled
+PODxt Live drafts with a warning ([#605](https://github.com/guirossibrum/VariaxWorkbench/issues/605)).
+Bass tones inside `.l6c` and `.vwb` collections remain refused: the original
+translates a selected member and warns that the source collection is unchanged;
+that workflow is tracked on [#608](https://github.com/guirossibrum/VariaxWorkbench/issues/608).
+Legacy-version repairs remain pending ([#606](https://github.com/guirossibrum/VariaxWorkbench/issues/606)).
 An original X3 file fixture has not been established.
 Other librarian actions and their prompts/order remain outside this slice and
 are tracked by [#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573).
@@ -98,11 +102,17 @@ For PODxt, `L6SharcToneParamMap.GetModelForGroup` and
 amp, cabinet or effect, and `L6Model.FindParam` creates a zero-valued record.
 The offline editor creates missing records on an explicit edit, preserving the
 unset model ID until model selection. Opaque or ambiguous records remain
-uneditable. Source initialization on read is not yet reproduced.
+uneditable. In an offline PODxt Live editor, absent models use the source's
+model ID, enable and slot values, and a missing parameter is displayed as the
+zero value created by `L6Model.FindParam` and marked “Not stored”; CLI
+`controls` reports the same value and its storage state.
+This view does not mutate the opened file. An explicit edit creates a typed
+record. The original mutates its in-memory patch on read, so reproducing the
+resulting save behavior remains open.
 
 | Domain | Line 6 Edit 3.06 source | Offline status and remaining scope |
 | --- | --- | --- |
-| Amp | `L6PODxtParamMap.GetAmpModelList`; `L6SharcToneParamMap.GetAmpParam` / `GetAmpParamDef`; `L6SharcTonePercentFormat.FromString`; `L6ValueRange.DeNormalize` | Partial: model selection and six existing percent records; finite typed percent inputs clip to 0–100 in GUI and CLI. Missing-slot and record edits are covered; nonfinite input, source initialization on read and companion defaults remain pending. |
+| Amp | `L6PODxtParamMap.GetAmpModelList`; `L6SharcToneParamMap.GetAmpParam` / `GetAmpParamDef`; `L6SharcTonePercentFormat.FromString`; `L6ValueRange.DeNormalize` | Partial: model selection and six existing percent records; finite typed percent inputs clip to 0–100 in GUI and CLI. Missing-model and missing-record views and explicit edits are covered; source initialization persistence, nonfinite input and companion defaults remain pending. |
 | Cab | `L6PODxtParamMap.GetCabModelList`; `L6SharcToneParamMap.GetCabParam` / `GetCabParamDef` and `GetAIRParam` / `GetAIRParamDef`; `L6SharcTonePercentFormat.FromString`; `L6ValueRange.DeNormalize` | Partial: existing model selection and room level; finite typed room percentages clip to 0–100 in GUI and CLI. Missing-model and record edits are covered; nonfinite input, source initialization on read and companion defaults remain pending. |
 | Mic | `L6SharcToneParamMap.GetCabParamDef`; `L6SharcToneEditor.SetupMicPanel` | Partial: existing ordinal selection and cab-specific labels; missing or ambiguous record repair pending. |
 | Stomp | `L6PODxtParamMap.GetStompModelList`; `L6SharcToneParamMap.SetupStompLayouts` / `GetFXParamDef`; `L6SharcTonePercentFormat.FromString` | Partial: existing model, percent controls, SYNWAVE, Harmony and Whammy; finite typed percent inputs clip to 0–100; other records and model companions need evidence. |

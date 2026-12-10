@@ -116,6 +116,25 @@ pub fn save_general(
     })
 }
 
+pub fn optional_dialog_hidden(path: &Path, family: EditorFamily, key: &str) -> bool {
+    load(&family.settings_path(path)).is_ok_and(|settings| settings.optional_dialogs.contains(key))
+}
+
+pub fn set_optional_dialog_hidden(
+    path: &Path,
+    family: EditorFamily,
+    key: &str,
+    hidden: bool,
+) -> Result<(), String> {
+    update(&family.settings_path(path), |settings| {
+        if hidden {
+            settings.optional_dialogs.insert(key.to_owned());
+        } else {
+            settings.optional_dialogs.remove(key);
+        }
+    })
+}
+
 pub fn clear_optional_dialogs(path: &Path, family: EditorFamily) -> Result<(), String> {
     update(&family.settings_path(path), |settings| {
         settings.optional_dialogs.clear()

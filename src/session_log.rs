@@ -539,6 +539,8 @@ pub enum PodxtAction {
     RevertFileEdits,
     ConfirmFileRevert,
     CancelFileRevert,
+    ConfirmTranslationWarning,
+    ToggleTranslationWarning,
     EditBufferMenu,
     GetEditBuffer,
     GetCurrentPatchFrom,

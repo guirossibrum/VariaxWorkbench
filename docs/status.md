@@ -32,7 +32,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 ## Verified offline, hardware still pending
 
 - The PODxt file browser and CLI can create folders, rename a selected local item without replacement, and request confirmed system Trash for a selected item; fake Trash checks cover the adapter without deleting user files ([#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573)).
-
+- Linux PODxt capture readiness: installed 7.3.6-11 module files retain the recorded POD rate and PCM capability bytes, while the current common module adds a packet-size-dependent buffer minimum. A G4 owner authorization form is prepared; the current source, loaded route, native negotiation and hardware signals remain unverified ([#118](https://github.com/guirossibrum/VariaxWorkbench/issues/118)).
+- Offline PODxt editor and CLI controls show source-initialized values for missing models and parameters, without modifying the source file. Synthetic file, GUI and CLI coverage applies; original read-time mutation on save and model companions remain pending ([#572](https://github.com/guirossibrum/VariaxWorkbench/issues/572)).
 - The PODxt file browser and CLI list tone files by name or extension, with offline synthetic ordering checks ([#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573)).
 - PODxt file compatibility first slice: six tests cover four synthetic tone/collection/fixed-bank extension cases across five file actions, unknown chunks, 12 target mutations, two foreign fixtures and 40 protected-source cases. Line 6 Edit Java reopens all four edited and copied cases; odd-chunk, Bass translation ([#605](https://github.com/guirossibrum/VariaxWorkbench/issues/605)) and the missing X3 fixture remain documented ([#574](https://github.com/guirossibrum/VariaxWorkbench/issues/574)).
 - The twelve-string tuning controls fit the compact original-style band. Workbench 1.75 `modules.variax.editor.L6VariaxEditor` uses eight-point, format-stripped value labels and icon reset and lock controls; the app retains full reset wording in its tooltip and accessible name. Offline rendered and interaction checks cover compact and wide sizes; native visual acceptance remains pending ([#592](https://github.com/guirossibrum/VariaxWorkbench/issues/592)).
@@ -259,6 +260,7 @@ Editors and CLI:
 - PODxt A.I.R. Room Level clips finite typed percentages to the original 0–100 range in GUI and CLI, preserving other synthetic tone bytes ([#572](https://github.com/guirossibrum/VariaxWorkbench/issues/572)).
 - PODxt amp Drive, Bass, Mid, Treble, Presence and Channel Volume clip finite typed percentages to the original 0–100 range in GUI and CLI; synthetic files retain other bytes ([#572](https://github.com/guirossibrum/VariaxWorkbench/issues/572)).
 - PODxt volume-pedal minimum clips finite typed percentages to the original 0–100 range in both GUI and CLI; synthetic files and rendered controls cover the endpoints ([#572](https://github.com/guirossibrum/VariaxWorkbench/issues/572)).
+- Bass PODxt Live individual tones can be translated into untitled PODxt Live drafts with a translation warning; offline fixtures cover model substitutions, both delay/reverb branches and wrong-target refusals. General legacy file repairs remain pending ([#605](https://github.com/guirossibrum/VariaxWorkbench/issues/605), [#606](https://github.com/guirossibrum/VariaxWorkbench/issues/606)).
 - PODxt collection empty-folder create/delete and last-folder replacement match the original librarian; the Line 6 Edit Java reader reopens synthetic `.l6c` and `.vwb` copies with existing tones and even unknown chunks preserved ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
 - PODxt Live collection folder naming accepts nonempty space-only names in the GUI and CLI; synthetic save and reopen checks cover preserved UTF-16 bytes and original ASCII-space decoding ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
 - PODxt editor New collection opens an unsaved empty Tone Locker collection; the distinct starter action retains its one-tone document. Offline GUI and CLI tests cover both routes and first-save cancellation ([#29](https://github.com/guirossibrum/VariaxWorkbench/issues/29)).
@@ -419,8 +421,11 @@ Other:
   fake tests cover these restrictions; audio steps 8.2–8.5 stay unavailable
   ([#267](https://github.com/guirossibrum/VariaxWorkbench/issues/267)).
 - HD500X and Spider V30: files and static traces only. No live device.
-- Recording: synthetic audio and WAV files only. No USB audio stream
-  has been opened.
+- Recording: synthetic audio and WAV files only. A sealed offline source plan
+  and prepare boundary exercises bounded file and fake PCM through the shared
+  capture session, including checked source tuples, stop and error handling
+  ([#98](https://github.com/guirossibrum/VariaxWorkbench/issues/98)). No USB
+  audio stream has been opened.
 
 ## Documentation
 

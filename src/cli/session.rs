@@ -64,6 +64,9 @@ fn parse_history_action(command: &str) -> Result<HistoryAction, String> {
 
 trait Document {
     fn family(&self) -> Family;
+    fn open_notice(&self, _operation: &Operation) -> Option<&'static str> {
+        None
+    }
     fn podxt_initial_dirty(&self) -> bool {
         false
     }
@@ -805,11 +808,12 @@ impl Session {
                 family.create(kind, path, options)?;
             }
             let document = family.open(path)?;
+            let notice = document.open_notice(&operation).unwrap_or("");
             self.last_id += 1;
             self.tabs.insert(self.last_id, document);
             self.active = Some(self.last_id);
             Ok(format!(
-                "Opened tab {} ({}) {path:?}\n",
+                "{notice}Opened tab {} ({}) {path:?}\n",
                 self.last_id,
                 family.id()
             ))

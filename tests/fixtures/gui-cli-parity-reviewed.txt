@@ -124,7 +124,7 @@ src/families/podxt/editor/stage.rs PodxtEditor::stage_amp collapsing
 src/families/podxt/editor/stage.rs PodxtEditor::stage_chain click_input
 src/families/podxt/editor/stage.rs PodxtEditor::stage_clipboard menu_button
 src/families/podxt/editor/stage.rs PodxtEditor::stage_control drag_stopped*2 dragged field:changed*3
-src/families/podxt/editor/stage.rs PodxtEditor::stage_document_prompt button*3 click_input*3
+src/families/podxt/editor/stage.rs PodxtEditor::stage_document_prompt button*4 checkbox click_input*5
 src/families/podxt/editor/stage.rs PodxtEditor::stage_filename_controls button click_input
 src/families/podxt/editor/stage.rs PodxtEditor::stage_fx_loop Button::new click_input
 # Tone name changes emit redacted ApplyName and map to podxt edit --name.

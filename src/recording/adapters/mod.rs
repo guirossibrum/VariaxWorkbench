@@ -11,6 +11,9 @@ pub mod linux_alsa;
 /// a Windows adapter and does not load or call ASIO, Windows, or device APIs.
 pub mod offline_asio;
 
+/// Sealed software sources with explicit plan and prepare stages; no live backend.
+pub mod software;
+
 /// Windows ASIO capture cannot be implemented from the admitted contracts in
 /// this checkout. See `docs/reference/audio-capture-session.md` for the exact blocker.
 #[cfg(target_os = "windows")]

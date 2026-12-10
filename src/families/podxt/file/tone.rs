@@ -23,6 +23,8 @@
 //! The MIDI hardware id `L6HW_ID_PODXTLIVE` (18000) is a different namespace.
 //! The archived firmware version `0x03010000` is not a requirement of a tone file.
 
+mod bass_translation;
+
 use super::*;
 use crate::pod_assets::{self, SlotRole};
 use line6_devices::family::podxt::profile::{SharcLayout, SharcProfile};
@@ -210,10 +212,18 @@ impl PodTone {
         }
     }
 
+    /// Whether this individual tone uses the original's Bass-to-guitar substitution.
+    pub fn needs_bass_live_translation(bytes: &[u8]) -> bool {
+        Self::parse_file(bytes.to_vec(), true).is_ok_and(|tone| tone.device_id == 0x0003_000b)
+    }
+
     /// Preserve Guitar XT targets on open. The legacy GuitarPort import still
     /// makes a Live draft that must be saved to a new path.
     pub fn import_editor_tone(bytes: Vec<u8>) -> Result<(Self, bool), ToneError> {
         let tone = Self::parse_file(bytes, true)?;
+        if tone.device_id == 0x0003_000b {
+            return Ok((bass_translation::translate(tone)?, true));
+        }
         let guitarport = tone.device_id == GUITARPORT_TONE_ID;
         Ok((
             if guitarport {
@@ -269,7 +279,7 @@ impl PodTone {
         // containers. L6ToneCompatibilityFilter.IsDataCompatible groups their
         // products with GuitarPort. Keep the file ID until explicit translation.
         if !(guitar_xt_target_label(source_target).is_some()
-            || allow_guitarport && source_target == GUITARPORT_TONE_ID)
+            || allow_guitarport && matches!(source_target, GUITARPORT_TONE_ID | 0x0003_000b))
         {
             return Err(ToneError::WrongTarget {
                 device_id: source_target,
