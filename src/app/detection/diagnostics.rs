@@ -216,7 +216,13 @@ pub(super) fn result(
                 #[cfg(all(feature = "usb", any(test, target_os = "macos")))]
                 Outcome::MacListenerUnavailable(_) => (Status::Unavailable, None),
                 Outcome::MacPodSilent => (Status::Unverified, Some(Reason::IdentitySilent)),
-                Outcome::UnverifiedPod(_) => {
+                Outcome::UnverifiedPod(notice) => {
+                    if notice.podxt_below_floor() {
+                        let (family, member, version) = notice.identity_details();
+                        if let Some((major, minor)) = version {
+                            trace.podxt_early_identity(family, member, major, minor);
+                        }
+                    }
                     (Status::Unverified, Some(Reason::UnsupportedIdentity))
                 }
                 Outcome::Notices(_) => return,

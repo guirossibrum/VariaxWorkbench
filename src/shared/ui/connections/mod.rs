@@ -60,6 +60,7 @@ pub enum Verification {
     Verified,
     Unverified(String),
     UnverifiedWithRetry(String),
+    StartingWithRetry,
     IdentityBusy,
     UnverifiedFirmware(String),
     Unsupported,
@@ -68,6 +69,7 @@ pub enum Verification {
 #[derive(Debug, PartialEq, Eq)]
 enum Status {
     Checking,
+    Starting,
     Connected,
     Unverified(String),
     IdentityBusy,
@@ -276,10 +278,13 @@ impl Connections {
         row.wait_reason = None;
         row.offer_identity_retry = matches!(
             verification,
-            Verification::UnverifiedWithRetry(_) | Verification::IdentityBusy
+            Verification::UnverifiedWithRetry(_)
+                | Verification::IdentityBusy
+                | Verification::StartingWithRetry
         );
         row.status = match verification {
             Verification::Checking => Status::Checking,
+            Verification::StartingWithRetry => Status::Starting,
             Verification::Verified => Status::Connected,
             Verification::Unverified(reason) | Verification::UnverifiedWithRetry(reason) => {
                 Status::Unverified(reason)

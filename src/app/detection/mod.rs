@@ -167,6 +167,7 @@ pub(super) struct DetectedDevice {
     pub show_guitar_retry: bool,
     pub retry_podxt_identity: bool,
     pub podxt_identity_busy: bool,
+    pub podxt_still_starting: bool,
     #[cfg(feature = "usb")]
     pub podxt_identity_in_progress: bool,
 }
@@ -515,6 +516,7 @@ struct Bridge {
     status: String,
     firmware_warning: Option<FirmwareNotice>,
     pod_warning: Option<FirmwareNotice>,
+    pod_starting_since: Option<Instant>,
     last_notice: Option<Notice>,
     podxt_program: Option<PodxtProgram>,
     running_guitar_invalidated: bool,
@@ -549,6 +551,7 @@ impl Bridge {
             .into(),
             firmware_warning: None,
             pod_warning: None,
+            pod_starting_since: None,
             last_notice: None,
             podxt_program: None,
             running_guitar_invalidated: false,
@@ -720,9 +723,15 @@ impl Bridge {
                 self.running = None;
                 self.waiting_for_other_process = false;
                 self.pod = None;
-                self.pod_warning = Some(notice);
+                self.pod_starting_since = notice.podxt_below_floor().then(Instant::now);
+                self.pod_warning = (!notice.podxt_below_floor()).then_some(notice);
                 self.firmware_warning = None;
-                self.status = "identity check unavailable on this connection".into();
+                self.status = if notice.podxt_below_floor() {
+                    "PODxt Live is still starting."
+                } else {
+                    "identity check unavailable on this connection"
+                }
+                .into();
                 self.guitar = None;
             }
             Outcome::Finished {
@@ -735,6 +744,7 @@ impl Bridge {
                 if kind == JobKind::Initial {
                     self.pod = pod_firmware;
                     self.pod_warning = None;
+                    self.pod_starting_since = None;
                 }
                 self.driver_unbound = matches!(guitar, Guitar::DriverUnbound(_));
                 match guitar {
@@ -2190,6 +2200,7 @@ impl DetectionService {
             return false;
         };
         if !bridge.pending() {
+            bridge.pod_starting_since = None;
             bridge.queued = Some(JobKind::Initial);
         }
         // On macOS the existing automatic retry owns the cadence.
@@ -3039,6 +3050,12 @@ impl DetectionService {
                         let bridge = bridge.expect("automatic attachment");
                         let support = match bridge.pod {
                             Some(firmware) => DeviceSupport::Verified(firmware),
+                            None if bridge
+                                .pod_starting_since
+                                .is_some_and(|since| since.elapsed() < Duration::from_secs(60)) =>
+                            {
+                                DeviceSupport::IdentityPending
+                            }
                             None if bridge.pending()
                                 && !bridge.mac_pod_silent
                                 && !bridge.podxt_identity_busy() =>
@@ -3191,6 +3208,9 @@ impl DetectionService {
                                 bridge.pod.is_none()
                                     && !bridge.suspended
                                     && bridge.pod_warning.is_none()
+                                    && bridge.pod_starting_since.is_none_or(|since| {
+                                        since.elapsed() >= Duration::from_secs(60)
+                                    })
                                     && (bridge.mac_pod_silent
                                         || bridge.podxt_identity_busy()
                                         || !bridge.pending())
@@ -3198,6 +3218,12 @@ impl DetectionService {
                         podxt_identity_busy: info.id == "podxt"
                             && attachment.open_candidate
                             && bridge.is_some_and(Bridge::podxt_identity_busy),
+                        podxt_still_starting: info.id == "podxt"
+                            && bridge.is_some_and(|bridge| {
+                                bridge
+                                    .pod_starting_since
+                                    .is_some_and(|since| since.elapsed() >= Duration::from_secs(60))
+                            }),
                         #[cfg(feature = "usb")]
                         podxt_identity_in_progress: info.id == "podxt"
                             && bridge.is_some_and(Bridge::checking_guitar),

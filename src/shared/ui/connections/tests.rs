@@ -662,6 +662,23 @@ fn window_keeps_its_dragged_position_and_draws_progress_error_and_offline_rows()
 }
 
 #[test]
+fn slow_pod_start_shows_calm_retry_without_unverified_warning() {
+    let mut screen = Screen::new();
+    screen.connections.detection(Detection::Complete);
+    screen.connections.arrived(POD, pod());
+    screen
+        .connections
+        .verified(POD, Verification::StartingWithRetry);
+    screen.draw(vec![]);
+    let output = screen.draw(vec![]);
+    text_shape(&output, "PODxt Live is still starting.");
+    text_shape(&output, "Retry");
+    assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text().contains("unverified"))));
+    screen.click_text("Retry");
+    assert_eq!(screen.action, Some(Action::RetryPodxtIdentity(POD)));
+}
+
+#[test]
 fn unverified_and_unsupported_rows_can_offer_offline_editing_without_reading() {
     let mut screen = Screen::new();
     let c = &mut screen.connections;
