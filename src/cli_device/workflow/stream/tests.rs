@@ -93,6 +93,15 @@ impl Link for Script<'_> {
             self.writes += 1;
             return Ok(());
         }
+        if bytes == variax::VariaxRequest::Identity.bytes()
+            && self
+                .steps
+                .front()
+                .is_some_and(|(expected, _)| expected != bytes)
+        {
+            self.packets.push_back(guitar_reply());
+            return Ok(());
+        }
         let (expected, packets) = self.steps.pop_front().expect("unexpected device request");
         assert_eq!(bytes, expected);
         self.fake.writes_log.borrow_mut().push(bytes.to_vec());

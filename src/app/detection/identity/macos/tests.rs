@@ -461,7 +461,10 @@ fn no_answer_is_bounded_by_the_selected_silence_policy() {
             vec![Duration::ZERO, Duration::from_secs(5)],
         ),
         (JobKind::RefreshGuitar, vec![Duration::ZERO]),
-        (JobKind::PollLinuxGuitar, vec![Duration::ZERO]),
+        (
+            JobKind::PollLinuxGuitar,
+            vec![Duration::ZERO, Duration::from_secs(3)],
+        ),
     ] {
         let rig = Rig {
             guitar_replies: vec![vec![], vec![], split_reply(guitar_reply())],
@@ -483,7 +486,7 @@ fn no_answer_is_bounded_by_the_selected_silence_policy() {
 }
 
 #[test]
-fn timed_check_after_sweep_release_sends_once_on_silence() {
+fn timed_check_after_sweep_release_retries_once_on_same_open() {
     let rig = Rig {
         guitar_replies: vec![vec![], split_reply(guitar_reply())],
         ..Default::default()
@@ -491,7 +494,7 @@ fn timed_check_after_sweep_release_sends_once_on_silence() {
     assert!(matches!(
         rig.run(JobKind::PollLinuxGuitar),
         Outcome::Finished {
-            guitar: Guitar::Silent,
+            guitar: Guitar::Verified("3.10"),
             ..
         }
     ));
@@ -500,6 +503,7 @@ fn timed_check_after_sweep_release_sends_once_on_silence() {
         [
             Event::Open(Interface::Variax),
             Event::Identity(Interface::Variax, Duration::ZERO),
+            Event::Identity(Interface::Variax, Duration::from_secs(3)),
             Event::Finish(Interface::Variax),
             Event::Drop(Interface::Variax)
         ]

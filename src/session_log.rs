@@ -34,7 +34,8 @@ pub use connection::{
     ConnectionStage,
 };
 pub use connection_diagnostics::{
-    ConnectionCardState, RouteResource, RouteUse, TimedCheckOutcome, TimedCheckPurpose,
+    ConnectionCardState, PresenceLogger, RouteResource, RouteUse, TimedCheckOutcome,
+    TimedCheckPurpose,
 };
 pub use diagnostics::{export_error, open_folder, status_message};
 pub use hd500x::{
@@ -1131,6 +1132,12 @@ enum Event {
         outcome: TimedCheckOutcome,
         #[serde(skip_serializing_if = "Option::is_none")]
         duration_ms: Option<u64>,
+    },
+    PresenceSummary {
+        route: ConnectionRoute,
+        checks: u64,
+        elapsed_ms: u64,
+        max_duration_ms: u64,
     },
     Transport {
         #[serde(serialize_with = "serialize_observation")]

@@ -184,6 +184,13 @@ impl UsbInterfaceLink {
 }
 
 impl<Rig> UsbInterfaceLink<Rig> {
+    /// Start the existing interface-1 input without sending a request.
+    pub fn arm_passive_variax_input(&mut self) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        self.arm_variax_input()?;
+        Ok(())
+    }
+
     fn open_device(
         spec: InterfaceSpec,
         device: &rusb::Device<rusb::GlobalContext>,
@@ -339,7 +346,9 @@ impl<Rig> UsbInterfaceLink<Rig> {
                         )
                     })
             },
-        )
+        )?;
+        settle_macos_claim(self.route, std::thread::sleep);
+        Ok(())
     }
 
     /// Bus and port path of the USB handle used for this capture.
@@ -445,6 +454,31 @@ fn prepare_interface(
     observe_usb(route, Boundary::UsbClaim, claim)?;
     *claimed = true;
     observe_usb(route, Boundary::UsbAlternate, select)
+}
+
+fn settle_macos_claim(route: RouteClass, wait: impl FnOnce(Duration)) {
+    if !matches!(
+        route,
+        RouteClass::MacVariaxViaPodxtUsb
+            | RouteClass::MacUsbInterrupt
+            | RouteClass::MacVariaxUsbInterface
+    ) {
+        return;
+    }
+    let delay = Duration::from_millis(300);
+    crate::session::record_boundary(
+        route,
+        Stage::Boundary(Boundary::UsbSettle),
+        crate::session::Outcome::Started,
+        Some(delay),
+    );
+    wait(delay);
+    crate::session::record_boundary(
+        route,
+        Stage::Boundary(Boundary::UsbSettle),
+        crate::session::Outcome::Succeeded,
+        Some(delay),
+    );
 }
 
 fn observe_usb<T, E>(
@@ -1130,6 +1164,58 @@ mod preparation_observation_tests {
     use super::*;
     use crate::session::{Outcome, with_observer};
     use std::{cell::RefCell, rc::Rc};
+
+    #[test]
+    fn mac_interface_preparation_settles_before_first_request() {
+        let calls = RefCell::new(Vec::new());
+        let mut claimed = false;
+        prepare_interface(
+            RouteClass::MacPodxtInterrupt,
+            &mut claimed,
+            || {
+                calls.borrow_mut().push("claim");
+                Ok(())
+            },
+            || {
+                calls.borrow_mut().push("alternate");
+                Ok(())
+            },
+        )
+        .unwrap();
+        settle_macos_claim(RouteClass::MacVariaxViaPodxtUsb, |delay| {
+            assert_eq!(delay, Duration::from_millis(300));
+            calls.borrow_mut().push("settle");
+        });
+        calls.borrow_mut().push("first request");
+        assert!(claimed);
+        assert_eq!(
+            *calls.borrow(),
+            ["claim", "alternate", "settle", "first request"]
+        );
+    }
+
+    #[test]
+    fn claim_settle_is_mac_only_and_records_the_wait() {
+        let records = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&records);
+        with_observer(Rc::new(move |event| sink.borrow_mut().push(event)), || {
+            settle_macos_claim(RouteClass::LinuxVariaxViaPodxtUsb, |_| {
+                panic!("Linux must not wait")
+            });
+            settle_macos_claim(RouteClass::MacVariaxViaPodxtUsb, |delay| {
+                assert_eq!(delay, Duration::from_millis(300))
+            });
+        });
+        let records = records.borrow();
+        assert_eq!(records.len(), 2);
+        assert!(
+            records
+                .iter()
+                .all(|event| event.stage == Stage::Boundary(Boundary::UsbSettle))
+        );
+        assert_eq!(records[0].outcome, Outcome::Started);
+        assert_eq!(records[1].outcome, Outcome::Succeeded);
+    }
 
     #[test]
     fn injected_preparation_failures_preserve_claim_state_and_attempt_order() {
