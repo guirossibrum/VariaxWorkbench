@@ -7,6 +7,7 @@ use std::io::Read;
 use std::{ops::Range, path::Path};
 
 mod bank;
+mod bass_collection;
 mod controls;
 mod draft;
 mod edit;
@@ -23,6 +24,7 @@ pub(crate) mod tests;
 mod tone;
 
 pub use bank::*;
+pub use bass_collection::*;
 pub use controls::*;
 pub use draft::*;
 pub use history::*;

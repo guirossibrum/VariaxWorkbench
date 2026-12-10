@@ -85,6 +85,7 @@ src/families/podxt/editor/locker.rs FileBrowser::show Button::new Sense::click S
 src/families/podxt/editor/locker.rs FileBrowser::show_file_dialog button*2 click_input*2 key_pressed should_close
 src/families/podxt/editor/locker.rs file_name_entry TextEdit::singleline changed
 src/families/podxt/editor/locker.rs FileBrowser::show_detached open(&mut)
+src/families/podxt/editor/locker.rs FileBrowser::show_bass_collection button open(&mut)
 src/families/podxt/editor/locker.rs LockerWindow::finish_drag any_released
 src/families/podxt/editor/locker.rs LockerWindow::saved_library button click_input selectable_label
 src/families/podxt/editor/locker.rs LockerWindow::show button click_input close_requested consume_key key_pressed*2 open(&mut) primary_clicked

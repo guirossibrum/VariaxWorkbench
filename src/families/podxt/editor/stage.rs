@@ -166,6 +166,7 @@ const CURRENT_STAGE: usize = usize::MAX;
 enum StageSource {
     #[default]
     File,
+    BassCollection,
     Default,
     #[cfg(feature = "usb")]
     ManualEditBuffer,
@@ -192,6 +193,7 @@ pub(super) struct StageDocument {
     path: Option<PathBuf>,
     retagged: bool,
     bass_translation: bool,
+    from_bass_collection: bool,
 }
 
 impl StageDocument {
@@ -207,7 +209,12 @@ impl StageDocument {
             audition: false,
             library,
             bundle,
-            source,
+            from_bass_collection: matches!(source, StageSource::BassCollection),
+            source: if matches!(source, StageSource::BassCollection) {
+                StageSource::File
+            } else {
+                source
+            },
             path: if retagged { None } else { path },
             retagged,
             bass_translation,
@@ -239,6 +246,7 @@ pub(super) struct Stage {
     pub(super) path: Option<PathBuf>,
     pending_warning: Option<(StageDocument, Option<diagnostics::CommandLog>)>,
     hide_translation_warning: bool,
+    collection_warning: bool,
     pending_document: Option<StageDocument>,
     pending_document_log: Option<diagnostics::CommandLog>,
     pending_filename: Option<(StageSave, diagnostics::CommandLog)>,
@@ -404,6 +412,10 @@ impl PodxtEditor {
         path: PathBuf,
         bytes: Vec<u8>,
     ) -> Result<(), String> {
+        if let Ok(view) = pod_preset::BassPodCollection::parse(&bytes) {
+            self.locker.files.show_bass(view);
+            return Ok(());
+        }
         if let Ok(view) = pod_preset::MixedPodCollection::parse(&bytes) {
             self.locker.files.show_mixed(view);
             return Ok(());
@@ -462,6 +474,9 @@ impl PodxtEditor {
     ) {
         let (source, bytes, path, log) = match document {
             locker::Document::File(path, bytes, log) => (StageSource::File, bytes, Some(path), log),
+            locker::Document::BassMember(bytes, log) => {
+                (StageSource::BassCollection, bytes, None, log)
+            }
             locker::Document::LibraryTone(tone, log) => {
                 (StageSource::File, tone.into_bytes(), None, log)
             }
@@ -551,6 +566,13 @@ impl PodxtEditor {
             }
             return;
         }
+        if let Ok(view) = pod_preset::BassPodCollection::parse(&bytes) {
+            self.locker.files.show_bass(view);
+            if let Some(log) = log {
+                log.result(true);
+            }
+            return;
+        }
         if log.as_ref().is_some_and(|entry| {
             matches!(
                 entry.action,
@@ -606,7 +628,19 @@ impl PodxtEditor {
             }
             document
         };
+        if document.from_bass_collection
+            && !self.optional_warning_hidden("collection_translation_warning")
+        {
+            if let Some(log) = &log {
+                log.record(Disposition::Queued);
+            }
+            self.stage.collection_warning = true;
+            self.stage.hide_translation_warning = false;
+            self.stage.pending_warning = Some((document, log));
+            return;
+        }
         if document.bass_translation && !self.translation_warning_hidden() {
+            self.stage.collection_warning = false;
             if let Some(log) = &log {
                 log.record(Disposition::Queued);
             }
@@ -622,14 +656,17 @@ impl PodxtEditor {
         );
     }
 
-    fn translation_warning_hidden(&self) -> bool {
+    fn optional_warning_hidden(&self, key: &str) -> bool {
         self.stage.preferences.as_deref().is_some_and(|path| {
             variax_workbench::variax_preferences::optional_dialog_hidden(
                 path,
                 variax_workbench::variax_preferences::EditorFamily::Podxt,
-                "translation_warning",
+                key,
             )
         })
+    }
+    fn translation_warning_hidden(&self) -> bool {
+        self.optional_warning_hidden("translation_warning")
     }
 
     fn continue_translated_document(
@@ -1151,11 +1188,11 @@ impl PodxtEditor {
         services: &mut EditorServices<'_>,
     ) {
         if self.stage.pending_warning.is_some() {
-            egui::Window::new("Translation Warning")
+            egui::Window::new(if self.stage.collection_warning { "Warning" } else { "Translation Warning" })
                 .collapsible(false).resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .show(ctx, |ui| {
-                    ui.label("Warning:\nSome models in this tone are not supported by PODxt Live. They have been replaced with appropriate substitutes.");
+                    ui.label(if self.stage.collection_warning { "This tone needs translation. Changes affect the translated copy in memory, not the original collection." } else { "Warning:\nSome models in this tone are not supported by PODxt Live. They have been replaced with appropriate substitutes." });
                     let response = ui.checkbox(&mut self.stage.hide_translation_warning, "Don't show this again");
                     if let Some(input) = diagnostics::click_input(&response) {
                         diagnostics::operation(ctx).podxt_command(PodxtAction::ToggleTranslationWarning, input.into(), Disposition::Applied);
@@ -1164,10 +1201,17 @@ impl PodxtEditor {
                         diagnostics::operation(ctx).podxt_command(PodxtAction::ConfirmTranslationWarning, input.into(), Disposition::Accepted);
                         if self.stage.hide_translation_warning
                             && let Some(path) = &self.stage.preferences
-                            && let Err(error) = variax_workbench::variax_preferences::set_optional_dialog_hidden(path, variax_workbench::variax_preferences::EditorFamily::Podxt, "translation_warning", true)
+                            && let Err(error) = variax_workbench::variax_preferences::set_optional_dialog_hidden(path, variax_workbench::variax_preferences::EditorFamily::Podxt, if self.stage.collection_warning { "collection_translation_warning" } else { "translation_warning" }, true)
                         { self.pod_message = error; }
                         let (document, log) = self.stage.pending_warning.take().unwrap();
-                        self.continue_translated_document(document, log, #[cfg(feature = "usb")] Some(ctx));
+                        if self.stage.collection_warning && !self.translation_warning_hidden() {
+                            self.stage.collection_warning = false;
+                            self.stage.hide_translation_warning = false;
+                            self.stage.pending_warning = Some((document, log));
+                        } else {
+                            self.stage.collection_warning = false;
+                            self.continue_translated_document(document, log, #[cfg(feature = "usb")] Some(ctx));
+                        }
                     }
                 });
             return;
@@ -1680,7 +1724,7 @@ impl PodxtEditor {
             Some("Current tone")
         } else {
             Some(match self.stage.source {
-                StageSource::File => "File editor · nothing is sent",
+                StageSource::File | StageSource::BassCollection => "File editor · nothing is sent",
                 StageSource::Default => "Default tone · offline",
                 #[cfg(feature = "usb")]
                 StageSource::ManualEditBuffer => "Manual tone",

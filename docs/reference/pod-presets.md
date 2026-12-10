@@ -9,7 +9,7 @@ nor these offline edits establish device-accepted ranges or physical behavior.
 
 ## File compatibility matrix (#574, first slice)
 
-Eight offline tests cover four synthetic cases: `.l6t`, `.l6c`, a collection
+Nine offline tests cover four synthetic cases: `.l6t`, `.l6c`, a collection
 `.vwb`, and a fixed-bank `.vwb`. Each covers editor open/import, Save, Save As,
 and HTML export (20 case/action cells), plus binary extraction for bundles.
 They preserve unknown chunks and test collisions, 40 protected-source cases,
@@ -23,9 +23,10 @@ projection; it is not a byte-preservation oracle. Its
 In this oracle Java rejects odd unknown chunks with EOFException while Rust
 preserves them. Bass PODxt Live individual tones are translated into untitled
 PODxt Live drafts with a warning ([#605](https://github.com/guirossibrum/VariaxWorkbench/issues/605)).
-Bass tones inside `.l6c` and `.vwb` collections remain refused: the original
-translates a selected member and warns that the source collection is unchanged;
-that workflow is tracked on [#608](https://github.com/guirossibrum/VariaxWorkbench/issues/608).
+Bass tones selected from `.l6c` and `.vwb` collections open as translated
+copies after two optional warnings; the source collection stays unchanged.
+The read-only browser and CLI selection cover three synthetic collection and
+bank cases ([#608](https://github.com/guirossibrum/VariaxWorkbench/issues/608)).
 Legacy-version repairs remain pending ([#606](https://github.com/guirossibrum/VariaxWorkbench/issues/606)).
 An original X3 file fixture has not been established.
 Other librarian actions and their prompts/order remain outside this slice and
