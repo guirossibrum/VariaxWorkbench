@@ -603,9 +603,34 @@ fn source_new_model(slot: u32) -> Option<(u32, bool)> {
     }
 }
 
-/// Amp controls registered by the original Live editor, in registration order.
-pub const SOURCE_AMP_CONTROLS: [&str; 6] =
-    ["DRIVE", "BASS", "MID", "TREBLE", "PRESENCE", "CHANVOL"];
+/// Source-verified Live editor controls, in their relative registration order.
+/// Other registered controls require additional model-specific source tracing.
+pub const SOURCE_INITIALIZED_CONTROLS: [&str; 24] = [
+    "DRIVE",
+    "BASS",
+    "MID",
+    "TREBLE",
+    "PRESENCE",
+    "CHANVOL",
+    "CAB_MODEL",
+    "ROOM_LEVEL",
+    "MIC_MODEL",
+    "COMP_THRESH",
+    "COMP_GAIN",
+    "GATE_THRESH",
+    "GATE_DECAY",
+    "EQ_FREQ1",
+    "EQ_GAIN1",
+    "EQ_FREQ2",
+    "EQ_GAIN2",
+    "EQ_FREQ3",
+    "EQ_GAIN3",
+    "EQ_FREQ4",
+    "EQ_GAIN4",
+    "VOL_PEDAL_MIN",
+    "WAH_POSITION",
+    "WAH_MODEL",
+];
 
 impl PodTone {
     /// Apply one `L6SharcToneParamMap.GetParam`-style read to an in-memory tone.
