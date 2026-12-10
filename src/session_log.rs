@@ -1139,6 +1139,11 @@ enum Event {
         elapsed_ms: u64,
         max_duration_ms: u64,
     },
+    InventorySummary {
+        scans: u64,
+        elapsed_ms: u64,
+        max_duration_ms: u64,
+    },
     Transport {
         #[serde(serialize_with = "serialize_observation")]
         observation: line6_devices::session::Observation,
@@ -1203,6 +1208,16 @@ pub struct Operation {
 }
 
 impl Operation {
+    pub fn inventory_summary(&self, scans: u64, elapsed: Duration, max_duration: Duration) {
+        self.record(
+            Severity::Info,
+            Event::InventorySummary {
+                scans,
+                elapsed_ms: millis(elapsed),
+                max_duration_ms: millis(max_duration),
+            },
+        );
+    }
     pub fn begin(endpoint: Endpoint) -> Self {
         Self::new(current().cloned(), endpoint, None)
     }
