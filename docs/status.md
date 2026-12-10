@@ -419,8 +419,11 @@ Other:
   fake tests cover these restrictions; audio steps 8.2–8.5 stay unavailable
   ([#267](https://github.com/guirossibrum/VariaxWorkbench/issues/267)).
 - HD500X and Spider V30: files and static traces only. No live device.
-- Recording: synthetic audio and WAV files only. No USB audio stream
-  has been opened.
+- Recording: synthetic audio and WAV files only. A sealed offline source plan
+  and prepare boundary exercises bounded file and fake PCM through the shared
+  capture session, including checked source tuples, stop and error handling
+  ([#98](https://github.com/guirossibrum/VariaxWorkbench/issues/98)). No USB
+  audio stream has been opened.
 
 ## Documentation
 

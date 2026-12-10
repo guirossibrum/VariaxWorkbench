@@ -47,6 +47,18 @@ Synthetic-input recording remains identified as synthetic and does not pretend
 to be externally captured audio. This is offline in-app integration only; it
 does not create or open an operating-system capture stream.
 
+The sealed `recording::adapters::software::HostAudioBackend` supports only owned
+synthetic S16LE PCM and caller-supplied canonical stereo WAV bytes. A
+`PlannedStream` validates the source plan and chunk bound; `prepare` checks the
+software identity, exact integer rate and channel count before a session can
+start. Each bounded pull uses the existing queue, channel map, meter and take.
+EOF and explicit stop finalize the take; cancellation discards it. A simulated
+source error remains the terminal session error, and a wrong-thread call cannot
+consume input. Rational/S24 and native plans are rejected by this software
+boundary rather than rounded or promoted to hardware admission. This does not
+open a file, enumerate devices, start a platform stream, or implement any OS
+adapter ([#98](https://github.com/guirossibrum/VariaxWorkbench/issues/98)).
+
 The session is a deterministic software contract, not a live real-time callback
 or stream initializer. The inactive Linux ALSA translator now requires a
 `ValidatedPlan` token created from the frozen registry; it revalidates source
