@@ -2912,9 +2912,9 @@ impl PodxtEditor {
                     }
                     if unknown {
                         ui.small("default unknown");
-                    } else if row.source_initialized {
-                        ui.weak("Not stored");
-                    } else if row.bits.is_none() && row.parameter.catalog.is_none() {
+                    } else if row.source_initialized
+                        || row.bits.is_none() && row.parameter.catalog.is_none()
+                    {
                         ui.weak("Not stored");
                     }
                     bits
