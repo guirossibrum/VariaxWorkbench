@@ -269,7 +269,6 @@ impl<O: SaveOwner + 'static> DispatchFor<O> {
 
     /// Submit only to the currently offered matching receiver; completion is
     /// delivered after the same retention or checked-release boundary.
-    #[allow(dead_code)] // No editor caller until the next integration phase.
     pub fn submit_retained_nonblocking<T: Send + 'static>(
         &self,
         attachment: &AttachmentKey,
@@ -917,8 +916,7 @@ impl<O: SaveOwner + 'static> ReceiverFor<'_, O> {
             yield_requested,
             revalidate,
             finish,
-            initial,
-            None,
+            initial.map(|hook| (hook, None)),
         )
     }
 
@@ -930,8 +928,7 @@ impl<O: SaveOwner + 'static> ReceiverFor<'_, O> {
         yield_requested: impl Fn() -> bool,
         revalidate: impl Fn() -> Result<(), String>,
         finish: impl FnOnce(L) -> Result<(), String>,
-        initial: Option<InitialHook<'a>>,
-        ready: Option<InitialReady<'a>>,
+        initial: Option<(InitialHook<'a>, Option<InitialReady<'a>>)>,
     ) -> Result<(), String> {
         let owner = self.dispatch.own_receiver(self.attachment);
         let requested = || owner.close.requested.load(Ordering::Acquire);
@@ -956,7 +953,7 @@ impl<O: SaveOwner + 'static> ReceiverFor<'_, O> {
             (
                 None,
                 || Ok(false),
-                initial.map(|hook| (hook, ready, &mut initial_error)),
+                initial.map(|(hook, ready)| (hook, ready, &mut initial_error)),
             ),
         );
         let result = match (initial_error, release) {

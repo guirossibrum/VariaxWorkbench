@@ -132,8 +132,7 @@ impl StandaloneIngress {
                 }
                 release
             },
-            Some(&mut initial),
-            Some(&mut publish),
+            Some((&mut initial, Some(&mut publish))),
         )
     }
 

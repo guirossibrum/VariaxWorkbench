@@ -1,0 +1,454 @@
+use super::*;
+use crate::{attachment_key::AttachmentKey, cli_device::workflow::podxt_live};
+use line6_devices::{
+    family::podxt::{Control, PodxtRequest, Value},
+    session::Request,
+};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
+
+struct Wire {
+    steps: VecDeque<Exchange>,
+    reply: Option<Vec<u8>>,
+    now: Duration,
+    held: Option<std::sync::mpsc::Receiver<()>>,
+    inject_notice: bool,
+}
+
+impl Link for Wire {
+    fn path(&self) -> Path {
+        Path::PodxtMidi
+    }
+    fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+        if bytes.first() == Some(&0xb0)
+            && let Some(held) = self.held.take()
+        {
+            held.recv().map_err(|error| error.to_string())?;
+        }
+        let (expected, reply) = self.steps.pop_front().expect("unexpected request");
+        assert_eq!(bytes, expected);
+        self.reply = reply;
+        Ok(())
+    }
+    fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+        self.now += wait;
+        if self.inject_notice && self.steps.len() == 3 && self.reply.is_some() {
+            self.inject_notice = false;
+            return Ok(Some(vec![0xb0, 7, 64]));
+        }
+        if self.reply.is_none() {
+            std::thread::sleep(wait.min(Duration::from_millis(1)));
+        }
+        Ok(self.reply.take())
+    }
+    fn check_receive_continuity(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    fn elapsed(&self) -> Duration {
+        self.now
+    }
+    fn pause(&mut self, wait: Duration) {
+        self.now += wait;
+    }
+}
+
+struct RetainedFake {
+    steps: Mutex<Option<Vec<Exchange>>>,
+    opens: AtomicUsize,
+    closes: Arc<AtomicUsize>,
+    held: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    inject_notice: bool,
+}
+
+impl Backend for RetainedFake {
+    type Lease = ();
+    fn begin(&self) -> Result<(), Failure> {
+        Ok(())
+    }
+    fn stopping(&self) -> bool {
+        false
+    }
+    fn with_link<T>(
+        &self,
+        _: &(),
+        _: &Location,
+        _: ProductProfile,
+        _: &Trace,
+        _: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        panic!("Live route must not reopen a one-shot link")
+    }
+    fn with_podxt_live<T>(
+        &self,
+        _: &(),
+        location: &Location,
+        trace: &Trace,
+        session: impl FnOnce(&podxt_live::LiveHandle) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        self.opens.fetch_add(1, Ordering::SeqCst);
+        let wire = Wire {
+            steps: self.steps.lock().unwrap().take().unwrap().into(),
+            reply: None,
+            now: Duration::ZERO,
+            held: self.held.lock().unwrap().take(),
+            inject_notice: self.inject_notice,
+        };
+        let closes = Arc::clone(&self.closes);
+        podxt_live::with_owned_link(
+            AttachmentKey {
+                path: location.path.clone(),
+                address: Some(location.address),
+                generation: 1,
+                registry_id: None,
+                standalone_variax: false,
+            },
+            wire,
+            trace,
+            || false,
+            || Ok(()),
+            move |wire| {
+                assert!(wire.steps.is_empty());
+                closes.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+            session,
+        )
+    }
+}
+
+#[test]
+fn cli_live_selection_reuses_one_verified_link_and_closes_once() {
+    let mut steps = podxt_edits::snapshot(0);
+    steps.push((
+        PodxtRequest::Set(Control::Drive, Value::new(64).unwrap()).bytes(),
+        None,
+    ));
+    let fake = RetainedFake {
+        steps: Mutex::new(Some(steps)),
+        opens: AtomicUsize::new(0),
+        closes: Arc::new(AtomicUsize::new(0)),
+        held: Mutex::new(None),
+        inject_notice: false,
+    };
+    let trace = Trace::begin(Endpoint::Podxt);
+    podxt_session::with_live_session(
+        None,
+        &trace,
+        || Ok(fixture()),
+        &fake,
+        |handle, location| {
+            assert_eq!(handle.initial.channel.index(), 17);
+            let mut editor = crate::cli_device::podxt_session::Session::default();
+            podxt_session::accept_live_initial(&mut editor, location.clone(), handle);
+            podxt_session::verify_live_reattachment(&mut editor, &location, handle)?;
+            let mut replaced = location.clone();
+            replaced.address += 1;
+            assert!(
+                podxt_session::verify_live_reattachment(&mut editor, &replaced, handle).is_err()
+            );
+            let send = crate::cli_device::podxt_session::Send::Direct(
+                crate::cli_device::podxt_session::DirectInput::ResetEq,
+            );
+            let _ = podxt_session::prepare_live_direct(&editor, send);
+            podxt_session::accept_live_direct(
+                &mut editor,
+                send,
+                handle.initial.clone(),
+                handle.initial.clone(),
+            );
+            let generation = handle.generation.clone().expect("fresh buffer binding");
+            handle.submit(generation, |session| {
+                session.send(PodxtRequest::Set(Control::Drive, Value::new(64).unwrap()))
+            })?;
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(fake.opens.load(Ordering::SeqCst), 1);
+    assert_eq!(fake.closes.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn cli_live_refuses_unknown_unit_before_opening() {
+    let fake = RetainedFake {
+        steps: Mutex::new(None),
+        opens: AtomicUsize::new(0),
+        closes: Arc::new(AtomicUsize::new(0)),
+        held: Mutex::new(None),
+        inject_notice: false,
+    };
+    let trace = Trace::begin(Endpoint::Podxt);
+    let result = podxt_session::with_live_session(
+        Some("not-a-unit"),
+        &trace,
+        || Ok(fixture()),
+        &fake,
+        |_, _| Ok(()),
+    );
+    assert!(result.is_err());
+    assert_eq!(fake.opens.load(Ordering::SeqCst), 0);
+    assert_eq!(fake.closes.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn stale_live_read_uses_synchronous_direct_path_without_extra_messages() {
+    use crate::cli_device::podxt_session::{
+        DirectInput, NativeLiveState, Send, Session as EditSession,
+    };
+    let mut steps = podxt_edits::snapshot(0);
+    steps.push((
+        PodxtRequest::Set(Control::Drive, Value::new(64).unwrap()).bytes(),
+        None,
+    ));
+    let fake = RetainedFake {
+        steps: Mutex::new(Some(steps)),
+        opens: AtomicUsize::new(0),
+        closes: Arc::new(AtomicUsize::new(0)),
+        held: Mutex::new(None),
+        inject_notice: true,
+    };
+    let trace = Trace::begin(Endpoint::Podxt);
+    podxt_session::with_live_session(
+        None,
+        &trace,
+        || Ok(fixture()),
+        &fake,
+        |handle, location| {
+            assert!(handle.generation.is_none());
+            let mut editor = EditSession::default();
+            podxt_session::accept_live_initial(&mut editor, location, handle);
+            let mut state = NativeLiveState {
+                handle: Some(handle.clone()),
+                pending: None,
+            };
+            let result = state
+                .start_direct(
+                    &mut editor,
+                    Send::Direct(DirectInput::Set("DRIVE", 50.0)),
+                    &trace,
+                )
+                .map_err(|(_, error)| Failure::refused(error))?;
+            assert!(result.contains("direct edit sent"));
+            assert!(state.pending.is_none());
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(fake.opens.load(Ordering::SeqCst), 1);
+    assert_eq!(fake.closes.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn live_handoff_releases_runs_and_reattaches_in_order() {
+    let events = std::cell::RefCell::new(Vec::new());
+    let result = podxt_live::handoff(
+        &mut (),
+        || {
+            events.borrow_mut().push("release");
+            Ok::<_, &str>(())
+        },
+        |_| {
+            events.borrow_mut().push("one-shot");
+            "done"
+        },
+        |_| {
+            events.borrow_mut().push("reattach");
+            Ok("verified")
+        },
+    )
+    .unwrap();
+    assert_eq!(result, ("done", Ok("verified")));
+    assert_eq!(*events.borrow(), ["release", "one-shot", "reattach"]);
+}
+
+#[test]
+fn failed_checked_release_stops_live_handoff_before_one_shot() {
+    let result = podxt_live::handoff(
+        &mut (),
+        || Err::<(), _>("release failed"),
+        |_| -> () { panic!("one-shot must not start") },
+        |_| -> Result<(), &str> { panic!("reattachment must not start") },
+    );
+    assert_eq!(result, Err("release failed"));
+}
+
+#[test]
+fn pending_undo_can_be_requested_and_cancelled_while_fake_send_is_held() {
+    pending_undo_while_held(true);
+}
+
+#[test]
+fn pending_undo_is_sent_after_a_held_fake_send() {
+    pending_undo_while_held(false);
+}
+
+fn pending_undo_while_held(cancel: bool) {
+    use crate::cli_device::podxt_session::{
+        LiveKind, NativeLiveState, PendingLive, Session as EditSession,
+    };
+    let mut steps = podxt_edits::snapshot(0);
+    steps.push((
+        PodxtRequest::Set(Control::Drive, Value::new(64).unwrap()).bytes(),
+        None,
+    ));
+    if !cancel {
+        steps.push((
+            PodxtRequest::Set(Control::Drive, Value::new(40).unwrap()).bytes(),
+            None,
+        ));
+    }
+    let fake = RetainedFake {
+        steps: Mutex::new(Some(steps)),
+        opens: AtomicUsize::new(0),
+        closes: Arc::new(AtomicUsize::new(0)),
+        held: Mutex::new(None),
+        inject_notice: false,
+    };
+    let trace = Trace::begin(Endpoint::Podxt);
+    podxt_session::with_live_session(
+        None,
+        &trace,
+        || Ok(fixture()),
+        &fake,
+        |handle, location| {
+            let mut editor = EditSession::default();
+            podxt_session::accept_live_initial(&mut editor, location, handle);
+            let before = handle.initial.clone();
+            let mut completed = before.clone();
+            if !cancel {
+                completed.tone.raw[39 + 13] = 64;
+            }
+            let generation = handle.generation.clone().unwrap();
+            let (release, held) = std::sync::mpsc::channel();
+            let ticket = handle.start(generation.clone(), move |session| {
+                held.recv().map_err(|error| error.to_string())?;
+                session.send(PodxtRequest::Set(Control::Drive, Value::new(64).unwrap()))?;
+                Ok(completed)
+            })?;
+            let mut state = NativeLiveState {
+                handle: Some(handle.clone()),
+                pending: Some(PendingLive {
+                    ticket,
+                    before,
+                    generation,
+                    kind: LiveKind::Edit { volume: false },
+                    undo: None,
+                    operation: trace.clone(),
+                    action: None,
+                }),
+            };
+            let (_, queued) = state.service(
+                &mut editor,
+                Some(&["history", "undo", "--yes", "--confirm"]),
+                &trace,
+            );
+            assert!(queued.unwrap().is_ok());
+            assert!(state.pending.as_ref().unwrap().undo.is_some());
+            if cancel {
+                let (_, cancelled) =
+                    state.service(&mut editor, Some(&["history", "undo", "--cancel"]), &trace);
+                assert!(cancelled.unwrap().is_ok());
+                assert!(state.pending.as_ref().unwrap().undo.is_none());
+            }
+            release.send(()).unwrap();
+            let end = std::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                let (active, result) = state.service(&mut editor, None, &trace);
+                if !active {
+                    assert!(result.unwrap().is_ok());
+                    break;
+                }
+                assert!(std::time::Instant::now() < end);
+                std::thread::yield_now();
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(fake.opens.load(Ordering::SeqCst), 1);
+    assert_eq!(fake.closes.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn cli_lines_can_request_and_cancel_undo_during_a_held_send() {
+    use crate::cli_device::podxt_session::{
+        LineSource, NativeLiveState, Send, Session as EditSession,
+    };
+    use std::{cell::RefCell, rc::Rc};
+    let mut steps = podxt_edits::snapshot(0);
+    steps.push((
+        PodxtRequest::Set(Control::Drive, Value::new(64).unwrap()).bytes(),
+        None,
+    ));
+    let (release, held) = std::sync::mpsc::channel();
+    let fake = RetainedFake {
+        steps: Mutex::new(Some(steps)),
+        opens: AtomicUsize::new(0),
+        closes: Arc::new(AtomicUsize::new(0)),
+        held: Mutex::new(Some(held)),
+        inject_notice: false,
+    };
+    let trace = Trace::begin(Endpoint::Podxt);
+    podxt_session::with_live_session(
+        None,
+        &trace,
+        || Ok(fixture()),
+        &fake,
+        |handle, location| {
+            let state = Rc::new(RefCell::new(NativeLiveState::default()));
+            state.borrow_mut().handle = Some(handle.clone());
+            let execute_state = Rc::clone(&state);
+            let mut execute =
+                |editor: &mut EditSession, send: Send<'_>, operation: &Trace| match send {
+                    Send::EnterLive => Ok(podxt_session::accept_live_initial(
+                        editor,
+                        location.clone(),
+                        handle,
+                    )),
+                    Send::Direct(_) => execute_state
+                        .borrow_mut()
+                        .start_direct(editor, send, operation),
+                    _ => panic!("unexpected device command"),
+                };
+            let mut service =
+                |editor: &mut EditSession, words: Option<&[&str]>, operation: &Trace| {
+                    let result = state.borrow_mut().service(editor, words, operation);
+                    if matches!(words, Some(["history", "undo", "--cancel"])) {
+                        release.send(()).unwrap();
+                    }
+                    result
+                };
+            let (send, receive) = std::sync::mpsc::channel();
+            for line in [
+                "enter-live --yes",
+                "direct set DRIVE 50 --yes --confirm",
+                "history undo --yes --confirm",
+                "history undo --cancel",
+                "discard drafts --confirm",
+                "quit",
+            ] {
+                send.send(Ok(line.to_string())).unwrap();
+            }
+            drop(send);
+            let mut output = Vec::new();
+            let mut errors = Vec::new();
+            EditSession::default()
+                .run(
+                    LineSource::Script(receive),
+                    &mut output,
+                    &mut errors,
+                    &trace,
+                    (&mut execute, &mut service),
+                )
+                .map_err(|error| Failure::refused(error.to_string()))?;
+            let output = String::from_utf8(output).unwrap();
+            assert!(output.contains("Undo queued"), "{output}");
+            assert!(output.contains("Undo cancelled"), "{output}");
+            assert!(errors.is_empty());
+            Ok(())
+        },
+    )
+    .unwrap();
+}

@@ -9,7 +9,7 @@ use crate::{
     },
 };
 use line6_devices::{
-    family::podxt::{EditorBuffer, controls::direct_edit},
+    family::podxt::EditorBuffer,
     session::{Link, Session},
 };
 use std::{
@@ -20,6 +20,19 @@ use std::{
     },
     time::Duration,
 };
+
+/// Release the retained route before one-shot work, then verify a new route.
+pub(in crate::cli_device) fn handoff<C, R, T, E>(
+    context: &mut C,
+    release: impl FnOnce() -> Result<(), E>,
+    operation: impl FnOnce(&mut C) -> R,
+    reattach: impl FnOnce(&mut C) -> Result<T, E>,
+) -> Result<(R, Result<T, E>), E> {
+    release()?;
+    let result = operation(context);
+    let next = reattach(context);
+    Ok((result, next))
+}
 
 /// The current playing buffer and the sole ordered route for one Live session.
 #[derive(Clone)]
@@ -32,6 +45,25 @@ pub(in crate::cli_device) struct LiveHandle {
 }
 
 impl LiveHandle {
+    pub fn with_trace(&self, trace: Trace) -> Self {
+        let mut handle = self.clone();
+        handle.trace = trace;
+        handle
+    }
+
+    pub fn binding(&self) -> Option<ChannelGeneration> {
+        self.generation
+            .as_ref()
+            .filter(|generation| {
+                self.ingress
+                    .ordered
+                    .channel_generation(&self.attachment)
+                    .as_ref()
+                    == Some(*generation)
+            })
+            .cloned()
+    }
+
     pub fn mark_pending_reply(&self) {
         self.ingress.pending_reply.store(true, Ordering::Release);
     }
@@ -41,7 +73,6 @@ impl LiveHandle {
         generation: ChannelGeneration,
         run: impl FnOnce(&mut Session<'_, &mut dyn Link>) -> Result<T, String> + Send + 'static,
     ) -> Result<LiveTicket<T>, Failure> {
-        direct_edit::admission().map_err(Failure::refused)?;
         PodxtEditorWrite::run(|| {
             let ingress = Arc::clone(&self.ingress);
             let ticket = self
@@ -77,6 +108,7 @@ impl LiveHandle {
     }
 
     /// Submit a direct edit only against the generation of its observed buffer.
+    #[cfg(test)]
     pub fn submit<T: Send + 'static>(
         &self,
         generation: ChannelGeneration,
@@ -96,17 +128,14 @@ impl LiveHandle {
         &self,
         run: impl FnOnce(&mut Session<'_, &mut dyn Link>) -> Result<T, String> + Send + 'static,
     ) -> Result<T, Failure> {
-        direct_edit::admission().map_err(Failure::refused)?;
         PodxtEditorWrite::run(|| {
             let ingress = Arc::clone(&self.ingress);
-            self.ingress
+            let ticket = self.ingress
                 .ordered
-                .submit_retained(
+                .submit_retained_nonblocking(
                     &self.attachment,
                     PodxtEditorWrite,
                     Some(self.trace.clone()),
-                    Duration::ZERO,
-                    || false,
                     move |session, _| {
                         run_if_unlocked(Gate::OsDiscovery, || {
                             run_if_unlocked(Gate::CurrentSettingsRead, || {
@@ -118,7 +147,14 @@ impl LiveHandle {
                         })
                     },
                 )
-                .unwrap_or_else(|| Err("The retained PODxt receiver is unavailable.".into()))
+                .ok_or_else(|| "The retained PODxt receiver is unavailable.".to_string())?;
+            loop {
+                match ticket.try_result() {
+                    Err(mpsc::TryRecvError::Empty) => std::thread::sleep(Duration::from_millis(10)),
+                    Err(mpsc::TryRecvError::Disconnected) | Ok(None) => return Err("The retained PODxt receiver stopped before completion.".into()),
+                    Ok(Some(result)) => return result,
+                }
+            }
         })
         .map_err(|detail| Failure {
             state: State::Incomplete,

@@ -14,11 +14,346 @@ use line6_devices::family::podxt::{
     BankKind, LiveTarget, Location, Setting, linked_variax::ElectricControl,
 };
 use std::{
+    collections::VecDeque,
     ffi::OsString,
     io::{self, BufRead, BufReader, Write},
     path::Path,
+    sync::{Mutex, OnceLock, mpsc},
     time::Duration,
 };
+
+pub(super) type InputLine = Result<String, String>;
+pub(super) const DIRECT_QUEUED: &str = "PODxt direct edit queued.";
+static STDIN_LINES: OnceLock<Mutex<mpsc::Receiver<InputLine>>> = OnceLock::new();
+
+fn shared_lines(
+    cell: &OnceLock<Mutex<mpsc::Receiver<InputLine>>>,
+    create: impl FnOnce() -> mpsc::Receiver<InputLine>,
+) -> &Mutex<mpsc::Receiver<InputLine>> {
+    cell.get_or_init(|| Mutex::new(create()))
+}
+
+fn stdin_lines() -> &'static Mutex<mpsc::Receiver<InputLine>> {
+    shared_lines(&STDIN_LINES, || {
+        let (send, receive) = mpsc::sync_channel(64);
+        std::thread::spawn(move || {
+            for line in io::stdin().lock().lines() {
+                if send.send(line.map_err(|error| error.to_string())).is_err() {
+                    break;
+                }
+            }
+        });
+        receive
+    })
+}
+
+pub(super) enum LineSource {
+    Stdin(&'static Mutex<mpsc::Receiver<InputLine>>),
+    Script(mpsc::Receiver<InputLine>),
+}
+
+#[cfg(all(feature = "usb", target_os = "linux"))]
+pub(super) enum LiveKind {
+    Edit { volume: bool },
+    History(HistoryAction),
+}
+
+#[cfg(all(feature = "usb", target_os = "linux"))]
+pub(super) struct PendingLive {
+    pub(super) ticket:
+        super::workflow::podxt_live::LiveTicket<line6_devices::family::podxt::EditorBuffer>,
+    pub(super) before: line6_devices::family::podxt::EditorBuffer,
+    pub(super) generation: crate::podxt_ordered::ChannelGeneration,
+    pub(super) kind: LiveKind,
+    pub(super) undo: Option<
+        crate::podxt_live_drafts::PendingDirectUndo<
+            crate::podxt_ordered::ChannelGeneration,
+            Operation,
+        >,
+    >,
+    pub(super) operation: Operation,
+    pub(super) action: Option<PodxtAction>,
+}
+
+#[cfg(all(feature = "usb", target_os = "linux"))]
+#[derive(Default)]
+pub(super) struct NativeLiveState {
+    #[cfg(not(test))]
+    retained: Option<super::workflow::podxt_live::NativeLiveManager>,
+    pub(super) handle: Option<super::workflow::podxt_live::LiveHandle>,
+    pub(super) pending: Option<PendingLive>,
+}
+
+#[cfg(all(feature = "usb", target_os = "linux"))]
+impl NativeLiveState {
+    pub(super) fn start_direct(
+        &mut self,
+        editor: &mut Session,
+        send: Send<'_>,
+        trace: &Operation,
+    ) -> Result<String, CommandError> {
+        let failure = |failure: super::workflow::Failure| (Disposition::Failed, failure.detail);
+        let handle = self
+            .handle
+            .as_ref()
+            .ok_or_else(|| blocked("The retained PODxt session ended."))?
+            .with_trace(trace.clone());
+        let (before, transaction) =
+            super::workflow::podxt_session::prepare_live_direct(editor, send).map_err(failure)?;
+        let amp_defaults = !editor.keep_amp_settings;
+        let pending_handle = handle.clone();
+        let run = move |session: &mut line6_devices::session::Session<
+            '_,
+            &mut dyn line6_devices::session::Link,
+        >| {
+            let mut outstanding = false;
+            let result = transaction.send(session, amp_defaults, &mut outstanding);
+            if outstanding {
+                pending_handle.mark_pending_reply();
+            }
+            result
+        };
+        if let Some(generation) = handle.binding() {
+            let ticket = handle.start(generation.clone(), run).map_err(failure)?;
+            let kind = match send {
+                Send::History(action) => LiveKind::History(action),
+                Send::Direct(input) => LiveKind::Edit {
+                    volume: matches!(input, DirectInput::Set("VOL_PEDAL_LEVEL", _)),
+                },
+                _ => unreachable!(),
+            };
+            self.pending = Some(PendingLive {
+                ticket,
+                before,
+                generation,
+                kind,
+                undo: None,
+                operation: trace.clone(),
+                action: send.action(),
+            });
+            return Ok(DIRECT_QUEUED.into());
+        }
+        let after = handle.submit_synchronous(run).map_err(failure)?;
+        Ok(super::workflow::podxt_session::accept_live_direct(
+            editor, send, before, after,
+        ))
+    }
+
+    pub(super) fn service(
+        &mut self,
+        editor: &mut Session,
+        words: Option<&[&str]>,
+        trace: &Operation,
+    ) -> (bool, Option<Result<String, CommandError>>) {
+        let Some(pending) = self.pending.as_mut() else {
+            #[cfg(not(test))]
+            if !editor.live
+                && let Some(live) = self.retained.take()
+            {
+                self.handle = None;
+                if let Err(failure) = live.close() {
+                    return (false, Some(Err((Disposition::Failed, failure.detail))));
+                }
+            }
+            return (false, None);
+        };
+        if let Some(words) = words {
+            if matches!(
+                words,
+                ["history", "undo", "--cancel"] | ["undo", "--cancel"]
+            ) {
+                return (
+                    true,
+                    Some(if let Some(undo) = pending.undo.take() {
+                        undo.log
+                            .podxt_action(PodxtAction::CancelLiveUndo, Disposition::Cancelled);
+                        undo.log.finished(false);
+                        Ok("Pending PODxt Undo cancelled.".into())
+                    } else {
+                        Err(blocked("There is no pending PODxt Undo."))
+                    }),
+                );
+            }
+            if matches!(
+                words,
+                ["history", "undo", "--yes", "--confirm"]
+                    | ["history", "undo", "--confirm", "--yes"]
+            ) {
+                if !matches!(pending.kind, LiveKind::Edit { .. }) || pending.undo.is_some() {
+                    return (
+                        true,
+                        Some(Err(blocked(
+                            "A PODxt Undo is already pending or restoring.",
+                        ))),
+                    );
+                }
+                let operation = trace.child(Endpoint::Podxt);
+                operation.podxt_action(PodxtAction::UndoStageEdit, Disposition::Queued);
+                pending.undo = Some(crate::podxt_live_drafts::PendingDirectUndo {
+                    binding: pending.generation.clone(),
+                    target: pending.before.clone(),
+                    previous_target: editor
+                        .drafts
+                        .history_target(&pending.before, HistoryAction::Undo)
+                        .cloned(),
+                    history_revision: editor.drafts.history_revision(),
+                    log: operation,
+                });
+                return (
+                    true,
+                    Some(Ok("PODxt Undo queued behind the direct edit.".into())),
+                );
+            }
+            return (true, None);
+        }
+        let Some(result) = pending.ticket.poll() else {
+            return (true, None);
+        };
+        let pending = self.pending.take().expect("pending edit exists");
+        let after = match result {
+            Ok(after) => after,
+            Err(error) => {
+                if let Some(action) = pending.action {
+                    pending.operation.podxt_command(
+                        action,
+                        PodxtCommandInput::Cli,
+                        Disposition::Failed,
+                    );
+                }
+                pending.operation.finished(false);
+                if let Some(undo) = pending.undo {
+                    undo.log.finished(false);
+                }
+                editor.playing = None;
+                return (false, Some(Err((Disposition::Failed, error.detail))));
+            }
+        };
+        let undo_valid = pending
+            .undo
+            .as_ref()
+            .is_none_or(|undo| undo.history_revision == editor.drafts.history_revision());
+        let synthetic = match pending.kind {
+            LiveKind::Edit { volume: true } => {
+                Send::Direct(DirectInput::Set("VOL_PEDAL_LEVEL", 0.0))
+            }
+            LiveKind::Edit { volume: false } => Send::Direct(DirectInput::ResetEq),
+            LiveKind::History(action) => Send::History(action),
+        };
+        let target = pending
+            .undo
+            .as_ref()
+            .and_then(|undo| undo.target_after(&after))
+            .cloned();
+        let message = super::workflow::podxt_session::accept_live_direct(
+            editor,
+            synthetic,
+            pending.before,
+            after,
+        );
+        if let Some(action) = pending.action {
+            pending
+                .operation
+                .podxt_command(action, PodxtCommandInput::Cli, Disposition::Applied);
+        }
+        pending.operation.finished(true);
+        if let Some(undo) = pending.undo {
+            if !undo_valid {
+                undo.log.finished(false);
+                return (
+                    false,
+                    Some(Err(blocked("Undo cancelled: edit history changed."))),
+                );
+            }
+            let Some(target) = target else {
+                undo.log.finished(true);
+                return (
+                    false,
+                    Some(Ok("Nothing to undo after the direct edit.".into())),
+                );
+            };
+            let Some(handle) = self.handle.as_ref() else {
+                undo.log.finished(false);
+                return (
+                    false,
+                    Some(Err(blocked("Undo cancelled: Live session ended."))),
+                );
+            };
+            let (before, transaction) = match super::workflow::podxt_session::prepare_live_direct(
+                editor,
+                Send::History(HistoryAction::Undo),
+            ) {
+                Ok(value) => value,
+                Err(error) => {
+                    undo.log.finished(false);
+                    return (false, Some(Err(blocked(error.detail))));
+                }
+            };
+            if editor
+                .drafts
+                .history_target(&before, HistoryAction::Undo)
+                .is_none_or(|actual| {
+                    !crate::podxt_live_actions::restore::same_tone(actual, &target)
+                })
+            {
+                undo.log.finished(false);
+                return (
+                    false,
+                    Some(Err(blocked("Undo cancelled: edit history changed."))),
+                );
+            }
+            let active_handle = handle.clone();
+            let amp_defaults = !editor.keep_amp_settings;
+            match handle.start(undo.binding.clone(), move |session| {
+                let mut outstanding = false;
+                let result = transaction.send(session, amp_defaults, &mut outstanding);
+                if outstanding {
+                    active_handle.mark_pending_reply();
+                }
+                result
+            }) {
+                Ok(ticket) => {
+                    self.pending = Some(PendingLive {
+                        ticket,
+                        before,
+                        generation: undo.binding,
+                        kind: LiveKind::History(HistoryAction::Undo),
+                        undo: None,
+                        operation: undo.log,
+                        action: Some(PodxtAction::UndoStageEdit),
+                    });
+                    return (true, Some(Ok(message)));
+                }
+                Err(error) => {
+                    undo.log.finished(false);
+                    return (false, Some(Err(blocked(error.detail))));
+                }
+            }
+        }
+        (false, Some(Ok(message)))
+    }
+}
+
+impl LineSource {
+    fn script(reader: impl BufRead + std::marker::Send + 'static) -> Self {
+        let (send, receive) = mpsc::sync_channel(64);
+        std::thread::spawn(move || {
+            for line in reader.lines() {
+                if send.send(line.map_err(|error| error.to_string())).is_err() {
+                    break;
+                }
+            }
+        });
+        Self::Script(receive)
+    }
+
+    fn receive(&self) -> Result<InputLine, mpsc::RecvTimeoutError> {
+        let timeout = Duration::from_millis(20);
+        match self {
+            Self::Stdin(lines) => lines.lock().expect("stdin reader").recv_timeout(timeout),
+            Self::Script(lines) => lines.recv_timeout(timeout),
+        }
+    }
+}
 
 pub const HELP: &str = "One command per line. Use quotes for paths and # for comments.
   stage CONTROL VALUE [CONTROL VALUE ...]
@@ -272,50 +607,101 @@ pub fn run(args: &[OsString]) -> Result<(), super::CommandError> {
     };
     let _guard = session_log::start(crate::output_paths::log());
     #[cfg(all(not(test), feature = "usb", target_os = "linux"))]
-    let mut retained: Option<super::workflow::podxt_live::NativeLiveManager> = None;
+    let live_state = std::rc::Rc::new(std::cell::RefCell::new(NativeLiveState::default()));
+    #[cfg(all(not(test), feature = "usb", target_os = "linux"))]
+    let execute_state = std::rc::Rc::clone(&live_state);
     let mut execute = |session: &mut Session, send: Send<'_>, trace: &Operation| {
         super::require_native_devices().map_err(|error| blocked(error.detail))?;
         #[cfg(all(not(test), feature = "usb", target_os = "linux"))]
         {
             use super::workflow::{podxt_live::NativeLiveManager, podxt_session as workflow};
+            let mut state = execute_state.borrow_mut();
             let failure = |failure: super::workflow::Failure| (Disposition::Failed, failure.detail);
             if matches!(send, Send::EnterLive) {
-                if let Some(old) = retained.take() {
+                if let Some(old) = state.retained.take() {
+                    state.handle = None;
                     old.close().map_err(failure)?;
                 }
                 let live = NativeLiveManager::open(unit, trace).map_err(failure)?;
                 let message =
                     workflow::accept_live_initial(session, live.location.clone(), &live.handle);
-                retained = Some(live);
+                state.handle = Some(live.handle.clone());
+                state.retained = Some(live);
                 return Ok(message);
             }
-            if matches!(send, Send::Direct(_) | Send::History(_))
-                && let Some(live) = retained.as_ref()
-            {
-                let (before, transaction) =
-                    workflow::prepare_live_direct(session, send).map_err(failure)?;
-                let amp_defaults = !session.keep_amp_settings;
-                let handle = live.handle.clone();
-                let run = move |session: &mut line6_devices::session::Session<
-                    '_,
-                    &mut dyn line6_devices::session::Link,
-                >| {
-                    let mut outstanding = false;
-                    let result = transaction.send(session, amp_defaults, &mut outstanding);
-                    if outstanding {
-                        handle.mark_pending_reply();
-                    }
-                    result
-                };
-                let after = match live.handle.generation.clone() {
-                    Some(generation) => live.handle.submit(generation, run),
-                    None => live.handle.submit_synchronous(run),
-                }
-                .map_err(failure)?;
-                return Ok(workflow::accept_live_direct(session, send, before, after));
+            if matches!(send, Send::Direct(_) | Send::History(_)) && state.handle.is_some() {
+                return state.start_direct(session, send, trace);
             }
-            if let Some(live) = retained.take() {
-                live.close().map_err(failure)?;
+            if let Some(live) = state.retained.take() {
+                state.handle = None;
+                let handoff = super::workflow::podxt_live::handoff(
+                    session,
+                    || live.close(),
+                    |session| {
+                        workflow::send(
+                            session,
+                            send,
+                            unit,
+                            trace,
+                            super::system_inventory,
+                            &super::native::Native,
+                        )
+                    },
+                    |session| {
+                        NativeLiveManager::open(unit, trace).and_then(|live| {
+                            if let Err(mut error) = workflow::verify_live_reattachment(
+                                session,
+                                &live.location,
+                                &live.handle,
+                            ) {
+                                if let Err(close) = live.close() {
+                                    error.detail.push_str(&format!(
+                                        " Checked release also failed: {}",
+                                        close.detail
+                                    ));
+                                }
+                                return Err(error);
+                            }
+                            Ok(live)
+                        })
+                    },
+                );
+                let (result, reattached) = match handoff {
+                    Ok(result) => result,
+                    Err(error) => {
+                        session.live = false;
+                        session.playing = None;
+                        return Err((
+                            Disposition::Failed,
+                            format!(
+                                "PODxt Live ended because checked release failed: {}",
+                                error.detail
+                            ),
+                        ));
+                    }
+                };
+                match reattached {
+                    Ok(live) => {
+                        state.handle = Some(live.handle.clone());
+                        state.retained = Some(live);
+                        return result.map(|message| format!("PODxt Live route briefly released and reattached.\n{message}"))
+                            .map_err(|(disposition, message)| (disposition, format!("PODxt Live route briefly released and reattached. {message}")));
+                    }
+                    Err(error) => {
+                        session.live = false;
+                        session.playing = None;
+                        let prior = result
+                            .err()
+                            .map_or_else(String::new, |(_, message)| format!("{message} "));
+                        return Err((
+                            Disposition::Failed,
+                            format!(
+                                "{prior}PODxt Live ended because reattachment failed: {}",
+                                error.detail
+                            ),
+                        ));
+                    }
+                }
             }
         }
         #[cfg(all(
@@ -347,15 +733,17 @@ pub fn run(args: &[OsString]) -> Result<(), super::CommandError> {
     let trace = Operation::begin(Endpoint::Podxt);
     let output = io::stdout().lock();
     let errors = io::stderr().lock();
-    let result = if let Some(input) = script {
-        session.run(input, output, errors, &trace, &mut execute)
-    } else {
-        session.run(io::stdin().lock(), output, errors, &trace, &mut execute)
+    let input = script.map_or_else(|| LineSource::Stdin(stdin_lines()), LineSource::script);
+    #[cfg(all(not(test), feature = "usb", target_os = "linux"))]
+    let mut service = |session: &mut Session, words: Option<&[&str]>, trace: &Operation| {
+        live_state.borrow_mut().service(session, words, trace)
     };
+    #[cfg(not(all(not(test), feature = "usb", target_os = "linux")))]
+    let mut service = |_: &mut Session, _: Option<&[&str]>, _: &Operation| (false, None);
+    let result = session.run(input, output, errors, &trace, (&mut execute, &mut service));
     #[cfg(all(not(test), feature = "usb", target_os = "linux"))]
     {
-        drop(execute);
-        if let Some(live) = retained.take() {
+        if let Some(live) = live_state.borrow_mut().retained.take() {
             live.close().map_err(|failure| failure.detail)?;
         }
     }
@@ -375,25 +763,91 @@ impl Session {
         changes
     }
 
-    fn run(
+    pub(super) fn run(
         &mut self,
-        input: impl BufRead,
+        input: LineSource,
         mut output: impl Write,
         mut errors: impl Write,
         trace: &Operation,
-        execute: &mut impl FnMut(&mut Self, Send<'_>, &Operation) -> Result<String, CommandError>,
+        (execute, service): (
+            &mut impl FnMut(&mut Self, Send<'_>, &Operation) -> Result<String, CommandError>,
+            &mut impl FnMut(
+                &mut Self,
+                Option<&[&str]>,
+                &Operation,
+            ) -> (bool, Option<Result<String, CommandError>>),
+        ),
     ) -> Result<(), super::CommandError> {
         let mut failed = false;
-        for (index, line) in input.lines().enumerate() {
-            let line = line.map_err(|error| format!("Cannot read PODxt session: {error}"))?;
+        let mut index = 0;
+        let mut deferred = VecDeque::new();
+        let mut input_closed = false;
+        loop {
+            let (active, event) = service(self, None, trace);
+            if let Some(event) = event {
+                match event {
+                    Ok(message) => {
+                        crate::cli_output::write_output(&mut output, format_args!("{message}\n"))?
+                    }
+                    Err((_, error)) => {
+                        writeln!(errors, "{error}").map_err(|e| e.to_string())?;
+                        failed = true;
+                    }
+                }
+            }
+            if input_closed && deferred.is_empty() && !active {
+                break;
+            }
+            let queued = if !active { deferred.pop_front() } else { None };
+            let (current_index, line) = if let Some(queued) = queued {
+                queued
+            } else {
+                if input_closed {
+                    std::thread::sleep(Duration::from_millis(20));
+                    continue;
+                }
+                let line = match input.receive() {
+                    Ok(line) => line,
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        input_closed = true;
+                        continue;
+                    }
+                };
+                let current_index = index;
+                index += 1;
+                (
+                    current_index,
+                    line.map_err(|error| format!("Cannot read PODxt session: {error}"))?,
+                )
+            };
             let Some(words) = shlex::split(&line) else {
-                writeln!(errors, "Line {}: invalid quoting.", index + 1)
+                writeln!(errors, "Line {}: invalid quoting.", current_index + 1)
                     .map_err(|e| e.to_string())?;
                 failed = true;
                 continue;
             };
             let words: Vec<_> = words.iter().map(String::as_str).collect();
             if words.is_empty() {
+                continue;
+            }
+            if active {
+                let (_, intercepted) = service(self, Some(&words), trace);
+                if let Some(intercepted) = intercepted {
+                    match intercepted {
+                        Ok(message) => crate::cli_output::write_output(
+                            &mut output,
+                            format_args!("{message}\n"),
+                        )?,
+                        Err((_, error)) => {
+                            writeln!(errors, "Line {}: {error}", current_index + 1)
+                                .map_err(|e| e.to_string())?;
+                            failed = true;
+                        }
+                    }
+                } else {
+                    deferred.push_back((current_index, line));
+                }
                 continue;
             }
             if words == ["quit"] && self.pending().is_empty() {
@@ -407,7 +861,8 @@ impl Session {
                     crate::cli_output::write_output(&mut output, format_args!("{message}\n"))?
                 }
                 Err((_, error)) => {
-                    writeln!(errors, "Line {}: {error}", index + 1).map_err(|e| e.to_string())?;
+                    writeln!(errors, "Line {}: {error}", current_index + 1)
+                        .map_err(|e| e.to_string())?;
                     failed = true;
                 }
             }
@@ -904,6 +1359,13 @@ impl Session {
         if matches!(send, Send::Undo) && matches!(&result, Err((Disposition::Cancelled, _))) {
             trace.podxt_action(PodxtAction::CancelLiveUndo, Disposition::Cancelled);
         }
+        if result
+            .as_ref()
+            .is_ok_and(|message| message == DIRECT_QUEUED)
+        {
+            send.record(&trace, Disposition::Queued);
+            return result;
+        }
         send.record(&trace, result_disposition(&result));
         trace.finished(result.is_ok());
         result
@@ -919,4 +1381,43 @@ fn result_disposition(result: &Result<String, CommandError>) -> Disposition {
     result
         .as_ref()
         .map_or_else(|(disposition, _)| *disposition, |_| Disposition::Applied)
+}
+
+#[cfg(test)]
+mod input_tests {
+    use super::*;
+
+    #[test]
+    fn a_second_session_reuses_the_same_injected_reader() {
+        let cell = OnceLock::new();
+        let (sender, receiver) = mpsc::channel();
+        let first = shared_lines(&cell, || receiver);
+        let second = shared_lines(&cell, || panic!("must not start a second reader"));
+        assert!(std::ptr::eq(first, second));
+        sender.send(Ok("first".into())).unwrap();
+        sender.send(Ok("second".into())).unwrap();
+        assert_eq!(first.lock().unwrap().recv().unwrap().unwrap(), "first");
+        assert_eq!(second.lock().unwrap().recv().unwrap().unwrap(), "second");
+    }
+
+    #[test]
+    fn quit_returns_while_input_producer_remains_open() {
+        let (send, receive) = mpsc::channel();
+        send.send(Ok("quit".into())).unwrap();
+        let mut session = Session::default();
+        let mut execute =
+            |_: &mut Session, _: Send<'_>, _: &Operation| -> Result<String, CommandError> {
+                panic!("quit does not execute a device operation")
+            };
+        session
+            .run(
+                LineSource::Script(receive),
+                Vec::new(),
+                Vec::new(),
+                &Operation::begin(Endpoint::Podxt),
+                (&mut execute, &mut |_, _, _| (false, None)),
+            )
+            .unwrap();
+        assert!(send.send(Ok("unused".into())).is_err());
+    }
 }

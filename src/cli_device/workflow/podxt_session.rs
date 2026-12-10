@@ -75,6 +75,34 @@ pub(in crate::cli_device) fn accept_live_initial(
 }
 
 #[cfg(all(feature = "usb", target_os = "linux"))]
+pub(in crate::cli_device) fn verify_live_reattachment(
+    editor: &mut EditSession,
+    location: &Location,
+    handle: &super::podxt_live::LiveHandle,
+) -> Result<(), Failure> {
+    let playing = editor
+        .playing
+        .as_mut()
+        .ok_or_else(|| Failure::refused("The Live buffer is no longer available."))?;
+    if &playing.attachment != location {
+        return Err(Failure::refused(
+            "The PODxt attachment changed during reattachment.",
+        ));
+    }
+    if playing.current.channel != handle.initial.channel {
+        playing.original = handle.initial.clone();
+        editor.drafts.set_history_baseline(&handle.initial);
+    } else if playing.current.packs != handle.initial.packs
+        || !crate::podxt_live_actions::restore::same_tone(&playing.current, &handle.initial)
+    {
+        editor.drafts.observe_playing_snapshot();
+    }
+    playing.current = handle.initial.clone();
+    playing.patch_models = None;
+    Ok(())
+}
+
+#[cfg(all(feature = "usb", target_os = "linux"))]
 pub(in crate::cli_device) fn prepare_live_direct(
     editor: &EditSession,
     send: Send<'_>,
