@@ -31,6 +31,8 @@ const EVIDENCE: PreparedPcmEvidence = PreparedPcmEvidence {
         instrument: ProductProfile::Variax600,
         record_send: RecordRoute::SendCleanGuitar,
         channel_map: ChannelMap { left: 0, right: 1 },
+        max_packet_in: 60,
+        max_packet_out: 60,
     },
 };
 const PARAMS: AlsaCaptureParams = AlsaCaptureParams {
