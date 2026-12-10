@@ -161,6 +161,7 @@ impl NativeLiveState {
         let Some(pending) = self.pending.as_mut() else {
             #[cfg(not(test))]
             if !editor.live
+                && editor.follow_context.is_none()
                 && let Some(live) = self.retained.take()
             {
                 self.handle = None;
@@ -795,6 +796,11 @@ pub fn run(args: &[OsString]) -> Result<(), super::CommandError> {
             let mut state = execute_state.borrow_mut();
             let failure = |failure: super::workflow::Failure| (Disposition::Failed, failure.detail);
             if matches!(send, Send::EnterLive) {
+                if let Some(handle) = state.handle.clone() {
+                    let message = workflow::live::send(session, Send::Recover, &handle, trace)?;
+                    state.follow_lost = false;
+                    return Ok(format!("{message} PODxt session is in Live mode."));
+                }
                 if let Some(old) = state.retained.take() {
                     state.handle = None;
                     old.close().map_err(failure)?;
@@ -809,6 +815,13 @@ pub fn run(args: &[OsString]) -> Result<(), super::CommandError> {
             }
             if matches!(send, Send::Direct(_) | Send::History(_)) && state.handle.is_some() {
                 return state.start_direct(session, send, trace);
+            }
+            if let Some(handle) = state.handle.clone() {
+                let result = workflow::live::send(session, send, &handle, trace);
+                if matches!(send, Send::Recover) && result.is_ok() {
+                    state.follow_lost = false;
+                }
+                return result;
             }
             if let Some(live) = state.retained.take() {
                 state.handle = None;

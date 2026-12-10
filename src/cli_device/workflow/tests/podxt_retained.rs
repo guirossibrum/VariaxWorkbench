@@ -74,6 +74,7 @@ struct RetainedFake {
     closes: Arc<AtomicUsize>,
     held: Mutex<Option<Hold>>,
     inject_notice: bool,
+    allow_unconsumed: bool,
     incoming: Arc<Mutex<VecDeque<Vec<u8>>>>,
 }
 
@@ -112,6 +113,7 @@ impl Backend for RetainedFake {
             incoming: Arc::clone(&self.incoming),
         };
         let closes = Arc::clone(&self.closes);
+        let allow_unconsumed = self.allow_unconsumed;
         podxt_live::with_owned_link(
             AttachmentKey {
                 path: location.path.clone(),
@@ -125,7 +127,7 @@ impl Backend for RetainedFake {
             || false,
             || Ok(()),
             move |wire| {
-                assert!(wire.steps.is_empty());
+                assert!(allow_unconsumed || wire.steps.is_empty());
                 closes.fetch_add(1, Ordering::SeqCst);
                 Ok(())
             },
@@ -175,6 +177,7 @@ fn cli_live_selection_reuses_one_verified_link_and_closes_once() {
         closes: Arc::new(AtomicUsize::new(0)),
         held: Mutex::new(None),
         inject_notice: false,
+        allow_unconsumed: false,
         incoming: Arc::default(),
     };
     let trace = Trace::begin(Endpoint::Podxt);
@@ -223,6 +226,7 @@ fn cli_live_refuses_unknown_unit_before_opening() {
         closes: Arc::new(AtomicUsize::new(0)),
         held: Mutex::new(None),
         inject_notice: false,
+        allow_unconsumed: false,
         incoming: Arc::default(),
     };
     let trace = Trace::begin(Endpoint::Podxt);
@@ -254,6 +258,7 @@ fn stale_live_read_uses_synchronous_direct_path_without_extra_messages() {
         closes: Arc::new(AtomicUsize::new(0)),
         held: Mutex::new(None),
         inject_notice: true,
+        allow_unconsumed: false,
         incoming: Arc::default(),
     };
     let trace = Trace::begin(Endpoint::Podxt);
@@ -312,6 +317,7 @@ fn follow_notice_between_commands_updates_the_next_direct_edit() {
         closes: Arc::new(AtomicUsize::new(0)),
         held: Mutex::new(None),
         inject_notice: false,
+        allow_unconsumed: false,
         incoming: Arc::clone(&incoming),
     };
     let trace = Trace::begin(Endpoint::Podxt);
@@ -367,6 +373,7 @@ fn physical_channel_notice_without_a_session_library_invalidates_the_playing_buf
         closes: Arc::new(AtomicUsize::new(0)),
         held: Mutex::new(None),
         inject_notice: false,
+        allow_unconsumed: false,
         incoming: Arc::clone(&incoming),
     };
     let trace = Trace::begin(Endpoint::Podxt);
@@ -424,6 +431,7 @@ fn follow_merge_notice_uses_the_shared_read_before_the_next_edit() {
         closes: Arc::new(AtomicUsize::new(0)),
         held: Mutex::new(None),
         inject_notice: false,
+        allow_unconsumed: false,
         incoming: Arc::clone(&incoming),
     };
     let trace = Trace::begin(Endpoint::Podxt);
@@ -484,6 +492,7 @@ fn physical_save_follow_uses_the_shared_addressed_read_and_window() {
         closes: Arc::new(AtomicUsize::new(0)),
         held: Mutex::new(None),
         inject_notice: false,
+        allow_unconsumed: false,
         incoming: Arc::clone(&incoming),
     };
     let trace = Trace::begin(Endpoint::Podxt);
@@ -548,6 +557,7 @@ fn physical_save_can_restore_a_selection_invalidated_by_channel_change() {
         closes: Arc::new(AtomicUsize::new(0)),
         held: Mutex::new(None),
         inject_notice: false,
+        allow_unconsumed: false,
         incoming: Arc::clone(&incoming),
     };
     let trace = Trace::begin(Endpoint::Podxt);
@@ -629,6 +639,7 @@ fn second_save_during_follow_read_prevents_stale_slot_publication() {
         closes: Arc::new(AtomicUsize::new(0)),
         held: Mutex::new(Some((held, None))),
         inject_notice: false,
+        allow_unconsumed: false,
         incoming: Arc::clone(&incoming),
     };
     let trace = Trace::begin(Endpoint::Podxt);
@@ -695,6 +706,7 @@ fn quit_cancels_a_held_follow_read_before_checked_release() {
         closes: Arc::new(AtomicUsize::new(0)),
         held: Mutex::new(Some((held, Some(started)))),
         inject_notice: false,
+        allow_unconsumed: false,
         incoming: Arc::clone(&incoming),
     };
     let trace = Trace::begin(Endpoint::Podxt);
@@ -812,6 +824,7 @@ fn pending_undo_while_held(cancel: bool) {
         closes: Arc::new(AtomicUsize::new(0)),
         held: Mutex::new(None),
         inject_notice: false,
+        allow_unconsumed: false,
         incoming: Arc::default(),
     };
     let trace = Trace::begin(Endpoint::Podxt);
@@ -898,6 +911,7 @@ fn cli_lines_can_request_and_cancel_undo_during_a_held_send() {
         closes: Arc::new(AtomicUsize::new(0)),
         held: Mutex::new(Some((held, None))),
         inject_notice: false,
+        allow_unconsumed: false,
         incoming: Arc::default(),
     };
     let trace = Trace::begin(Endpoint::Podxt);
@@ -961,4 +975,292 @@ fn cli_lines_can_request_and_cancel_undo_during_a_held_send() {
         },
     )
     .unwrap();
+}
+
+#[test]
+fn retained_live_apply_and_recover_use_one_receiver_and_gui_wire_order() {
+    let mut steps = super::podxt_sessions::apply_script(64, 55);
+    let mut recovery = podxt_edits::snapshot(0);
+    recovery[2] = podxt_edits::dump(64, 0);
+    recovery[2].1.as_mut().unwrap()[39 + 14] = 55;
+    steps.extend(recovery);
+    let fake = RetainedFake {
+        steps: Mutex::new(Some(steps)),
+        opens: AtomicUsize::new(0),
+        closes: Arc::new(AtomicUsize::new(0)),
+        held: Mutex::new(None),
+        inject_notice: false,
+        allow_unconsumed: false,
+        incoming: Arc::default(),
+    };
+    let trace = Trace::begin(Endpoint::Podxt);
+    podxt_session::with_live_session(
+        None,
+        &trace,
+        || Ok(fixture()),
+        &fake,
+        |handle, location| {
+            let mut editor = crate::cli_device::podxt_session::Session::default();
+            editor
+                .command(&["enter-live", "--yes"], &trace, |editor, _, _| {
+                    Ok(podxt_session::accept_live_initial(editor, location, handle))
+                })
+                .map_err(|(_, message)| Failure::refused(message))?;
+            editor
+                .command(&["enter-edit"], &trace, |_, _, _| panic!("edit is local"))
+                .map_err(|(_, message)| Failure::refused(message))?;
+            editor
+                .command(
+                    &["stage", "drive", "64", "bass", "55"],
+                    &trace,
+                    |_, _, _| panic!("stage is local"),
+                )
+                .map_err(|(_, message)| Failure::refused(message))?;
+            editor
+                .command(
+                    &["apply", "--yes", "--confirm"],
+                    &trace,
+                    |editor, send, trace| podxt_session::live::send(editor, send, handle, trace),
+                )
+                .map_err(|(_, message)| Failure::refused(message))?;
+            assert!(editor.targets.is_empty());
+            editor
+                .command(&["recover", "--yes"], &trace, |editor, send, trace| {
+                    podxt_session::live::send(editor, send, handle, trace)
+                })
+                .map_err(|(_, message)| Failure::refused(message))?;
+            assert!(editor.playing.is_some());
+            assert_eq!(fake.closes.load(Ordering::SeqCst), 0);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(fake.opens.load(Ordering::SeqCst), 1);
+    assert_eq!(fake.closes.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn retained_patch_send_and_get_use_gui_exchange_order_on_one_receiver() {
+    use crate::podxt_edit_buffer as patch;
+    let manual = crate::pod_preset::PodTone::new_podxt_tone("Manual").unwrap();
+    let sent = patch::encode(&manual).unwrap();
+    let input = podxt_edits::dump(40, 0).1.unwrap();
+    let buffer = podxt::EditBuffer::parse(input.clone()).unwrap();
+    let payload = podxt::TonePayload::from_dump(&buffer).unwrap();
+    let (incoming, _) = patch::decode_get(&payload, Some(podxt::Packs(4))).unwrap();
+    let followup = patch::get_followup(&incoming, Some(&manual), true).unwrap();
+    let mut steps = podxt_edits::snapshot(0);
+    steps.extend([
+        podxt_edits::identity(),
+        (sent.edit_dump().raw, None),
+        podxt_edits::identity(),
+        (PodxtRequest::EditBuffer.bytes(), Some(input)),
+        podxt_edits::identity(),
+        (followup.edit_dump().raw, None),
+    ]);
+    let fake = RetainedFake {
+        steps: Mutex::new(Some(steps)),
+        opens: AtomicUsize::new(0),
+        closes: Arc::new(AtomicUsize::new(0)),
+        held: Mutex::new(None),
+        inject_notice: false,
+        allow_unconsumed: false,
+        incoming: Arc::default(),
+    };
+    let trace = Trace::begin(Endpoint::Podxt);
+    podxt_session::with_live_session(
+        None,
+        &trace,
+        || Ok(fixture()),
+        &fake,
+        |handle, location| {
+            let mut editor = crate::cli_device::podxt_session::Session::default();
+            podxt_session::accept_live_initial(&mut editor, location, handle);
+            editor.manual = Some(manual);
+            for command in ["send-edit-buffer", "get-edit-buffer"] {
+                editor
+                    .command(
+                        &[command, "--yes", "--confirm"],
+                        &trace,
+                        |editor, send, trace| {
+                            podxt_session::live::send(editor, send, handle, trace)
+                        },
+                    )
+                    .map_err(|(_, message)| Failure::refused(message))?;
+            }
+            assert_eq!(fake.closes.load(Ordering::SeqCst), 0);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(fake.opens.load(Ordering::SeqCst), 1);
+    assert_eq!(fake.closes.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn retained_whole_tone_uses_gui_sequence_and_keeps_the_link() {
+    let folder = tempfile::tempdir().unwrap();
+    let backup = super::store::backup(folder.path());
+    let slot = crate::families::podxt::parse_channel("5B").unwrap();
+    let mut steps = podxt_edits::snapshot(0);
+    let packs = steps[3].clone();
+    let current = podxt_edits::dump(40, 0).1.unwrap();
+    steps.extend([
+        podxt_edits::identity(),
+        podxt_edits::channel(),
+        podxt_edits::dump(40, 0),
+        packs,
+        (
+            PodxtRequest::Stored(slot).bytes(),
+            Some(super::store::tone()),
+        ),
+        podxt_edits::channel(),
+        (current, None),
+        podxt_edits::dump(40, 0),
+        podxt_edits::channel(),
+    ]);
+    let fake = RetainedFake {
+        steps: Mutex::new(Some(steps)),
+        opens: AtomicUsize::new(0),
+        closes: Arc::new(AtomicUsize::new(0)),
+        held: Mutex::new(None),
+        inject_notice: false,
+        allow_unconsumed: false,
+        incoming: Arc::default(),
+    };
+    let trace = Trace::begin(Endpoint::Podxt);
+    podxt_session::with_live_session(
+        None,
+        &trace,
+        || Ok(fixture()),
+        &fake,
+        |handle, location| {
+            let mut editor = crate::cli_device::podxt_session::Session::default();
+            podxt_session::accept_live_initial(&mut editor, location, handle);
+            // The public command remains switch-closed. Exercise its transport with
+            // the same injected verified backup used by the existing offline test.
+            podxt_session::live::send(
+                &mut editor,
+                crate::cli_device::podxt_session::Send::WholeTone {
+                    backup: backup.to_str().unwrap(),
+                    replay: false,
+                },
+                handle,
+                &trace,
+            )
+            .map_err(|(_, message)| Failure::refused(message))?;
+            assert_eq!(fake.closes.load(Ordering::SeqCst), 0);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(fake.opens.load(Ordering::SeqCst), 1);
+    assert_eq!(fake.closes.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn retained_draft_replay_sends_the_gui_single_frame() {
+    use crate::{cli_device::podxt_session::Send, podxt_live_drafts::SessionDraft};
+    let folder = tempfile::tempdir().unwrap();
+    let backup = super::store::backup(folder.path());
+    let slot = crate::families::podxt::parse_channel("5B").unwrap();
+    let draft = podxt::EditBuffer::parse(podxt_edits::dump(64, 0).1.unwrap()).unwrap();
+    let payload = podxt::TonePayload::from_dump(&draft).unwrap();
+    let mut steps = podxt_edits::snapshot(0);
+    steps.push((payload.edit_dump().raw, None));
+    let fake = RetainedFake {
+        steps: Mutex::new(Some(steps)),
+        opens: AtomicUsize::new(0),
+        closes: Arc::new(AtomicUsize::new(0)),
+        held: Mutex::new(None),
+        inject_notice: false,
+        allow_unconsumed: false,
+        incoming: Arc::default(),
+    };
+    let trace = Trace::begin(Endpoint::Podxt);
+    podxt_session::with_live_session(
+        None,
+        &trace,
+        || Ok(fixture()),
+        &fake,
+        |handle, location| {
+            let mut editor = crate::cli_device::podxt_session::Session::default();
+            podxt_session::accept_live_initial(&mut editor, location, handle);
+            editor.drafts.attached.insert(
+                slot.address(),
+                SessionDraft {
+                    payload,
+                    imported: false,
+                },
+            );
+            podxt_session::live::send(
+                &mut editor,
+                Send::WholeTone {
+                    backup: backup.to_str().unwrap(),
+                    replay: true,
+                },
+                handle,
+                &trace,
+            )
+            .map_err(|(_, message)| Failure::refused(message))?;
+            assert_eq!(fake.closes.load(Ordering::SeqCst), 0);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(fake.opens.load(Ordering::SeqCst), 1);
+    assert_eq!(fake.closes.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn retained_control_does_not_publish_a_stale_result_after_a_channel_notice() {
+    use crate::cli_device::podxt_session::Send;
+    use podxt::{LiveTarget, Target};
+    let (release, held) = std::sync::mpsc::channel();
+    let (started, started_rx) = std::sync::mpsc::channel();
+    let incoming = Arc::<Mutex<VecDeque<Vec<u8>>>>::default();
+    let fake = RetainedFake {
+        steps: Mutex::new(Some(podxt_edits::write_script(64))),
+        opens: AtomicUsize::new(0),
+        closes: Arc::new(AtomicUsize::new(0)),
+        held: Mutex::new(Some((held, Some(started)))),
+        inject_notice: false,
+        allow_unconsumed: true,
+        incoming: Arc::clone(&incoming),
+    };
+    let trace = Trace::begin(Endpoint::Podxt);
+    podxt_session::with_live_session(
+        None,
+        &trace,
+        || Ok(fixture()),
+        &fake,
+        |handle, location| {
+            let mut editor = crate::cli_device::podxt_session::Session::default();
+            podxt_session::accept_live_initial(&mut editor, location, handle);
+            let inject = std::thread::spawn(move || {
+                started_rx.recv().unwrap();
+                incoming.lock().unwrap().push_back(vec![0xc0, 18]);
+                release.send(()).unwrap();
+            });
+            let result = podxt_session::live::send(
+                &mut editor,
+                Send::Control {
+                    target: LiveTarget::Basic(
+                        Control::Drive,
+                        Target::Value(Value::new(64).unwrap()),
+                    ),
+                    tap: false,
+                },
+                handle,
+                &trace,
+            );
+            inject.join().unwrap();
+            assert!(result.is_err(), "{result:?}");
+            assert!(editor.playing.is_none(), "{result:?}");
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(fake.opens.load(Ordering::SeqCst), 1);
+    assert_eq!(fake.closes.load(Ordering::SeqCst), 1);
 }
