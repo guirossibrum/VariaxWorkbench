@@ -1155,14 +1155,25 @@ For the ordinary PODxt live stage, use `history undo --yes --confirm`,
 `history revert-to-original --yes --confirm` in the device edit session.
 The session restores changed controls through the direct encoder. Model
 changes use their ordinary merge and keep amp defaults off during restoration.
-The session processes commands synchronously: its `--cancel` declines an Undo
-before it starts and cannot cancel a queued Undo during an in-flight direct
-send. The CLI does not currently cancel an in-flight Undo.
+On Linux, a pending `history undo` can be requested or cancelled while a
+direct send is in flight. On macOS, commands remain synchronous and `--cancel`
+declines an Undo only before it starts. Neither route cancels an Undo that has
+already begun sending.
+
+Linux Live also applies observed controller notices and the same notification
+reads as the editor. When a physical channel change has no session library
+image, it invalidates the playing tone; use `recover --yes` before editing.
+
+On Linux, other Live commands release the retained route with a checked close,
+run their existing one-shot operation, and verify a reattachment. The session
+reports that handoff. [#596](https://github.com/guirossibrum/VariaxWorkbench/issues/596)
+tracks routing those commands through the retained receiver with the GUI's
+operation order.
 
 | Action | Temporary exemption | Tracking |
 | --- | --- | --- |
-| Request PODxt Undo during an in-flight direct send | The CLI processes one line at a time; `history undo` typed during a send runs after it completes and restores the same value. [Owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/317#issuecomment-7497600573). | [#556](https://github.com/guirossibrum/VariaxWorkbench/issues/556) tracks in-flight Undo and removal of this exemption. |
-| Cancel pending PODxt Undo during an in-flight direct send | The CLI processes one line at a time and cannot accept cancellation during a send. [Owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/556#issuecomment-7493724285). | [#556](https://github.com/guirossibrum/VariaxWorkbench/issues/556) tracks in-flight Undo and cancellation and removal of this exemption. |
+| Request PODxt Undo during an in-flight direct send | On macOS, `history undo` typed during a send runs after it completes. Linux accepts it while the retained send is in flight. [Owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/317#issuecomment-7497600573). | [#595](https://github.com/guirossibrum/VariaxWorkbench/issues/595) tracks the macOS retained route and removal of this exemption. |
+| Cancel pending PODxt Undo during an in-flight direct send | On macOS, the CLI cannot accept cancellation during a send. Linux accepts cancellation while the retained send is in flight. [Owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/556#issuecomment-7493724285). | [#595](https://github.com/guirossibrum/VariaxWorkbench/issues/595) tracks the macOS retained route and removal of this exemption. |
 
 Enter Live or Recover reads a new baseline. The GUI also resets the addressed
 channel’s history after a fresh read or verified store. The staged Locker has

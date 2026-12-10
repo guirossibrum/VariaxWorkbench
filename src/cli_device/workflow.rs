@@ -1,9 +1,5 @@
 pub(super) mod podxt_edit;
 #[cfg(all(feature = "usb", target_os = "linux"))]
-#[allow(
-    dead_code,
-    reason = "The CLI Live command will use this in #556 phase 2b-ii-b1b."
-)]
 pub(in crate::cli_device) mod podxt_live;
 pub(super) mod podxt_session;
 
@@ -131,10 +127,6 @@ pub(super) trait Backend {
         None
     }
     #[cfg(all(feature = "usb", target_os = "linux"))]
-    #[allow(
-        dead_code,
-        reason = "The CLI Live command will use this in #556 phase 2b-ii-b1b."
-    )]
     fn with_podxt_live<T>(
         &self,
         _lease: &Self::Lease,

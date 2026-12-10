@@ -6,6 +6,118 @@ use std::time::Duration;
 pub mod linked_variax;
 pub mod restore;
 
+/// Keep the latest queued short program change and later controls, as Follow does.
+pub fn retain_latest_follow_channel(
+    notices: &mut std::collections::VecDeque<(
+        std::time::Instant,
+        line6_devices::family::podxt::FollowNotice,
+    )>,
+) {
+    use line6_devices::family::podxt::FollowNotice;
+    let latest = notices
+        .iter()
+        .take_while(|(_, notice)| {
+            matches!(
+                notice,
+                FollowNotice::Channel(_) | FollowNotice::Controller(..)
+            )
+        })
+        .enumerate()
+        .filter_map(|(index, (_, notice))| {
+            matches!(notice, FollowNotice::Channel(_)).then_some(index)
+        })
+        .last();
+    if let Some(index) = latest {
+        notices.drain(..index);
+    }
+}
+
+// Switch path: PODxt Live notification reads including post-save re-read
+// Owner decision 2026-11-29 (#438): enable Line 6 Edit notification reads on
+// the checked receiver, including the post-save re-read.
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+pub const NOTIFICATION_READS_APPROVED: bool = true;
+
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+pub fn notification_request<L: line6_devices::session::Link>(
+    approved: bool,
+    session: &mut line6_devices::session::Session<'_, L>,
+    request: line6_devices::family::podxt::FollowRead,
+    stop: &std::sync::atomic::AtomicBool,
+    pending: &std::sync::atomic::AtomicBool,
+    mut publish: impl FnMut(line6_devices::family::podxt::FollowNotice),
+) -> Result<line6_devices::family::podxt::ReadUpdate, String> {
+    use std::sync::atomic::Ordering;
+    if !approved {
+        return Err("PODxt notification reads await the owner's first rig test.".into());
+    }
+    let cancelled = || stop.load(Ordering::Acquire);
+    run_if_unlocked(Gate::OsDiscovery, || {
+        run_if_unlocked(Gate::CurrentSettingsRead, || {
+            let mut read = || {
+                if pending.load(Ordering::Acquire) {
+                    return Err(crate::device_stream::PODXT_PENDING_REPLY.into());
+                }
+                if cancelled() {
+                    return Err("PODxt Live operation cancelled.".into());
+                }
+                let mut outstanding = false;
+                let result = line6_devices::family::podxt::read_follow_notification(
+                    session,
+                    request,
+                    cancelled,
+                    &mut outstanding,
+                    |notice, _| publish(notice),
+                );
+                if outstanding {
+                    pending.store(true, Ordering::Release);
+                }
+                result
+            };
+            if matches!(request, line6_devices::family::podxt::FollowRead::Saved(_)) {
+                run_if_unlocked(Gate::FullBackupRead, read)
+            } else {
+                read()
+            }
+        })
+    })
+}
+
+/// Apply a physical PODxt controller notice using the editor's Follow rules.
+#[cfg(feature = "usb")]
+pub fn apply_follow_controller(
+    tone: &mut line6_devices::family::podxt::EditBuffer,
+    number: u8,
+    value: u8,
+) {
+    if number > 127 || value > 127 {
+        return;
+    }
+    if number == 1 {
+        // The original Tweak handler applies the mapped control directly,
+        // preserving NOTE even when the destination is a timing control.
+        if let Some((primary, low)) = crate::pod_preset::followed_tweak_ccs(tone) {
+            if let Some(low) = low {
+                let raw = (16_383.0 * (f32::from(value) / 127.0)) as u16;
+                tone.raw[39 + usize::from(primary)] = (raw >> 7) as u8;
+                tone.raw[39 + usize::from(low)] = (raw & 127) as u8;
+            } else {
+                tone.raw[39 + usize::from(primary)] = value;
+            }
+        }
+        return;
+    }
+    let number = if number == 11 { 12 } else { number };
+    if let Some(byte) = tone.raw.get_mut(39 + usize::from(number)) {
+        *byte = value;
+    }
+    match number {
+        29 | 61 => tone.raw[39 + 51] = 0,
+        30 | 62 => tone.raw[39 + 31] = 0,
+        _ => {}
+    }
+}
+
 // Switch path: PODxt Live diagnostic whole-tone Resend
 // Resend is a diagnostics workflow outside Line 6 Edit.
 const WHOLE_TONE_SEND_APPROVED: bool = false;

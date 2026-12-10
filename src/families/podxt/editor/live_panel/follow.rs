@@ -2,6 +2,8 @@ use super::*;
 use detection::SaveListener;
 use line6_devices::session::{PodxtFollowMode, RouteClass};
 use podxt::EditorBuffer;
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+use variax_workbench::podxt_live_actions::{NOTIFICATION_READS_APPROVED, notification_request};
 
 #[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
 const SCOPED_ROUTE: RouteClass = RouteClass::Unspecified;
@@ -381,12 +383,6 @@ fn platform_follow(
     Ok(Outcome::Stopped)
 }
 
-// Switch path: PODxt Live notification reads including post-save re-read
-// Owner decision 2026-11-29 (#438): enable Line 6 Edit notification reads on
-// the checked receiver, including the post-save re-read.
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
-const NOTIFICATION_READS_APPROVED: bool = true;
-
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 pub(super) fn notification_reads_approved() -> bool {
     NOTIFICATION_READS_APPROVED
@@ -534,42 +530,6 @@ impl NotificationRead {
                 )
             })
     }
-}
-
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
-fn notification_request<L: Link>(
-    approved: bool,
-    session: &mut MidiSession<'_, L>,
-    request: podxt::FollowRead,
-    stop: &AtomicBool,
-    pending: &AtomicBool,
-    mut publish: impl FnMut(podxt::FollowNotice),
-) -> Result<ReadUpdate, String> {
-    if !approved {
-        return Err("PODxt notification reads await the owner's first rig test.".into());
-    }
-    let cancelled = || stop.load(Ordering::Acquire);
-    hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
-        hardware_gates::run_if_unlocked(Gate::CurrentSettingsRead, || {
-            let mut read = || {
-                check_session_admission(cancelled, pending)?;
-                track_reply(pending, |outstanding| {
-                    podxt::read_follow_notification(
-                        session,
-                        request,
-                        cancelled,
-                        outstanding,
-                        |notice, _| publish(notice),
-                    )
-                })
-            };
-            if matches!(request, podxt::FollowRead::Saved(_)) {
-                hardware_gates::run_if_unlocked(Gate::FullBackupRead, read)
-            } else {
-                read()
-            }
-        })
-    })
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

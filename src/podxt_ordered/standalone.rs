@@ -25,12 +25,31 @@ pub struct StandaloneIngress {
 
 impl StandaloneIngress {
     pub fn new(trace: Operation) -> Self {
+        let state = SaveState {
+            follow_wake: Some(Arc::new(|| {})),
+            ..SaveState::default()
+        };
         Self {
-            state: Mutex::default(),
+            state: Mutex::new(state),
             trace,
             ordered: DispatchFor::default(),
             pending_reply: AtomicBool::new(false),
         }
+    }
+
+    /// Drain notices observed by this retained route in arrival order.
+    pub fn take_follow(
+        &self,
+    ) -> std::collections::VecDeque<(
+        std::time::Instant,
+        line6_devices::family::podxt::FollowNotice,
+    )> {
+        std::mem::take(&mut self.state.lock().expect("PODxt save ingress").follow)
+    }
+
+    pub fn follows_stream(&self) -> bool {
+        let state = self.state.lock().expect("PODxt save ingress");
+        state.listener.is_some_and(|window| state.observes(window))
     }
 
     pub fn begin(self: &Arc<Self>) -> SaveListener<Self> {
@@ -42,9 +61,12 @@ impl StandaloneIngress {
     pub fn run_verified_live<L, Cancel, Yield, Verify, Finish>(
         self: &Arc<Self>,
         attachment: &AttachmentKey,
-        mut link: L,
+        link: L,
         lifecycle: RetainedLifecycle<Cancel, Yield, Verify, Finish>,
-        ready: impl FnOnce(line6_devices::family::podxt::EditorBuffer) -> Result<(), String>,
+        ready: impl FnOnce(
+            line6_devices::family::podxt::EditorBuffer,
+            Option<super::ChannelGeneration>,
+        ) -> Result<(), String>,
     ) -> Result<(), String>
     where
         L: Link,
@@ -54,7 +76,7 @@ impl StandaloneIngress {
         Finish: FnOnce(L) -> Result<(), String>,
     {
         use crate::hardware_gates::{Gate, PodxtEditorRead, run_if_unlocked};
-        use line6_devices::{family::podxt, session::Session};
+        use line6_devices::{family::podxt, session::Quiet};
         use std::sync::atomic::Ordering;
 
         let RetainedLifecycle {
@@ -63,8 +85,16 @@ impl StandaloneIngress {
             revalidate,
             finish,
         } = lifecycle;
-        let mut outstanding = false;
-        let prepare = || -> Result<_, String> {
+        let saves = self.begin();
+        let receiver = ReceiverFor {
+            attachment,
+            dispatch: &self.ordered,
+            saves: &saves,
+            pending_reply: &self.pending_reply,
+        };
+        let initial_buffer = std::cell::RefCell::new(None);
+        let mut ready = Some(ready);
+        let mut initial = |session: &mut line6_devices::session::Session<'_, &mut dyn Link>| {
             if self.pending_reply.load(Ordering::Acquire) {
                 return Err(
                     "An earlier PODxt reply may still be pending. Reconnect the PODxt Live.".into(),
@@ -72,46 +102,57 @@ impl StandaloneIngress {
             }
             run_if_unlocked(Gate::CurrentSettingsRead, || {
                 revalidate()?;
-                let proof = super::verify_receiver(&mut link, attachment, || {
-                    cancelled() || yield_requested()
-                })?;
                 let mut trace = self.trace.clone();
-                let mut session = Session::new(&mut link, &PodxtEditorRead, &mut trace);
-                session.log_packets = false;
-                let buffer = podxt::get_editor_buffer_after_identity(
-                    &mut session,
-                    attachment,
-                    &proof,
-                    || cancelled() || yield_requested(),
-                    &mut outstanding,
-                )?;
+                let proof = session.exchange(&super::ReceiverIdentity, &mut Quiet, |session| {
+                    podxt::verify_editor_identity(session, attachment.clone(), || {
+                        cancelled() || yield_requested()
+                    })
+                })?;
+                let generation = self.ordered.capture_owner_generation(attachment);
+                let mut outstanding = false;
+                let buffer = session.exchange(&PodxtEditorRead, &mut trace, |session| {
+                    podxt::get_editor_buffer_after_identity(
+                        session,
+                        attachment,
+                        &proof,
+                        || cancelled() || yield_requested(),
+                        &mut outstanding,
+                    )
+                });
+                if outstanding {
+                    self.pending_reply.store(true, Ordering::Release);
+                }
+                let buffer = buffer?;
                 revalidate()?;
-                ready(buffer)?;
-                Ok(proof)
+                *initial_buffer.borrow_mut() = Some((buffer, generation));
+                Ok(())
             })
         };
-        match prepare() {
-            Ok(proof) => self.run_retained(
-                (attachment, &proof),
-                link,
-                cancelled,
-                yield_requested,
-                revalidate,
-                finish,
-            ),
-            Err(error) => {
+        let mut publish = || {
+            let (buffer, generation) = initial_buffer
+                .borrow_mut()
+                .take()
+                .expect("successful initial hook supplies a buffer");
+            let generation = (generation == self.ordered.capture_owner_generation(attachment))
+                .then_some(generation);
+            ready.take().expect("initial readiness runs once")(buffer, generation)
+        };
+        receiver.run_unaccompanied_with_ready(
+            link,
+            &cancelled,
+            &yield_requested,
+            &revalidate,
+            |link| {
                 let start = std::time::Instant::now();
                 let release = finish(link);
                 self.trace.checked_release(release.is_ok(), start.elapsed());
-                if outstanding || release.is_err() {
+                if release.is_err() {
                     self.pending_reply.store(true, Ordering::Release);
                 }
-                match release {
-                    Ok(()) => Err(error),
-                    Err(cleanup) => Err(format!("{error} Checked release also failed: {cleanup}")),
-                }
-            }
-        }
+                release
+            },
+            Some((&mut initial, Some(&mut publish))),
+        )
     }
 
     /// Drive an already-open exact link under its caller-owned rig lease.
@@ -241,6 +282,15 @@ mod tests {
 
     #[test]
     fn live_start_reads_once_before_offering_and_uses_one_checked_link() {
+        live_start(false);
+    }
+
+    #[test]
+    fn live_start_drops_direct_binding_when_control_changes_during_read() {
+        live_start(true);
+    }
+
+    fn live_start(inject_notice: bool) {
         use crate::hardware_gates::PodxtEditorWrite;
         use crate::podxt_ordered::AfterExchange;
         use line6_devices::{
@@ -259,6 +309,7 @@ mod tests {
             reply: Option<Vec<u8>>,
             writes: Vec<Vec<u8>>,
             now: Duration,
+            inject_notice: bool,
         }
         impl Link for Scripted {
             fn path(&self) -> Path {
@@ -273,6 +324,10 @@ mod tests {
             }
             fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
                 self.now += wait;
+                if self.inject_notice && self.steps.len() == 3 && self.reply.is_some() {
+                    self.inject_notice = false;
+                    return Ok(Some(vec![0xb0, 7, 64]));
+                }
                 if self.reply.is_none() {
                     std::thread::sleep(wait.min(Duration::from_millis(1)));
                 }
@@ -344,6 +399,7 @@ mod tests {
                         reply: None,
                         writes: Vec::new(),
                         now: Duration::ZERO,
+                        inject_notice,
                     },
                     RetainedLifecycle {
                         cancelled: || false,
@@ -356,28 +412,49 @@ mod tests {
                             Ok(())
                         },
                     },
-                    move |buffer| {
-                        assert!(!ready_ingress.ordered.ready(&ready_key));
+                    move |buffer, generation| {
+                        assert!(ready_ingress.ordered.ready(&ready_key));
                         assert_eq!(buffer.channel.index(), 17);
-                        ready.send(()).unwrap();
+                        assert_eq!(generation.is_none(), inject_notice);
+                        let notices = ready_ingress.take_follow();
+                        if inject_notice {
+                            assert!(notices.iter().any(|(_, notice)| matches!(
+                                notice,
+                                line6_devices::family::podxt::FollowNotice::Controller(7, 64)
+                            )));
+                        } else {
+                            assert!(notices.is_empty());
+                        }
+                        ready.send(generation).unwrap();
                         Ok(())
                     },
                 )
             }
         });
-        wait_ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        let generation = wait_ready.recv_timeout(Duration::from_secs(5)).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         while !ingress.ordered.ready(&attachment) {
             assert!(Instant::now() < deadline, "receiver was not offered");
             std::thread::yield_now();
         }
-        let ticket = ingress
-            .ordered
-            .submit_retained_nonblocking(&attachment, PodxtEditorWrite, None, |session, _| {
-                session.send(PodxtRequest::Set(Control::Drive, Value::new(64).unwrap()))?;
-                Ok(AfterExchange::Release(()))
-            })
-            .expect("receiver offered");
+        let operation = |session: &mut line6_devices::session::Session<'_, &mut dyn Link>,
+                         _: &SaveListener<StandaloneIngress>| {
+            session.send(PodxtRequest::Set(Control::Drive, Value::new(64).unwrap()))?;
+            Ok(AfterExchange::Release(()))
+        };
+        let ticket = if let Some(generation) = generation {
+            ingress
+                .ordered
+                .submit_guarded_retained(generation, PodxtEditorWrite, None, operation)
+        } else {
+            ingress.ordered.submit_retained_nonblocking(
+                &attachment,
+                PodxtEditorWrite,
+                None,
+                operation,
+            )
+        }
+        .expect("receiver offered");
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             match ticket.try_result() {

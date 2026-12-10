@@ -20,6 +20,248 @@ pub(in crate::cli_device) struct Playing {
     patch_models: Option<crate::pod_preset::PodTone>,
 }
 
+/// Acquire the same discovered attachment and rig lease used by one-shot work,
+/// and keep them for one Linux Live input session.
+#[cfg(all(feature = "usb", target_os = "linux"))]
+pub(in crate::cli_device) fn with_live_session<B: Backend, T>(
+    unit: Option<&str>,
+    trace: &Trace,
+    inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
+    backend: &B,
+    session: impl FnOnce(&super::podxt_live::LiveHandle, Location) -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    run_if_unlocked(Gate::CurrentSettingsRead, || {
+        let bridges = discover(trace, inventory)?;
+        let candidates = list(&bridges).units;
+        let index = select_units(Some(DeviceFamily::PodXt), unit, &candidates)?[0];
+        let bridge = crate::cli_device::bridge_for(&bridges, index);
+        Ok(trace.observe_device(|| {
+            let location = bridge.location.as_ref().ok_or_else(|| {
+                Failure::refused(
+                    bridge
+                        .detail
+                        .as_deref()
+                        .unwrap_or("Device route unavailable."),
+                )
+            })?;
+            let lease = backend.begin()?;
+            backend.with_podxt_live(&lease, location, trace, |handle| {
+                session(handle, location.clone())
+            })
+        }))
+    })
+    .map_err(Failure::refused)?
+}
+
+#[cfg(all(feature = "usb", target_os = "linux"))]
+pub(in crate::cli_device) fn accept_live_initial(
+    editor: &mut EditSession,
+    location: Location,
+    handle: &super::podxt_live::LiveHandle,
+) -> String {
+    let buffer = handle.initial.clone();
+    let channel = buffer.channel.label();
+    editor.follow_context = Some((location.clone(), buffer.packs));
+    editor.drafts.set_history_baseline(&buffer);
+    editor.playing = Some(Playing {
+        attachment: location,
+        original: buffer.clone(),
+        current: buffer,
+        patch_models: None,
+    });
+    if !editor.manual_dirty {
+        editor.manual = None;
+    }
+    format!("{channel}: playing tone read. PODxt session is in Live mode.")
+}
+
+#[cfg(all(feature = "usb", target_os = "linux"))]
+pub(in crate::cli_device) fn verify_live_reattachment(
+    editor: &mut EditSession,
+    location: &Location,
+    handle: &super::podxt_live::LiveHandle,
+) -> Result<(), Failure> {
+    let playing = editor
+        .playing
+        .as_mut()
+        .ok_or_else(|| Failure::refused("The Live buffer is no longer available."))?;
+    if &playing.attachment != location {
+        return Err(Failure::refused(
+            "The PODxt attachment changed during reattachment.",
+        ));
+    }
+    if playing.current.channel != handle.initial.channel {
+        playing.original = handle.initial.clone();
+        editor.drafts.set_history_baseline(&handle.initial);
+    } else if playing.current.packs != handle.initial.packs
+        || !crate::podxt_live_actions::restore::same_tone(&playing.current, &handle.initial)
+    {
+        editor.drafts.observe_playing_snapshot();
+    }
+    playing.current = handle.initial.clone();
+    editor.follow_context = Some((location.clone(), handle.initial.packs));
+    playing.patch_models = None;
+    Ok(())
+}
+
+/// Apply Follow events that do not require a notification-driven device read.
+#[cfg(all(feature = "usb", target_os = "linux"))]
+pub(in crate::cli_device) fn apply_live_follow(
+    editor: &mut EditSession,
+    notice: podxt::FollowNotice,
+) -> Option<String> {
+    apply_live_update(editor, notice.update()?)
+}
+
+#[cfg(all(feature = "usb", target_os = "linux"))]
+pub(in crate::cli_device) fn apply_live_update(
+    editor: &mut EditSession,
+    update: podxt::ReadUpdate,
+) -> Option<String> {
+    match update {
+        podxt::ReadUpdate::Current(mut tone) => {
+            let playing = editor.playing.as_mut()?;
+            tone.raw[7..23].copy_from_slice(&playing.current.tone.raw[7..23]);
+            playing.current.tone = tone;
+            playing.patch_models = None;
+            editor.drafts.observe_playing_snapshot();
+            Some("PODxt playing tone refreshed.".into())
+        }
+        podxt::ReadUpdate::Stored(stored) => {
+            editor.drafts.reset_history(stored.location);
+            editor.drafts.attached.remove(&stored.location.address());
+            if stored.location.kind() != podxt::BankKind::Tones {
+                return None;
+            }
+            let current = if let Some(playing) = editor.playing.as_mut() {
+                let mut current = playing.current.clone();
+                current.channel = stored.location;
+                current.tone.raw[7..23].copy_from_slice(&stored.tone.raw[7..23]);
+                playing.current = current.clone();
+                playing.original = current.clone();
+                playing.patch_models = None;
+                current
+            } else {
+                let (attachment, packs) = editor.follow_context.clone()?;
+                let current = EditorBuffer {
+                    channel: stored.location,
+                    tone: stored.tone,
+                    packs,
+                };
+                editor.playing = Some(Playing {
+                    attachment,
+                    original: current.clone(),
+                    current: current.clone(),
+                    patch_models: None,
+                });
+                current
+            };
+            editor.drafts.set_history_baseline(&current);
+            Some(format!(
+                "PODxt saved tone {} refreshed.",
+                stored.location.label()
+            ))
+        }
+        podxt::ReadUpdate::Controller { number, value } => {
+            let playing = editor.playing.as_mut()?;
+            let before = playing.current.clone();
+            crate::podxt_live_actions::apply_follow_controller(
+                &mut playing.current.tone,
+                number,
+                value,
+            );
+            if number != 7
+                && let Some(payload) = playing.current.changed_draft_from(&before)
+            {
+                editor
+                    .drafts
+                    .mark_unsynchronized(playing.current.channel, payload);
+            }
+            editor.drafts.observe_playing_snapshot();
+            playing.patch_models = None;
+            Some(format!("PODxt control {number} changed to {value}."))
+        }
+        podxt::ReadUpdate::Channel(channel) => {
+            editor.drafts.observe_playing_snapshot();
+            editor.playing = None;
+            Some(format!(
+                "PODxt channel changed to {}. Recover before editing.",
+                channel.label()
+            ))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(all(feature = "usb", target_os = "linux"))]
+pub(in crate::cli_device) fn prepare_live_direct(
+    editor: &EditSession,
+    send: Send<'_>,
+) -> Result<(EditorBuffer, direct::Transaction), Failure> {
+    let before = editor
+        .playing
+        .as_ref()
+        .ok_or_else(|| Failure::refused("Enter Live to read the playing buffer before editing."))?
+        .current
+        .clone();
+    let transaction = match send {
+        Send::History(action) => {
+            let target = editor
+                .drafts
+                .history_target(&before, action)
+                .ok_or_else(|| Failure::refused("The history step is no longer available."))?;
+            crate::podxt_live_actions::restore::Restore::prepare(&before, target)
+                .map(direct::Transaction::Restore)
+        }
+        Send::Direct(input) => match input {
+            DirectInput::Set(key, value) => direct::Edit::displayed(&before, key, value),
+            DirectInput::LinkedVariax(control, bits) => {
+                direct::Edit::linked_variax(&before, control, bits)
+            }
+            DirectInput::Choice(key, bits) => direct::Edit::choice(&before, key, bits),
+            DirectInput::Tap(bpm) => direct::Edit::displayed(&before, "TEMPO", bpm),
+            DirectInput::EqBand(band, hz, db) => direct::Edit::eq_band(&before, band, hz, db),
+            DirectInput::ResetEq => direct::Edit::reset_eq(&before),
+        }
+        .map(direct::Transaction::Gesture),
+        _ => return Err(Failure::refused("This command is not a direct Live edit.")),
+    }
+    .map_err(Failure::refused)?;
+    Ok((before, transaction))
+}
+
+#[cfg(all(feature = "usb", target_os = "linux"))]
+pub(in crate::cli_device) fn accept_live_direct(
+    editor: &mut EditSession,
+    send: Send<'_>,
+    before: EditorBuffer,
+    after: EditorBuffer,
+) -> String {
+    let playing = editor.playing.as_mut().expect("Live edit has a baseline");
+    if let Send::History(action) = send {
+        editor
+            .drafts
+            .accept_history(&playing.original, &before, &after, action);
+    } else {
+        editor
+            .drafts
+            .record_direct(&playing.original, &before, &after, false);
+        if !matches!(send, Send::Direct(DirectInput::Set("VOL_PEDAL_LEVEL", _))) {
+            editor
+                .drafts
+                .record_edit(&playing.original, &before, &after);
+        }
+    }
+    let channel = after.channel.label();
+    playing.current = after;
+    playing.patch_models = None;
+    if matches!(send, Send::History(_)) {
+        format!("{channel}: playing history restored.")
+    } else {
+        format!("{channel}: direct edit sent.")
+    }
+}
+
 impl Playing {
     pub(in crate::cli_device) fn current_patch(
         &self,
