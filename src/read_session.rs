@@ -101,6 +101,7 @@ impl ReadTrace {
                 route: RouteClass::Unspecified,
                 request_kind: Some(kind),
                 send_size,
+                received_bytes: None,
                 reply_kind,
                 sequence: Some(sequence),
             });

@@ -76,9 +76,9 @@ A failed startup download keeps its ERROR at the time it is shown. A user retry 
 See the [transport inventory](reference/session-log-inventory.md#lane-1-detection-and-shared-transport-audit-333) for route and release details.
 
 Session sends, poll results and reply waits carry route class, request kind
-and exchange sequence when available. Each received packet produces a poll
-record. Its reply kind can be `Multiple` when the packet completes several
-frames. Scoped waits also carry stage, outcome and duration. Passive
+and exchange sequence when available. Outside bulk reads, each received packet
+produces a poll record. Its reply kind can be `Multiple` when the packet
+completes several frames. Scoped waits also carry stage, outcome and duration. Passive
 listening suppresses empty polls outside an active request. Repeated identical
 poll and interrupt-rearm outcomes become one summary record with a `repeated`
 count and summed `total_duration_ms`; summaries flush before other transport
@@ -86,6 +86,13 @@ records and at the end of the operation. Sends, replies, timeouts and failures
 stay individual records (#513). Opens and checked
 release have separate outcomes. Variax protocol phases add bounded family
 operation, reply, reason, retry, ordinal, slot and sweep counts.
+
+Bulk PODxt library reads and Variax library sweeps write a start and finish
+record with request and reply counts by kind, received byte count, elapsed
+time and the slowest reply wait. Routine read details stay in a 50-record
+in-memory ring; a timeout, gap, retry, unexpected reply or failure flushes
+recent details to the log. State-changing sends and unrelated user actions
+remain individual records. Packet contents are never included.
 
 The held Variax presence check is an exception: unchanged successful checks
 produce a `presence_summary` about every 60 seconds, with the route, count,

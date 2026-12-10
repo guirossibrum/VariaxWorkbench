@@ -432,6 +432,7 @@ fn emit_capture_fact(route: RouteClass, phase: Phase, reason: Option<Reason>, ou
         route,
         request_kind: None,
         send_size: None,
+        received_bytes: None,
         reply_kind: None,
         sequence: None,
     });
