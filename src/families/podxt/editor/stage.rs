@@ -1347,7 +1347,11 @@ impl PodxtEditor {
             };
             if let Some((index, tone, packs)) = selected {
                 self.stage_header(ui, index, &tone);
-                let rows = tone.table_controls(packs);
+                let rows = if index == CURRENT_STAGE {
+                    tone.table_controls(packs)
+                } else {
+                    tone.editor_read_controls(packs)
+                };
                 self.stage_chain(ui, index, &tone, &rows);
                 ui.add_space(theme::SPACE_8);
                 ui.horizontal_top(|ui| {
@@ -2768,7 +2772,7 @@ impl PodxtEditor {
         row: &PodControl<'_>,
         bits: u32,
     ) -> Option<Disposition> {
-        if row.bits == Some(bits) {
+        if row.bits == Some(bits) && !row.source_initialized {
             return None;
         }
         let key = row.parameter.key.as_str();
@@ -2970,7 +2974,9 @@ impl PodxtEditor {
                     }
                     if unknown {
                         ui.small("default unknown");
-                    } else if row.bits.is_none() && row.parameter.catalog.is_none() {
+                    } else if row.source_initialized
+                        || row.bits.is_none() && row.parameter.catalog.is_none()
+                    {
                         ui.weak("Not stored");
                     }
                     bits
