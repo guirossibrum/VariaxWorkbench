@@ -31,7 +31,11 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- PODxt file compatibility first slice: six tests cover four synthetic tone/collection/fixed-bank extension cases across five file actions, unknown chunks, 12 target mutations, two foreign fixtures and 40 protected-source cases. Line 6 Edit Java reopens all four edited and copied cases; odd-chunk, Bass translation ([#605](https://github.com/guirossibrum/VariaxWorkbench/issues/605)) and the missing X3 fixture remain documented ([#574](https://github.com/guirossibrum/VariaxWorkbench/issues/574)).
+- The twelve-string tuning controls fit the compact original-style band. Workbench 1.75 `modules.variax.editor.L6VariaxEditor` uses eight-point, format-stripped value labels and icon reset and lock controls; the app retains full reset wording in its tooltip and accessible name. Offline rendered and interaction checks cover compact and wide sizes; native visual acceptance remains pending ([#592](https://github.com/guirossibrum/VariaxWorkbench/issues/592)).
+
 - Home uses shared responsive cards for verified connected devices and other supported devices; connected cards offer live and offline editors, and guitar recovery appears on its supported card. Fake layout and action tests cover connection and disconnection states. Physical verification remains pending ([#587](https://github.com/guirossibrum/VariaxWorkbench/issues/587)).
+- PODxt Live suppresses a repeat click on the verified playing channel when the selected draft is already playing; fake transport checks cover unverified and queued selections ([#583](https://github.com/guirossibrum/VariaxWorkbench/issues/583)). Owner hardware acceptance is pending.
 - Linux PODxt raw-MIDI opens retry a temporary permission denial for up to two seconds; fake tests cover recovery, timeout and cancellation. Replug verification on hardware remains pending ([#581](https://github.com/guirossibrum/VariaxWorkbench/issues/581)).
 - Paired Variax String Volume uses the PODxt receiver companion lease; fake tests cover foreground save handling, cancellation and presence quiet time. Live edits use the held Follow session on the same lease, with checked release when Follow ends. An integrated fake covers a save notice during an edit and its delayed PODxt read. Sync retains its scoped direct rig lock, as in the original transfer flow. Physical verification remains pending ([#593](https://github.com/guirossibrum/VariaxWorkbench/issues/593); missed-save hardware check [#447](https://github.com/guirossibrum/VariaxWorkbench/issues/447)).
 
@@ -407,8 +411,11 @@ Connections and startup:
 
 Other:
 
-- Rig Check catalogue 1.6, including real device steps. Audio steps
-  8.2–8.5 stay unavailable.
+- Rig Check catalogue 1.7 records each step's evidence source and failure
+  rule. After a failed step, preset-switching and guided cards are withheld,
+  and the final guard reads and releases without restoring a sound. Offline
+  fake tests cover these restrictions; audio steps 8.2–8.5 stay unavailable
+  ([#267](https://github.com/guirossibrum/VariaxWorkbench/issues/267)).
 - HD500X and Spider V30: files and static traces only. No live device.
 - Recording: synthetic audio and WAV files only. No USB audio stream
   has been opened.

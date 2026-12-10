@@ -1239,12 +1239,7 @@ impl Wizard {
                 let different = record.outcome.passed()
                     && record.look.is_some()
                     && button(ui, "Different…", true).clicked();
-                let repeat_label = if record.can_retry_save_preflight() {
-                    "Try again"
-                } else {
-                    "Repeat this step"
-                };
-                let repeat = record.can_repeat() && button(ui, repeat_label, true).clicked();
+                let repeat = record.can_repeat() && button(ui, "Repeat this step", true).clicked();
                 let stop = button(ui, "Stop", true);
                 let back = button(ui, "Back", self.back_target().is_some());
                 if back.clicked() {
@@ -1263,7 +1258,7 @@ impl Wizard {
             });
         } else {
             if record.can_retry_save_preflight() {
-                ui.label("No upload or store was sent. If this is the current step, return to it to try again. After the run ends, reopen its report to retry step 5.1.");
+                ui.label("No upload or store was sent. After the run ends, reopen its report to start a checked continuation at step 5.1.");
             }
             if let Some(current) = self.pending_step() {
                 ui.label(format!(
@@ -1506,9 +1501,14 @@ impl Wizard {
                 .color(risk_colour(step.risk)),
             );
             ui.label(
-                RichText::new(format!("Records: {}", step.evidence))
-                    .size(BODY)
-                    .color(MUTED),
+                RichText::new(format!(
+                    "Records: {}\nEvidence source: {}\n{}",
+                    step.evidence,
+                    step.proof,
+                    step.failure_rule.description()
+                ))
+                .size(BODY)
+                .color(MUTED),
             );
             if mode == Mode::Practice {
                 ui.label(

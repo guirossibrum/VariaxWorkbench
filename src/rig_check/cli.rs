@@ -397,7 +397,7 @@ pub fn card_text(step: &Step, mode: Mode) -> String {
             .join(", ")
     };
     format!(
-        "\n=== Step {id}: {title} ===\nWhat it does: {does}\nYou do: {you}{starting_buffer}\nSEE:  {see}\nHEAR: {hear}\nRisk: {risk} · Gate: {gates} · Needs: {needs} · Mode: {mode}\nRecords: {evidence}",
+        "\n=== Step {id}: {title} ===\nWhat it does: {does}\nYou do: {you}{starting_buffer}\nSEE:  {see}\nHEAR: {hear}\nRisk: {risk} · Gate: {gates} · Needs: {needs} · Mode: {mode}\nRecords: {evidence}\nEvidence source: {proof}\nFailure rule: {failure}",
         id = step.id,
         title = step.title,
         does = step.does,
@@ -410,6 +410,8 @@ pub fn card_text(step: &Step, mode: Mode) -> String {
         risk = step.risk.label(),
         gates = step.gate_labels(),
         evidence = step.evidence,
+        proof = step.proof,
+        failure = step.failure_rule.description(),
         mode = mode.label(),
     )
 }
@@ -674,9 +676,7 @@ impl<R: BufRead, W: Write> Operator for Terminal<R, W> {
         loop {
             let label = if back.is_some() { "[b] Back   " } else { "" };
             let different = if look { "[d] Different…   " } else { "" };
-            let repeat = if record.can_retry_save_preflight() {
-                "[r] Try again   "
-            } else if record.can_repeat() {
+            let repeat = if record.can_repeat() {
                 "[r] Repeat this step   "
             } else {
                 ""
@@ -956,7 +956,7 @@ mod tests {
         };
 
         let channel = StepId(2, 3);
-        let hint = "Choose Repeat this step. A successful read clears this failure. If you continue now, later edits and saves stay blocked.";
+        let hint = "You may repeat this read. After a failure, later sound-changing checks and saves stay blocked for this run.";
         let reason = "Lost reply: no 168-byte dump for channel 1A.";
         let rig = SimRig::shared(Faults::default());
         rig.borrow_mut().drop_next_stored_tone = true;

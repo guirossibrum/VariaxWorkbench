@@ -65,6 +65,11 @@ impl RecallLog {
         self.button(Disposition::Queued);
     }
 
+    pub(in crate::editor::podxt_panel::live_panel) fn no_op(&self) {
+        self.button(Disposition::NoOp);
+        self.operation.finished(true);
+    }
+
     pub(in crate::editor::podxt_panel::live_panel) fn cancel_queued(&self) {
         self.button(Disposition::Cancelled);
         self.sync(None, Reason::Cancelled, Evidence::EditorQueue);

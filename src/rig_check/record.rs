@@ -302,12 +302,14 @@ impl StepRecord {
         if self.reused || self.attempt.is_none() || self.started.is_none() {
             return false;
         }
-        self.can_retry_save_preflight()
-            || catalogue::step(self.id).is_some_and(|step| step.risk != catalogue::Risk::Save)
+        catalogue::step(self.id).is_some_and(|step| {
+            step.risk != catalogue::Risk::Save
+                && (!matches!(self.outcome, Outcome::Failed(_)) || step.allowed_after_failure())
                 && matches!(
                     self.outcome,
                     Outcome::Passed | Outcome::Failed(_) | Outcome::SkippedByPerson
                 )
+        })
     }
 
     pub fn look_at(&mut self, prompt: &'static str, expected: impl Into<String>) {

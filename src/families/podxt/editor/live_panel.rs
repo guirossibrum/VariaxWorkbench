@@ -2888,6 +2888,10 @@ impl LivePanel {
         if !self.live_editing || !self.device_ready() {
             self.editor.recall_blocked(log.as_ref());
             self.cancel_queued_recalls();
+        } else if self.snapshot.channel == Some(slot) && self.editor.already_playing(slot) {
+            if let Some(log) = log {
+                log.no_op();
+            }
         } else if let Some(device) = &self.device {
             self.message = None;
             self.follow.pause();

@@ -102,7 +102,7 @@ display follows the send. Sound first, screen second is the reference behavior.
    `SetCurrentPatch` with outgoing PC suppressed. A local unsynchronized
    destination can still be re-sent.
 3. **Rust click.** `LivePanel::recall` processes accepted requests FIFO.
-   Each click sends one Program Change, then publishes the local saved tone.
+   Under the [#583 owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/583), a verified playing-channel repeat is a no-op when its selected draft is already playing. An unverified selection follows the normal path. Other clean selections send one Program Change, then publish the local saved tone.
    A missing copy gets one addressed read after the send. Send failure
    keeps the previous display. The local unsynchronized app copy stays in
    its draft while the replay switch is closed.

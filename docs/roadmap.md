@@ -4,6 +4,8 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 ## Pending implementation or validation
 
+- [ ] [#583](https://github.com/guirossibrum/VariaxWorkbench/issues/583) awaits the owner's PODxt Live retest of repeated and different channel selections.
+
 - [ ] [#585](https://github.com/guirossibrum/VariaxWorkbench/issues/585) awaits
   the owner's native PODxt and Variax header retest at wide and 960 px widths.
 

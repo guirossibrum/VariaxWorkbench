@@ -187,16 +187,12 @@ pub fn bottom_band_regions(workspace: Rect, art: Vec2, twelve_string: bool) -> E
     let gap = COLUMN_GAP.min(workspace.height() * 0.25);
     let usable_height = workspace.height() - gap;
     let upper_minimum = MIN_UPPER_ROW_HEIGHT.min(usable_height * 0.5);
-    let desired_height = if twelve_string {
-        BOTTOM_TUNING_HEIGHT
-    } else {
-        let available = Rect::from_min_size(
-            workspace.min,
-            vec2(workspace.width(), usable_height - upper_minimum),
-        );
-        let band = tuning_band_layout(available, false);
-        band.status.bottom() - available.top() + 24.0
-    };
+    let available = Rect::from_min_size(
+        workspace.min,
+        vec2(workspace.width(), usable_height - upper_minimum),
+    );
+    let band = tuning_band_layout(available, twelve_string);
+    let desired_height = band.status.bottom() - available.top() + 24.0;
     let tuning_height = desired_height.min(usable_height - upper_minimum);
     let tuning = Rect::from_min_max(
         Pos2::new(workspace.left(), workspace.bottom() - tuning_height),

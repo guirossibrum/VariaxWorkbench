@@ -87,10 +87,9 @@ fn missing_dump_blocks_later_podxt_requests_and_guard_reports_unverified_return(
         Outcome::Failed(error) if error.contains("No 168-byte edit-buffer dump")
     ));
     let pedal = run.step(PEDAL);
-    assert!(matches!(
-        &pedal.outcome,
-        Outcome::Failed(error) if error.contains("may still be outstanding")
-    ));
+    assert!(
+        matches!(&pedal.outcome, Outcome::SkippedNeeds(reason) if reason.contains("read-only"))
+    );
     assert!(!pedal.messages.iter().any(|line| line.contains(" OUT ")));
     let guard = run.step(RIG_GUARD);
     assert!(matches!(&guard.outcome, Outcome::Failed(_)));
@@ -131,7 +130,10 @@ fn late_split_return_dump_is_discarded_before_the_next_request() {
         &run.step(FOOTSWITCH).outcome,
         Outcome::Failed(error) if error.contains("No 168-byte edit-buffer dump")
     ));
-    assert_discarded_before_send(run.step(PEDAL));
+    assert!(
+        matches!(&run.step(PEDAL).outcome, Outcome::SkippedNeeds(reason) if reason.contains("read-only"))
+    );
+    assert_discarded_before_send(run.step(RIG_GUARD));
     assert!(run.step(RIG_GUARD).outcome.passed());
 }
 
@@ -153,7 +155,10 @@ fn intervening_channel_notice_rejects_the_read_and_quarantines_its_reply() {
         &run.step(FOOTSWITCH).outcome,
         Outcome::Failed(error) if error.contains("5B") && error.contains("interrupted")
     ));
-    assert_discarded_before_send(run.step(PEDAL));
+    assert!(
+        matches!(&run.step(PEDAL).outcome, Outcome::SkippedNeeds(reason) if reason.contains("read-only"))
+    );
+    assert_discarded_before_send(run.step(RIG_GUARD));
     assert!(run.step(RIG_GUARD).outcome.passed());
 }
 
@@ -338,10 +343,9 @@ fn exhaustion_quarantines_a_late_dump_and_preserves_the_read_only_block() {
         ));
         if checkpoint != PEDAL {
             let pedal = run.step(PEDAL);
-            assert!(matches!(
-                &pedal.outcome,
-                Outcome::Failed(reason) if reason.contains("outstanding after step 2.2")
-            ));
+            assert!(
+                matches!(&pedal.outcome, Outcome::SkippedNeeds(reason) if reason.contains("read-only"))
+            );
             assert!(pedal.messages.is_empty());
         }
         assert!(!person.instructions.iter().any(|(step, _)| *step == PEDAL));
@@ -395,10 +399,9 @@ fn delayed_duplicate_after_a_retry_blocks_the_next_podxt_request() {
     );
     assert!(data.start_tone.is_none());
     let pedal = run.step(PEDAL);
-    assert!(matches!(
-        &pedal.outcome,
-        Outcome::Failed(reason) if reason.contains("outstanding after step 2.2")
-    ));
+    assert!(
+        matches!(&pedal.outcome, Outcome::SkippedNeeds(reason) if reason.contains("read-only"))
+    );
     assert!(pedal.messages.is_empty());
     assert_no_podxt_guard_request(&run);
 }

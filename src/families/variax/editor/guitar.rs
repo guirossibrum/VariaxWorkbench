@@ -987,7 +987,7 @@ impl VariaxEditor {
         ui: &mut egui::Ui,
         can_edit: bool,
         twelve_width: f32,
-        compact: bool,
+        _compact: bool,
     ) {
         let tuning = self
             .document
@@ -1038,28 +1038,17 @@ impl VariaxEditor {
             .presets_enabled(complete_pitch)
             .transpose_enabled(complete_pitch)
             .reset_enabled(complete_pitch);
-        let panel = if !twelve_string {
-            panel.original_band()
-        } else if compact {
-            panel.compact_rows()
+        let panel = if twelve_string {
+            panel.original_twelve()
         } else {
-            panel
+            panel.original_band()
         };
         #[cfg(test)]
         self.tuning_widgets.clear();
-        let output = ui
-            .horizontal_top(|ui| {
-                let left = ui.available_rect_before_wrap().left();
-                if twelve_string {
-                    ui.add_space(twelve_width);
-                }
-                let output = panel.show(ui);
-                if twelve_string {
-                    self.twelve_string_panel(ui, left, &output, can_edit, complete_mix);
-                }
-                output
-            })
-            .inner;
+        let output = panel.show(ui);
+        if twelve_string {
+            self.twelve_string_panel(ui, &output, can_edit, complete_mix);
+        }
         if show_off {
             let [r, g, b, _] = theme::PANEL.to_array();
             let dim = Color32::from_rgba_unmultiplied(r, g, b, 96);
@@ -1699,10 +1688,11 @@ mod tests {
                 output
                     .shapes
                     .iter()
-                    .any(|shape| contains_title(&shape.shape, expected))
+                    .any(|shape| contains_title(&shape.shape, expected)),
+                "missing {expected:?}"
             );
         };
-        contains(frame(&mut app, vec![]), "+12 cents");
+        contains(frame(&mut app, vec![]), "+12");
         let pos = app.variax().tuning_widgets["Low E detune"].center();
         let pointer = |pos, pressed| egui::Event::PointerButton {
             pos,
@@ -1726,7 +1716,7 @@ mod tests {
                 modifiers: egui::Modifiers::NONE,
             }],
         );
-        contains(frame(&mut app, vec![]), "+12 cents");
+        contains(frame(&mut app, vec![]), "+12");
         assert_eq!(app.variax().document.as_ref().unwrap().as_bytes(), before);
         let output = frame(&mut app, vec![]);
         assert!(

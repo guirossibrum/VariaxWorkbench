@@ -628,6 +628,11 @@ impl<'a> Runner<'a> {
     }
 
     fn step_with_notice(&mut self, id: StepId, notice: Option<&str>) -> bool {
+        self.data.read_only |= RUN_ORDER
+            .iter()
+            .copied()
+            .take_while(|earlier| *earlier != id)
+            .any(|earlier| matches!(self.run.step(earlier).outcome, Outcome::Failed(_)));
         let mut scope = diagnostic::stage(Phase::Catalogue, Some(id));
         if let Some(notice) = notice {
             let accepted = self.op.accept_start(notice);
@@ -729,6 +734,7 @@ impl<'a> Runner<'a> {
                     let mut rec = std::mem::replace(self.run.step_mut(id), StepRecord::new(id));
                     rec.attempt = Some(attempt_number);
                     let (stopped_now, decision) = self.execute_attempt(step, rec, started);
+                    self.data.read_only |= matches!(self.run.step(id).outcome, Outcome::Failed(_));
                     if !stopped_now
                         && !self.persistence_failed
                         && !self.port.direct_usb_release_failed()
@@ -743,7 +749,6 @@ impl<'a> Runner<'a> {
                         scope = diagnostic::stage(Phase::Catalogue, Some(id));
                         continue;
                     }
-                    self.data.read_only |= matches!(self.run.step(id).outcome, Outcome::Failed(_));
                     if !stopped_now && decision == ResultDecision::Stop {
                         diagnostic::cancel();
                     }
@@ -871,7 +876,11 @@ impl<'a> Runner<'a> {
         if let Some(reason) = step.not_in_this_version {
             return Some(Outcome::NotAvailable(reason.into()));
         }
-        if self.run.pre_write_recovery && matches!(step.risk, Risk::Live | Risk::Save) {
+        if self.run.pre_write_recovery
+            && (step.automated_live()
+                || step.risk == Risk::Save
+                || matches!(step.id, StepId(3, 4 | 5)))
+        {
             return Some(Outcome::NotAuthorized(
                 "Live edit checks and stores are unavailable in the stopped-guard recovery.".into(),
             ));
@@ -957,7 +966,7 @@ impl<'a> Runner<'a> {
                         )
                 })
         };
-        if matches!(step.risk, Risk::Live | Risk::Save)
+        if !step.allowed_after_failure()
             && let Some(id) =
                 earlier().find(|&id| matches!(self.run.step(id).outcome, Outcome::Failed(_)))
         {
@@ -965,7 +974,7 @@ impl<'a> Runner<'a> {
                 "read-only from here: step {id} failed"
             )));
         }
-        if matches!(step.risk, Risk::Live | Risk::Save) && self.data.read_only {
+        if !step.allowed_after_failure() && self.data.read_only {
             return Some(Outcome::SkippedNeeds(
                 "The run is read-only after an earlier safety failure.".into(),
             ));
@@ -1212,6 +1221,55 @@ mod skip_recovery_tests {
         practice::{Faults, SimRig},
         testing::Script,
     };
+
+    #[test]
+    fn only_read_only_steps_can_repeat_after_failure() {
+        for step in catalogue::STEPS
+            .iter()
+            .filter(|step| step.not_in_this_version.is_none())
+        {
+            let mut record = StepRecord::new(step.id);
+            record.started = Some("synthetic".into());
+            record.attempt = Some(1);
+            record.duration_ms = Some(1);
+            record.outcome = Outcome::Failed("synthetic failure".into());
+            assert_eq!(
+                record.can_repeat(),
+                step.allowed_after_failure(),
+                "{}",
+                step.id
+            );
+        }
+    }
+
+    #[test]
+    fn failure_never_offers_a_card_that_can_change_the_rig() {
+        let rig = SimRig::shared(Faults::default());
+        let mut port = PracticePort::new(rig.clone());
+        let mut person = Script::run_all();
+        let mut sink = NoReport;
+        let mut runner = Runner::new(&mut port, &mut person, &mut sink, RunData::default());
+        runner.run.step_mut(StepId(0, 1)).outcome = Outcome::Failed("synthetic failure".into());
+        runner.data.read_only = true;
+        for step in catalogue::STEPS
+            .iter()
+            .filter(|step| !step.allowed_after_failure())
+        {
+            assert!(!runner.step(step.id));
+            assert!(
+                matches!(
+                    runner.run.step(step.id).outcome,
+                    Outcome::SkippedNeeds(_) | Outcome::NotAvailable(_)
+                ),
+                "{}",
+                step.id
+            );
+        }
+        assert!(catalogue::step(RIG_GUARD).unwrap().allowed_after_failure());
+        drop(runner);
+        assert!(person.cards.is_empty());
+        assert!(rig.borrow().wire_writes.is_empty());
+    }
 
     #[test]
     fn recovery_recomputes_needs_but_preserves_earlier_blocked_visits() {
