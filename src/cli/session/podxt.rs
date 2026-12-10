@@ -59,9 +59,10 @@ pub(super) const HELP: &str = "PODxt commands for the active tab (positions are 
   podxt library-browser open FILE       Open attached, or in a new detached browser
   podxt library-browser list            List open browsers by ID
   podxt library-browser detach ID       Move the attached browser to its own window
-  podxt library-browser close ID [--discard --confirm]
+  podxt library-browser close ID [--save --confirm | --discard --confirm | --cancel]
   podxt library-browser rename-tone ID BANK:TONE NAME
   podxt library-browser history ID undo|redo|revert-to-original
+  podxt library-browser save ID --confirm
   podxt library-browser save-copy ID FILE
   podxt playing-copy BACKUP [--cancel | --discard --confirm | --save-as FILE]
                                         Edit the captured playing tone in a file draft
@@ -649,16 +650,37 @@ impl Draft {
             }
             [command, id, flags @ ..] if command == "close" => {
                 let id = id.parse().map_err(|_| "Use a library browser ID.")?;
+                if !self.browsers.contains_key(&id) {
+                    return Err("That library browser is closed.".into());
+                }
+                if flags == ["--cancel"] {
+                    record(
+                        operation,
+                        PodxtAction::CancelLibraryClose,
+                        Disposition::Cancelled,
+                    );
+                    return Ok(format!("Library browser {id} remains open.\n"));
+                }
                 let result = self
                     .browsers
-                    .get(&id)
-                    .ok_or("That library browser is closed.")
+                    .get_mut(&id)
+                    .ok_or_else(|| "That library browser is closed.".to_string())
                     .and_then(|browser| match flags {
                         [] if !browser.library.is_dirty() => Ok(()),
                         [discard, confirm] if discard == "--discard" && confirm == "--confirm" => {
                             Ok(())
                         }
-                        _ => Err("Save the library browser or use close ID --discard --confirm."),
+                        [save, confirm] if save == "--save" && confirm == "--confirm" => {
+                            variax_workbench::pod_preset::save_open_podxt_bundle(
+                                &mut browser.library,
+                                &browser.source,
+                            )
+                            .map_err(|e| e.detail())
+                        }
+                        _ => Err(
+                            "Use close ID --save --confirm, --discard --confirm, or --cancel."
+                                .into(),
+                        ),
                     });
                 record(
                     operation,
@@ -708,6 +730,17 @@ impl Draft {
                 result?;
                 browser.history.record(before, &browser.library);
                 Ok("Renamed the tone in the library browser.\n".into())
+            }
+            [command, id, flag] if command == "save" && flag == "--confirm" => {
+                let browser = self.browser_mut(id)?;
+                let result = variax_workbench::pod_preset::save_open_podxt_bundle(
+                    &mut browser.library,
+                    &browser.source,
+                )
+                .map_err(|error| error.detail());
+                record(operation, PodxtAction::SaveLibrary, outcome(&result));
+                result?;
+                Ok("Saved the library browser.\n".into())
             }
             [command, id, path] if command == "save-copy" => {
                 let path = output_path(path)?;

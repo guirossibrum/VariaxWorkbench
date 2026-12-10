@@ -29,8 +29,26 @@ The read-only browser and CLI selection cover three synthetic collection and
 bank cases ([#608](https://github.com/guirossibrum/VariaxWorkbench/issues/608)).
 The four explicit legacy repair rules are implemented and checked against Line 6 Edit 3.06 on synthetic examples, but are **not yet applied on open**. In `L6TonePatcher.TranslatePatch` order: `FixVariaxParams_L6E_Pre_2_10_2` converts eight Variax controls for Line 6 Edit files older than 2.10.2; `FixOldBPxt` moves two Bass parameters for unknown or Line 6 Edit creators older than 2.10; `FixSharcToneReverb_L6E_Pre_2_12_12` exchanges reverb values before 2.12.12; and `FixSharcToneNoiseGate_L6E_Pre_2_09_09` repairs gate parameters before 2.09.09. The latter three accept unknown or Line 6 Edit creators and all apply to Sharc targets. `GetSetAllParams` target-map normalization and creator overwrite remain pending before the pipeline can be wired ([#606](https://github.com/guirossibrum/VariaxWorkbench/issues/606)).
 An original X3 file fixture has not been established.
+The bundle-browser Save, Save As, close and focus rows are covered by the
+GUI and session CLI tests in [#611](https://github.com/guirossibrum/VariaxWorkbench/issues/611),
+including failed-save retention and unchanged external data.
 Other librarian actions and their prompts/order remain outside this slice and
 are tracked by [#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573).
+
+## Bundle browser save and close (#611)
+
+Line 6 Edit 3.06 saves a named browser to its current file and opens a file
+chooser for Save As or an unnamed browser. A newly opened, unchanged browser
+is clean even if unnamed. Closing a modified browser offers Cancel, No and Yes; Yes closes only after a successful save. The first browser
+is attached to the librarian; additional browsers detach, and reopening the
+same source raises its existing browser. The GUI and session CLI support these
+flows, with atomic editor Save and non-overwriting Save As.
+
+The Windows and macOS 3.06 decompiled trees contain a `settarget` handler that
+sets all patch IDs to PODxt, but the browser installs no action binding and no
+other class issues the command or calls the bundle method. It is present but
+unreachable in 3.06 and is not offered by this app. It does not translate model
+parameters or present a target list.
 
 ## What was recovered
 
