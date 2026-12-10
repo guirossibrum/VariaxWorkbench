@@ -76,11 +76,11 @@ impl PodTone {
     fn metadata_field(
         &self,
         container: &preset::Chunk,
-        key: PodMetadata,
+        tag: &[u8; 4],
     ) -> Result<Option<preset::Chunk>, ToneError> {
         let fields = preset::chunks(&self.bytes, container.data.start + 4..container.data.end)
             .map_err(ToneError::format)?;
-        let mut matches = fields.into_iter().filter(|chunk| &chunk.id == key.tag());
+        let mut matches = fields.into_iter().filter(|chunk| &chunk.id == tag);
         let first = matches.next();
         if matches.next().is_some() {
             return Err(ToneError::format("Ambiguous metadata field"));
@@ -89,10 +89,19 @@ impl PodTone {
     }
 
     pub fn metadata(&self, key: PodMetadata) -> Result<Option<String>, ToneError> {
+        self.metadata_tag(key.tag())
+    }
+
+    /// Creator application and version recorded by the original editor.
+    pub fn creator_metadata(&self) -> Result<(Option<String>, Option<String>), ToneError> {
+        Ok((self.metadata_tag(b"IAPP")?, self.metadata_tag(b"IAPV")?))
+    }
+
+    fn metadata_tag(&self, tag: &[u8; 4]) -> Result<Option<String>, ToneError> {
         let Some((container, unicode)) = self.metadata_container()? else {
             return Ok(None);
         };
-        let Some(field) = self.metadata_field(&container, key)? else {
+        let Some(field) = self.metadata_field(&container, tag)? else {
             return Ok(None);
         };
         let data = &self.bytes[field.data];
@@ -140,7 +149,7 @@ impl PodTone {
         let leaf = iff_chunk(key.tag(), &bytes);
         if let Some((container, _)) = current {
             let range = self
-                .metadata_field(&container, key)?
+                .metadata_field(&container, key.tag())?
                 .map_or(container.data.end..container.data.end, |field| {
                     field.data.start - 8..field.data.end + (field.data.len() & 1)
                 });
