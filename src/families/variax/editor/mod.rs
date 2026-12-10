@@ -2388,6 +2388,14 @@ impl FamilyTab for VariaxEditor {
     fn local_sync_phase(&self) -> Option<crate::editor::shell::sync_presentation::Phase> {
         VariaxEditor::local_sync_phase(self)
     }
+    #[cfg(feature = "usb")]
+    fn cancel_local_sync(&mut self) {
+        VariaxEditor::cancel_local_sync(self);
+    }
+    #[cfg(feature = "usb")]
+    fn local_sync_cleanup_failed(&self) -> bool {
+        VariaxEditor::local_sync_cleanup_failed(self)
+    }
     fn general_preferences_changed(&mut self) {
         use variax_workbench::variax_preferences::{EditorFamily, load, settings_path};
         if let Some(path) = &self.preferences_path
