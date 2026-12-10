@@ -112,6 +112,80 @@ pub(super) fn fast_requests(target: Location) -> Requests {
 }
 
 #[test]
+fn same_playing_channel_is_a_logged_no_op_including_a_playing_draft() {
+    for dirty in [false, true] {
+        let ctx = egui::Context::default();
+        let (a, _) = recall_pair();
+        let saved = valid_dump("Saved 2A");
+        let (mut app, _, steps, _) = recall_fixture(&ctx, &saved, &saved);
+        if dirty {
+            let panel = &mut app.podxt_mut().live;
+            let before = podxt::EditorBuffer {
+                channel: a,
+                tone: saved.clone(),
+                packs: Packs(0),
+            };
+            let mut edited = before.clone();
+            edited.tone.raw[39 + usize::from(Control::Drive.cc())] ^= 0x3f;
+            panel
+                .editor
+                .publish_test_edit(panel.device.as_ref().unwrap(), before, edited.clone());
+            panel.update_playing(edited);
+        }
+        let before = app.podxt().live.snapshot.tone.clone();
+        let log = EditorLog::attach(&ctx, &mut app);
+        let row = if dirty { "2A !  Saved 2A" } else { ROW_A };
+        click_text(&ctx, &mut app, row);
+        render_stage(&ctx, &mut app, vec![]);
+        assert!(steps.lock().unwrap().is_empty());
+        assert!(!app.podxt().live.editor.busy());
+        assert_eq!(app.podxt().live.playing_channel(), Some(a));
+        assert_eq!(app.podxt().live.snapshot.tone, before);
+        let rows = log.read(&["Saved 2A"]);
+        let operation = operation_for(&rows, a);
+        assert!(operation.iter().any(|row| row["disposition"] == "no_op"));
+        assert!(!operation.iter().any(program_sent));
+    }
+}
+
+#[test]
+fn unverified_same_channel_still_sends_the_selection() {
+    let ctx = egui::Context::default();
+    let (a, _) = recall_pair();
+    let saved = valid_dump("Saved 2A");
+    let (mut app, _, steps, _) = recall_fixture(&ctx, &saved, &saved);
+    app.podxt_mut().live.editor.invalidate_follow_selection();
+    expect_action(&steps, Some(a), fast_requests(a), || Ok(()));
+    click_text(&ctx, &mut app, ROW_A);
+    finish_action(&ctx, &mut app, &steps);
+    assert_eq!(app.podxt().live.playing_channel(), Some(a));
+}
+
+#[test]
+fn queued_repeat_is_checked_after_the_preceding_selection() {
+    let ctx = egui::Context::default();
+    let (_, b) = recall_pair();
+    let saved = valid_dump("Saved 2A");
+    let (mut app, _, steps, _) = recall_fixture(&ctx, &saved, &saved);
+    let (started, ready) = std::sync::mpsc::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    expect_action(&steps, Some(b), fast_requests(b), move || {
+        started.send(()).unwrap();
+        wait.recv_timeout(Duration::from_secs(5)).unwrap();
+        Ok(())
+    });
+    click_text(&ctx, &mut app, ROW_B);
+    ready.recv_timeout(Duration::from_secs(5)).unwrap();
+    click_text(&ctx, &mut app, ROW_B);
+    assert_eq!(app.podxt().live.recall_queue.len(), 1);
+    release.send(()).unwrap();
+    finish_action(&ctx, &mut app, &steps);
+    render_stage(&ctx, &mut app, vec![]);
+    assert!(app.podxt().live.recall_queue.is_empty());
+    assert_eq!(app.podxt().live.playing_channel(), Some(b));
+}
+
+#[test]
 fn clean_sidebar_round_trip_sends_one_program_per_click() {
     let ctx = egui::Context::default();
     let (a, b) = recall_pair();
