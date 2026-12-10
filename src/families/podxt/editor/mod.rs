@@ -3428,7 +3428,9 @@ impl PodxtEditor {
         }
         .and_then(|selected| {
             let mut library = pod_preset::podxt_bundle_tones(&candidate)?;
-            library.prepare_editor_tone(selected)?;
+            if selected < library.len() {
+                library.prepare_editor_tone(selected)?;
+            }
             Ok((selected, library))
         });
         match result {
