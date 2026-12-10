@@ -401,6 +401,8 @@ Other:
 
 ## Documentation
 
+- [#589](https://github.com/guirossibrum/VariaxWorkbench/issues/589) indexes top-level scripts and checks inventory completeness offline.
+
 - [#466](https://github.com/guirossibrum/VariaxWorkbench/issues/466) consolidates
   the [session log reference](session-log.md), [Rig Check design](rig-check/design.md),
   and [macOS PODxt USB notes](research/podxt-macos-usb.md). The retired
