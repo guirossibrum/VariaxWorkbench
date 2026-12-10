@@ -185,30 +185,8 @@ pub(crate) fn save_named_copies<'a>(
 
 /// Replace a regular editor source after verifying the current bytes.
 pub(crate) fn save_open(path: &Path, saved: &[u8], bytes: &[u8]) -> Result<(), String> {
-    let metadata = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
-    let canonical = path.canonicalize().map_err(|error| error.to_string())?;
-    let protected = [path, canonical.as_path()].into_iter().any(|location| {
-        location.ancestors().skip(1).any(|directory| {
-            directory.join("MANIFEST.sha256").exists()
-                || directory.file_name().is_some_and(|name| {
-                    matches!(
-                        name.to_ascii_lowercase().to_str(),
-                        Some(
-                            "backup"
-                                | "backups"
-                                | "logs"
-                                | "capture"
-                                | "captures"
-                                | "vendor"
-                                | "firmware"
-                        )
-                    )
-                })
-        })
-    });
-    if protected || !metadata.is_file() || metadata.permissions().readonly() {
-        return Err("Save requires a writable editor source outside protected folders.".into());
-    }
+    let canonical = crate::shared::file::editor_save_target(path)?;
+    let metadata = fs::metadata(&canonical).map_err(|error| error.to_string())?;
     replace_checked(&canonical, saved, bytes, metadata.permissions())
 }
 
