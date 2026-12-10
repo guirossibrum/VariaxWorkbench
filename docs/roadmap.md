@@ -51,7 +51,7 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
   and replug. Check that a later unbound attachment offers consented Retry and
   that a healthy one verifies normally.
 
-- [ ] [#415](https://github.com/guirossibrum/VariaxWorkbench/issues/415) tracks the native window check of the Variax photo, inspector and tuning card in the combined #410 build.
+- [ ] [#415](https://github.com/guirossibrum/VariaxWorkbench/issues/415) awaits native owner acceptance of the compact six-string tuning band. [#592](https://github.com/guirossibrum/VariaxWorkbench/issues/592) tracks the twelve-string band resize.
 
 - [ ] [#408](https://github.com/guirossibrum/VariaxWorkbench/issues/408) awaits a local product bundle build with flatpak-builder and the Freedesktop 25.08 x86-64 SDK and Platform, followed by an installation and checked device release test. [Flatpak prerequisites](release-build.md#local-linux-flatpak)
 

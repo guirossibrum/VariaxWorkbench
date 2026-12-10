@@ -15,6 +15,81 @@ use eframe::egui::{Pos2, Rect, Vec2, vec2};
 
 use super::body_canvas::fitted_stage;
 
+/// Original Workbench tuning-strip geometry, in logical points.
+///
+/// The status is outside the band; row rectangles overlay the fretboard art.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TuningBandLayout {
+    pub scale: f32,
+    pub band: Rect,
+    pub enable: Rect,
+    pub presets: Rect,
+    pub flat: Rect,
+    pub sharp: Rect,
+    pub fretboard: Rect,
+    /// Original marker centres, kept separate from clipped hit rectangles.
+    pub row_centres: [f32; 6],
+    pub rows: [Rect; 6],
+    pub string_labels: [Rect; 6],
+    pub shift_labels: [Rect; 6],
+    pub note_labels: [Rect; 6],
+    pub reset: Rect,
+    pub twelve_string: Option<Rect>,
+    pub twelve_rows: Option<[Rect; 6]>,
+    pub status: Rect,
+}
+
+/// Compute the original strip as a single uniformly scaled layout. Normal
+/// windows use native logical size; small regions shrink all controls together.
+pub fn tuning_band_layout(available: Rect, twelve_string: bool) -> TuningBandLayout {
+    let available = finite_workspace(available);
+    const WIDTH: f32 = 829.0;
+    const HEIGHT: f32 = 140.0;
+    let fit = (available.width() / WIDTH)
+        .min(available.height() / HEIGHT)
+        .min(1.0);
+    // Round inward so the last edge remains within the available rect.
+    let scale = if fit < 1.0 {
+        fit * (1.0 - f32::EPSILON * 4.0)
+    } else {
+        fit
+    };
+    let rect = |x: f32, y: f32, w: f32, h: f32| {
+        Rect::from_min_size(available.min + vec2(x, y) * scale, vec2(w, h) * scale)
+    };
+    // Workbench's original pixel centres use alternating 10 and 11 px steps.
+    let centres = [3.5, 13.5, 24.5, 34.5, 45.5, 56.5];
+    let label_y = [37.0, 48.0, 59.0, 70.0, 81.0, 92.0];
+    TuningBandLayout {
+        scale,
+        band: rect(0.0, 0.0, WIDTH, 122.0),
+        enable: rect(12.0, 7.0, 74.0, 20.0),
+        presets: rect(109.0, 7.0, 69.0, 20.0),
+        flat: rect(443.0, 7.0, 26.0, 25.0),
+        sharp: rect(473.0, 7.0, 25.0, 24.0),
+        fretboard: rect(119.0, 33.0, 708.0, 76.0),
+        row_centres: centres.map(|y| available.top() + (33.0 + y) * scale),
+        rows: std::array::from_fn(|i| {
+            rect(119.0, 33.0 + centres[i] - 5.0, 708.0, 10.0)
+                .intersect(rect(119.0, 33.0, 708.0, 76.0))
+        }),
+        string_labels: std::array::from_fn(|i| {
+            if twelve_string {
+                rect(69.0, label_y[i], 16.0, 10.0)
+            } else {
+                rect(40.0, label_y[i], 45.0, 10.0)
+            }
+        }),
+        shift_labels: std::array::from_fn(|i| rect(85.0, label_y[i], 18.0, 10.0)),
+        note_labels: std::array::from_fn(|i| rect(103.0, label_y[i], 16.0, 10.0)),
+        reset: rect(84.0, 110.0, 35.0, 11.0),
+        twelve_string: twelve_string.then(|| rect(0.0, 37.0, 69.0, 85.0)),
+        twelve_rows: twelve_string
+            .then(|| std::array::from_fn(|i| rect(0.0, label_y[i], 69.0, 10.0))),
+        status: rect(13.0, 124.0, 735.0, 16.0),
+    }
+}
+
 /// Family twelve-string column (`twelve_string::WIDTH`).
 pub const TWELVE_STRING_COLUMN: f32 = 204.0;
 /// String, Shift, and Note table inside the tuning frame (`88 + 148 + 40 + 16`).
@@ -112,7 +187,17 @@ pub fn bottom_band_regions(workspace: Rect, art: Vec2, twelve_string: bool) -> E
     let gap = COLUMN_GAP.min(workspace.height() * 0.25);
     let usable_height = workspace.height() - gap;
     let upper_minimum = MIN_UPPER_ROW_HEIGHT.min(usable_height * 0.5);
-    let tuning_height = BOTTOM_TUNING_HEIGHT.min(usable_height - upper_minimum);
+    let desired_height = if twelve_string {
+        BOTTOM_TUNING_HEIGHT
+    } else {
+        let available = Rect::from_min_size(
+            workspace.min,
+            vec2(workspace.width(), usable_height - upper_minimum),
+        );
+        let band = tuning_band_layout(available, false);
+        band.status.bottom() - available.top() + 24.0
+    };
+    let tuning_height = desired_height.min(usable_height - upper_minimum);
     let tuning = Rect::from_min_max(
         Pos2::new(workspace.left(), workspace.bottom() - tuning_height),
         workspace.max,
@@ -266,5 +351,84 @@ fn finite_extent(value: f32) -> f32 {
         value
     } else {
         1.0
+    }
+}
+
+#[cfg(test)]
+mod tuning_band_tests {
+    use super::*;
+
+    #[test]
+    fn original_geometry_fits_windows_at_both_pixel_densities() {
+        for size in [vec2(1120.0, 760.0), vec2(960.0, 680.0), vec2(1470.0, 866.0)] {
+            for pixels_per_point in [1.0, 2.0] {
+                for twelve in [false, true] {
+                    let viewport = Rect::from_min_size(Pos2::ZERO, size);
+                    let layout = tuning_band_layout(viewport, twelve);
+                    assert_eq!(layout.scale, 1.0);
+                    assert!(layout.scale <= 1.15);
+                    assert_eq!(layout.fretboard.size(), vec2(708.0, 76.0));
+                    assert!(viewport.contains_rect(layout.status));
+                    assert!(!layout.band.intersects(layout.status));
+                    assert!(!layout.flat.intersects(layout.fretboard));
+                    assert!(!layout.sharp.intersects(layout.fretboard));
+                    for rect in [
+                        layout.enable,
+                        layout.presets,
+                        layout.flat,
+                        layout.sharp,
+                        layout.fretboard,
+                        layout.reset,
+                    ]
+                    .into_iter()
+                    .chain(layout.rows)
+                    .chain(layout.string_labels)
+                    .chain(layout.shift_labels)
+                    .chain(layout.note_labels)
+                    .chain(layout.twelve_string)
+                    {
+                        assert!(layout.band.contains_rect(rect), "{rect:?}");
+                        let physical = rect.size() * pixels_per_point;
+                        assert!(physical.x.is_finite() && physical.y.is_finite());
+                    }
+                    if let Some(rows) = layout.twelve_rows {
+                        for (row, label) in rows.into_iter().zip(layout.string_labels) {
+                            assert!(layout.twelve_string.unwrap().contains_rect(row));
+                            assert_eq!(row.center().y, label.center().y);
+                            assert!(row.right() <= label.left());
+                        }
+                    }
+                    for pair in layout.string_labels.windows(2) {
+                        assert!(((pair[1].center().y - pair[0].center().y) - 11.0).abs() < 0.01);
+                        assert!(!pair[0].intersects(pair[1]));
+                    }
+                    let expected = [3.5, 13.5, 24.5, 34.5, 45.5, 56.5];
+                    for (index, (row, y)) in layout.rows.iter().zip(expected).enumerate() {
+                        assert!(layout.fretboard.contains_rect(*row));
+                        assert!(
+                            (layout.row_centres[index] - layout.fretboard.top() - y).abs() < 0.01
+                        );
+                        if index > 0 {
+                            assert!((row.center().y - layout.fretboard.top() - y).abs() < 0.01);
+                        } else {
+                            assert_eq!(row.top(), layout.fretboard.top());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn short_viewport_scales_the_entire_strip_uniformly() {
+        let available = Rect::from_min_size(Pos2::new(5.0, 7.0), vec2(600.0, 100.0));
+        let layout = tuning_band_layout(available, true);
+        assert!(layout.scale < 1.0);
+        assert!(available.contains_rect(layout.band));
+        assert!(available.contains_rect(layout.status));
+        assert!(
+            (layout.fretboard.width() / layout.fretboard.height() - 708.0 / 76.0).abs() < 0.001
+        );
+        assert!((layout.enable.height() - 20.0 * layout.scale).abs() < 0.001);
     }
 }

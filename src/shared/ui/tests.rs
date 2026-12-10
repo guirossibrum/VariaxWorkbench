@@ -1,3 +1,4 @@
+use eframe::egui::emath::GuiRounding;
 use eframe::egui::{self, Color32, Modifiers, Pos2, Rect, Vec2};
 
 use super::assets::{self, UiImage};
@@ -3048,20 +3049,12 @@ fn bottom_band_regions_fit_tuning_under_the_body_and_inspector() {
             twelve.twelve_string_width,
             editor_layout::TWELVE_STRING_COLUMN
         );
-        assert_eq!(six.body, twelve.body);
-        assert_eq!(six.inspector, twelve.inspector);
-        assert_eq!(six.tuning, twelve.tuning);
+        assert!(six.tuning.height() <= twelve.tuning.height());
+        assert!(six.inspector.height() >= twelve.inspector.height());
         assert_eq!(six.tuning.width(), workspace.width());
         assert_eq!(six.tuning.bottom(), workspace.bottom());
         let band_height = six.tuning.height();
-        if workspace.height() >= editor_layout::BOTTOM_TUNING_HEIGHT + 136.0 {
-            assert_eq!(band_height, editor_layout::BOTTOM_TUNING_HEIGHT, "{size:?}");
-        } else {
-            assert!(
-                band_height < editor_layout::BOTTOM_TUNING_HEIGHT,
-                "{size:?}"
-            );
-        }
+        assert!(band_height <= 164.1, "{size:?}: {band_height}");
         assert!(six.body.width() <= art.x && six.body.height() <= art.y);
         assert!(six.body.bottom() < six.tuning.top());
         assert_eq!(
@@ -3716,4 +3709,67 @@ fn knob_commit_with_pointer_focus_loss_and_enter_has_ambiguous_input() {
         })
     );
     assert!(frame(vec![pointer(outside, false)]).0.change.is_none());
+}
+
+#[test]
+fn original_tuning_band_renders_and_accepts_lane_clicks() {
+    for size in [
+        egui::vec2(1120.0, 760.0),
+        egui::vec2(960.0, 680.0),
+        egui::vec2(1470.0, 866.0),
+    ] {
+        for density in [1.0, 2.0] {
+            let labels = std::array::from_fn(|_| "0".to_owned());
+            let rows = open_rows(&labels);
+            let mut harness = Harness::new();
+            let lane = std::cell::Cell::new(Rect::NOTHING);
+            let events = std::cell::RefCell::new(Vec::new());
+            let draw = |ui: &mut egui::Ui| {
+                let band =
+                    editor_layout::tuning_band_layout(ui.available_rect_before_wrap(), false);
+                let output = TuningPanel::new(&rows).original_band().show(ui);
+                for rect in [
+                    output.enable,
+                    output.presets,
+                    output.flat,
+                    output.sharp,
+                    output.reset,
+                    output.neck,
+                ] {
+                    assert!(
+                        band.band.contains_rect(rect),
+                        "{rect:?} outside {:?}",
+                        band.band
+                    );
+                }
+                for (index, row) in output.rows.iter().enumerate() {
+                    assert_eq!(
+                        row.lane,
+                        band.rows[index].round_to_pixels(ui.ctx().pixels_per_point())
+                    );
+                    assert!(
+                        band.shift_labels[index]
+                            .round_to_pixels(ui.ctx().pixels_per_point())
+                            .contains_rect(row.shift_cell),
+                        "{:?} outside {:?}",
+                        row.shift_cell,
+                        band.shift_labels[index]
+                    );
+                }
+                lane.set(output.rows[2].lane);
+                events.borrow_mut().extend(output.events);
+            };
+            harness.run_screen(size, density, vec![], |_, ui| draw(ui));
+            let point = Pos2::new(lane.get().right() - 30.0, lane.get().center().y);
+            events.borrow_mut().clear();
+            harness.run_screen(
+                size,
+                density,
+                vec![egui::Event::PointerMoved(point), pointer(point, true)],
+                |_, ui| draw(ui),
+            );
+            harness.run_screen(size, density, vec![pointer(point, false)], |_, ui| draw(ui));
+            assert!(events.borrow().iter().any(|event| matches!(event, TuningEvent::Shift { id: 3, semitones } if *semitones > 0)), "{:?}", events.borrow());
+        }
+    }
 }

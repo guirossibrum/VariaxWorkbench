@@ -1038,7 +1038,13 @@ impl VariaxEditor {
             .presets_enabled(complete_pitch)
             .transpose_enabled(complete_pitch)
             .reset_enabled(complete_pitch);
-        let panel = if compact { panel.compact_rows() } else { panel };
+        let panel = if !twelve_string {
+            panel.original_band()
+        } else if compact {
+            panel.compact_rows()
+        } else {
+            panel
+        };
         #[cfg(test)]
         self.tuning_widgets.clear();
         let output = ui

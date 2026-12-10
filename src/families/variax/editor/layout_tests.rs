@@ -165,7 +165,7 @@ fn compact_toolbar_keeps_route_in_footer_and_device_actions_keyboard_reachable()
                 "{size:?} at {density}x: {inspector:?}"
             );
             assert!(band.height() <= BOTTOM_TUNING_HEIGHT);
-            assert!(band.height() >= 276.0, "{size:?} at {density}x: {band:?}");
+            assert!(band.height() >= 140.0, "{size:?} at {density}x: {band:?}");
             for &label in ACTIONS {
                 assert!(header.contains_rect(full_bounds(label)), "{label:?}");
             }
@@ -1133,6 +1133,11 @@ fn assert_bottom_band(
 }
 
 fn assert_neck_uses_remaining_width(tuning: egui::Rect, neck: egui::Rect, twelve_width: f32) {
+    if twelve_width == 0.0 {
+        assert!(tuning.contains_rect(neck));
+        assert!((neck.width() / neck.height() - 708.0 / 76.0).abs() < 0.01);
+        return;
+    }
     let expected_left = tuning.left() + twelve_width + TUNING_TABLE_WIDTH + TUNING_CHROME_WIDTH;
     assert!((neck.left() - expected_left).abs() < 12.0, "{neck:?}");
     // The right inset includes the panel margin and room for a scrollbar.
@@ -1695,6 +1700,17 @@ fn twelve_string_mix_and_detune_stay_in_the_tuning_band_at_both_densities() {
                 assert!(
                     tuning.contains_rect(app.variax().tuning_widgets[label]),
                     "{size:?} at {pixels_per_point}x: {label} outside {tuning:?}"
+                );
+            }
+            let widgets = &app.variax().tuning_widgets;
+            for (left, right) in [
+                ("Low E shift", "Low E mix"),
+                ("Low E shift", "Low E detune"),
+                ("Low E mix", "Low E detune"),
+            ] {
+                assert!(
+                    !widgets[left].intersects(widgets[right]),
+                    "{left} overlaps {right}"
                 );
             }
 
