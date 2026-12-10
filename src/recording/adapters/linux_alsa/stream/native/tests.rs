@@ -21,7 +21,6 @@ const ADDRESS: PcmAddress = PcmAddress {
 const EVIDENCE: PreparedPcmEvidence = PreparedPcmEvidence {
     observed_handle: NonNull::dangling(),
     address: ADDRESS,
-    max_packet_sizes: Some((32, 32)),
     route: VerifiedAlsaRoute {
         driver: "snd-usb-pod",
         usb_vendor: 0x0e41,
@@ -32,6 +31,8 @@ const EVIDENCE: PreparedPcmEvidence = PreparedPcmEvidence {
         instrument: ProductProfile::Variax600,
         record_send: RecordRoute::SendCleanGuitar,
         channel_map: ChannelMap { left: 0, right: 1 },
+        max_packet_in: 60,
+        max_packet_out: 60,
     },
 };
 const PARAMS: AlsaCaptureParams = AlsaCaptureParams {

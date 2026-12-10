@@ -32,7 +32,6 @@ struct PcmAddress {
 pub struct PreparedPcmEvidence {
     observed_handle: Handle,
     address: PcmAddress,
-    max_packet_sizes: Option<(u32, u32)>,
     route: VerifiedAlsaRoute,
 }
 
@@ -103,10 +102,6 @@ impl<C: NativeCalls> AlsaCapturePcm for NativePcm<C> {
             ) == (0, 0)
             && self.calls.prepared_capture_address(handle) == Some(self.evidence.address))
         .then_some(route)
-    }
-
-    fn max_packet_sizes(&mut self) -> Option<(u32, u32)> {
-        self.evidence.max_packet_sizes
     }
 
     fn negotiated_params(&mut self) -> Result<AlsaCaptureParams, i32> {

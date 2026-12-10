@@ -34,6 +34,9 @@ pub struct VerifiedAlsaRoute {
     pub instrument: ProductProfile,
     pub record_send: RecordRoute,
     pub channel_map: ChannelMap,
+    /// Maximum USB packet sizes, independently observed for this attachment.
+    pub max_packet_in: u32,
+    pub max_packet_out: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,10 +54,6 @@ pub struct AlsaCaptureParams {
 pub trait AlsaCapturePcm {
     fn verified_route(&mut self) -> Option<VerifiedAlsaRoute>;
     fn negotiated_params(&mut self) -> Result<AlsaCaptureParams, i32>;
-    /// Independently established maximum packet sizes for this attachment.
-    fn max_packet_sizes(&mut self) -> Option<(u32, u32)> {
-        None
-    }
     fn start(&mut self) -> Result<(), i32>;
     fn read_interleaved(&mut self, frames: usize, buffer: &mut [u8]) -> isize;
     fn drop_stream(&mut self) -> Result<(), i32>;
@@ -74,6 +73,7 @@ pub enum AlsaStartFailure {
     Contract(AlsaAdapterError),
     Period(pod_audio::PlanError),
     BufferGeometry,
+    PacketBufferMinimum,
     Start(i32),
 }
 
@@ -232,18 +232,26 @@ fn prepare(
             record_send,
             RecordRoute::SendProcessedGuitar | RecordRoute::SendCleanGuitar
         )
-        || pcm.verified_route()
-            != Some(VerifiedAlsaRoute {
-                driver: "snd-usb-pod",
-                usb_vendor: declaration.usb_vendor,
-                usb_product: declaration.usb_product,
-                usb_interface: declaration.usb_interface,
-                capture_endpoint: declaration.capture_endpoint,
-                direct_hardware_pcm: true,
-                instrument: ProductProfile::Variax600,
-                record_send,
-                channel_map: contract.channel_map,
-            })
+    {
+        return Err(AlsaStartFailure::UnverifiedRoute);
+    }
+    let route = pcm
+        .verified_route()
+        .ok_or(AlsaStartFailure::UnverifiedRoute)?;
+    if route
+        != (VerifiedAlsaRoute {
+            driver: "snd-usb-pod",
+            usb_vendor: declaration.usb_vendor,
+            usb_product: declaration.usb_product,
+            usb_interface: declaration.usb_interface,
+            capture_endpoint: declaration.capture_endpoint,
+            direct_hardware_pcm: true,
+            instrument: ProductProfile::Variax600,
+            record_send,
+            channel_map: contract.channel_map,
+            max_packet_in: route.max_packet_in,
+            max_packet_out: route.max_packet_out,
+        })
     {
         return Err(AlsaStartFailure::UnverifiedRoute);
     }
@@ -260,16 +268,14 @@ fn prepare(
     if negotiated.buffer_frames != period.buffer_bytes() / pod_audio::FRAME_BYTES {
         return Err(AlsaStartFailure::BufferGeometry);
     }
-    let (input, output) = pcm
-        .max_packet_sizes()
-        .ok_or(AlsaStartFailure::BufferGeometry)?;
-    let minimum = input
-        .max(output)
+    let minimum = route
+        .max_packet_in
+        .max(route.max_packet_out)
         .checked_mul(2)
-        .filter(|_| input > 0 && output > 0)
-        .ok_or(AlsaStartFailure::BufferGeometry)?;
+        .filter(|_| route.max_packet_in > 0 && route.max_packet_out > 0)
+        .ok_or(AlsaStartFailure::PacketBufferMinimum)?;
     if period.buffer_bytes() < minimum {
-        return Err(AlsaStartFailure::BufferGeometry);
+        return Err(AlsaStartFailure::PacketBufferMinimum);
     }
     let capture = AlsaPodxtCaptureAdapter::from_negotiated(plan, negotiated.pcm, generation)
         .map_err(AlsaStartFailure::Contract)?;

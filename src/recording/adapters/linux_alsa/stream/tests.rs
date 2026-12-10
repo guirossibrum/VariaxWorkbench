@@ -28,7 +28,6 @@ struct FakePcm {
     trace: Trace,
     route: Option<VerifiedAlsaRoute>,
     params: Result<AlsaCaptureParams, i32>,
-    packet_sizes: Option<(u32, u32)>,
     start_result: Result<(), i32>,
     drop_result: Result<(), i32>,
     close_result: Result<(), i32>,
@@ -49,6 +48,8 @@ impl FakePcm {
                 instrument: ProductProfile::Variax600,
                 record_send: RecordRoute::SendCleanGuitar,
                 channel_map: ChannelMap { left: 0, right: 1 },
+                max_packet_in: 60,
+                max_packet_out: 60,
             }),
             params: Ok(AlsaCaptureParams {
                 pcm: AlsaNegotiatedPcm {
@@ -62,7 +63,6 @@ impl FakePcm {
                 periods: 2,
                 buffer_frames: PERIOD_FRAMES * 2,
             }),
-            packet_sizes: Some((32, 32)),
             start_result: Ok(()),
             drop_result: Ok(()),
             close_result: Ok(()),
@@ -79,10 +79,6 @@ impl AlsaCapturePcm for FakePcm {
     fn verified_route(&mut self) -> Option<VerifiedAlsaRoute> {
         self.call(Call::Verify);
         self.route
-    }
-
-    fn max_packet_sizes(&mut self) -> Option<(u32, u32)> {
-        self.packet_sizes
     }
 
     fn negotiated_params(&mut self) -> Result<AlsaCaptureParams, i32> {
@@ -126,24 +122,6 @@ fn assert_rejected(pcm: FakePcm, plan: ValidatedPlan, cause: AlsaStartFailure, c
         .unwrap();
     assert_eq!(error.cause, cause);
     assert_eq!(&*trace.borrow(), calls);
-}
-
-#[test]
-fn packet_minimum_is_checked_before_start_and_handles_overflow() {
-    for packet_sizes in [None, Some((0, 32)), Some((67, 1)), Some((1, u32::MAX))] {
-        let mut pcm = FakePcm::new();
-        pcm.packet_sizes = packet_sizes;
-        assert_rejected(
-            pcm,
-            plan(),
-            AlsaStartFailure::BufferGeometry,
-            &[Call::Verify, Call::Negotiate, Call::Close],
-        );
-    }
-    let mut pcm = FakePcm::new();
-    pcm.packet_sizes = Some((66, 1));
-    let mut stream = AlsaCaptureStream::start(pcm, plan(), GENERATION).unwrap();
-    stream.stop().unwrap();
 }
 
 #[test]
@@ -278,6 +256,47 @@ fn geometry_is_checked_before_allocating_or_starting() {
             cause,
             &[Call::Verify, Call::Negotiate, Call::Close],
         );
+    }
+}
+
+#[test]
+fn packet_bound_uses_both_observed_endpoints_before_start() {
+    // The fixture buffer is 22 frames of six bytes = 132 bytes.
+    for (input, output, accepted) in [
+        (66, 1, true),
+        (1, 66, true),
+        (67, 1, false),
+        (1, 67, false),
+        (0, 1, false),
+        (1, 0, false),
+        (u32::MAX, 1, false),
+    ] {
+        let mut pcm = FakePcm::new();
+        let route = pcm.route.as_mut().unwrap();
+        route.max_packet_in = input;
+        route.max_packet_out = output;
+        let trace = pcm.trace.clone();
+        if accepted {
+            let mut stream = AlsaCaptureStream::start(pcm, plan(), GENERATION).unwrap();
+            stream.stop().unwrap();
+            assert_eq!(
+                *trace.borrow(),
+                [
+                    Call::Verify,
+                    Call::Negotiate,
+                    Call::Start,
+                    Call::Drop,
+                    Call::Close
+                ]
+            );
+        } else {
+            assert_rejected(
+                pcm,
+                plan(),
+                AlsaStartFailure::PacketBufferMinimum,
+                &[Call::Verify, Call::Negotiate, Call::Close],
+            );
+        }
     }
 }
 
