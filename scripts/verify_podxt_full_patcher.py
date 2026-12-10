@@ -27,6 +27,10 @@ def main():
     for creator in ("Line 6 Edit", "Other", "Line 6 Monkey"):
         for version in ("2.09.08", "2.09.09", "2.09.17", "2.09.18", "2.10.00", "2.10.02", "2.12.11", "2.12.12", "3.06.00"):
             cases.append((creator + "-" + version, with_metadata(fixture(), creator, version)))
+    cases.append(("duplicate-containers", with_metadata(with_metadata(fixture(), "Line 6 Edit", "3.06.00"), "Other", "2.09.08")))
+    duplicate = chunk(b"IAPP", "Line 6 Edit".encode("utf-16-be")) + chunk(b"IAPP", "Other".encode("utf-16-be")) + chunk(b"IAPV", "2.09.08".encode("utf-16-be"))
+    raw = fixture() + chunk(b"LIST", b"UNFO" + duplicate)
+    cases.append(("duplicate-tags", raw[:4] + (len(raw) - 8).to_bytes(4, "big") + raw[8:]))
     for version in ("999999999999.99.99", "2.1.2x", "2.09.18𝄞", "garbage"):
         cases.append(("unusual-" + version, with_metadata(fixture(), "Line 6 Edit", version)))
     with tempfile.TemporaryDirectory(prefix="podxt-patcher-") as directory:

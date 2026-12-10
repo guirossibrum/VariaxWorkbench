@@ -57,20 +57,19 @@ impl PodTone {
     pub(super) fn metadata_container(&self) -> Result<Option<(preset::Chunk, bool)>, ToneError> {
         let chunks =
             preset::chunks(&self.bytes, 12..self.bytes.len()).map_err(ToneError::format)?;
-        let mut found = chunks.into_iter().filter_map(|chunk| {
-            if preset::container(&self.bytes, &chunk, b"UNFO") {
-                Some((chunk, true))
-            } else if preset::container(&self.bytes, &chunk, b"INFO") {
-                Some((chunk, false))
-            } else {
-                None
-            }
-        });
-        let first = found.next();
-        if found.next().is_some() {
-            return Err(ToneError::format("Ambiguous metadata containers"));
-        }
-        Ok(first)
+        // L6Patch.AddIFFContainer replaces the metadata set each time.
+        Ok(chunks
+            .into_iter()
+            .filter_map(|chunk| {
+                if preset::container(&self.bytes, &chunk, b"UNFO") {
+                    Some((chunk, true))
+                } else if preset::container(&self.bytes, &chunk, b"INFO") {
+                    Some((chunk, false))
+                } else {
+                    None
+                }
+            })
+            .next_back())
     }
 
     fn metadata_field(
@@ -80,12 +79,8 @@ impl PodTone {
     ) -> Result<Option<preset::Chunk>, ToneError> {
         let fields = preset::chunks(&self.bytes, container.data.start + 4..container.data.end)
             .map_err(ToneError::format)?;
-        let mut matches = fields.into_iter().filter(|chunk| &chunk.id == tag);
-        let first = matches.next();
-        if matches.next().is_some() {
-            return Err(ToneError::format("Ambiguous metadata field"));
-        }
-        Ok(first)
+        // L6MetaTagSet.SetTag replaces a previous tag with the same ID.
+        Ok(fields.into_iter().rfind(|chunk| &chunk.id == tag))
     }
 
     pub fn metadata(&self, key: PodMetadata) -> Result<Option<String>, ToneError> {
