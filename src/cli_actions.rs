@@ -203,14 +203,12 @@ mod tests {
     }
 
     #[test]
-    fn inflight_podxt_undo_tracks_linux_coverage_and_macos_exemptions() {
+    fn inflight_podxt_undo_has_cli_coverage() {
         let rows = inventory_rows();
         for action in ["UndoStageEdit", "CancelLiveUndo"] {
             assert!(rows.iter().any(|(row, coverage)| row
-                == &format!("`PodxtAction::{action} · Linux while a direct edit is in flight`")
+                == &format!("`PodxtAction::{action} · while a direct edit is in flight`")
                 && matches!(coverage, Coverage::Implemented(_))));
-            assert!(rows.iter().any(|(row, coverage)| row == &format!("`PodxtAction::{action} · macOS while a direct edit is in flight`")
-                && matches!(coverage, Coverage::Exempt { issue: 595, reason } if reason.contains("macOS"))));
         }
     }
 
@@ -224,12 +222,9 @@ mod tests {
                 Coverage::CatalogueOnly(reason) => assert!(!reason.is_empty()),
                 Coverage::Exempt { issue, reason } => {
                     assert!(!reason.is_empty(), "missing reason for #{issue}");
-                    // The remaining macOS slice (#595) inherits the owner's
-                    // temporary Undo exemption recorded on #556.
-                    let decision_issue = if issue == 595 { 556 } else { issue };
                     assert!(
                         include_str!("../docs/cli-coverage.md")
-                            .contains(&format!("/issues/{decision_issue}#issuecomment-")),
+                            .contains(&format!("/issues/{issue}#issuecomment-")),
                         "missing owner decision for #{issue}"
                     );
                 }

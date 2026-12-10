@@ -23,8 +23,7 @@ row counts. Each row names its CLI command, tracking issue or reason.
 The parent
 [#316](https://github.com/guirossibrum/VariaxWorkbench/issues/316) tracks the
 splits that still need a child issue. The owner approved 50 exemptions on
-2026-11-29, covering 13 desktop gestures and 37 catalogue capabilities, plus
-two temporary PODxt in-flight Undo exemptions on 2026-12-07.
+2026-11-29, covering 13 desktop gestures and 37 catalogue capabilities.
 [Owner decision summary](https://github.com/guirossibrum/VariaxWorkbench/issues/316#issuecomment-7258731876)
 
 The inventory uses the typed Shell, Device Check, Variax, PODxt, HD500X,
@@ -1155,25 +1154,19 @@ For the ordinary PODxt live stage, use `history undo --yes --confirm`,
 `history revert-to-original --yes --confirm` in the device edit session.
 The session restores changed controls through the direct encoder. Model
 changes use their ordinary merge and keep amp defaults off during restoration.
-On Linux, a pending `history undo` can be requested or cancelled while a
-direct send is in flight. On macOS, commands remain synchronous and `--cancel`
-declines an Undo only before it starts. Neither route cancels an Undo that has
-already begun sending.
+On Linux and macOS, a pending `history undo` can be requested or cancelled
+while a direct send is in flight. Neither route cancels an Undo that has already
+begun sending.
 
-Linux Live also applies observed controller notices and the same notification
-reads as the editor. When a physical channel change has no session library
-image, it invalidates the playing tone; use `recover --yes` before editing.
+Live also applies observed controller notices and the same notification reads as
+the editor. When a physical channel change has no session library image, it
+invalidates the playing tone; use `recover --yes` before editing.
 
-On Linux, other Live commands release the retained route with a checked close,
-run their existing one-shot operation, and verify a reattachment. The session
-reports that handoff. [#596](https://github.com/guirossibrum/VariaxWorkbench/issues/596)
+Other Live commands release the retained route with a checked close, run their
+existing one-shot operation, and verify a reattachment. The session reports that
+handoff. [#596](https://github.com/guirossibrum/VariaxWorkbench/issues/596)
 tracks routing those commands through the retained receiver with the GUI's
 operation order.
-
-| Action | Temporary exemption | Tracking |
-| --- | --- | --- |
-| Request PODxt Undo during an in-flight direct send | On macOS, `history undo` typed during a send runs after it completes. Linux accepts it while the retained send is in flight. [Owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/317#issuecomment-7497600573). | [#595](https://github.com/guirossibrum/VariaxWorkbench/issues/595) tracks the macOS retained route and removal of this exemption. |
-| Cancel pending PODxt Undo during an in-flight direct send | On macOS, the CLI cannot accept cancellation during a send. Linux accepts cancellation while the retained send is in flight. [Owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/556#issuecomment-7493724285). | [#595](https://github.com/guirossibrum/VariaxWorkbench/issues/595) tracks the macOS retained route and removal of this exemption. |
 
 Enter Live or Recover reads a new baseline. The GUI also resets the addressed
 channel’s history after a fresh read or verified store. The staged Locker has

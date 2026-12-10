@@ -40,26 +40,12 @@ macro_rules! gui_inventory {
 // Desktop metadata and family-specific coverage for shared actions.
 const DESKTOP_METADATA: &[(&str, Coverage)] = &[
     (
-        "PodxtAction::UndoStageEdit · Linux while a direct edit is in flight",
+        "PodxtAction::UndoStageEdit · while a direct edit is in flight",
         workbench(W::DevicePodxtSession),
     ),
     (
-        "PodxtAction::UndoStageEdit · macOS while a direct edit is in flight",
-        Coverage::Exempt {
-            issue: 595,
-            reason: "Temporary on macOS: Undo runs after the direct send completes.",
-        },
-    ),
-    (
-        "PodxtAction::CancelLiveUndo · Linux while a direct edit is in flight",
+        "PodxtAction::CancelLiveUndo · while a direct edit is in flight",
         workbench(W::DevicePodxtSession),
-    ),
-    (
-        "PodxtAction::CancelLiveUndo · macOS while a direct edit is in flight",
-        Coverage::Exempt {
-            issue: 595,
-            reason: "Temporary on macOS: the CLI cannot cancel Undo during a direct send.",
-        },
     ),
     (
         "Workbench HD Save As · edited drafts",

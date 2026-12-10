@@ -135,6 +135,34 @@ impl Backend for RetainedFake {
 }
 
 #[test]
+fn receiver_factory_reports_failed_open_cleanup_without_offering_live() {
+    let attachment = AttachmentKey {
+        path: "fake".into(),
+        address: Some(1),
+        generation: 1,
+        registry_id: Some(42),
+        standalone_variax: false,
+    };
+    let result = podxt_live::with_link_factory::<Wire, ()>(
+        attachment,
+        || {
+            Err(Failure {
+                state: State::CleanupFailed,
+                detail: "open cleanup failed".into(),
+            })
+        },
+        &Trace::begin(Endpoint::Podxt),
+        || false,
+        || Ok(()),
+        |_| panic!("an unopened receiver must not be released"),
+        |_| panic!("an unopened receiver must not be offered"),
+    );
+    let error = result.unwrap_err();
+    assert_eq!(error.state, State::CleanupFailed);
+    assert!(error.detail.contains("open cleanup failed"));
+}
+
+#[test]
 fn cli_live_selection_reuses_one_verified_link_and_closes_once() {
     let mut steps = podxt_edits::snapshot(0);
     steps.push((
