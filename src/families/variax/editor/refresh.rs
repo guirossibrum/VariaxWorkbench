@@ -1102,7 +1102,7 @@ impl VariaxEditor {
             && failure.retry.is_some()
         {
             self.error = Some(failure.message);
-            self.status = "Guitar refresh did not complete. The open document was kept.".into();
+            self.status = variax_workbench::editor_download::VARIAX_DOWNLOAD_INCOMPLETE.into();
         }
     }
 
@@ -1157,6 +1157,7 @@ impl VariaxEditor {
                 ConnectionOutcome::Detached,
                 ConnectionReason::ObservedDetach,
             );
+            self.status = variax_workbench::editor_download::VARIAX_DOWNLOAD_INCOMPLETE.into();
             return Err("The guitar disconnected during download.".into());
         }
         let mut playback_warning = None;
@@ -1209,7 +1210,7 @@ impl VariaxEditor {
         });
         if cancelled {
             publish(ConnectionOutcome::Cancelled);
-            self.status = "Guitar refresh stopped. The open document was kept.".into();
+            self.status = variax_workbench::editor_download::VARIAX_DOWNLOAD_INCOMPLETE.into();
             self.error = result
                 .err()
                 .filter(|failure| failure.retry.is_none())
@@ -1295,7 +1296,7 @@ impl VariaxEditor {
                     ConnectionReason::PublicationFailed,
                 );
                 self.error = Some(failure.message.clone());
-                self.status = "Guitar refresh did not complete. The open document was kept.".into();
+                self.status = variax_workbench::editor_download::VARIAX_DOWNLOAD_INCOMPLETE.into();
                 return Err(failure);
             }
         };
@@ -2656,7 +2657,10 @@ pub(super) mod tests {
                 assert!(editor.error.as_deref().unwrap().contains(expected));
             }
             if cancel {
-                assert!(editor.status.starts_with("Guitar refresh stopped."));
+                assert_eq!(
+                    editor.status,
+                    variax_workbench::editor_download::VARIAX_DOWNLOAD_INCOMPLETE
+                );
             }
             let document = editor.document.as_ref().unwrap();
             assert_eq!(document.as_bytes(), bytes);
@@ -3437,7 +3441,10 @@ pub(super) mod tests {
         wait_for_worker(editor);
         editor.cancel_operation();
         wait_for_completion(editor, &ctx);
-        assert!(editor.status.starts_with("Guitar refresh stopped."));
+        assert_eq!(
+            editor.status,
+            variax_workbench::editor_download::VARIAX_DOWNLOAD_INCOMPLETE
+        );
         assert_eq!(
             editor.refresh.latest_download.as_ref().unwrap().captured_at,
             previous
