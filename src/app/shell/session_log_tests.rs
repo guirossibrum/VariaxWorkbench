@@ -510,6 +510,17 @@ struct DraftCloseFixture {
 impl FamilyTab for DraftCloseFixture {
     fn show(&mut self, _: &mut egui::Ui, _: &mut EditorServices<'_>) {}
 
+    fn document_name(&self) -> Option<String> {
+        Some(
+            if self.label.contains("Variax") {
+                "Guitar file"
+            } else {
+                "POD file"
+            }
+            .into(),
+        )
+    }
+
     fn pending_changes(&self) -> tabs::PendingChanges {
         self.draft
             .get()
@@ -589,6 +600,16 @@ fn shared_close_lists_tab_items_and_logs_failed_save_and_cancel_without_discardi
             labels.iter().any(|(text, _)| text.contains(pod_label)),
             both
         );
+        let count = if both { 2 } else { 1 };
+        assert!(labels.iter().any(
+            |(text, _)| text == &format!("Now resolving (1 of {count}): Offline · Guitar file")
+        ));
+        assert_eq!(
+            labels
+                .iter()
+                .any(|(text, _)| text == "Also unsaved (2 of 2): Offline · POD file"),
+            both
+        );
     };
     app.close_tab(guitar, &ctx);
     expect_items(&mut app, false);
@@ -601,6 +622,12 @@ fn shared_close_lists_tab_items_and_logs_failed_save_and_cancel_without_discardi
     expect_items(&mut app, true);
     click(&mut app, &ctx, "Discard the test draft");
     assert_eq!(app.closing_tab, Some(pod));
+    let labels = frame(&mut app, &ctx, vec![]);
+    assert!(
+        labels
+            .iter()
+            .any(|(text, _)| text == "Now resolving (2 of 2): Offline · POD file")
+    );
     assert!(guitar_draft.get());
     click(&mut app, &ctx, "Keep the test draft");
     assert!(guitar_draft.get() && pod_draft.get());

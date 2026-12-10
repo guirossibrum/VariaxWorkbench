@@ -3309,8 +3309,19 @@ fn mixed_live_and_offline_quit_defers_discard_until_the_file_choice_succeeds() {
     };
     let defer_pod = |app: &mut Workbench| {
         app.request_close(&ctx);
-        rendered(&ctx, app, &["• 1A Pending PODxt", &pending_position]);
+        rendered(
+            &ctx,
+            app,
+            &[
+                "Now resolving (1 of 2): PODxt Live",
+                "• 1A Pending PODxt",
+                &pending_position,
+                "Live channel edits cannot be saved to a file here. Store them on the POD before closing to keep them.",
+            ],
+        );
+        stage_frame(&ctx, app);
         click_text(&ctx, app, "Discard");
+        assert_eq!(app.closing_tab, Some(app.tabs.entries[1].id));
         assert_drafts_preserved(app);
     };
 
