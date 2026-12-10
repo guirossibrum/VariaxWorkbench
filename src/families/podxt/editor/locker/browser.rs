@@ -487,6 +487,9 @@ impl Browser {
                 ui.ctx().move_to_top(response.response.layer_id);
             }
         } else {
+            if std::mem::take(&mut self.focus) {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
             ui.push_id(id, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong(title);
@@ -606,7 +609,13 @@ impl Browser {
                 self.report(result, log);
             }
             if let Some(log) = ui
-                .button("Save copy…")
+                .add_enabled(self.dirty(), egui::Button::new("Save"))
+                .podxt_command(PodxtAction::SaveLibrary)
+            {
+                self.save_current(ui.ctx(), services, log);
+            }
+            if let Some(log) = ui
+                .button("Save As…")
                 .podxt_command(PodxtAction::SaveLibraryCopy)
             {
                 self.save(ui.ctx(), services, log, false);
@@ -810,11 +819,16 @@ impl Browser {
             }
             ui.label(text);
             ui.horizontal(|ui| {
-                let yes = diagnostics::click_input(&ui.button(yes)).is_some();
-                let discard = matches!(confirm, Confirm::Close)
-                    && diagnostics::click_input(&ui.button("No")).is_some();
-                let cancel = diagnostics::click_input(&ui.button("Cancel")).is_some();
-                (yes, discard, cancel)
+                if matches!(confirm, Confirm::Close) {
+                    let cancel = diagnostics::click_input(&ui.button("Cancel")).is_some();
+                    let discard = diagnostics::click_input(&ui.button("No")).is_some();
+                    let yes = diagnostics::click_input(&ui.button(yes)).is_some();
+                    (yes, discard, cancel)
+                } else {
+                    let yes = diagnostics::click_input(&ui.button(yes)).is_some();
+                    let cancel = diagnostics::click_input(&ui.button("Cancel")).is_some();
+                    (yes, false, cancel)
+                }
             })
             .inner
         });
@@ -853,6 +867,20 @@ impl Browser {
             self.confirm = Some((confirm, log));
         }
         false
+    }
+
+    fn save_current(
+        &mut self,
+        ctx: &egui::Context,
+        services: &mut EditorServices<'_>,
+        log: CommandLog,
+    ) {
+        if let Some(path) = self.source.as_deref() {
+            let result = pod_preset::save_open_podxt_bundle(&mut self.library, path);
+            self.report(result, log);
+        } else {
+            self.save(ctx, services, log, false);
+        }
     }
 
     pub(in super::super) fn save(

@@ -93,8 +93,8 @@ src/families/podxt/editor/locker.rs LockerWindow::toolbar button
 src/families/podxt/editor/locker.rs bank_group CollapsingHeader::new
 src/families/podxt/editor/locker.rs read_library_button Button::new
 src/families/podxt/editor/locker.rs release_payload dnd_release_payload
-src/families/podxt/editor/locker/browser.rs Browser::actions button*10 changed text_edit_singleline
-src/families/podxt/editor/locker/browser.rs Browser::confirmation button*3 click_input*3 should_close
+src/families/podxt/editor/locker/browser.rs Browser::actions Button::new button*10 changed text_edit_singleline
+src/families/podxt/editor/locker/browser.rs Browser::confirmation button*5 click_input*5 should_close
 src/families/podxt/editor/locker/browser.rs Browser::history_actions Button::new
 src/families/podxt/editor/locker/browser.rs Browser::new_folder_dialog TextEdit::singleline button*2 click_input*2 key_pressed should_close
 src/families/podxt/editor/locker/browser.rs Browser::show button*2 click_input open(&mut)

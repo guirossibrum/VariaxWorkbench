@@ -29,8 +29,26 @@ The read-only browser and CLI selection cover three synthetic collection and
 bank cases ([#608](https://github.com/guirossibrum/VariaxWorkbench/issues/608)).
 Legacy-version repairs remain pending ([#606](https://github.com/guirossibrum/VariaxWorkbench/issues/606)).
 An original X3 file fixture has not been established.
+The bundle-browser Save, Save As, close and focus rows are covered by the
+GUI and session CLI tests in [#611](https://github.com/guirossibrum/VariaxWorkbench/issues/611),
+including failed-save retention and unchanged external data.
 Other librarian actions and their prompts/order remain outside this slice and
 are tracked by [#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573).
+
+## Bundle browser save and close (#611)
+
+Line 6 Edit 3.06 saves a named browser to its current file and opens a file
+chooser for Save As or an unnamed browser. Closing a modified browser offers
+Cancel, No and Yes; Yes closes only after a successful save. The first browser
+is attached to the librarian; additional browsers detach, and reopening the
+same source raises its existing browser. The GUI and session CLI support these
+flows, with atomic editor Save and non-overwriting Save As.
+
+The Windows and macOS 3.06 decompiled trees contain a `settarget` handler that
+sets all patch IDs to PODxt, but the browser installs no action binding and no
+other class issues the command or calls the bundle method. It is present but
+unreachable in 3.06 and is not offered by this app. It does not translate model
+parameters or present a target list.
 
 ## What was recovered
 

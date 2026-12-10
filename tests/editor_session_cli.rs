@@ -1484,3 +1484,52 @@ fn bass_translation_warning_preference_can_be_hidden_and_restored() {
     );
     assert_eq!(fs::read(fixture.path("bass.l6t")).unwrap(), bytes);
 }
+
+#[test]
+fn podxt_library_browser_saves_named_and_closes_with_each_decision() {
+    let fixture = Fixture::new();
+    for name in ["save.l6c", "close-save.vwb", "discard.l6c"] {
+        let tone = PodTone::new_podxt_tone("Original").unwrap();
+        let bundle =
+            variax_workbench::pod_preset::pod_bundle_from_tones(false, &[("Set", vec![tone])])
+                .unwrap();
+        bundle.save_copy(&fixture.path(name)).unwrap();
+    }
+    let output = success(fixture.script(
+        "new podxt tone editor.l6t\n\
+         podxt library-browser open save.l6c\n\
+         podxt library-browser rename-tone 1 1:1 'Saved'\n\
+         podxt library-browser save 1 --confirm\n\
+         podxt library-browser close 1\n\
+         podxt library-browser open close-save.vwb\n\
+         podxt library-browser rename-tone 2 1:1 'Closed saved'\n\
+         podxt library-browser close 2 --cancel\n\
+         podxt library-browser close 2 --save --confirm\n\
+         podxt library-browser open discard.l6c\n\
+         podxt library-browser rename-tone 3 1:1 'Discarded'\n\
+         podxt library-browser close 3 --discard --confirm\n\
+         quit\n",
+    ));
+    assert!(output.contains("remains open"));
+    assert_eq!(
+        pod_bank(&fixture.path("save.l6c"))
+            .tone(0, 0)
+            .unwrap()
+            .name(),
+        "Saved"
+    );
+    assert_eq!(
+        pod_bank(&fixture.path("close-save.vwb"))
+            .tone(0, 0)
+            .unwrap()
+            .name(),
+        "Closed saved"
+    );
+    assert_eq!(
+        pod_bank(&fixture.path("discard.l6c"))
+            .tone(0, 0)
+            .unwrap()
+            .name(),
+        "Original"
+    );
+}
