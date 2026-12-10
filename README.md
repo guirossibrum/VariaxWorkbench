@@ -161,9 +161,9 @@ Earlier captures from floating windows using test presets with device discovery 
   same session. The guitar temporarily switches presets during its first
   download. One macOS owner session (Build 778, 2026-11-30) completed the PODxt
   library sync and the following Variax sync; that is not full macOS
-  acceptance. Open a
-  completed device’s editor while the other download continues in the movable
-  connection window.
+  acceptance. After a stable successful sync, the shared shell opens the
+  device editor while other downloads continue; an editor already in use keeps
+  focus.
   Home lists verified devices with actions to open or reopen their editors.
   Offline editing is available from the splash and from Home.
 - **Editor Help and preferences.** Open Help → Help for family topics and

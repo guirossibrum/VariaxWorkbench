@@ -31,7 +31,13 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- Shared Close and Quit prompts identify the current tab and other unsaved
+  tabs; offline titles carry an offline marker and disabled shared Save buttons
+  explain their reason. Offline UI tests cover mixed Live/Offline steps and
+  retain the existing draft and device-traffic checks ([#342](https://github.com/guirossibrum/VariaxWorkbench/issues/342)).
+
 - A below-3.00 PODxt Live identity remains in checking while awaiting the next USB enumeration, with a bounded still-starting retry state; other unsupported identities remain unverified. Cold-start hardware retesting is pending ([#590](https://github.com/guirossibrum/VariaxWorkbench/issues/590)).
+- A completed, verified device sync or confirmed session-library reuse opens its editor after the connection completion delay. The shared shell rechecks the attachment, keeps an active editor focused and records the action; fake startup, disconnect and replug tests cover the transition. Hardware verification remains pending ([#587](https://github.com/guirossibrum/VariaxWorkbench/issues/587)).
 - Same-host Variax reconnect identifies the current slot without a sweep and reconciles the four owner cases. Fake transports cover the read sequence, sends and preserved drafts; identity requires the same host attachment and verified model and firmware. Hardware verification remains pending ([#582](https://github.com/guirossibrum/VariaxWorkbench/issues/582)).
 - Linux PODxt CLI Live sessions retain the verified route for direct edits, apply observed Follow notices, and accept or cancel a pending Undo during an in-flight send. Fake links and channel-driven input cover the retained read, stale binding, Follow reads and saves, Undo and cancellation; physical verification is pending ([#588](https://github.com/guirossibrum/VariaxWorkbench/issues/588)).
 - Variax tone follow retains observed tone with Save off and applies it while Save is on; enabling Save locally copies the last observation when available. Fake coverage verifies the model behavior; owner hardware verification remains pending ([#202](https://github.com/guirossibrum/VariaxWorkbench/issues/202)).
@@ -365,7 +371,7 @@ Connections and startup:
   macOS session of that order, not acceptance.
 - macOS startup identity reused for paired idle checks (#458). The missing
   first reply on the owner's Mac is still unexplained.
-- Attachment presence during Follow, including the macOS route (#456). A synthetic Mac idle check withdraws a previously verified guitar after one silent identity window (#565); owner hardware verification and immediate interface-1 burst-triggered return remain pending.
+- Attachment presence during Follow, including the macOS route (#456). Fake held and passive links exercise the 500 ms check, one same-open resend, loss and a replug hint requiring verification (#565). Owner hardware checks on macOS and Linux remain pending.
 - DSP bypass during automatic, connection Sync and manual Variax Refresh;
   backup-to-file reads keep DSP active (#454). Audible behaviour is pending.
 - Native route capabilities: each connection names its route, and shared

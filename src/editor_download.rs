@@ -2,6 +2,7 @@
 use std::time::Duration;
 
 pub const VARIAX_RETRY_DELAY: Duration = Duration::from_millis(750);
+pub const VARIAX_DOWNLOAD_INCOMPLETE: &str = "Guitar download did not finish. Your library and open document were kept. Choose Download from guitar… to try again.";
 
 pub fn variax_restore_notice(restore: &line6_devices::family::variax::Restore) -> String {
     use line6_devices::family::variax::Restore;

@@ -7,6 +7,41 @@ use super::workbench_hd_panel::tests::EMPTY_PRESET;
 const GUITAR: &[u8] = include_bytes!("../../../tests/fixtures/editor-preset.vwm");
 const HD: &[u8] = include_bytes!("../../../tests/fixtures/type12-source.h5ep");
 
+#[test]
+fn offline_pod_tab_uses_its_tone_or_file_name_instead_of_the_device_name() {
+    let ctx = egui::Context::default();
+    let mut app = empty_shell(&ctx);
+    let family = registry::FAMILIES
+        .iter()
+        .copied()
+        .find(|family| family.info().id == "podxt")
+        .unwrap();
+    app.new_tab(family);
+    let id = app.tabs.active.unwrap();
+    app.with_tab(id, |entry, _| {
+        let editor = (entry.editor.as_mut() as &mut dyn std::any::Any)
+            .downcast_mut::<PodxtEditor>()
+            .unwrap();
+        let index = editor.pod_library.import_bytes(sample_pod_tone()).unwrap();
+        editor.pod_selected = Some(index);
+        let name = editor.pod_library.tone(index).unwrap().name().to_owned();
+        assert_eq!(entry.title(), format!("Offline · {name}"));
+        assert!(!entry.title().contains("PODxt Live"));
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Named Tone.l6t");
+    fs::write(&path, sample_pod_tone()).unwrap();
+    app.dialogs = Box::new(FakeDialogs {
+        open: [Some(path)].into(),
+        ..Default::default()
+    });
+    app.request_open_file(&ctx);
+    app.poll_picker(&ctx);
+    assert!(app.shell_error.is_none());
+    let entry = &app.tabs.entries[app.tabs.index(app.tabs.active.unwrap()).unwrap()];
+    assert_eq!(entry.title(), "Offline · Named Tone.l6t");
+}
+
 fn empty_shell(ctx: &egui::Context) -> Workbench {
     let mut app = Workbench::new(
         ctx,

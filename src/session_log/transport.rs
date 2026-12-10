@@ -233,6 +233,7 @@ fn boundary_name(boundary: Boundary) -> &'static str {
         UsbDriverDetach,
         UsbClaim,
         UsbAlternate,
+        UsbSettle,
         UsbInterfaceRelease,
         UsbDriverAttach,
         UsbDriverRetry,
@@ -444,6 +445,13 @@ mod tests {
             SessionLog::open_lossless_for_test(Some(directory.path().into()), Severity::Trace);
         let operation = Operation::with_log(&log, Endpoint::Workbench);
         let cases = [
+            (
+                Boundary::UsbSettle,
+                Outcome::Succeeded,
+                "UsbSettle",
+                "Succeeded",
+                "TRACE",
+            ),
             (
                 Boundary::ForegroundAdmission,
                 Outcome::Busy,

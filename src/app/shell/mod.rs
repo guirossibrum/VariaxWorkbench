@@ -74,12 +74,29 @@ fn show_close_summary(ui: &mut egui::Ui, selected: TabId, tabs: &[tabs::PendingT
         .id_salt("pending-tab-changes")
         .max_height(200.0)
         .show(ui, |ui| {
-            for tab in tabs {
-                if tab.id == selected {
-                    ui.strong(&tab.title);
-                } else {
-                    ui.label(&tab.title);
+            if let Some((index, current)) =
+                tabs.iter().enumerate().find(|(_, tab)| tab.id == selected)
+            {
+                ui.strong(format!(
+                    "Now resolving ({} of {}): {}",
+                    index + 1,
+                    tabs.len(),
+                    current.title
+                ));
+                for item in &current.items {
+                    ui.label(format!("• {item}"));
                 }
+            }
+            for (index, tab) in tabs.iter().enumerate() {
+                if tab.id == selected {
+                    continue;
+                }
+                ui.label(format!(
+                    "Also unsaved ({} of {}): {}",
+                    index + 1,
+                    tabs.len(),
+                    tab.title
+                ));
                 for item in &tab.items {
                     ui.label(format!("• {item}"));
                 }
@@ -571,7 +588,7 @@ impl Workbench {
             self.with_tab_prompt(id, Some(&mut discards), |entry, services| {
                 title = entry.editor.close_prompt_title(services);
             });
-            let result = egui::Window::new(title)
+            let window = egui::Window::new(title)
                 .id(egui::Id::new("workbench-close-warning"))
                 .collapsible(false)
                 .resizable(false)
@@ -581,10 +598,13 @@ impl Workbench {
                     self.with_tab_prompt(id, Some(&mut discards), |entry, services| {
                         entry.editor.close_prompt(ui, services)
                     })
-                })
-                .map_or(Some(CloseResult::Pending), |response| {
-                    response.inner.flatten()
                 });
+            if let Some(window) = &window {
+                ctx.move_to_top(window.response.layer_id);
+            }
+            let result = window.map_or(Some(CloseResult::Pending), |response| {
+                response.inner.flatten()
+            });
             if discards.len() > prior_discards {
                 self.record_close_decision(id, ShellAction::DiscardClose, Disposition::Accepted);
             }

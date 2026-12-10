@@ -59,6 +59,18 @@ fn notice(id: u8, opcode: u8) -> Vec<u8> {
 }
 
 #[test]
+fn reconnect_hints_are_passive_and_do_not_confer_identity() {
+    for opcode in [0x69, 0x6a, 0x6b] {
+        assert!(reconnect_presence_hint(&Event::Sysex(notice(4, opcode))));
+    }
+    assert!(reconnect_presence_hint(&Event::Sysex(identity().to_vec())));
+    assert!(reconnect_presence_hint(&Event::Sysex(connection(1))));
+    assert!(!reconnect_presence_hint(&Event::Sysex(disconnected())));
+    assert!(!reconnect_presence_hint(&Event::Sysex(notice(4, 0x71))));
+    assert!(!reconnect_presence_hint(&Event::Short(vec![0xc0, 1])));
+}
+
+#[test]
 fn follows_knobs_presets_and_notices_in_wire_order_with_no_domain_sends() {
     let mut foreign_clip = notice(4, 0x28);
     foreign_clip[4] = 3;
@@ -401,7 +413,7 @@ fn cancellation_with_a_failed_session_off_still_releases_the_bridge() {
 fn an_assembler_error_still_closes_the_session_and_bridge() {
     let malformed = [vec![0xf0], vec![0; 8192]].concat();
     let mut quiet = Quiet;
-    let mut session = Session::new(script(packets(&malformed)), &READS, &mut quiet);
+    let mut session = Session::new(script(vec![malformed]), &READS, &mut quiet);
     let error = follow_on(
         &mut session,
         None,
@@ -562,6 +574,7 @@ fn continuous_follow_checks_presence_in_band_and_releases_after_silence() {
             (BRIDGE_ON.into(), vec![]),
             (SESSION_ON.into(), vec![]),
             (IDENTITY.into(), vec![reply_with_input]),
+            (IDENTITY.into(), vec![]),
             (IDENTITY.into(), vec![]),
             (SESSION_OFF.into(), vec![]),
             (BRIDGE_OFF.into(), vec![]),

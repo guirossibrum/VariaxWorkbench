@@ -57,6 +57,26 @@ enum Sync {
 pub(in crate::editor) struct ConnectionInventory {
     rows: BTreeMap<RowKey, Row>,
     devices: BTreeMap<DeviceKey, DetectedDevice>,
+    pending_auto_open: Vec<PendingAutoOpen>,
+}
+
+struct PendingAutoOpen {
+    attachment: Attachment,
+    key: DeviceKey,
+    due: Instant,
+}
+
+#[cfg(test)]
+impl ConnectionInventory {
+    pub(super) fn pending_auto_open_count_for_test(&self) -> usize {
+        self.pending_auto_open.len()
+    }
+
+    pub(super) fn expire_auto_open_for_test(&mut self) {
+        for pending in &mut self.pending_auto_open {
+            pending.due = Instant::now();
+        }
+    }
 }
 
 impl Workbench {
@@ -269,6 +289,7 @@ impl Workbench {
         let log = self.session_log_panel.log();
         let trace_root = self.inventory_refresh.startup(log).clone();
         let mut identity_misses = Vec::new();
+        let mut completed = Vec::new();
         for row in self.connection_inventory.rows.values_mut() {
             let Some(key) = &row.current else {
                 continue;
@@ -316,6 +337,7 @@ impl Workbench {
                 if verified && matches!(update, SyncUpdate::Finished(Ok(()))) {
                     entry.guitar_library_checked();
                     entry.remember_connection_library();
+                    completed.push((row.attachment, key.clone()));
                 }
                 if verified
                     && key.family_id == "variax"
@@ -343,6 +365,7 @@ impl Workbench {
                             entry.guitar_library_checked();
                             entry.remember_connection_library();
                             self.connections.same_guitar_reconnected(row.attachment);
+                            completed.push((row.attachment, key.clone()));
                             row.trace = None;
                             row.sync = Sync::Settled;
                             continue;
@@ -398,6 +421,7 @@ impl Workbench {
                 if key.family_id == "variax" {
                     if entry.guitar_library_reuse_is_confirmed(&device.device) {
                         self.connections.library_restored(row.attachment);
+                        completed.push((row.attachment, key.clone()));
                     } else {
                         self.connections.library_retained(row.attachment);
                     }
@@ -409,6 +433,7 @@ impl Workbench {
                         ConnectionOutcome::SessionLibraryReused,
                     );
                     self.connections.library_restored(row.attachment);
+                    completed.push((row.attachment, key.clone()));
                 }
                 row.finish_podxt_wait(ConnectionReason::NoOffer);
                 row.trace = None;
@@ -459,6 +484,7 @@ impl Workbench {
                         self.connections.library_restored(row.attachment);
                     }
                     entry.remember_connection_library();
+                    completed.push((row.attachment, key.clone()));
                     row.finish_podxt_wait(ConnectionReason::NoOffer);
                     row.trace = None;
                     row.sync = Sync::Settled;
@@ -520,6 +546,21 @@ impl Workbench {
                 }
             }
         }
+        for (attachment, key) in completed {
+            if self.connections.is_complete(attachment) {
+                self.connection_inventory
+                    .pending_auto_open
+                    .retain(|pending| pending.attachment != attachment);
+                self.connection_inventory
+                    .pending_auto_open
+                    .push(PendingAutoOpen {
+                        attachment,
+                        key,
+                        due: Instant::now() + variax_workbench::ui::connections::COMPLETE_PAUSE,
+                    });
+                ctx.request_repaint_after(variax_workbench::ui::connections::COMPLETE_PAUSE);
+            }
+        }
         for (key, trace) in identity_misses {
             if let Some(devices) = self.detection.as_mut().and_then(|service| {
                 service.report_guitar_identity_miss(
@@ -537,6 +578,61 @@ impl Workbench {
                     .tabs
                     .reconcile_devices(devices, registry::FAMILIES, &self.defaults)
                     .err();
+            }
+        }
+        self.open_completed_connections(ctx);
+    }
+
+    fn open_completed_connections(&mut self, ctx: &egui::Context) {
+        let pending = std::mem::take(&mut self.connection_inventory.pending_auto_open);
+        for item in pending {
+            let current = self
+                .connection_inventory
+                .rows
+                .get(&row_key(&item.key))
+                .is_some_and(|row| {
+                    row.attachment == item.attachment && row.current.as_ref() == Some(&item.key)
+                });
+            let verified = self
+                .connection_inventory
+                .devices
+                .get(&item.key)
+                .is_some_and(|device| matches!(device.support, DeviceSupport::Verified(_)));
+            if !current
+                || !verified
+                || self.verified_connection_tab(&item.key).is_none()
+                || !self.connections.is_complete(item.attachment)
+                || self.tabs.is_dismissed(&item.key)
+            {
+                continue;
+            }
+            let remaining = item.due.saturating_duration_since(Instant::now());
+            if !remaining.is_zero() || self.has_prompt() || self.permit_close {
+                if !remaining.is_zero() {
+                    ctx.request_repaint_after(remaining);
+                }
+                self.connection_inventory.pending_auto_open.push(item);
+                continue;
+            }
+            let previous = self.tabs.active;
+            let startup = self.startup_connection;
+            if let Some(opened) = self.open_connected_editor(&item.key) {
+                if !startup && previous.is_some() {
+                    self.tabs.active = previous;
+                } else {
+                    self.tabs.active = Some(opened);
+                }
+                if startup {
+                    self.startup_connection = false;
+                    self.connections.continue_in_background();
+                }
+                self.shell_invocation(
+                    ShellAction::OpenConnectedEditor,
+                    ShellInput::Window,
+                    item.key.family_id,
+                )
+                .record(Disposition::Applied);
+                ctx.request_repaint();
             }
         }
     }

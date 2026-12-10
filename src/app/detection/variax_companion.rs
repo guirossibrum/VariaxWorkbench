@@ -4,7 +4,7 @@ use line6_devices::device_lock::DeviceLock;
 use std::{
     collections::VecDeque,
     sync::{
-        Arc, Condvar, Mutex,
+        Arc, Condvar, Mutex, RwLock,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver},
     },
@@ -86,6 +86,10 @@ struct State {
     last_parent: Option<AttachmentKey>,
     parent_released: bool,
     guitar: Option<DeviceKey>,
+    watch_guitar: Option<DeviceKey>,
+    monitor_active: bool,
+    monitor_waiting_identity: bool,
+    monitor_notices: VecDeque<Notice>,
     invalidated: Option<DeviceKey>,
     waiting_for_identity: Option<DeviceKey>,
     stopping: bool,
@@ -100,6 +104,7 @@ struct State {
 pub(in crate::editor) struct Dispatch {
     state: Mutex<State>,
     changed: Condvar,
+    presence_gate: Mutex<Option<Arc<RwLock<()>>>>,
     #[cfg(test)]
     fixture_input: Mutex<VecDeque<Vec<u8>>>,
     #[cfg(test)]
@@ -127,6 +132,47 @@ impl std::fmt::Debug for State {
 }
 
 impl Dispatch {
+    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    fn record_monitor_notice(state: &mut State, notice: Notice) {
+        if notice == Notice::Connected {
+            state.monitor_waiting_identity = true;
+            if state.guitar.is_some() {
+                state.waiting_for_identity = state.guitar.clone();
+                Self::replace_guitar(state, None);
+            }
+        } else if notice == Notice::Disconnected {
+            Self::invalidate_guitar(state);
+            Self::cancel_identity_inner(state);
+        }
+        state.monitor_notices.push_back(notice);
+    }
+
+    fn bind_watch_to_parent(state: &mut State, parent: &AttachmentKey) {
+        if state
+            .watch_guitar
+            .as_ref()
+            .is_some_and(|key| key.attachment != *parent)
+        {
+            state.watch_guitar = None;
+        }
+        if state.watch_guitar.is_none() {
+            state.watch_guitar = state
+                .guitar
+                .as_ref()
+                .filter(|key| key.attachment == *parent)
+                .cloned();
+        }
+    }
+    pub(super) fn set_presence_gate(&self, gate: Arc<RwLock<()>>) {
+        *self.presence_gate.lock().expect("Variax presence gate") = Some(gate);
+    }
+
+    pub(in crate::editor) fn presence_gate(&self) -> Option<Arc<RwLock<()>>> {
+        self.presence_gate
+            .lock()
+            .expect("Variax presence gate")
+            .clone()
+    }
     /// Register only the detector's current, verified linked generation.
     pub(super) fn register(&self, guitar: Option<DeviceKey>) {
         let mut state = self.state.lock().expect("Variax companion");
@@ -135,6 +181,10 @@ impl Dispatch {
                 && (state.invalidated == guitar || state.waiting_for_identity == guitar)
         {
             return;
+        }
+        if let Some(key) = &guitar {
+            state.watch_guitar = Some(key.clone());
+            state.monitor_waiting_identity = false;
         }
         Self::replace_guitar(&mut state, guitar);
         self.changed.notify_all();
@@ -291,12 +341,167 @@ impl Dispatch {
     }
 
     pub(super) fn follow_active(&self) -> bool {
+        let state = self.state.lock().expect("Variax companion");
+        state.monitor_active
+            || state
+                .active
+                .as_ref()
+                .is_some_and(|job| job.operation == Operation::Follow)
+    }
+
+    pub(super) fn take_monitor_notices(&self) -> Vec<Notice> {
         self.state
             .lock()
             .expect("Variax companion")
-            .active
-            .as_ref()
-            .is_some_and(|job| job.operation == Operation::Follow)
+            .monitor_notices
+            .drain(..)
+            .collect()
+    }
+
+    #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+    fn listen_passively(
+        &self,
+        parent: &AttachmentKey,
+        rig: &DeviceLock,
+        cancelled: &dyn Fn() -> bool,
+        verified: bool,
+        trace: &TraceOperation,
+    ) -> Result<Option<Notice>, String> {
+        use line6_devices::session::{Link, Quiet, Session};
+        use variax_workbench::{
+            device_stream::VariaxFollowPolicy,
+            hardware_gates::{Gate, run_if_unlocked},
+        };
+        let Some((path, address)) = parent.usb_location() else {
+            return Ok(None);
+        };
+        let stopping = || {
+            let state = self.state.lock().expect("Variax companion");
+            cancelled()
+                || state.stopping
+                || state.parent.as_ref() != Some(parent)
+                || !state.queue.is_empty()
+        };
+        let open = || {
+            line6_devices::transport::usb::variax_editor::open_checked(
+                rig,
+                path,
+                address,
+                parent.usb_registry_id(),
+                || {
+                    if stopping() {
+                        Err("Passive Variax listener cancelled.".into())
+                    } else {
+                        Ok(())
+                    }
+                },
+            )
+        };
+        let opened = run_if_unlocked(Gate::OsDiscovery, || {
+            run_if_unlocked(Gate::IdentityRequest, || {
+                run_if_unlocked(Gate::CurrentSettingsRead, || Ok(open()))
+            })
+        });
+        let mut link = match opened {
+            Ok(Ok(link)) => link,
+            Ok(Err(error)) if !error.cleanup_uncertain => {
+                std::thread::sleep(Duration::from_millis(250));
+                return Ok(None);
+            }
+            Ok(Err(error)) => return Err(error.message),
+            _ => {
+                std::thread::sleep(Duration::from_millis(250));
+                return Ok(None);
+            }
+        };
+        let result = (|| {
+            link.arm_passive_variax_input()?;
+            let mut quiet = Quiet;
+            let mut session =
+                Session::new(&mut link as &mut dyn Link, &VariaxFollowPolicy, &mut quiet);
+            session.log_packets = false;
+            self.pump_passive(&mut session, &stopping, verified, trace)
+        })();
+        let release = link.finish();
+        match (result, release) {
+            (Ok(notice), Ok(())) => Ok(notice),
+            (Err(_), Ok(())) if stopping() => Ok(None),
+            (Err(_), Ok(())) => {
+                std::thread::sleep(Duration::from_millis(250));
+                Ok(Some(Notice::Disconnected))
+            }
+            (Ok(_), Err(error)) => Err(error),
+            (Err(error), Err(release)) => Err(format!("{error} {release}")),
+        }
+    }
+
+    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    fn pump_passive<L: line6_devices::session::Link>(
+        &self,
+        session: &mut line6_devices::session::Session<L>,
+        stopping: &dyn Fn() -> bool,
+        mut verified: bool,
+        trace: &TraceOperation,
+    ) -> Result<Option<Notice>, String> {
+        use line6_devices::family::variax::{self, FollowUpdate};
+        let mut next = session.link.elapsed() + variax::FOLLOW_PRESENCE_INTERVAL;
+        let mut reported = false;
+        let mut presence_log = variax_workbench::session_log::PresenceLogger::default();
+        while !stopping() {
+            if verified && session.link.elapsed() >= next {
+                let gate = self.presence_gate();
+                let guard = gate.as_ref().map(|gate| gate.try_read());
+                if !matches!(guard, Some(Err(_))) {
+                    let mut disconnected = false;
+                    let mut reconnected = false;
+                    let now = session.link.elapsed();
+                    let route = session.link.route_class().into();
+                    let present = presence_log.check(trace, route, now, stopping, || {
+                        variax::check_follow_presence(
+                            session,
+                            stopping,
+                            |update| {
+                                disconnected |= update == FollowUpdate::Disconnected;
+                                reconnected |= update == FollowUpdate::Connected;
+                            },
+                            &mut reported,
+                        )
+                    })?;
+                    if reconnected && !stopping() {
+                        return Ok(Some(Notice::Connected));
+                    }
+                    if !present && !stopping() && disconnected {
+                        verified = false;
+                        Self::record_monitor_notice(
+                            &mut self.state.lock().expect("Variax companion"),
+                            Notice::Disconnected,
+                        );
+                    }
+                }
+                next = session.link.elapsed() + variax::FOLLOW_PRESENCE_INTERVAL;
+            }
+            for event in session
+                .poll(Duration::from_millis(8))?
+                .into_iter()
+                .flatten()
+            {
+                if matches!(
+                    variax::decode_follow_event(&event),
+                    Some(FollowUpdate::Disconnected)
+                ) {
+                    if verified {
+                        verified = false;
+                        Self::record_monitor_notice(
+                            &mut self.state.lock().expect("Variax companion"),
+                            Notice::Disconnected,
+                        );
+                    }
+                } else if variax::reconnect_presence_hint(&event) {
+                    return Ok(Some(Notice::Connected));
+                }
+            }
+        }
+        Ok(None)
     }
 
     fn route(parent: &AttachmentKey) -> ConnectionRoute {
@@ -566,11 +771,34 @@ impl Dispatch {
         let route = Self::route(parent);
         state.parent = Some(parent.clone());
         state.last_parent = Some(parent.clone());
+        Self::bind_watch_to_parent(&mut state, parent);
         state.parent_released = false;
         state.stopping = false;
         self.changed.notify_all();
         while !state.stopping && !cancelled() {
             let Some(job) = state.queue.pop_front() else {
+                #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+                if state.watch_guitar.is_some() && !state.monitor_waiting_identity {
+                    let verified = state.guitar.is_some();
+                    state.monitor_active = true;
+                    drop(state);
+                    let trace = TraceOperation::begin(Endpoint::Variax);
+                    let result = trace.observe_device(|| {
+                        self.listen_passively(parent, rig, cancelled, verified, &trace)
+                    });
+                    state = self.state.lock().expect("Variax companion");
+                    state.monitor_active = false;
+                    match result {
+                        Ok(Some(notice)) => Self::record_monitor_notice(&mut state, notice),
+                        Ok(None) => {}
+                        Err(error) => {
+                            state.failed = true;
+                            eprintln!("Variax passive listener: {error}");
+                            break;
+                        }
+                    }
+                    continue;
+                }
                 state = self
                     .changed
                     .wait_timeout(state, Duration::from_millis(20))
@@ -593,6 +821,9 @@ impl Dispatch {
                 } else {
                     ConnectionReason::NoOffer
                 };
+                if job.operation.is_identity() {
+                    state.monitor_waiting_identity = false;
+                }
                 job.cancel_wait(route, reason);
                 continue;
             }
@@ -623,6 +854,9 @@ impl Dispatch {
             }
             state = self.state.lock().expect("Variax companion");
             state.active = None;
+            if job.operation.is_identity() {
+                state.monitor_waiting_identity = false;
+            }
             if matches!(job.operation, Operation::Follow | Operation::Sweep) {
                 state.last_guitar_release = Some(Instant::now());
             }
@@ -647,6 +881,7 @@ impl Dispatch {
             job.cancel_wait(route, ConnectionReason::LeaseLost);
         }
         state.parent = None;
+        state.monitor_notices.clear();
         state.stopping = true;
         if state.failed {
             Err("Variax interface checked release failed.".into())
@@ -661,12 +896,241 @@ mod tests {
     use super::*;
     use line6_devices::device_lock::FollowDeviceLock;
 
+    #[test]
+    fn passive_listener_detects_loss_then_replug_without_closing_the_link() {
+        use line6_devices::{
+            gate::{GatePolicy, Operation as GateOperation},
+            session::{Link, Path, Quiet, RouteClass, Session},
+        };
+        struct ReadOnly;
+        impl GatePolicy for ReadOnly {
+            fn allows(&self, operation: GateOperation) -> bool {
+                operation == GateOperation::VariaxIdentity
+            }
+        }
+        struct Wire {
+            route: RouteClass,
+            elapsed: Duration,
+            requests: Vec<Duration>,
+            burst: bool,
+            reply_first: bool,
+            reply: Option<Vec<u8>>,
+            burst_at: Duration,
+        }
+        impl Link for Wire {
+            fn path(&self) -> Path {
+                Path::VariaxViaPodxt
+            }
+            fn route_class(&self) -> RouteClass {
+                self.route
+            }
+            fn elapsed(&self) -> Duration {
+                self.elapsed
+            }
+            fn pause(&mut self, duration: Duration) {
+                self.elapsed += duration;
+            }
+            fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+                assert_eq!(bytes, line6_devices::identity::REQUEST);
+                self.requests.push(self.elapsed);
+                if self.reply_first && self.requests.len() == 1 {
+                    self.reply = Some(variax_workbench::identity_stage::guitar_reply());
+                }
+                Ok(())
+            }
+            fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+                self.elapsed += wait;
+                if let Some(reply) = self.reply.take() {
+                    return Ok(Some(reply));
+                }
+                if self.elapsed >= self.burst_at && !self.burst {
+                    self.burst = true;
+                    return Ok(Some(vec![0xf0, 0, 1, 12, 7, 4, 0x69, 0xf7]));
+                }
+                Ok(None)
+            }
+        }
+        for route in [
+            RouteClass::LinuxVariaxViaPodxtUsb,
+            RouteClass::MacVariaxViaPodxtUsb,
+        ] {
+            let dispatch = Dispatch::default();
+            let mut wire = Wire {
+                route,
+                elapsed: Duration::ZERO,
+                requests: Vec::new(),
+                burst: false,
+                reply_first: false,
+                reply: None,
+                burst_at: Duration::from_millis(1800),
+            };
+            let mut quiet = Quiet;
+            let mut session = Session::new(&mut wire, &ReadOnly, &mut quiet);
+            assert_eq!(
+                dispatch
+                    .pump_passive(
+                        &mut session,
+                        &|| false,
+                        true,
+                        &TraceOperation::begin(Endpoint::Variax)
+                    )
+                    .unwrap(),
+                Some(Notice::Connected)
+            );
+            assert_eq!(dispatch.take_monitor_notices(), [Notice::Disconnected]);
+            assert_eq!(wire.requests.len(), 2);
+            assert!(wire.requests[0] <= Duration::from_millis(508));
+            assert!(wire.requests[1] - wire.requests[0] <= Duration::from_millis(508));
+            assert!(wire.elapsed <= Duration::from_millis(1810));
+
+            let dispatch = Dispatch::default();
+            let mut wire = Wire {
+                route,
+                elapsed: Duration::ZERO,
+                requests: Vec::new(),
+                burst: false,
+                reply_first: true,
+                reply: None,
+                burst_at: Duration::from_millis(2500),
+            };
+            let mut quiet = Quiet;
+            let mut session = Session::new(&mut wire, &ReadOnly, &mut quiet);
+            assert_eq!(
+                dispatch
+                    .pump_passive(
+                        &mut session,
+                        &|| false,
+                        true,
+                        &TraceOperation::begin(Endpoint::Variax)
+                    )
+                    .unwrap(),
+                Some(Notice::Connected)
+            );
+            assert_eq!(dispatch.take_monitor_notices(), [Notice::Disconnected]);
+            assert_eq!(
+                wire.requests.len(),
+                3,
+                "one answered, then two silent requests"
+            );
+            assert!(wire.requests[2] - wire.requests[1] <= Duration::from_millis(508));
+
+            let dispatch = Dispatch::default();
+            let gate = Arc::new(RwLock::new(()));
+            dispatch.set_presence_gate(Arc::clone(&gate));
+            let _host_read = gate.write().unwrap();
+            let mut wire = Wire {
+                route,
+                elapsed: Duration::ZERO,
+                requests: Vec::new(),
+                burst: false,
+                reply_first: false,
+                reply: None,
+                burst_at: Duration::from_millis(1800),
+            };
+            let mut quiet = Quiet;
+            let mut session = Session::new(&mut wire, &ReadOnly, &mut quiet);
+            assert_eq!(
+                dispatch
+                    .pump_passive(
+                        &mut session,
+                        &|| false,
+                        true,
+                        &TraceOperation::begin(Endpoint::Variax)
+                    )
+                    .unwrap(),
+                Some(Notice::Connected)
+            );
+            assert!(wire.requests.is_empty(), "no timed check during host read");
+            assert!(dispatch.take_monitor_notices().is_empty());
+        }
+    }
+
     struct StopOnDrop<'a>(&'a Dispatch);
 
     impl Drop for StopOnDrop<'_> {
         fn drop(&mut self) {
             self.0.stop();
         }
+    }
+
+    #[test]
+    fn disconnected_watch_survives_parent_handoff_but_not_host_replacement() {
+        let parent = AttachmentKey {
+            path: "fake-port".into(),
+            address: Some(10),
+            generation: 1,
+            standalone_variax: false,
+            registry_id: None,
+        };
+        let key = DeviceKey {
+            attachment: parent.clone(),
+            family_id: "variax",
+            linked_generation: Some(2),
+        };
+        let mut state = State {
+            guitar: Some(key.clone()),
+            ..State::default()
+        };
+        Dispatch::bind_watch_to_parent(&mut state, &parent);
+        state.guitar = None;
+        Dispatch::bind_watch_to_parent(&mut state, &parent);
+        assert_eq!(state.watch_guitar, Some(key));
+        let mut replacement = parent;
+        replacement.generation += 1;
+        Dispatch::bind_watch_to_parent(&mut state, &replacement);
+        assert!(state.watch_guitar.is_none());
+    }
+
+    #[test]
+    fn replug_hint_immediately_withholds_the_prior_guitar_generation() {
+        let key = DeviceKey {
+            attachment: AttachmentKey {
+                path: "fake-port".into(),
+                address: Some(10),
+                generation: 1,
+                standalone_variax: false,
+                registry_id: None,
+            },
+            family_id: "variax",
+            linked_generation: Some(2),
+        };
+        let mut state = State {
+            guitar: Some(key.clone()),
+            ..State::default()
+        };
+        Dispatch::record_monitor_notice(&mut state, Notice::Connected);
+        assert!(state.guitar.is_none());
+        assert_eq!(state.waiting_for_identity, Some(key));
+        assert!(state.monitor_waiting_identity);
+        assert_eq!(state.monitor_notices.pop_front(), Some(Notice::Connected));
+    }
+
+    #[test]
+    fn passive_disconnect_immediately_revokes_the_old_guitar_generation() {
+        let key = DeviceKey {
+            attachment: AttachmentKey {
+                path: "fake-port".into(),
+                address: Some(10),
+                generation: 1,
+                standalone_variax: false,
+                registry_id: None,
+            },
+            family_id: "variax",
+            linked_generation: Some(2),
+        };
+        let mut state = State {
+            guitar: Some(key.clone()),
+            watch_guitar: Some(key.clone()),
+            ..State::default()
+        };
+        Dispatch::record_monitor_notice(&mut state, Notice::Disconnected);
+        assert!(state.guitar.is_none());
+        assert_eq!(state.invalidated, Some(key.clone()));
+        assert_eq!(state.watch_guitar, Some(key));
+        assert_eq!(
+            state.monitor_notices.pop_front(),
+            Some(Notice::Disconnected)
+        );
     }
 
     #[test]

@@ -7,6 +7,12 @@ Workbench 1.75 on Variax 300/600. Device behavior below is from static
 inspection. The fixture checks use headless original file codecs and a
 recording transmitter.
 
+For Line 6 Edit 3.06 on Windows and macOS, `L6Editor.AskSave` identifies a
+named file or asks to save an untitled tone to disk. `L6Dialog.ConfirmDialog.Init` places Cancel,
+No, then Yes from left to right. The shared #342 close flow uses the matching
+Keep editing, Discard, and Save actions in that order; #401 retains drafts
+after failed saves.
+
 | Audit | Original action and order | Workbench coverage or gap |
 | --- | --- | --- |
 | S01 | `L6Librarian.OpenFile` checks the current path, then reads the file type. `L6EditorApp.OnLibrarianApproveFileToOpen` treats reopening the current file as a request to show the editor. A bundle opens its browser. An individual patch goes through compatibility and then `OnLoadFilePatch`. A translated file loses its source path, so a later Save asks for a destination. Unsupported format and incompatible target follow separate error paths. | Both editors validate a selected candidate before AskSave and skip an already-open named model or tone. PODxt, PODxt Pro, and GuitarPort tone data follow the data-compatible import path to PODxt Live. An imported tone retains its original file on disk and opens as an untitled draft. The #241 Variax flow opens in the same tab and parks its library separately. |

@@ -22,7 +22,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, RwLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, SyncSender},
     },
@@ -86,6 +86,7 @@ pub struct DispatchFor<O: SaveOwner> {
     connection: Mutex<Option<(AttachmentKey, Arc<ReceiverClose>)>>,
     program: Mutex<Option<PodxtProgram>>,
     presence: Mutex<Option<PresenceMailbox>>,
+    presence_gate: Arc<RwLock<()>>,
 }
 
 impl<O: SaveOwner> Default for DispatchFor<O> {
@@ -97,6 +98,7 @@ impl<O: SaveOwner> Default for DispatchFor<O> {
             connection: Mutex::default(),
             program: Mutex::default(),
             presence: Mutex::default(),
+            presence_gate: Arc::default(),
         }
     }
 }
@@ -142,6 +144,9 @@ struct PresenceMailbox {
 }
 
 impl<O: SaveOwner + 'static> DispatchFor<O> {
+    pub fn presence_gate(&self) -> Arc<RwLock<()>> {
+        Arc::clone(&self.presence_gate)
+    }
     fn own_receiver(&self, attachment: &AttachmentKey) -> ReceiverOwner<'_, O> {
         let close = Arc::new(ReceiverClose::default());
         self.connection
@@ -1191,7 +1196,15 @@ impl<O: SaveOwner + 'static> ReceiverFor<'_, O> {
                     }
                 }
                 observe.passive.set(false);
+                // A host exchange waits for an already-running guitar check;
+                // new checks are deferred until this operation finishes.
+                let presence_gate = self
+                    .dispatch
+                    .presence_gate
+                    .write()
+                    .expect("PODxt presence gate");
                 let (complete, retention, echo) = (work.run)(Some((&mut session, self.saves)));
+                drop(presence_gate);
                 let sent_recall = echo.is_some();
                 if let Some(echo) = echo {
                     let mut echoes = observe.echoes.borrow_mut();

@@ -213,6 +213,16 @@ impl Case {
             };
             assert!(failure.message.contains(reason), "{failure:?}");
         }
+        if matches!(
+            arrival,
+            Arrival::Current | Arrival::Cancelled | Arrival::Disconnected
+        ) && failure.retry.is_none()
+        {
+            assert_eq!(
+                editor.status,
+                variax_workbench::editor_download::VARIAX_DOWNLOAD_INCOMPLETE
+            );
+        }
         assert!(view.still_open(editor));
         let doc = editor.document.as_ref().unwrap();
         assert!(doc.is_dirty() && doc.can_undo());

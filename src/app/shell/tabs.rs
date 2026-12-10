@@ -277,6 +277,10 @@ pub(super) trait FamilyTab: std::any::Any {
     }
 
     fn show(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>);
+    /// Name an untitled offline document when the editor has one.
+    fn document_name(&self) -> Option<String> {
+        None
+    }
     /// Describe edits that would be lost if this tab closed now.
     fn pending_changes(&self) -> PendingChanges;
     fn dirty(&self) -> bool {
@@ -598,15 +602,15 @@ impl TabEntry {
                 Connection::Disconnected => format!("{name} · disconnected"),
             };
         }
-        match self
+        let name = self
             .editor
             .source_path()
             .or(self.file.as_deref())
             .and_then(Path::file_name)
-        {
-            Some(name) => format!("{} · {}", self.family.info().title, name.to_string_lossy()),
-            None => self.family.info().title.to_owned(),
-        }
+            .map(|name| name.to_string_lossy().into_owned())
+            .or_else(|| self.editor.document_name())
+            .unwrap_or_else(|| format!("Untitled {}", self.family.info().title));
+        format!("Offline · {name}")
     }
 }
 

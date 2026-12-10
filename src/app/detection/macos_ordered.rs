@@ -134,6 +134,7 @@ fn listen_on(
         saves: &saves,
         pending_reply,
     };
+    companion.set_presence_gate(receiver.dispatch.presence_gate());
     let result = receiver.run_scoped(
         link,
         cancelled,

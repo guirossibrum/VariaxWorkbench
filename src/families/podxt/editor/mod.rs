@@ -600,7 +600,9 @@ impl PodxtEditor {
                     });
                 let buttons = chrome::close_buttons(
                     ui,
-                    Some("Save is unavailable for retained PODxt channel drafts."),
+                    Some(
+                        "Live channel edits cannot be saved to a file here. Store them on the POD before closing to keep them.",
+                    ),
                 );
                 if buttons
                     .keep_editing
@@ -4115,6 +4117,15 @@ impl FamilyTab for PodxtEditor {
                 }
             }
         }
+    }
+    fn document_name(&self) -> Option<String> {
+        Some(
+            self.pod_selected
+                .and_then(|index| self.pod_library.tone(index))
+                .map(|tone| tone.name().to_owned())
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| "Untitled tone".into()),
+        )
     }
     fn source_path(&self) -> Option<&Path> {
         self.stage.path.as_deref()

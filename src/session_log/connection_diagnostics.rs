@@ -1,6 +1,10 @@
 //! Typed presentation, route ownership and timed connection checks.
 
-use std::time::Duration;
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use serde::Serialize;
 
@@ -88,6 +92,107 @@ pub enum TimedCheckOutcome {
     Unverified { reason: ConnectionReason },
     Skipped { reason: ConnectionReason },
     Cancelled { reason: ConnectionReason },
+}
+
+/// Redact routine presence traffic into changes and bounded periodic summaries.
+#[derive(Default)]
+pub struct PresenceLogger {
+    last_verified: bool,
+    window_start: Option<Duration>,
+    checks: u64,
+    max_duration: Duration,
+}
+
+impl PresenceLogger {
+    pub fn check(
+        &mut self,
+        trace: &Operation,
+        route: ConnectionRoute,
+        now: Duration,
+        cancelled: impl Fn() -> bool,
+        run: impl FnOnce() -> Result<bool, String>,
+    ) -> Result<bool, String> {
+        use line6_devices::session::Stage;
+        let observations = Rc::new(RefCell::new(Vec::new()));
+        let captured = Rc::clone(&observations);
+        let started = Instant::now();
+        let result = trace.observe_device_filtered(
+            move |event| {
+                captured.borrow_mut().push(*event);
+                false
+            },
+            run,
+        );
+        let elapsed = started.elapsed();
+        let noteworthy = observations.borrow().iter().any(|event| {
+            matches!(event.stage, Stage::Variax(fact)
+                if fact.retry || fact.operation != line6_devices::family::variax::diagnostic::Operation::Identity)
+                || matches!(event.outcome, line6_devices::session::Outcome::Failed | line6_devices::session::Outcome::Rejected | line6_devices::session::Outcome::Timeout)
+        });
+        let success = matches!(result, Ok(true));
+        let unusual = !success || noteworthy;
+        if unusual {
+            trace.timed_check(
+                route,
+                TimedCheckPurpose::AttachmentPresence,
+                TimedCheckOutcome::Started,
+                None,
+            );
+            for observation in observations.borrow_mut().drain(..) {
+                trace.transport(observation);
+            }
+            trace.timed_check(
+                route,
+                TimedCheckPurpose::AttachmentPresence,
+                if success {
+                    TimedCheckOutcome::Verified
+                } else if cancelled() {
+                    TimedCheckOutcome::Cancelled {
+                        reason: ConnectionReason::LeaseLost,
+                    }
+                } else {
+                    TimedCheckOutcome::Unverified {
+                        reason: if result.is_err() {
+                            ConnectionReason::TransportFailed
+                        } else {
+                            ConnectionReason::VerificationLost
+                        },
+                    }
+                },
+                Some(elapsed),
+            );
+        } else if !self.last_verified {
+            trace.timed_check(
+                route,
+                TimedCheckPurpose::AttachmentPresence,
+                TimedCheckOutcome::Verified,
+                Some(elapsed),
+            );
+        }
+        self.last_verified = success;
+        let start = *self.window_start.get_or_insert(now);
+        if success {
+            self.checks = self.checks.saturating_add(1);
+            self.max_duration = self.max_duration.max(elapsed);
+        }
+        if now.saturating_sub(start) >= Duration::from_secs(60) {
+            if self.checks > 0 {
+                trace.record(
+                    Severity::Info,
+                    Event::PresenceSummary {
+                        route,
+                        checks: self.checks,
+                        elapsed_ms: millis(now.saturating_sub(start)),
+                        max_duration_ms: millis(self.max_duration),
+                    },
+                );
+            }
+            self.window_start = Some(now);
+            self.checks = 0;
+            self.max_duration = Duration::ZERO;
+        }
+        result
+    }
 }
 
 impl Operation {

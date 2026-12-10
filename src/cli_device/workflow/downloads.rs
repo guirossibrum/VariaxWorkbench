@@ -306,8 +306,21 @@ pub(in crate::cli_device) fn run<B: Backend>(
                 bridge,
             })
         }
-        Err(failure) => {
+        Err(mut failure) => {
             let was_detached = failure.detail.starts_with(DETACHED);
+            if kind == Kind::VariaxLibrary
+                && (was_detached
+                    || matches!(
+                        failure.state,
+                        State::Incomplete | State::Cancelled | State::CleanupFailed
+                    ))
+            {
+                failure.detail = format!(
+                    "{} {}",
+                    crate::editor_download::VARIAX_DOWNLOAD_INCOMPLETE,
+                    failure.detail
+                );
+            }
             let (outcome, disposition, state) = if was_detached {
                 (Outcome::Detached, Disposition::Failed, "disconnected")
             } else {

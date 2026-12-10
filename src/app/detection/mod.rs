@@ -756,8 +756,7 @@ impl Bridge {
                                 "Guitar identity reply incomplete; checking again.".into();
                         }
                     }
-                    // #565: a silent Mac timed check withdraws previously verified
-                    // guitar proof; initial/discovery silence keeps POD-only startup quiet.
+                    // A silent Mac timed result has exhausted its same-open resend.
                     Guitar::Silent
                         if mac
                             && (self.last_notice == Some(Notice::Disconnected)
@@ -994,6 +993,19 @@ impl Bridge {
             Notice::Connected => {}
             Notice::PodxtProgram(_) => unreachable!("program changes have their own dispatch"),
         }
+    }
+
+    #[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
+    fn observe_monitor_notice(&mut self, notice: Notice) {
+        if notice == Notice::Connected {
+            // A short unplug can leave the old guitar visible. Withhold its
+            // proof until this new presence hint has been verified.
+            if self.guitar.is_some() {
+                self.mark_guitar_uncertain();
+            }
+            self.last_notice = None;
+        }
+        self.observe_notice(notice);
     }
 
     fn label(&self) -> String {
@@ -2651,6 +2663,9 @@ impl DetectionService {
             .get_mut(&key.path)
             .and_then(|attachment| attachment.bridge.as_mut())
             .expect("current relay");
+        for notice in bridge.companion.take_monitor_notices() {
+            bridge.observe_monitor_notice(notice);
+        }
         if bridge.suspended
             || bridge.driver_unbound
             || bridge.running.is_some()
@@ -2714,6 +2729,22 @@ impl DetectionService {
             Arc::default(),
             Some(trace.clone()),
             move |rig, stop, cancelled| {
+                let presence_gate = companion.presence_gate();
+                let _presence_guard = if timed {
+                    match presence_gate.as_ref().map(|gate| gate.try_read()) {
+                        Some(Ok(guard)) => Some(guard),
+                        Some(Err(_)) => {
+                            return Completed {
+                                cleanup_failed: false,
+                                result: Outcome::Deferred,
+                                retired_diagnostic: false,
+                            };
+                        }
+                        None => None,
+                    }
+                } else {
+                    None
+                };
                 VerificationCause::record_presence(cause.as_ref(), &worker_trace, &trace_job);
                 diagnostics::started(&worker_trace, &trace_job);
                 let outcome =
