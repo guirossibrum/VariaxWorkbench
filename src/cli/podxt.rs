@@ -255,7 +255,9 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
                 if let Document::Tone(tone) = &mut document
                     && tone.container() == variax_workbench::pod_preset::ContainerKind::L6pa
                 {
-                    let _ = tone.initialize_source_read("DRIVE");
+                    for key in variax_workbench::pod_preset::SOURCE_AMP_CONTROLS {
+                        let _ = tone.initialize_source_read(key);
+                    }
                 }
                 document.edit(options.entry, |tone| {
                     options.apply(tone, &mut fx_loop_edits)

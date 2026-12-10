@@ -120,16 +120,17 @@ For PODxt, `L6SharcToneParamMap.GetModelForGroup` and
 `GetSingleSlotModel` / `GetDualSlotModel` use the unset model ID for an absent
 amp, cabinet or effect, and `L6Model.FindParam` creates a zero-valued record.
 The offline editor creates missing records on an explicit edit, and also
-initializes Drive on single-tone open as described below, preserving the unset
+initializes the six amp controls on single-tone open as described below, preserving the unset
 model ID until model selection. Opaque or ambiguous records remain
 uneditable. In an offline PODxt Live editor, absent models use the source's
 model ID, enable and slot values, and a missing parameter is displayed as the
 zero value created by `L6Model.FindParam` and marked “Not stored”; CLI
 `controls` reports the same value and its storage state.
-Opening one offline Live tone also applies the registered Drive read to its
-in-memory patch: an absent model and integer-zero Drive record are created
+Opening one offline Live tone also applies the registered Drive, Bass, Mid,
+Treble, Presence and Channel Volume reads to its in-memory patch: an absent
+model and missing integer-zero amp records are created
 without marking the document dirty or writing the source file. A later editor
-save serializes that record; stateless CLI edit applies the same read before
+save serializes those records; stateless CLI edit applies the same read before
 editing and saving its copy. Other controls and bundle selections remain open.
 An explicit edit retypes a source-created integer-zero float control.
 
@@ -168,16 +169,16 @@ room overlay, EQ graph, block routing, amp and Variax panels and Tweak list.
 `OnInit` calls `UpdateBlockToggles` before panel setup as well. Those direct
 reads and their timing relative to patch adoption still need an independent
 trace before claiming the complete mutation sequence. The original's read-time
-patch mutation and subsequent save path are connected only for Drive on a
-single offline tone. A synthetic empty-tone comparison with Line 6 Edit 3.06
-`L6IFFUtils.SaveFile` matched the generated Drive `MINF` and integer-zero
-`PARM` chunks byte for byte. Whole-file bytes were not compared: `L6Patch`'s
+patch mutation and subsequent save path are connected only for the six amp
+controls on a single offline tone. A synthetic empty-tone comparison with Line
+6 Edit 3.06 `L6IFFUtils.SaveFile` checks the amp `MINF` and integer-zero
+`PARM` chunks. Whole-file bytes were not compared: `L6Patch`'s
 writer updates metadata and iterates a model `HashMap`. Other controls,
 bundle selections, and complete original writer ordering remain open.
 
 | Domain | Line 6 Edit 3.06 source | Offline status and remaining scope |
 | --- | --- | --- |
-| Amp | `L6PODxtParamMap.GetAmpModelList`; `L6SharcToneParamMap.GetAmpParam` / `GetAmpParamDef`; `L6SharcTonePercentFormat.FromString`; `L6ValueRange.DeNormalize` | Partial: model selection and six existing percent records; finite typed percent inputs clip to 0–100 in GUI and CLI. Missing-model and missing-record views, explicit edits and single-tone Drive initialization are covered; other source initialization persistence, nonfinite input and companion defaults remain pending. |
+| Amp | `L6PODxtParamMap.GetAmpModelList`; `L6SharcToneParamMap.GetAmpParam` / `GetAmpParamDef`; `L6SharcTonePercentFormat.FromString`; `L6ValueRange.DeNormalize` | Partial: model selection and six existing percent records; finite typed percent inputs clip to 0–100 in GUI and CLI. Missing-model and missing-record views, explicit edits and single-tone amp initialization are covered; other source initialization persistence, nonfinite input and companion defaults remain pending. |
 | Cab | `L6PODxtParamMap.GetCabModelList`; `L6SharcToneParamMap.GetCabParam` / `GetCabParamDef` and `GetAIRParam` / `GetAIRParamDef`; `L6SharcTonePercentFormat.FromString`; `L6ValueRange.DeNormalize` | Partial: existing model selection and room level; finite typed room percentages clip to 0–100 in GUI and CLI. Missing-model and record edits are covered; nonfinite input, source initialization on read and companion defaults remain pending. |
 | Mic | `L6SharcToneParamMap.GetCabParamDef`; `L6SharcToneEditor.SetupMicPanel` | Partial: existing ordinal selection and cab-specific labels; missing or ambiguous record repair pending. |
 | Stomp | `L6PODxtParamMap.GetStompModelList`; `L6SharcToneParamMap.SetupStompLayouts` / `GetFXParamDef`; `L6SharcTonePercentFormat.FromString` | Partial: existing model, percent controls, SYNWAVE, Harmony and Whammy; finite typed percent inputs clip to 0–100; other records and model companions need evidence. |

@@ -130,7 +130,11 @@ fn podxt_session_saves_the_initialized_drive_without_dirtying_the_source() {
     );
     assert_eq!(fs::read(fixture.path("empty.l6t")).unwrap(), bytes);
     let saved = PodTone::parse(fs::read(fixture.path("initialized.l6t")).unwrap()).unwrap();
-    assert_eq!(saved.editor_control("DRIVE", 0).unwrap().bits, Some(0));
+    for key in ["DRIVE", "BASS", "MID", "TREBLE", "PRESENCE", "CHANVOL"] {
+        let control = saved.editor_control(key, 0).unwrap();
+        assert_eq!(control.bits, Some(0), "{key}");
+        assert!(!control.source_initialized, "{key} was not persisted");
+    }
 }
 
 #[test]
