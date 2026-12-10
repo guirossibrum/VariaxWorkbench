@@ -12466,3 +12466,200 @@ fn editor_reads_source_models_and_zero_parameters_without_changing_the_file() {
     }
     assert_eq!(tone.as_bytes(), original);
 }
+
+#[test]
+fn source_read_creates_the_original_integer_zero_in_memory_and_serializes_it() {
+    // Independent synthetic Java GetParam observations: the original creates
+    // each absent model and L6ModelParam(int) before returning zero.
+    for (key, slot, id, model_id, enabled) in [
+        ("DRIVE", 0x0003_0000, 0x0010_0003, u32::MAX, true),
+        ("COMP_GAIN", 0x0005_0000, 0x0010_0001, 0x020b_0001, false),
+        ("EQ_GAIN1", 0x0003_0004, 0x0010_0001, 0x020c_0002, false),
+        ("VOL_PEDAL_MIN", 0x0002_0001, 0x0010_0004, 0x0207_0000, true),
+        ("WAH_POSITION", 0x0002_0002, 1, 0x0206_0000, false),
+    ] {
+        let original = table_test_tone();
+        let source = original.as_bytes().to_vec();
+        let mut memory = original.clone();
+        let read = memory.initialize_source_read(key).unwrap();
+        assert_eq!(
+            read,
+            PodSourceRead {
+                bits: 0,
+                created_model: true,
+                created_parameter: true
+            },
+            "{key}"
+        );
+        assert_eq!(original.as_bytes(), source);
+        let serialized = PodTone::parse(memory.as_bytes().to_vec()).unwrap();
+        let model = serialized
+            .models()
+            .iter()
+            .find(|model| model.slot == slot)
+            .unwrap();
+        assert_eq!(
+            (model.model_id, model.enabled),
+            (model_id, Some(enabled)),
+            "{key}"
+        );
+        if key == "DRIVE" {
+            // Synthetic Line 6 Edit 3.06 L6IFFUtils.SaveFile output after
+            // GetParam(DRIVE): exact MINF and PARM body bytes.
+            let index = serialized
+                .models
+                .iter()
+                .position(|model| model.slot == slot)
+                .unwrap();
+            assert_eq!(
+                &serialized.bytes[serialized.model_minfo_ranges[index].clone()],
+                &[0xff, 0xff, 0xff, 0xff, 0, 3, 0, 0, 0, 0, 0, 1]
+            );
+            let offset = serialized.parameter_value_offsets[index][0].unwrap();
+            assert_eq!(
+                &serialized.bytes[offset - 8..offset + 4],
+                &[0x3f, 0x10, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0]
+            );
+        }
+        assert!(
+            model.parameters.iter().any(|parameter| matches!(parameter,
+            ModelParameter::Recorded { id: observed, value: ParameterValue::Int { bits: 0 }, .. }
+            if *observed == id)),
+            "{key}"
+        );
+        let after = memory.as_bytes().to_vec();
+        assert_eq!(
+            memory.initialize_source_read(key).unwrap(),
+            PodSourceRead {
+                bits: 0,
+                created_model: false,
+                created_parameter: false
+            }
+        );
+        assert_eq!(memory.as_bytes(), after);
+        assert_eq!(
+            memory.editor_control(key, 15).unwrap().bits,
+            Some(0),
+            "{key}"
+        );
+        memory.set_table_parameter(key, 0.5_f32.to_bits()).unwrap();
+        let edited = PodTone::parse(memory.as_bytes().to_vec()).unwrap();
+        let model = edited
+            .models()
+            .iter()
+            .find(|model| model.slot == slot)
+            .unwrap();
+        assert!(
+            model.parameters.iter().any(|parameter| matches!(parameter,
+            ModelParameter::Recorded { id: observed, value: ParameterValue::Float { bits }, .. }
+            if *observed == id && *bits == 0.5_f32.to_bits())),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn source_read_refuses_an_ambiguous_record_without_mutating_the_tone() {
+    let record = drive_record(0x3f, 0x0010_0003, 1, 0.5_f32.to_bits());
+    let bytes = drive_tone(
+        PODXT_LIVE_HOST_MIN_VERSION,
+        0x0002_0001,
+        &[&record, &record],
+    );
+    let mut tone = PodTone::parse(bytes.clone()).unwrap();
+    assert!(tone.initialize_source_read("DRIVE").is_err());
+    assert_eq!(tone.as_bytes(), bytes);
+}
+
+#[test]
+fn source_read_preserves_an_existing_nonzero_parameter() {
+    let mut tone = table_test_tone();
+    tone.set_table_parameter("DRIVE", 0.5_f32.to_bits())
+        .unwrap();
+    let before = tone.as_bytes().to_vec();
+    assert_eq!(
+        tone.initialize_source_read("DRIVE").unwrap(),
+        PodSourceRead {
+            bits: 0.5_f32.to_bits(),
+            created_model: false,
+            created_parameter: false,
+        }
+    );
+    assert_eq!(tone.as_bytes(), before);
+}
+
+#[test]
+fn editor_draft_initializes_drive_without_dirtying_or_overwriting_source() {
+    let source = table_test_tone().into_bytes();
+    let (mut library, bundle, _) = parse_podxt_editor_draft(source.clone()).unwrap();
+    assert!(bundle.is_none());
+    assert!(!library.is_dirty(0));
+    let initialized = library.tone(0).unwrap();
+    assert_eq!(
+        initialized.editor_control("DRIVE", 0).unwrap().bits,
+        Some(0)
+    );
+    assert_ne!(initialized.as_bytes(), source);
+    let clean = initialized.as_bytes().to_vec();
+    let mut edited = initialized.clone();
+    edited.rename("Discarded").unwrap();
+    library.replace(0, edited.into_bytes()).unwrap();
+    assert!(library.is_dirty(0));
+    library.revert_unsaved(0).unwrap();
+    assert_eq!(library.tone(0).unwrap().as_bytes(), clean);
+    assert!(!library.is_dirty(0));
+    let folder = tempfile::tempdir().unwrap();
+    let original = folder.path().join("source.l6t");
+    let output = folder.path().join("copy.l6t");
+    std::fs::write(&original, &source).unwrap();
+    save_podxt_draft_copy(&mut library, None, 0, &output).unwrap();
+    assert_eq!(std::fs::read(&original).unwrap(), source);
+    let saved = PodTone::parse(std::fs::read(output).unwrap()).unwrap();
+    assert_eq!(saved.editor_control("DRIVE", 0).unwrap().bits, Some(0));
+    assert!(!library.is_dirty(0));
+}
+
+#[test]
+fn editor_save_compares_the_original_file_then_persists_initialized_drive() {
+    let source = table_test_tone().into_bytes();
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("source.l6t");
+    std::fs::write(&path, &source).unwrap();
+    let (mut library, bundle, _) = parse_podxt_editor_draft(source.clone()).unwrap();
+    assert!(bundle.is_none());
+    assert!(!library.is_dirty(0));
+    let mut edited = library.tone(0).unwrap().clone();
+    edited.rename("Edited").unwrap();
+    library.replace(0, edited.into_bytes()).unwrap();
+    assert!(library.is_dirty(0));
+    save_podxt_draft_open(&mut library, None, 0, &path).unwrap();
+    let saved = PodTone::parse(std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved.name(), "Edited");
+    assert_eq!(saved.editor_control("DRIVE", 0).unwrap().bits, Some(0));
+    assert!(!library.is_dirty(0));
+}
+
+#[test]
+fn source_initialization_keeps_existing_user_edits_dirty() {
+    let mut library = Library::default();
+    let source = table_test_tone().into_bytes();
+    let index = library.import_bytes(source).unwrap();
+    let mut edited = library.tone(index).unwrap().clone();
+    edited.rename("Draft").unwrap();
+    library.replace(index, edited.into_bytes()).unwrap();
+    assert!(library.is_dirty(index));
+    library.initialize_source_read(index, "DRIVE").unwrap();
+    assert!(library.is_dirty(index));
+    assert_eq!(library.tone(index).unwrap().name(), "Draft");
+    library.revert_unsaved(index).unwrap();
+    assert!(!library.is_dirty(index));
+    assert_eq!(
+        library
+            .tone(index)
+            .unwrap()
+            .editor_control("DRIVE", 0)
+            .unwrap()
+            .bits,
+        Some(0)
+    );
+}

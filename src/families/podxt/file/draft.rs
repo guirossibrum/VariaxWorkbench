@@ -26,6 +26,15 @@ pub fn parse_podxt_editor_draft(
     let (tone, retagged) = PodTone::import_editor_tone(bytes)?;
     let mut library = Library::default();
     library.import_tone(tone);
+    // The original Live editor's registered amp Drive control reads the
+    // selected patch on open; its getter creates any missing model/parameter.
+    // Keep malformed or non-Live files open without guessing a repair.
+    if library
+        .tone(0)
+        .is_some_and(|tone| tone.container() == ContainerKind::L6pa)
+    {
+        let _ = library.initialize_source_read(0, "DRIVE");
+    }
     Ok((library, None, retagged))
 }
 
@@ -85,6 +94,7 @@ pub fn save_open_podxt_draft_bundle(
 fn note_bundle_tones_saved(library: &mut Library) {
     for entry in &mut library.tones {
         entry.saved = entry.tone.as_bytes().to_vec();
+        entry.clean = None;
         entry.applied_models = false;
     }
 }

@@ -125,6 +125,7 @@ impl PodxtToneHistory {
                 && let Ok(saved) = saved_bundle.tone(bank, slot)
             {
                 entry.saved = saved.into_bytes();
+                entry.clean = None;
             }
         }
         self.clear_tones();
