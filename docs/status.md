@@ -33,6 +33,7 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 - Home uses shared responsive cards for verified connected devices and other supported devices; connected cards offer live and offline editors, and guitar recovery appears on its supported card. Fake layout and action tests cover connection and disconnection states. Physical verification remains pending ([#587](https://github.com/guirossibrum/VariaxWorkbench/issues/587)).
 - Paired Variax String Volume uses the PODxt receiver companion lease; fake tests cover foreground save handling, cancellation and presence quiet time. Physical verification remains pending ([#593](https://github.com/guirossibrum/VariaxWorkbench/issues/593)).
+- Linux PODxt raw-MIDI opens retry a temporary permission denial for up to two seconds; fake tests cover recovery, timeout and cancellation. Replug verification on hardware remains pending ([#581](https://github.com/guirossibrum/VariaxWorkbench/issues/581)).
 
 - Shared Close and Quit prompts identify the current tab and other unsaved
   tabs; offline titles carry an offline marker and disabled shared Save buttons

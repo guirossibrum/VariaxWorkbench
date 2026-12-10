@@ -90,6 +90,124 @@ fn assert_closed_without_traffic(mut peer: &File) {
 }
 
 #[test]
+fn permission_wait_retries_only_eacces_and_is_bounded() {
+    let attempts = Cell::new(0);
+    let waits = Cell::new(0);
+    let opened = permission_retry(
+        || {
+            attempts.set(attempts.get() + 1);
+            if attempts.get() < 4 {
+                Err(io::Error::from_raw_os_error(libc::EACCES))
+            } else {
+                Ok(7)
+            }
+        },
+        || false,
+        |duration| {
+            assert_eq!(duration, Duration::from_millis(100));
+            waits.set(waits.get() + 1);
+        },
+    )
+    .unwrap();
+    assert_eq!((opened, attempts.get(), waits.get()), (7, 4, 3));
+    attempts.set(0);
+    waits.set(0);
+    let error = permission_retry::<()>(
+        || {
+            attempts.set(attempts.get() + 1);
+            Err(io::Error::from_raw_os_error(libc::EACCES))
+        },
+        || false,
+        |_| waits.set(waits.get() + 1),
+    )
+    .unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(libc::EACCES));
+    assert_eq!((attempts.get(), waits.get()), (21, 20));
+    waits.set(0);
+    let error = permission_retry::<()>(
+        || Err(io::Error::from_raw_os_error(libc::ENOENT)),
+        || false,
+        |_| waits.set(waits.get() + 1),
+    )
+    .unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(libc::ENOENT));
+    assert_eq!(waits.get(), 0);
+}
+
+#[test]
+fn permission_wait_stops_on_cancellation() {
+    let cancelled = Cell::new(false);
+    let attempts = Cell::new(0);
+    let error = permission_retry::<()>(
+        || {
+            attempts.set(attempts.get() + 1);
+            Err(io::Error::from_raw_os_error(libc::EACCES))
+        },
+        || cancelled.get(),
+        |_| cancelled.set(true),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+    assert_eq!(attempts.get(), 1);
+}
+
+#[test]
+fn permission_wait_precedes_verified_open_without_traffic_and_is_logged() {
+    use crate::session::with_observer;
+    use std::rc::Rc;
+    let fixture = Fixture::new();
+    let rig = fixture.lock();
+    let (port, peer) = pair();
+    let mut port = Some(port);
+    let attempts = Cell::new(0);
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let observed = events.clone();
+    let link = with_observer(
+        Rc::new(move |event| observed.borrow_mut().push(event)),
+        || {
+            observe_open(|| {
+                ScopedRawMidiLink::open_with(
+                    &selection(),
+                    &rig,
+                    || false,
+                    || Ok(identity()),
+                    |_| {
+                        permission_retry(
+                            || {
+                                attempts.set(attempts.get() + 1);
+                                if attempts.get() == 1 {
+                                    Err(io::Error::from_raw_os_error(libc::EACCES))
+                                } else {
+                                    Ok(port.take().unwrap())
+                                }
+                            },
+                            || false,
+                            |_| {},
+                        )
+                    },
+                    |_| Ok(node()),
+                    close_once,
+                )
+            })
+        },
+    )
+    .unwrap();
+    assert_eq!(attempts.get(), 2);
+    assert_unclosed_without_traffic(&peer);
+    assert!(
+        events
+            .borrow()
+            .iter()
+            .any(|event| event.route == RouteClass::LinuxPodxtRawMidi
+                && event.stage == Stage::Retry
+                && event.outcome == Outcome::Started
+                && event.duration == Some(Duration::from_millis(100)))
+    );
+    link.finish().unwrap();
+    assert_closed_without_traffic(&peer);
+}
+
+#[test]
 fn fresh_link_uses_one_descriptor_under_the_same_rig_lock() {
     let fixture = Fixture::new();
     let rig = fixture.lock();
