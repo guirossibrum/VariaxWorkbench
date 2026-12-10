@@ -4121,7 +4121,7 @@ fn podxt_eq_and_amp_stages_resolve_against_a_loaded_bundle() {
     assert_eq!(app.podxt().pod_amp_model_pending, amp_stage);
     assert_eq!(
         app.podxt().pod_library.tone(1).unwrap().as_bytes(),
-        prepared_tone_bytes(&original)
+        original
     );
     assert_eq!(
         app.podxt().pod_library.tone(1).unwrap().models(),
