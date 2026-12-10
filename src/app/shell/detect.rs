@@ -206,25 +206,6 @@ impl Workbench {
         }
     }
 
-    pub(super) fn retry_guitar_button(&mut self, ui: &mut egui::Ui, enabled: bool) -> bool {
-        let response = ui.add_enabled(
-            enabled,
-            egui::Button::new(egui::RichText::new("Retry guitar connection").size(theme::BODY))
-                .min_size(egui::vec2(theme::TARGET, theme::TARGET)),
-        );
-        #[cfg(test)]
-        {
-            self.detection_buttons.insert("retry-guitar", response.rect);
-            ui.ctx().data_mut(|data| {
-                data.insert_temp(
-                    egui::Id::new("test-retry-guitar-enabled"),
-                    response.enabled(),
-                );
-            });
-        }
-        response.clicked()
-    }
-
     pub(super) fn refresh_guitar(&mut self, ctx: &egui::Context, attachment: &AttachmentKey) {
         let Some(service) = &mut self.detection else {
             self.shell_button(ShellAction::RetryGuitar, "variax", Disposition::Blocked);

@@ -667,6 +667,32 @@ impl Workbench {
             .map_or("", |(key, _)| key.1)
     }
 
+    pub(super) fn connection_key(&self, attachment: Attachment) -> Option<DeviceKey> {
+        self.connection_inventory
+            .rows
+            .values()
+            .find(|row| row.attachment == attachment)
+            .and_then(|row| row.current.clone())
+    }
+
+    pub(super) fn home_guitar_recovery(
+        &self,
+    ) -> Vec<variax_workbench::ui::connections::HomeRecovery> {
+        self.connection_inventory
+            .guitar_retry_routes()
+            .filter_map(|relay| {
+                let row = self.connection_inventory.rows.get(&row_key(&relay.key))?;
+                (row.current.as_ref() == Some(&relay.key)).then(|| {
+                    variax_workbench::ui::connections::HomeRecovery {
+                        attachment: row.attachment,
+                        status: relay.guitar_status.clone(),
+                        enabled: relay.refresh_guitar,
+                    }
+                })
+            })
+            .collect()
+    }
+
     pub(super) fn connection_route(&self, attachment: Attachment) -> ConnectionRoute {
         self.connection_inventory
             .rows

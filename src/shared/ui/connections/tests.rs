@@ -395,6 +395,146 @@ fn text_shape(output: &egui::FullOutput, expected: &str) -> Rect {
         .unwrap_or_else(|| panic!("missing text: {expected}"))
 }
 
+fn home_text_count(output: &egui::FullOutput, expected: &str) -> usize {
+    fn count(shape: &egui::Shape, expected: &str) -> usize {
+        match shape {
+            egui::Shape::Text(text) => usize::from(text.galley.text() == expected),
+            egui::Shape::Vec(shapes) => shapes.iter().map(|shape| count(shape, expected)).sum(),
+            _ => 0,
+        }
+    }
+    output
+        .shapes
+        .iter()
+        .map(|shape| count(&shape.shape, expected))
+        .sum()
+}
+
+fn render_home(
+    connections: &Connections,
+    width: f32,
+    recovery: &[HomeRecovery],
+) -> (egui::FullOutput, Vec<Rect>) {
+    let ctx = egui::Context::default();
+    let families = [
+        HomeFamily {
+            id: "podxt",
+            name: "PODxt Live",
+            editor: "podxt",
+            artwork: Some("shell/podxt-live.png"),
+            untested: false,
+        },
+        HomeFamily {
+            id: "variax",
+            name: "Variax 300/600",
+            editor: "variax",
+            artwork: Some("shell/variax.png"),
+            untested: false,
+        },
+        HomeFamily {
+            id: "variax-usb-interface",
+            name: "Variax USB Interface",
+            editor: "variax",
+            artwork: None,
+            untested: true,
+        },
+        HomeFamily {
+            id: "workbench-hd",
+            name: "Workbench HD",
+            editor: "workbench-hd",
+            artwork: Some("workbench-hd/james-tyler-variax.png"),
+            untested: false,
+        },
+    ];
+    let draw = || {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 1800.0))),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    show_home(ui, connections, recovery, &families, |_, _, _| true);
+                });
+            },
+        )
+    };
+    let _ = draw();
+    let output = draw();
+    let bounds = ctx.data(|data| {
+        data.get_temp(egui::Id::new("test-home-card-bounds"))
+            .unwrap()
+    });
+    (output, bounds)
+}
+
+#[test]
+fn home_device_cards_move_between_sections_for_four_connection_states() {
+    let mut connections = Connections::default();
+    connections.detection(Detection::Checking);
+    let (checking, _) = render_home(&connections, 1120.0, &[]);
+    assert!(home_text_count(&checking, "Checking for devices…") > 0);
+    assert_eq!(home_text_count(&checking, "Hardware untested"), 1);
+    assert_eq!(home_text_count(&checking, "No device connected"), 0);
+    connections.detection(Detection::Failed("fixture failure".into()));
+    let (failed, _) = render_home(&connections, 1120.0, &[]);
+    assert!(home_text_count(&failed, "Device check failed") > 0);
+    assert_eq!(home_text_count(&failed, "No device connected"), 0);
+    connections.detection(Detection::Complete);
+    let check = |connections: &Connections, live: usize, recovery: &[HomeRecovery]| {
+        for width in [550.0, 1120.0] {
+            let (output, bounds) = render_home(connections, width, recovery);
+            assert_eq!(bounds.len(), 4);
+            for card in &bounds[1..] {
+                assert!(
+                    (card.width() - bounds[0].width()).abs() < 1.0,
+                    "unequal card widths: {bounds:?}"
+                );
+                assert!(
+                    (card.height() - bounds[0].height()).abs() < 1.0,
+                    "unequal card heights: {bounds:?}"
+                );
+            }
+            assert_eq!(home_text_count(&output, "Open live editor"), live);
+            assert_eq!(home_text_count(&output, "Open offline editor"), 4);
+            for name in [
+                "PODxt Live",
+                "Variax 300/600",
+                "Variax USB Interface",
+                "Workbench HD",
+            ] {
+                assert_eq!(home_text_count(&output, name), 1, "{name} at width {width}");
+            }
+            assert_eq!(home_text_count(&output, "Open connected editors"), 0);
+            assert_eq!(home_text_count(&output, "Open guitar editor"), 0);
+            assert_eq!(
+                home_text_count(&output, "Retry guitar connection"),
+                recovery.len()
+            );
+        }
+    };
+    check(&connections, 0, &[]);
+    connections.arrived(POD, pod());
+    connections.verified(POD, Verification::Verified);
+    check(&connections, 1, &[]);
+    connections.arrived(GUITAR, guitar(Some(POD)));
+    connections.verified(GUITAR, Verification::Verified);
+    check(&connections, 2, &[]);
+    let read = started(&mut connections, POD, 128);
+    connections.finished(read, Err("Long failure detail ".repeat(30)));
+    check(&connections, 2, &[]);
+    connections.disconnected(GUITAR);
+    check(
+        &connections,
+        1,
+        &[HomeRecovery {
+            attachment: POD,
+            status: Some("Guitar: driver unbound".into()),
+            enabled: true,
+        }],
+    );
+}
+
 #[test]
 fn same_guitar_reconnect_is_calm_and_auto_dismisses_after_verification() {
     fn contains(shape: &egui::Shape, needle: &str) -> bool {

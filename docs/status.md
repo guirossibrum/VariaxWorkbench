@@ -31,6 +31,7 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- Home uses shared responsive cards for verified connected devices and other supported devices; connected cards offer live and offline editors, and guitar recovery appears on its supported card. Fake layout and action tests cover connection and disconnection states. Physical verification remains pending ([#587](https://github.com/guirossibrum/VariaxWorkbench/issues/587)).
 - Shared Close and Quit prompts identify the current tab and other unsaved
   tabs; offline titles carry an offline marker and disabled shared Save buttons
   explain their reason. Offline UI tests cover mixed Live/Offline steps and

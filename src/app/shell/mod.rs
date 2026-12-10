@@ -1440,22 +1440,18 @@ impl Workbench {
             .default_height(29.0)
             .frame(shell_bar(0, false))
             .show(ctx, |ui| {
-                let mut guitar_refresh = None;
-                let allow_refresh = !self.has_prompt() && !self.permit_close;
                 let active_retry = self
                     .tabs
                     .active
                     .and_then(|id| self.tabs.index(id))
-                    .is_some_and(|index| {
-                        self.tabs.entries[index].device.as_ref().is_some_and(|tab| {
-                            self.connection_inventory
-                                .guitar_retry_routes()
-                                .any(|relay| relay.key.attachment == tab.device.key.attachment)
-                        })
+                    .and_then(|index| self.tabs.entries[index].device.as_ref())
+                    .is_some_and(|tab| {
+                        self.connection_inventory
+                            .guitar_retry_routes()
+                            .any(|relay| relay.key.attachment == tab.device.key.attachment)
                     });
                 if active_retry {
-                    // The changing connection status can wrap to a second line.
-                    // Reserve both lines throughout a retry so the footer does not move.
+                    // Keep wrapped connection status from moving the editor during a retry.
                     ui.set_min_height(theme::TARGET * 2.0 + theme::SPACE_4);
                 }
                 // The build number stays at the bottom-right. Status text
@@ -1479,77 +1475,14 @@ impl Workbench {
                     egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
                     |ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(theme::SPACE_16, theme::SPACE_4);
-                        if self.connections.progress_hidden()
-                            && command_button(ui, "Show sync progress", true).clicked()
-                        {
-                            self.shell_button(
-                                ShellAction::ShowSyncProgress,
-                                "",
-                                Disposition::Applied,
-                            );
-                            self.connections.show_progress();
-                        }
-                        // A reverified guitar can keep the same attachment after
-                        // its tab was closed. Offer that editor beside device status.
-                        let guitar_offers: Vec<_> = self
-                            .guitar_editor_offers()
-                            .map(|(_, key)| key.clone())
-                            .collect();
-                        for key in guitar_offers {
-                            ui.push_id(("open-guitar-editor", &key), |ui| {
-                                if command_button(ui, "Open guitar editor", allow_refresh).clicked()
-                                {
-                                    self.open_connected_editor_action(&key, ui.ctx());
-                                }
-                            });
-                        }
-                        let startup_sync = self
-                            .tabs
-                            .active
-                            .and_then(|id| self.tabs.index(id))
-                            .and_then(|index| self.tabs.entries[index].device.as_ref())
-                            .is_some_and(|device| {
-                                self.connection_inventory
-                                    .startup_sync_active(&device.device.key)
-                            });
-                        let mut cancelled_read = None;
                         self.with_active(|entry, _| {
                             if active_sync.is_none() && entry.editor.shows_operation_progress() {
                                 ui.spinner();
                                 status_line(ui, "Reading model settings…", theme::TEXT);
-                                if !startup_sync
-                                    && command_button(ui, "Cancel read", true).clicked()
-                                {
-                                    entry.editor.cancel_operation();
-                                    cancelled_read = Some(entry.family.info().id);
-                                }
                             }
                         });
-                        if let Some(family) = cancelled_read {
-                            self.shell_button(
-                                ShellAction::CancelEditorRead,
-                                family,
-                                Disposition::Cancelled,
-                            );
-                        }
                         if let Some(index) = self.tabs.active.and_then(|id| self.tabs.index(id)) {
                             if active_sync.is_none() {
-                                let attachment =
-                                    self.tabs.entries[index].device.as_ref().and_then(|tab| {
-                                        self.connection_inventory
-                                            .guitar_retry_routes()
-                                            .find(|relay| {
-                                                relay.key.attachment == tab.device.key.attachment
-                                            })
-                                            .map(|relay| {
-                                                (relay.key.attachment.clone(), relay.refresh_guitar)
-                                            })
-                                    });
-                                if let Some((attachment, can_retry)) = attachment
-                                    && self.retry_guitar_button(ui, allow_refresh && can_retry)
-                                {
-                                    guitar_refresh = Some(attachment);
-                                }
                                 let (status, error) = self.tabs.entries[index].editor.status();
                                 if !status.is_empty() {
                                     status_line(ui, status, theme::MUTED);
@@ -1597,13 +1530,7 @@ impl Workbench {
                                         && device.connection == tabs::Connection::Present
                                         && let Some(status) = device.device.guitar_status.clone()
                                     {
-                                        let details = device.device.mac_identity_details.clone();
-                                        ui.horizontal_wrapped(|ui| {
-                                            status_line(ui, &status, theme::MUTED);
-                                            if let Some(details) = &details {
-                                                self.usb_details(ui, details);
-                                            }
-                                        });
+                                        status_line(ui, &status, theme::MUTED);
                                     }
                                 } else if !variax {
                                     chrome::status_chip(ui, chrome::LinkState::NoDevice);
@@ -1639,11 +1566,6 @@ impl Workbench {
                             }) {
                                 if let Some(status) = &device.guitar_status {
                                     status_line(ui, status, theme::MUTED);
-                                }
-                                if let Some(details) = &device.mac_identity_details {
-                                    ui.push_id(&device.key.attachment.path, |ui| {
-                                        self.usb_details(ui, details);
-                                    });
                                 }
                             }
                         }
@@ -1692,15 +1614,13 @@ impl Workbench {
                 ui.painter()
                     .galley(caption_pos, caption_galley, theme::MUTED);
                 ui.expand_to_include_rect(egui::Rect::from_min_size(caption_pos, caption_size));
-                if let Some(attachment) = guitar_refresh {
-                    self.refresh_guitar(ui.ctx(), &attachment);
-                }
             });
         let closing = self.close_blocks_active_editor();
         let actions_allowed = !closing && !self.has_other_prompt();
         let mut cancel_sync = None;
         let mut requested_action = None;
         egui::CentralPanel::default().show(ctx, |ui| {
+            self.operation_controls(ui, active_sync.is_some());
             if self.tabs.active.is_some() {
                 self.with_active(|entry, services| {
                     services.family_actions_enabled = actions_allowed
@@ -1812,6 +1732,84 @@ impl Workbench {
         self.startup_backup_dialog(ctx);
         // Window closes discard their actions before any late picker result runs.
         self.poll_picker(ctx);
+    }
+
+    fn operation_controls(&mut self, ui: &mut egui::Ui, sync_active: bool) {
+        if self.connections.progress_hidden()
+            && command_button(ui, "Show sync progress", true).clicked()
+        {
+            self.shell_button(ShellAction::ShowSyncProgress, "", Disposition::Applied);
+            self.connections.show_progress();
+        }
+        let startup_sync = self
+            .tabs
+            .active
+            .and_then(|id| self.tabs.index(id))
+            .and_then(|index| self.tabs.entries[index].device.as_ref())
+            .is_some_and(|device| {
+                self.connection_inventory
+                    .startup_sync_active(&device.device.key)
+            });
+        let mut cancelled = None;
+        self.with_active(|entry, _| {
+            if !sync_active
+                && !startup_sync
+                && entry.editor.shows_operation_progress()
+                && command_button(ui, "Cancel read", true).clicked()
+            {
+                entry.editor.cancel_operation();
+                cancelled = Some(entry.family.info().id);
+            }
+        });
+        if let Some(family) = cancelled {
+            self.shell_button(
+                ShellAction::CancelEditorRead,
+                family,
+                Disposition::Cancelled,
+            );
+        }
+        if !sync_active {
+            let mut details = Vec::new();
+            if let Some(device) = self
+                .tabs
+                .active
+                .and_then(|id| self.tabs.index(id))
+                .filter(|index| self.tabs.entries[*index].family.info().id != "variax")
+                .and_then(|index| self.tabs.entries[index].device.as_ref())
+                .filter(|device| {
+                    device.connection == tabs::Connection::Present
+                        && device.device.guitar_status.is_some()
+                })
+                && let Some(text) = &device.device.mac_identity_details
+            {
+                details.push((device.device.key.attachment.path.clone(), text.clone()));
+            }
+            if self.detection_status.is_none()
+                && let Some(service) = &self.detection
+            {
+                details.extend(
+                    service
+                        .passive_pods()
+                        .filter(|device| {
+                            !self.tabs.entries.iter().any(|tab| {
+                                tab.device.as_ref().is_some_and(|attached| {
+                                    attached.connection == tabs::Connection::Present
+                                        && attached.device.key == device.key
+                                })
+                            })
+                        })
+                        .filter_map(|device| {
+                            device
+                                .mac_identity_details
+                                .as_ref()
+                                .map(|text| (device.key.attachment.path.clone(), text.clone()))
+                        }),
+                );
+            }
+            for (key, detail) in details {
+                ui.push_id(key, |ui| self.usb_details(ui, &detail));
+            }
+        }
     }
 
     fn usb_details(&self, ui: &mut egui::Ui, details: &str) {
@@ -1993,10 +1991,7 @@ impl Workbench {
                 );
                 let route = self.connection_route(attachment);
                 if !self.startup_connection && !self.has_prompt() && !self.permit_close {
-                    let key = self
-                        .guitar_editor_offers()
-                        .find(|(row, _)| *row == attachment)
-                        .map(|(_, key)| key.clone());
+                    let key = self.connection_key(attachment);
                     if let Some(key) = key {
                         self.open_connected_editor_action(&key, ctx);
                     } else {
@@ -2036,9 +2031,31 @@ impl Workbench {
                     .iter()
                     .find(|family| family.info().id == editor)
                 {
-                    self.new_offline_command(*family, ShellAction::OpenOfflineEditor);
+                    if let Some(existing) = self
+                        .tabs
+                        .entries
+                        .iter()
+                        .find(|entry| entry.device.is_none() && entry.family.info().id == editor)
+                        .map(|entry| entry.id)
+                    {
+                        self.tabs.active = Some(existing);
+                        self.shell_button(
+                            ShellAction::OpenOfflineEditor,
+                            editor,
+                            Disposition::Applied,
+                        );
+                    } else {
+                        self.new_offline_command(*family, ShellAction::OpenOfflineEditor);
+                    }
                 } else {
                     self.shell_button(ShellAction::OpenOfflineEditor, "", Disposition::Blocked);
+                }
+            }
+            Action::RetryGuitar(attachment) => {
+                if let Some(key) = self.connection_key(attachment) {
+                    self.refresh_guitar(ctx, &key.attachment);
+                } else {
+                    self.shell_button(ShellAction::RetryGuitar, "variax", Disposition::Blocked);
                 }
             }
             action => self.connection_sync_action(action, ctx),
@@ -2051,128 +2068,21 @@ impl Workbench {
             .id_salt("home-page")
             .show(ui, |ui| {
                 ui.add_enabled_ui(enabled, |ui| {
-                    let action = connections::show_home_connections(
-                        ui,
-                        &self.connections,
-                        connection_artwork,
-                    );
-                    self.connected_home(ui);
-                    connections::show_supported(
-                        ui,
-                        &self.connections,
-                        SUPPORTED_LIVE_DEVICES,
-                        true,
-                    );
-                    self.apply_connection_action(action, ui.ctx());
                     if command_button(ui, "Open file…", true).clicked() {
                         self.open_file_command(ui.ctx(), ShellInput::Button);
                     }
-                    ui.add_space(theme::SPACE_8);
-                    ui.label(
-                        egui::RichText::new("Edit offline")
-                            .size(theme::TITLE)
-                            .strong()
-                            .color(theme::TEXT),
+                    let recovery = self.home_guitar_recovery();
+                    let families = home_families();
+                    let action = connections::show_home(
+                        ui,
+                        &self.connections,
+                        &recovery,
+                        &families,
+                        connection_artwork,
                     );
-                    ui.add_space(theme::SPACE_8);
-                    ui.spacing_mut().item_spacing = egui::vec2(theme::SPACE_16, theme::SPACE_16);
-                    let columns =
-                        start_column_count(ui.available_width(), registry::FAMILIES.len());
-                    let mut chosen = None;
-                    for row in registry::FAMILIES.chunks(columns) {
-                        ui.columns(columns, |columns| {
-                            for (column, family) in columns.iter_mut().zip(row.iter().copied()) {
-                                if column
-                                    .push_id(family.info().id, |ui| start_card(ui, family))
-                                    .inner
-                                    .clicked()
-                                {
-                                    chosen = Some(family);
-                                }
-                            }
-                        });
-                    }
-                    if let Some(family) = chosen {
-                        self.new_offline_command(family, ShellAction::NewOfflineTab);
-                    }
+                    self.apply_connection_action(action, ui.ctx());
                 });
             });
-    }
-
-    fn connected_home(&mut self, ui: &mut egui::Ui) {
-        let devices: Vec<_> = self
-            .connection_inventory
-            .verified_devices()
-            .map(|device| {
-                (
-                    device.key.clone(),
-                    connection_inventory::device_name(device),
-                )
-            })
-            .collect();
-        if !devices.is_empty() {
-            for (key, name) in &devices {
-                ui.push_id(("connected", key), |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        let open = toolbar_command(ui, &format!("Open {name}"), true);
-                        #[cfg(test)]
-                        ui.ctx().data_mut(|data| {
-                            data.insert_temp(egui::Id::new(("test-connected-open", key)), open.id);
-                        });
-                        if open.clicked() {
-                            self.open_connected_editor_action(key, ui.ctx());
-                        }
-                        if devices.iter().filter(|(_, model)| model == name).count() > 1 {
-                            ui.label(&key.attachment.path);
-                        } else if key.podxt_upstream().is_some() {
-                            ui.label("via PODxt Live");
-                        }
-                    });
-                });
-            }
-            if toolbar_command(ui, "Open connected editors", true).clicked() {
-                let mut first = None;
-                for (key, _) in devices {
-                    let opened = self.open_connected_editor(&key);
-                    first = first.or(opened);
-                }
-                self.tabs.active = first;
-                self.shell_button(
-                    ShellAction::OpenConnectedEditors,
-                    "",
-                    if first.is_some() {
-                        Disposition::Applied
-                    } else {
-                        Disposition::Failed
-                    },
-                );
-                ui.ctx().request_repaint();
-            }
-            ui.add_space(theme::SPACE_16);
-        }
-        let retry_routes: Vec<_> = self
-            .connection_inventory
-            .guitar_retry_routes()
-            .map(|relay| {
-                (
-                    relay.key.attachment.clone(),
-                    relay.guitar_status.clone(),
-                    relay.refresh_guitar,
-                )
-            })
-            .collect();
-        for (attachment, status, can_retry) in retry_routes {
-            ui.push_id(("guitar-retry", &attachment), |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    if self.retry_guitar_button(ui, can_retry) {
-                        self.refresh_guitar(ui.ctx(), &attachment);
-                    }
-                    if let Some(status) = status {
-                        status_line(ui, &status, theme::MUTED);
-                    }
-                });
-            });
-        }
     }
 
     fn tab_strip(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -2478,106 +2388,40 @@ fn card_icon(id: &str) -> Option<&'static str> {
     }
 }
 
-fn card_mark(id: &str) -> &'static str {
-    match id {
-        "variax" => "Variax",
-        "podxt" => "PODxt",
-        _ => "HD",
+pub(super) fn home_families() -> Vec<connections::HomeFamily> {
+    let mut cards = Vec::new();
+    for &(id, name) in SUPPORTED_LIVE_DEVICES {
+        let editor = if id == "variax-usb-interface" {
+            "variax"
+        } else {
+            id
+        };
+        if registry::FAMILIES
+            .iter()
+            .any(|family| family.info().id == editor)
+        {
+            cards.push(connections::HomeFamily {
+                id,
+                name: name.strip_suffix(" · hardware untested").unwrap_or(name),
+                editor,
+                artwork: card_icon(id),
+                untested: id == "variax-usb-interface",
+            });
+        }
     }
-}
-
-/// Minimum card width before the start page uses another row.
-const START_CARD_MIN: f32 = 240.0;
-const START_ICON: f32 = 64.0;
-
-fn start_column_count(width: f32, families: usize) -> usize {
-    if families == 0 || !width.is_finite() || width <= 0.0 {
-        return 1;
+    for family in registry::FAMILIES {
+        let info = family.info();
+        if !cards.iter().any(|card| card.id == info.id) {
+            cards.push(connections::HomeFamily {
+                id: info.id,
+                name: info.new_label,
+                editor: info.id,
+                artwork: card_icon(info.id),
+                untested: false,
+            });
+        }
     }
-    let span = START_CARD_MIN + theme::SPACE_16;
-    let count = ((width + theme::SPACE_16) / span).floor();
-    let count = if count.is_finite() && count > 0.0 {
-        count as usize
-    } else {
-        1
-    };
-    count.clamp(1, families)
-}
-
-fn card_blurb(id: &str) -> &'static str {
-    match id {
-        "variax" => "Open a Variax file or start with your saved library.",
-        "podxt" => "Example tone. Nothing is sent, and no preset is switched.",
-        "workbench-hd" => "Edit presets from a Workbench HD file offline.",
-        _ => "File editor. Live connection not supported yet.",
-    }
-}
-
-fn start_card(ui: &mut egui::Ui, family: &dyn ProductFamily) -> egui::Response {
-    let info = family.info();
-    let width = ui.available_width();
-    let inner_width = (width - theme::SPACE_16 * 2.0).max(1.0);
-    let title = ui.painter().layout(
-        info.new_label.to_owned(),
-        egui::FontId::proportional(theme::SECTION),
-        theme::TEXT,
-        inner_width,
-    );
-    let blurb = ui.painter().layout(
-        card_blurb(info.id).to_owned(),
-        egui::FontId::proportional(theme::BODY),
-        theme::MUTED,
-        inner_width,
-    );
-    let height = theme::SPACE_16
-        + START_ICON
-        + theme::SPACE_8
-        + title.size().y
-        + theme::SPACE_8
-        + blurb.size().y
-        + theme::SPACE_16;
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
-    let fill = if response.hovered() {
-        egui::Color32::from_rgb(0x2c, 0x31, 0x38)
-    } else {
-        theme::RAISED
-    };
-    let painter = ui.painter();
-    painter.rect_filled(rect, theme::RADIUS_PANEL, fill);
-    painter.rect_stroke(
-        rect,
-        theme::RADIUS_PANEL,
-        egui::Stroke::new(1.0_f32, theme::LINE),
-        egui::StrokeKind::Inside,
-    );
-    if response.has_focus() {
-        painter.rect_stroke(
-            rect.expand(theme::FOCUS_RING),
-            theme::RADIUS_PANEL,
-            egui::Stroke::new(theme::FOCUS_RING, theme::FOCUS),
-            egui::StrokeKind::Outside,
-        );
-    }
-    let content = rect.shrink(theme::SPACE_16);
-    let icon = egui::Rect::from_min_size(content.min, egui::vec2(START_ICON, START_ICON));
-    if let Some(path) = card_icon(info.id) {
-        let image = shell_image(ui.ctx(), path);
-        paint_shell_icon(ui, &image, icon, card_mark(info.id));
-    } else {
-        paint_mark(ui, icon, card_mark(info.id));
-    }
-    let title_pos = egui::pos2(content.left(), icon.bottom() + theme::SPACE_8);
-    let title_height = title.size().y;
-    painter.galley(title_pos, title, theme::TEXT);
-    painter.galley(
-        egui::pos2(content.left(), title_pos.y + title_height + theme::SPACE_8),
-        blurb,
-        theme::MUTED,
-    );
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), info.new_label)
-    });
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    cards
 }
 
 pub(in crate::editor) fn shell_image(

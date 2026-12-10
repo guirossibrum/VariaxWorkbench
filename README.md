@@ -164,7 +164,8 @@ Earlier captures from floating windows using test presets with device discovery 
   acceptance. After a stable successful sync, the shared shell opens the
   device editor while other downloads continue; an editor already in use keeps
   focus.
-  Home lists verified devices with actions to open or reopen their editors.
+  Home groups verified connected devices and other supported devices into
+  cards, with live and offline editor actions for each connected device.
   Offline editing is available from the splash and from Home.
 - **Editor Help and preferences.** Open Help → Help for family topics and
   keyboard shortcuts. Preferences remembers each editor's default author,
