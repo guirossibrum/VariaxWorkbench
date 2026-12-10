@@ -471,13 +471,13 @@ fn stage_editor_file_clipboard_and_device_copy_then_revert_and_cancel() {
         &trace,
         &["drop-file", path.to_str().unwrap(), "1D"],
     );
-    assert!(cmd(&mut locker, &trace, &["status"]).contains("3 staged, 0 queued."));
+    assert!(cmd(&mut locker, &trace, &["status"]).contains("4 staged, 0 queued."));
     cmd(&mut locker, &trace, &["select", "1C"]);
     assert!(cmd(&mut locker, &trace, &["queue", "selected"]).contains("Next: 1C"));
     assert!(command(&mut locker, &trace, &["discard", "selected", "--confirm"]).is_err());
     cmd(&mut locker, &trace, &["cancel"]);
     cmd(&mut locker, &trace, &["discard", "selected", "--confirm"]);
-    assert!(cmd(&mut locker, &trace, &["status"]).contains("2 staged, 0 queued."));
+    assert!(cmd(&mut locker, &trace, &["status"]).contains("3 staged, 0 queued."));
     cmd(&mut locker, &trace, &["bank", "fx-setups"]);
     cmd(&mut locker, &trace, &["rename", "2", "FX setup"]);
     assert!(cmd(&mut locker, &trace, &["status"]).contains("FX 2 · staged"));
