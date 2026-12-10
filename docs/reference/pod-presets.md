@@ -109,8 +109,8 @@ model ID, enable and slot values, and a missing parameter is displayed as the
 zero value created by `L6Model.FindParam` and marked “Not stored”; CLI
 `controls` reports the same value and its storage state.
 Opening one offline Live tone also applies registered reads for the six amp
-controls, cabinet, room, microphone, compressor, gate, four EQ bands, volume
-pedal minimum and wah position/model. It creates missing models and
+controls, cabinet, room, microphone, compressor, gate, Stomp, Mod, Delay,
+Reverb, four EQ bands, volume pedal minimum and wah position/model. It creates missing models and
 integer-zero records in memory without marking the document dirty or writing
 the source file. A later editor save serializes those records; stateless CLI
 edit applies the same reads before saving its copy. Other controls and bundle
@@ -154,10 +154,26 @@ reads and their timing relative to patch adoption still need an independent
 trace before claiming the complete mutation sequence. The original's read-time
 patch mutation and subsequent save path are connected for the controls listed
 above on a single offline tone. A synthetic empty-tone comparison calls both
-getters and uses Line 6 Edit 3.06 `L6IFFUtils.SaveFile`: all 30 resulting
+getters and uses Line 6 Edit 3.06 `L6IFFUtils.SaveFile`: all 55 resulting
 `MINF` and integer-zero `PARM` chunks match the Rust output as a multiset. Whole-file bytes were not compared: `L6Patch`'s
 writer updates metadata and iterates a model `HashMap`. Other controls,
 bundle selections, and complete original writer ordering remain open.
+
+`L6SharcToneParamMap.GetModelParamForGroup` calls `GetFXParam`, whose selector
+switch maps the registered effect controls to parameter IDs and calls
+`L6Model.FindParam`. PODxt keeps creation enabled for Stomp as well as Mod,
+Delay and Reverb. This does not supply firmware companion defaults.
+`L6Editor.SetCurrentPatch` adopts the selected patch and then calls
+`UpdateAllControls`; `_UpdateAllControls` runs the router before the initialized
+editor's `OnUpdateAll`. `OnUpdateAll` updates the overlays, EQ graph, block
+routing, amp and Variax panels and Tweak list in that order. `UpdateRoomOverlay`
+reads the cab model and amp enable; `UpdateEQ` reads the eight band controls;
+`UpdateBlockToggles` reads pedal and effect routes; `UpdateAmpPanel` reads amp
+enable; and `UpdateTweakParamMap` reads four effect models before the Tweak
+list asks for definitions selected by model layouts. The initial `OnInit`
+block-toggle update occurs before `SetupAllPanels` and may refer to an earlier
+current patch. The Tweak-selected reads, routing reads and their complete
+mutation effects still need independent fixtures before claiming full parity.
 
 | Domain | Line 6 Edit 3.06 source | Offline status and remaining scope |
 | --- | --- | --- |
