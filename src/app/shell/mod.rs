@@ -733,9 +733,11 @@ impl Workbench {
                 .device
                 .as_ref()
                 .map(|device| device.device.key.clone());
-            if key
-                .as_ref()
-                .is_some_and(|key| self.connection_inventory.tab_sync_cleanup_failed(key))
+            if (entry.editor.local_sync_phase().is_none()
+                && entry.editor.local_sync_cleanup_failed())
+                || key
+                    .as_ref()
+                    .is_some_and(|key| self.connection_inventory.tab_sync_cleanup_failed(key))
             {
                 self.shell_error =
                     Some("Could not close the tab: the read's connection release failed.".into());
@@ -888,10 +890,11 @@ impl Workbench {
             self.connection_inventory
                 .tab_sync_running(&device.device.key)
         });
-        let cleanup_failed = entry.device.as_ref().is_some_and(|device| {
-            self.connection_inventory
-                .tab_sync_cleanup_failed(&device.device.key)
-        });
+        let cleanup_failed = entry.editor.local_sync_cleanup_failed()
+            || entry.device.as_ref().is_some_and(|device| {
+                self.connection_inventory
+                    .tab_sync_cleanup_failed(&device.device.key)
+            });
         if running || entry.editor.local_sync_phase().is_some() {
             ctx.request_repaint_after(Duration::from_millis(100));
             return;

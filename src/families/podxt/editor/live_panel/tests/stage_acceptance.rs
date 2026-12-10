@@ -1474,6 +1474,32 @@ fn connection_sync_adopts_only_a_complete_released_result() {
 }
 
 #[test]
+fn local_library_cleanup_failure_is_retained_for_tab_close() {
+    let ctx = egui::Context::default();
+    let (mut app, _) = current_fixture(&ctx);
+    let panel = &mut app.podxt_mut().live;
+    let snapshot = Snapshot {
+        cleanup_failed: true,
+        ..Default::default()
+    };
+    let thread = std::thread::spawn(|| Err("release failed".into()));
+    while !thread.is_finished() {
+        std::thread::yield_now();
+    }
+    panel.worker = Some(Worker {
+        log: None,
+        command: ReadCommand::ToneBank,
+        device: panel.device.clone().unwrap(),
+        stop: Arc::new(AtomicBool::new(true)),
+        acquired: None,
+        snapshot: Arc::new(Mutex::new(snapshot)),
+        thread: Some(thread),
+    });
+    panel.poll(&ctx);
+    assert!(panel.local_sync_cleanup_failed());
+}
+
+#[test]
 fn same_verified_attachment_keeps_the_current_display_and_sends_no_refresh() {
     let ctx = egui::Context::default();
     let (mut app, _) = current_fixture(&ctx);

@@ -2475,6 +2475,7 @@ struct FakeSync {
     shared_presentation: bool,
     sync_pending: bool,
     local_read: bool,
+    local_cleanup_failed: bool,
     close_calls: usize,
 }
 
@@ -2494,6 +2495,10 @@ impl FamilyTab for SyncEditor {
 
     fn cancel_local_sync(&mut self) {
         self.state.borrow_mut().cancellations += 1;
+    }
+
+    fn local_sync_cleanup_failed(&self) -> bool {
+        self.state.borrow().local_cleanup_failed
     }
 
     fn observe_sync_pending(&mut self, pending: bool) {
@@ -4145,6 +4150,31 @@ fn unverified_guitar_without_library_closes_and_stops_follow() {
     frame(&ctx, &mut app, vec![]);
     assert!(app.tabs.index(guitar_id).is_none());
     assert_eq!(guitar.borrow().close_calls, 1);
+}
+
+#[test]
+fn failed_local_read_release_keeps_tab_open() {
+    let StartupRig {
+        ctx, mut app, pod, ..
+    } = completed_startup_rig();
+    let pod_id = entries(&app)[0].1;
+    pod.borrow_mut().local_read = true;
+    pod.borrow_mut().busy = true;
+    app.close_tab(pod_id, &ctx);
+    frame(&ctx, &mut app, vec![]);
+    click_sync_label(&ctx, &mut app, "Stop and close");
+    pod.borrow_mut().local_read = false;
+    pod.borrow_mut().busy = false;
+    pod.borrow_mut().local_cleanup_failed = true;
+    frame(&ctx, &mut app, vec![]);
+    assert!(app.tabs.index(pod_id).is_some());
+    assert!(
+        app.shell_error
+            .as_deref()
+            .is_some_and(|error| error.contains("release failed"))
+    );
+    app.close_tab(pod_id, &ctx);
+    assert!(app.tabs.index(pod_id).is_some());
 }
 
 #[test]
