@@ -394,7 +394,10 @@ impl Dispatch {
         match (result, release) {
             (Ok(notice), Ok(())) => Ok(notice),
             (Err(_), Ok(())) if stopping() => Ok(None),
-            (Err(_), Ok(())) => Ok(Some(Notice::Disconnected)),
+            (Err(_), Ok(())) => {
+                std::thread::sleep(Duration::from_millis(250));
+                Ok(Some(Notice::Disconnected))
+            }
             (Ok(_), Err(error)) => Err(error),
             (Err(error), Err(release)) => Err(format!("{error} {release}")),
         }
@@ -787,6 +790,9 @@ impl Dispatch {
                 } else {
                     ConnectionReason::NoOffer
                 };
+                if job.operation.is_identity() {
+                    state.monitor_waiting_identity = false;
+                }
                 job.cancel_wait(route, reason);
                 continue;
             }
@@ -877,6 +883,9 @@ mod tests {
             elapsed: Duration,
             requests: Vec<Duration>,
             burst: bool,
+            reply_first: bool,
+            reply: Option<Vec<u8>>,
+            burst_at: Duration,
         }
         impl Link for Wire {
             fn path(&self) -> Path {
@@ -894,11 +903,17 @@ mod tests {
             fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
                 assert_eq!(bytes, line6_devices::identity::REQUEST);
                 self.requests.push(self.elapsed);
+                if self.reply_first && self.requests.len() == 1 {
+                    self.reply = Some(variax_workbench::identity_stage::guitar_reply());
+                }
                 Ok(())
             }
             fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
                 self.elapsed += wait;
-                if self.elapsed >= Duration::from_millis(1800) && !self.burst {
+                if let Some(reply) = self.reply.take() {
+                    return Ok(Some(reply));
+                }
+                if self.elapsed >= self.burst_at && !self.burst {
                     self.burst = true;
                     return Ok(Some(vec![0xf0, 0, 1, 12, 7, 4, 0x69, 0xf7]));
                 }
@@ -915,6 +930,9 @@ mod tests {
                 elapsed: Duration::ZERO,
                 requests: Vec::new(),
                 burst: false,
+                reply_first: false,
+                reply: None,
+                burst_at: Duration::from_millis(1800),
             };
             let mut quiet = Quiet;
             let mut session = Session::new(&mut wire, &ReadOnly, &mut quiet);
@@ -931,6 +949,32 @@ mod tests {
             assert!(wire.elapsed <= Duration::from_millis(1810));
 
             let dispatch = Dispatch::default();
+            let mut wire = Wire {
+                route,
+                elapsed: Duration::ZERO,
+                requests: Vec::new(),
+                burst: false,
+                reply_first: true,
+                reply: None,
+                burst_at: Duration::from_millis(2500),
+            };
+            let mut quiet = Quiet;
+            let mut session = Session::new(&mut wire, &ReadOnly, &mut quiet);
+            assert_eq!(
+                dispatch
+                    .pump_passive(&mut session, &|| false, true)
+                    .unwrap(),
+                Some(Notice::Connected)
+            );
+            assert_eq!(dispatch.take_monitor_notices(), [Notice::Disconnected]);
+            assert_eq!(
+                wire.requests.len(),
+                3,
+                "one answered, then two silent requests"
+            );
+            assert!(wire.requests[2] - wire.requests[1] <= Duration::from_millis(508));
+
+            let dispatch = Dispatch::default();
             let gate = Arc::new(RwLock::new(()));
             dispatch.set_presence_gate(Arc::clone(&gate));
             let _host_read = gate.write().unwrap();
@@ -939,6 +983,9 @@ mod tests {
                 elapsed: Duration::ZERO,
                 requests: Vec::new(),
                 burst: false,
+                reply_first: false,
+                reply: None,
+                burst_at: Duration::from_millis(1800),
             };
             let mut quiet = Quiet;
             let mut session = Session::new(&mut wire, &ReadOnly, &mut quiet);

@@ -21,7 +21,6 @@ use variax_workbench::session_log::{
 // An idle receive on the shared link must yield promptly to editor sends.
 pub(super) const EDITOR_RECEIVE_WAIT: Duration = Duration::from_millis(8);
 const USB_INTERFACE_PRESENCE_INTERVAL: Duration = Duration::from_millis(500);
-const PRESENCE_AFTER_EDIT: Duration = Duration::from_secs(1);
 
 pub(super) const RECONNECTING: &str = "Reconnecting…";
 
@@ -154,7 +153,7 @@ impl Held {
             if let Ok(command) = receive.try_recv() {
                 command(session, cancelled);
                 session.sent.clear();
-                next_presence = session.link.elapsed() + PRESENCE_AFTER_EDIT;
+                next_presence = session.link.elapsed() + variax::FOLLOW_EDIT_QUIET_INTERVAL;
             }
             if session.link.elapsed() >= next_presence {
                 if standalone {

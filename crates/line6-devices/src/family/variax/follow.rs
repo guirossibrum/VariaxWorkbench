@@ -16,6 +16,8 @@ use crate::{
 
 /// Cadence for attachment presence checks on a held PODxt Variax link.
 pub const FOLLOW_PRESENCE_INTERVAL: Duration = Duration::from_millis(500);
+/// Quiet period after a user command before the next presence request.
+pub const FOLLOW_EDIT_QUIET_INTERVAL: Duration = Duration::from_secs(1);
 
 /// A passive indication that warrants a fresh identity check. This is not
 /// itself proof of a connected guitar and never sends a device message.
@@ -408,7 +410,6 @@ fn listen_updates<L: Link>(
                     && !session.link.route_class().is_variax_usb_interface()
                     && session.link.elapsed() >= next_presence
                 {
-                    next_presence = session.link.elapsed() + FOLLOW_PRESENCE_INTERVAL;
                     if !check_follow_presence(
                         session,
                         &cancelled,
@@ -417,6 +418,7 @@ fn listen_updates<L: Link>(
                     )? {
                         break;
                     }
+                    next_presence = session.link.elapsed() + FOLLOW_PRESENCE_INTERVAL;
                 }
                 if !poll_follow_updates(
                     session,
@@ -427,7 +429,11 @@ fn listen_updates<L: Link>(
                 )? {
                     break;
                 }
+                let sent_before = session.sent.len();
                 service(session)?;
+                if session.sent.len() > sent_before {
+                    next_presence = session.link.elapsed() + FOLLOW_EDIT_QUIET_INTERVAL;
+                }
             }
             Ok(())
         },
