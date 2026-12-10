@@ -603,6 +603,59 @@ fn source_new_model(slot: u32) -> Option<(u32, bool)> {
     }
 }
 
+// Test-only projection of the PODxt Live selectors used by
+// L6SharcToneParamMap.GetAllParamIDs, in original order.
+pub(super) struct NormalizationSpec {
+    pub slots: Vec<u32>,
+    pub parameter: Option<u32>,
+    pub is_float: bool,
+    pub enabled: bool,
+}
+
+pub(super) fn normalization_spec(index: usize, model_id: Option<u32>) -> Option<NormalizationSpec> {
+    let table = pod_parameter_table();
+    let row = table
+        .parameters
+        .iter()
+        .filter(|r| r.selector.is_some())
+        .nth(index)?;
+    if index >= 97 || row.slots.is_empty() {
+        return None;
+    }
+    let definition = match row.definition.as_deref() {
+        Some("model-specific") => model_id
+            .and_then(|id| table.layout(&row.block, id))
+            .and_then(|layout| layout.knobs.get(&row.key))
+            .map(String::as_str),
+        Some("asset selector") | None => None,
+        Some(_)
+            if matches!(
+                row.key.as_str(),
+                "EQ_FREQ5" | "EQ_GAIN5" | "EQ_FREQ6" | "EQ_GAIN6"
+            ) =>
+        {
+            None
+        }
+        Some(key) if row.bass_cab_ids.contains(&model_id.unwrap_or(0)) => {
+            row.bass_cab_definition.as_deref().or(Some(key))
+        }
+        value => value,
+    };
+    Some(NormalizationSpec {
+        slots: row.slots.clone(),
+        parameter: row.parm,
+        is_float: definition
+            .and_then(|key| table.definitions.get(key))
+            .is_some_and(|d| d.host_type == HostType::Float32),
+        enabled: row.file_field == Some(FileField::Enable),
+    })
+}
+
+pub(super) fn normalization_model_default(slot: u32) -> Option<(u32, bool, bool)> {
+    let (id, enabled) = source_new_model(slot)?;
+    Some((id, enabled, fixed_model_id(slot).is_some()))
+}
+
 /// Amp controls registered by the original Live editor, in registration order.
 pub const SOURCE_AMP_CONTROLS: [&str; 6] =
     ["DRIVE", "BASS", "MID", "TREBLE", "PRESENCE", "CHANVOL"];

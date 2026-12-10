@@ -362,6 +362,9 @@ impl PodTone {
         }
         let mut tone = Self::from_podxt_payload(&payload, ContainerKind::L6pa)?;
         tone.rename(name)?;
+        // A newly created Line 6 Edit patch starts with the current creator.
+        tone.set_metadata_tag(b"IAPP", "Line 6 Edit")?;
+        tone.set_metadata_tag(b"IAPV", "3.06.00")?;
         Ok(tone)
     }
 }

@@ -1231,7 +1231,7 @@ impl PodxtEditor {
         if self.stage.pending_document.is_none() && !initial_refresh {
             return;
         }
-        let library = self.pod_bundle.as_ref().filter(|bundle| bundle.is_dirty());
+        let library = self.pod_bundle.as_ref().filter(|_| self.pod_dirty());
         let title = if library.is_some() {
             "Are you sure?"
         } else {
@@ -1245,7 +1245,7 @@ impl PodxtEditor {
                 let filename = self
                     .named_file_tone()
                     .and_then(|(path, _)| path.file_name());
-                if let Some(bundle) = self.pod_bundle.as_ref().filter(|bundle| bundle.is_dirty()) {
+                if let Some(bundle) = self.pod_bundle.as_ref().filter(|_| self.pod_dirty()) {
                     ui.label(variax_workbench::document::bundle_close_message(
                         bundle.is_collection(),
                     ));

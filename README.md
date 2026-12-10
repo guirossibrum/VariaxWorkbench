@@ -64,8 +64,8 @@ Earlier captures from floating windows using test presets with device discovery 
   renamed copy of an original Variax electric preset or a PODxt, PODxt Pro, or
   PODxt Live tone. Use `podxt convert-to-live` to create a Live-target copy.
   Opening a Bass PODxt Live tone in the editor translates it into a new PODxt
-  Live draft, including when selected from a collection; older file repairs
-  remain pending ([#606](https://github.com/guirossibrum/VariaxWorkbench/issues/606)).
+  Live draft, including when selected from a collection. Older PODxt files
+  receive the original editor's version-dependent repairs on import ([#606](https://github.com/guirossibrum/VariaxWorkbench/issues/606)).
   Use `variax-workbench variax --help` to edit tuning and pickups, manage tuning
   presets, convert verified backups, and export HTML model lists.
   Use `variax-workbench podxt --help` to edit and copy PODxt Live tones,

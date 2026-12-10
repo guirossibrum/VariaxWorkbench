@@ -46,7 +46,6 @@ impl Model {
             .map(|c| c.data.start))
     }
 
-    #[cfg(test)]
     fn move_parameter(&mut self, from: u32, to: u32) -> Result<(), ToneError> {
         let Some(mut source) = self.parameter(from)? else {
             return Ok(());
@@ -62,7 +61,6 @@ impl Model {
         Ok(())
     }
 
-    #[cfg(test)]
     fn existing_float(&mut self, id: u32, value: f32) -> Result<(), ToneError> {
         if let Some(pos) = self.parameter(id)? {
             self.bytes[pos + 4..pos + 8].copy_from_slice(&1u32.to_be_bytes());
@@ -145,46 +143,46 @@ fn fresh(slot: u32, id: u32, eq: bool) -> Model {
 
 // L6Version.ParseVersionString packs the major, decimal minor digits,
 // revision and suffix into a signed Java int. Missing tags mean zero.
-#[cfg(test)]
 fn creator_version(text: Option<&str>) -> u32 {
     let Some(text) = text else { return 0 };
-    let mut fields = [0u32; 3];
+    let mut fields = [0i32; 3];
     let mut lengths = [0usize; 3];
     let mut index = 0usize;
     let mut suffix = 0u32;
-    for ch in text.chars() {
-        if let Some(digit) = ch.to_digit(10).filter(|_| ch.is_ascii_digit()) {
+    for ch in text.encode_utf16() {
+        if (u16::from(b'0')..=u16::from(b'9')).contains(&ch) {
             if index < 3 {
-                fields[index] = fields[index].saturating_mul(10).saturating_add(digit);
+                fields[index] = fields[index]
+                    .wrapping_mul(10)
+                    .wrapping_add(i32::from(ch - u16::from(b'0')));
                 lengths[index] += 1;
             }
-        } else if ch == '.' {
+        } else if ch == u16::from(b'.') {
             index += 1;
         } else {
-            suffix = ch as u32;
+            suffix = u32::from(ch);
             break;
         }
     }
     let major = fields[0].min(255);
     let minor = fields[1].min(99);
     let revision = fields[2].min(255);
-    let mut result = major << 24;
+    let mut result = (major as u32) << 24;
     if lengths[1] <= 1 {
-        result |= (minor % 10) << 20;
+        result |= ((minor % 10) as u32) << 20;
     } else {
-        result |= (minor / 10) << 20 | (minor % 10) << 16;
+        result |= ((minor / 10) as u32) << 20 | ((minor % 10) as u32) << 16;
     }
     if lengths[2] <= 1 && lengths[1] <= 1 {
-        result |= revision << 16;
+        result |= (revision as u32) << 16;
     } else {
-        result |= revision << 8;
+        result |= (revision as u32) << 8;
     }
     result | suffix
 }
 
-// Phase A: direct rules in L6TonePatcher.TranslatePatch. Target-map
-// normalization remains pending (#606); this stage does not claim full repair.
-#[cfg(test)]
+// Line 6 Edit 3.06 L6TonePatcher.TranslatePatch runs these repairs before
+// the target-device parameter-map normalization.
 fn legacy_repairs(
     tone: PodTone,
     creator: Option<&str>,
@@ -270,36 +268,220 @@ fn legacy_repairs(
         children,
         &[4, tone.patch_children.start - 8],
     )?;
-    let repaired = PodTone::parse_file(bytes, true)?;
-    Ok(
-        if (known_edit || unknown) && (version as i32) < 0x0209_1200 {
-            normalization_pending(repaired)
-        } else {
-            repaired
-        },
-    )
+    PodTone::parse_file(bytes, true)
 }
 
-// The target-device parameter-map get/set pass remains phase B work (#606).
-#[cfg(test)]
-fn normalization_pending(tone: PodTone) -> PodTone {
-    tone
+// The first 18 selectors in L6SharcToneParamMap.ALL_PARAMS cover amp,
+// cab, AIR, compressor, and gate for a PODxt Live target.
+fn normalize_first_groups(tone: &PodTone) -> Result<Vec<Model>, ToneError> {
+    let mut models: Vec<Model> = tone
+        .models
+        .iter()
+        .zip(&tone.model_chunk_ranges)
+        .map(|(m, r)| Model {
+            slot: m.slot,
+            id: m.model_id,
+            bytes: tone.bytes[r.clone()].to_vec(),
+        })
+        .collect();
+    for (slot, default_id, enabled, fixed, parameters) in [
+        (
+            0x30000,
+            u32::MAX,
+            true,
+            false,
+            &[
+                (0x100003, true),
+                (0x100000, true),
+                (0x100001, true),
+                (0x100002, true),
+                (0x100004, true),
+                (0x100005, true),
+            ][..],
+        ),
+        (0x30001, u32::MAX, true, false, &[(0, false)][..]),
+        (0x30003, 0x020b0002, false, true, &[(0x100000, true)][..]),
+        (
+            0x50000,
+            0x020b0001,
+            false,
+            true,
+            &[(0x100001, true), (0x100000, true), (0x100000, true)][..],
+        ),
+        (
+            0x20000,
+            0x020b0000,
+            false,
+            true,
+            &[(0, true), (3, true)][..],
+        ),
+    ] {
+        let index = match models.iter().position(|m| m.slot == slot) {
+            Some(index) => index,
+            None => {
+                models.push(normalization_new_model(slot, default_id, enabled));
+                models.len() - 1
+            }
+        };
+        if fixed && models[index].id != default_id {
+            models[index] = normalization_new_model(slot, default_id, enabled);
+        }
+        let model = &mut models[index];
+        let minf = model.minf()?;
+        if minf.len() < 12 {
+            return Err(ToneError::format("Truncated normalization model"));
+        }
+        // AMP, COMP and GATE enable selectors round-trip the Java boolean.
+        if matches!(slot, 0x30000 | 0x50000 | 0x20000) {
+            model.bytes[minf.start + 11] = u8::from((model.bytes[minf.start + 11] as i8) > 0);
+        }
+        for &(id, is_float) in parameters {
+            if let Some(pos) = model.parameter(id)? {
+                model.bytes[pos + 4..pos + 8].copy_from_slice(&u32::from(is_float).to_be_bytes());
+            } else {
+                let mut data = Vec::from((0x3f00_0000 | id).to_be_bytes());
+                data.extend_from_slice(&u32::from(is_float).to_be_bytes());
+                data.extend_from_slice(&0u32.to_be_bytes());
+                let end = model.bytes.len();
+                iff_edit::splice_iff(
+                    &mut model.bytes,
+                    end..end,
+                    iff_edit::iff_chunk(b"PARM", &data),
+                    &[4],
+                )?;
+            }
+        }
+    }
+    Ok(models)
 }
 
-#[cfg(test)]
-fn test_legacy_pipeline(tone: PodTone) -> Result<PodTone, ToneError> {
+// Continue the PODxt Live map pass after the first 18 selectors.
+fn normalize_all_groups(tone: &PodTone) -> Result<Vec<Model>, ToneError> {
+    let mut models = normalize_first_groups(tone)?;
+    for ordinal in 18..97 {
+        let Some(provisional) = super::super::parameters::normalization_spec(ordinal, None) else {
+            continue;
+        };
+        let slot = provisional.slots[0];
+        let Some((default_id, enabled, fixed)) =
+            super::super::parameters::normalization_model_default(slot)
+        else {
+            continue;
+        };
+        let index = match provisional
+            .slots
+            .iter()
+            .find_map(|slot| models.iter().position(|m| m.slot == *slot))
+        {
+            Some(index) => index,
+            None => {
+                models.push(normalization_new_model(slot, default_id, enabled));
+                models.len() - 1
+            }
+        };
+        if fixed && models[index].id != default_id {
+            models[index] = normalization_new_model(slot, default_id, enabled);
+        }
+        let model = &mut models[index];
+        let spec = super::super::parameters::normalization_spec(ordinal, Some(model.id))
+            .expect("known selector");
+        if spec.enabled {
+            let minf = model.minf()?;
+            if minf.len() < 12 {
+                return Err(ToneError::format("Truncated normalization model"));
+            }
+            model.bytes[minf.start + 11] = u8::from((model.bytes[minf.start + 11] as i8) > 0);
+        }
+        if let Some(id) = spec.parameter {
+            if let Some(pos) = model.parameter(id)? {
+                model.bytes[pos + 4..pos + 8]
+                    .copy_from_slice(&u32::from(spec.is_float).to_be_bytes());
+            } else {
+                let mut data = Vec::from((0x3f00_0000 | id).to_be_bytes());
+                data.extend_from_slice(&u32::from(spec.is_float).to_be_bytes());
+                data.extend_from_slice(&0u32.to_be_bytes());
+                let end = model.bytes.len();
+                iff_edit::splice_iff(
+                    &mut model.bytes,
+                    end..end,
+                    iff_edit::iff_chunk(b"PARM", &data),
+                    &[4],
+                )?;
+            }
+        }
+    }
+    Ok(models)
+}
+
+fn apply_normalization(tone: PodTone) -> Result<PodTone, ToneError> {
+    let models = normalize_all_groups(&tone)?;
+    let mut remaining = models.into_iter();
+    let mut children = Vec::new();
+    let mut start = tone.patch_children.start;
+    for range in &tone.model_chunk_ranges {
+        children.extend_from_slice(&tone.bytes[start..range.start]);
+        if let Some(model) = remaining.next() {
+            children.extend(model.bytes);
+        }
+        start = range.end;
+    }
+    children.extend_from_slice(&tone.bytes[start..tone.patch_children.end]);
+    for model in remaining {
+        children.extend(model.bytes);
+    }
+    let mut bytes = tone.bytes;
+    iff_edit::splice_iff(
+        &mut bytes,
+        tone.patch_children.clone(),
+        children,
+        &[4, tone.patch_children.start - 8],
+    )?;
+    PodTone::parse_file(bytes, true)
+}
+
+fn normalization_new_model(slot: u32, id: u32, enabled: bool) -> Model {
+    let mut minf = Vec::from(id.to_be_bytes());
+    minf.extend_from_slice(&slot.to_be_bytes());
+    minf.extend_from_slice(&[0, 0, 0, u8::from(enabled)]);
+    let mut body = b"MODL".to_vec();
+    body.extend(iff_edit::iff_chunk(b"MINF", &minf));
+    Model {
+        slot,
+        id,
+        bytes: iff_edit::iff_chunk(b"LIST", &body),
+    }
+}
+
+pub(super) fn legacy_pipeline(tone: PodTone) -> Result<PodTone, ToneError> {
     if tone.device_id == GUITARPORT_TONE_ID {
         return Ok(tone);
     }
+    // L6Patch.Init installs editor defaults; reading an INFO/UNFO container
+    // replaces those defaults, including when the container has no tags.
+    let has_metadata = tone.metadata_container()?.is_some();
     let (creator, version) = tone.creator_metadata()?;
-    legacy_repairs(
-        tone,
-        creator.as_deref(),
-        creator_version(version.as_deref()),
-    )
+    let creator = if has_metadata {
+        creator.as_deref()
+    } else {
+        Some("Line 6 Edit")
+    };
+    let version = creator_version(if has_metadata {
+        version.as_deref()
+    } else {
+        Some("3.06.0")
+    });
+    let needs_map = !matches!(
+        creator,
+        Some("Line 6 Monkey" | "GuitarPort" | "Variax Workbench")
+    ) && (version as i32) < 0x0209_1200;
+    let tone = legacy_repairs(tone, creator, version)?;
+    if needs_map {
+        apply_normalization(tone)
+    } else {
+        Ok(tone)
+    }
 }
 
-// Version-dependent repairs are verified only in tests until normalization lands (#606).
 pub(super) fn translate(tone: PodTone) -> Result<PodTone, ToneError> {
     let mut models: Vec<Model> = tone
         .models
@@ -431,6 +613,222 @@ mod legacy_tests {
         })
     }
     #[test]
+    fn initial_normalization_groups_match_synthetic_java_projection() {
+        let gate = record(0, 1, 0.25f32.to_bits());
+        let models = [BuiltModel {
+            slot: 0x20000,
+            model_id: 0,
+            tail: &[0, 0, 0, 0],
+            parameters: &[&gate],
+        }];
+        let tone = PodTone::parse(custom_tone(ContainerKind::L6pa, &models)).unwrap();
+        let normalized = normalize_all_groups(&tone).unwrap();
+        let project = |slot: u32, id: u32| {
+            let model = normalized.iter().find(|m| m.slot == slot).unwrap();
+            let p = model.parameter(id).unwrap().unwrap();
+            (
+                preset::word(&model.bytes, p + 4),
+                preset::word(&model.bytes, p + 8),
+            )
+        };
+        assert_eq!(
+            normalized.iter().find(|m| m.slot == 0x30000).unwrap().id,
+            u32::MAX
+        );
+        assert_eq!(project(0x30000, 0x100003), (1, 0));
+        assert_eq!(project(0x30001, 0), (0, 0));
+        assert_eq!(
+            normalized.iter().find(|m| m.slot == 0x30003).unwrap().id,
+            0x020b0002
+        );
+        assert_eq!(project(0x30003, 0x100000), (1, 0));
+        assert_eq!(project(0x50000, 0x100000), (1, 0));
+        assert_eq!(project(0x50000, 0x100001), (1, 0));
+        assert_eq!(
+            normalized.iter().find(|m| m.slot == 0x20000).unwrap().id,
+            0x020b0000
+        );
+        assert_eq!(project(0x20000, 0), (1, 0));
+        assert_eq!(project(0x20000, 3), (1, 0));
+    }
+
+    #[test]
+    fn later_normalization_groups_match_synthetic_java_projection() {
+        let system = record(0x20000a, 1, 0.5f32.to_bits());
+        let rev0 = record(0x100000, 1, 0.25f32.to_bits());
+        let rev1 = record(0x100001, 1, 0.75f32.to_bits());
+        let models = [
+            BuiltModel {
+                slot: 0x10000,
+                model_id: 0,
+                tail: &[0, 0, 0, 0],
+                parameters: &[&system],
+            },
+            BuiltModel {
+                slot: 0x50005,
+                model_id: 0,
+                tail: &[0, 0, 0, 0],
+                parameters: &[&rev0, &rev1],
+            },
+        ];
+        let tone = PodTone::parse(custom_tone(ContainerKind::L6pa, &models)).unwrap();
+        let normalized = normalize_all_groups(&tone).unwrap();
+        let model = |slot: u32| normalized.iter().find(|m| m.slot == slot).unwrap();
+        let value = |slot: u32, id: u32| {
+            let m = model(slot);
+            let p = m.parameter(id).unwrap().unwrap();
+            (preset::word(&m.bytes, p + 4), preset::word(&m.bytes, p + 8))
+        };
+        assert_eq!(model(0x20003).id, u32::MAX);
+        assert_eq!(value(0x20003, 0x100001), (0, 0));
+        assert_eq!(value(0x20004, 0x100000), (1, 0));
+        assert_eq!(value(0x20004, 0x100001), (0, 0));
+        assert_eq!(value(0x20004, 0x200000), (0, 0));
+        assert_eq!(value(0x20005, 0x100000), (1, 0));
+        assert!(normalized.iter().all(|m| m.slot != 0x20006));
+        assert_eq!(model(0x20002).id, 0x02060000);
+        assert_eq!(value(0x20002, 1), (1, 0));
+        assert_eq!(model(0x20001).id, 0x02070000);
+        assert_eq!(value(0x20001, 3), (1, 0));
+        assert_eq!(model(0x30004).id, 0x020c0002);
+        assert_eq!(value(0x30004, 0x100008), (0, 0));
+        assert_eq!(value(0x10000, 0x200001), (1, 0));
+        assert_eq!(value(0x10000, 0x200009), (0, 0));
+        assert_eq!(value(0x10000, 0x20000a), (0, 0.5f32.to_bits()));
+    }
+
+    #[test]
+    fn emit_synthetic_normalization_projection() {
+        let sys_a = record(0x20000a, 1, 0.5f32.to_bits());
+        let sys_b = record(0x200008, 0, 42);
+        let sys_c = record(0x200019, 0, 99);
+        let gate = record(0, 1, 0.25f32.to_bits());
+        let gate_old = record(1, 0, 12);
+        let rev_a = record(0x100000, 1, 0.25f32.to_bits());
+        let rev_b = record(0x100001, 1, 0.75f32.to_bits());
+        let models = [
+            BuiltModel {
+                slot: 0x10000,
+                model_id: 0,
+                tail: &[0, 0, 0, 0],
+                parameters: &[&sys_a, &sys_b, &sys_c],
+            },
+            BuiltModel {
+                slot: 0x20000,
+                model_id: 0,
+                tail: &[0, 0, 0, 0],
+                parameters: &[&gate, &gate_old],
+            },
+            BuiltModel {
+                slot: 0x50005,
+                model_id: 0,
+                tail: &[0, 0, 0, 0],
+                parameters: &[&rev_a, &rev_b],
+            },
+        ];
+        let tone = if let Some(path) = std::env::var_os("PODXT_NORMALIZATION_FIXTURE") {
+            PodTone::parse_file(std::fs::read(path).unwrap(), true).unwrap()
+        } else {
+            PodTone::parse(custom_tone(ContainerKind::L6pa, &models)).unwrap()
+        };
+        if let Some(path) = std::env::var_os("PODXT_NORMALIZATION_OUTPUT") {
+            std::fs::write(
+                path,
+                apply_normalization(tone.clone()).unwrap().into_bytes(),
+            )
+            .unwrap();
+        }
+        let models = if std::env::var_os("PODXT_IMPORT_ORACLE").is_some()
+            || std::env::var_os("PODXT_READ_ORACLE").is_some()
+        {
+            let tone = if std::env::var_os("PODXT_IMPORT_ORACLE").is_some() {
+                PodTone::import_editor_tone(tone.into_bytes()).unwrap().0
+            } else {
+                tone
+            };
+            let (creator, version) = tone.creator_metadata().unwrap();
+            println!(
+                "PROJECTION CREATOR {} {:08x}",
+                creator.as_deref().unwrap_or("null"),
+                creator_version(version.as_deref())
+            );
+            if let Some(path) = std::env::var_os("PODXT_PATCHER_OUTPUT") {
+                std::fs::write(path, tone.as_bytes()).unwrap();
+            }
+            tone.models
+                .iter()
+                .zip(&tone.model_chunk_ranges)
+                .map(|(m, r)| Model {
+                    slot: m.slot,
+                    id: m.model_id,
+                    bytes: tone.bytes[r.clone()].to_vec(),
+                })
+                .collect()
+        } else if std::env::var_os("PODXT_PATCHER_ORACLE").is_some() {
+            let no_metadata = tone.metadata_container().unwrap().is_none();
+            let (creator, version) = tone.creator_metadata().unwrap();
+            let creator = if no_metadata {
+                Some("Line 6 Edit")
+            } else {
+                creator.as_deref()
+            };
+            let version = if no_metadata {
+                creator_version(Some("3.06.0"))
+            } else {
+                creator_version(version.as_deref())
+            };
+            let sharc = tone.device_id != GUITARPORT_TONE_ID;
+            let old = !matches!(
+                creator,
+                Some("Line 6 Monkey" | "GuitarPort" | "Variax Workbench")
+            ) && (version as i32) < 0x0209_1200;
+            let tone = if sharc {
+                legacy_repairs(tone, creator, version).unwrap()
+            } else {
+                tone
+            };
+            if sharc && old {
+                normalize_all_groups(&tone).unwrap()
+            } else {
+                tone.models
+                    .iter()
+                    .zip(&tone.model_chunk_ranges)
+                    .map(|(m, r)| Model {
+                        slot: m.slot,
+                        id: m.model_id,
+                        bytes: tone.bytes[r.clone()].to_vec(),
+                    })
+                    .collect()
+            }
+        } else {
+            normalize_all_groups(&tone).unwrap()
+        };
+        for m in models {
+            let minf = m.minf().unwrap();
+            println!(
+                "PROJECTION MODEL {:08x} {:08x} {}",
+                m.slot,
+                m.id,
+                u8::from((m.bytes[minf.start + 11] as i8) > 0)
+            );
+            let fields = preset::chunks(&m.bytes, 12..m.bytes.len()).unwrap();
+            for field in fields
+                .iter()
+                .filter(|field| field.id == *b"PARM" && field.data.len() == 12)
+            {
+                let p = field.data.start;
+                println!(
+                    "PROJECTION PARM {:08x} {:08x} {} {:08x}",
+                    m.slot,
+                    preset::word(&m.bytes, p) & 0x00ff_ffff,
+                    preset::word(&m.bytes, p + 4),
+                    preset::word(&m.bytes, p + 8)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn explicit_repair_order_and_version_boundaries() {
         let a = record(0x20000a, 1, 0.5f32.to_bits());
         let b = record(0x200008, 0, 42);
@@ -486,8 +884,15 @@ mod legacy_tests {
             value(&repaired, 0x50005, 0x100001),
             Some((1, 0.25f32.to_bits()))
         );
-        let pipeline = test_legacy_pipeline(source.clone()).unwrap();
-        assert_eq!(value(&pipeline, 0x10000, 0x200019), Some((0, 42)));
+        let pipeline = legacy_pipeline(source.clone()).unwrap();
+        assert_eq!(value(&pipeline, 0x10000, 0x200019), Some((0, 99)));
+        let mut metadata_bytes = source.as_bytes().to_vec();
+        metadata_bytes.extend(iff_edit::iff_chunk(b"LIST", b"UNFO"));
+        let length = (metadata_bytes.len() - 8) as u32;
+        metadata_bytes[4..8].copy_from_slice(&length.to_be_bytes());
+        let unknown = PodTone::parse_file(metadata_bytes, true).unwrap();
+        let pipeline = legacy_pipeline(unknown).unwrap();
+        assert_eq!(value(&pipeline, 0x10000, 0x200019), Some((1, 42)));
         let unchanged = legacy_repairs(source.clone(), Some("Line 6 Monkey"), 0).unwrap();
         assert_eq!(unchanged.as_bytes(), source.as_bytes());
         let recent = legacy_repairs(

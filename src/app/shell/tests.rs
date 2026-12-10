@@ -822,9 +822,18 @@ fn podxt_save_shortcuts_keep_a_matching_source_and_adopt_save_as() {
     shortcut_with_text_focus(&ctx, &mut app, egui::Key::S, false);
     assert!(!copy.exists());
     shortcut_with_text_focus(&ctx, &mut app, egui::Key::S, true);
-    for path in [&original, &copy] {
-        assert_eq!(fs::read(path).unwrap(), bytes);
-    }
+    let expected = variax_workbench::pod_preset::PodTone::import_editor_tone(bytes.clone())
+        .unwrap()
+        .0
+        .into_bytes();
+    assert_eq!(fs::read(&original).unwrap(), expected);
+    let saved = fs::read(&copy).unwrap();
+    assert_eq!(saved, expected);
+    let saved = variax_workbench::pod_preset::PodTone::parse(saved).unwrap();
+    assert_eq!(
+        saved.creator_metadata().unwrap(),
+        (Some("Line 6 Edit".into()), Some("3.06.00".into()))
+    );
     assert_eq!(
         app.tabs.entries[0].editor.source_path(),
         Some(copy.as_path())

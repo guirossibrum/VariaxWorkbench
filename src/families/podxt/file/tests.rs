@@ -7214,11 +7214,15 @@ fn guitar_xt_tones_keep_source_targets_and_opaque_bytes_until_explicit_translati
             let parsed = PodTone::parse(original.clone()).unwrap();
             let (opened, retagged) = PodTone::import_editor_tone(original.clone()).unwrap();
             assert!(!retagged);
-            assert_eq!(parsed, opened);
+            assert_eq!(&opened.as_bytes()[8..original.len()], &original[8..]);
+            assert_eq!(parsed.models(), opened.models());
+            assert_eq!(
+                opened.creator_metadata().unwrap(),
+                (Some("Line 6 Edit".into()), Some("3.06.00".into()))
+            );
             assert_eq!(opened.container(), kind);
             assert_eq!(opened.device_id(), device_id);
             assert_eq!(opened.device_version(), version);
-            assert_eq!(opened.as_bytes(), original);
 
             let target = find_chunk_data(&original, b"PINF") + 4;
             let mut translated = original.clone();
@@ -7239,7 +7243,9 @@ fn guitar_xt_tones_keep_source_targets_and_opaque_bytes_until_explicit_translati
                 assert!(live.with_settings(&opened.settings()).is_err());
                 assert_eq!(live.as_bytes(), translated);
             }
-            assert_eq!(opened.into_live_target().into_bytes(), translated);
+            let mut expected = opened.as_bytes().to_vec();
+            expected[target..target + 4].copy_from_slice(&PODXT_LIVE_TONE_ID.to_be_bytes());
+            assert_eq!(opened.into_live_target().into_bytes(), expected);
             assert_eq!(live.device_version(), version);
         }
     }
@@ -7374,9 +7380,11 @@ fn guitar_xt_file_open_refuses_other_families_and_keeps_guitarport_editor_import
     );
     let (imported, retagged) = PodTone::import_editor_tone(bytes).unwrap();
     assert!(retagged);
+    let expected = fixture(ContainerKind::L6pa, PODXT_LIVE_TONE_ID, 1, &[]);
+    assert_eq!(&imported.as_bytes()[8..expected.len()], &expected[8..]);
     assert_eq!(
-        imported.as_bytes(),
-        fixture(ContainerKind::L6pa, PODXT_LIVE_TONE_ID, 1, &[])
+        imported.creator_metadata().unwrap(),
+        (Some("Line 6 Edit".into()), Some("3.06.00".into()))
     );
 }
 
@@ -12822,6 +12830,47 @@ fn editor_save_compares_the_original_file_then_persists_initialized_drive() {
     assert_eq!(saved.name(), "Edited");
     assert_eq!(saved.editor_control("DRIVE", 0).unwrap().bits, Some(0));
     assert!(!library.is_dirty(0));
+}
+
+#[test]
+fn editor_bundle_prepares_selected_tones_and_saves_only_opened_members() {
+    let first = fixture(ContainerKind::L6pa, PODXT_LIVE_TONE_ID, 0x03000000, &[]);
+    let second = fixture(
+        ContainerKind::L6pa,
+        PODXT_LIVE_TONE_ID,
+        0x03000000,
+        &[(AMP_SLOT, 7)],
+    );
+    let source = bundle_with_banks(&[vec![first, second.clone()]]);
+    let (mut library, mut bundle, retagged) = parse_podxt_editor_draft(source.clone()).unwrap();
+    let mut bundle = bundle.take().unwrap();
+    assert!(!retagged);
+    assert!(!podxt_draft_dirty(&library, Some(&bundle)));
+    assert_eq!(
+        library.tone(0).unwrap().creator_metadata().unwrap(),
+        (Some("Line 6 Edit".into()), Some("3.06.00".into()))
+    );
+    assert_eq!(
+        library.tone(1).unwrap().creator_metadata().unwrap(),
+        (None, None)
+    );
+    assert_eq!(bundle.as_bytes(), source);
+    let folder = tempfile::tempdir().unwrap();
+    let copy = folder.path().join("collection.l6c");
+    save_podxt_draft_copy(&mut library, Some(&mut bundle), 0, &copy).unwrap();
+    let saved = PodBundleLibrary::parse(std::fs::read(copy).unwrap()).unwrap();
+    assert_eq!(
+        saved.tone(0, 0).unwrap().creator_metadata().unwrap(),
+        (Some("Line 6 Edit".into()), Some("3.06.00".into()))
+    );
+    assert_eq!(saved.tone(0, 1).unwrap().as_bytes(), second);
+    assert!(!podxt_draft_dirty(&library, Some(&bundle)));
+    library.prepare_editor_tone(1).unwrap();
+    assert_eq!(
+        library.tone(1).unwrap().creator_metadata().unwrap(),
+        (Some("Line 6 Edit".into()), Some("3.06.00".into()))
+    );
+    assert!(!podxt_draft_dirty(&library, Some(&bundle)));
 }
 
 #[test]

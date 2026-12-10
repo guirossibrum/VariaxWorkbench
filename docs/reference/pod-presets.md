@@ -27,7 +27,30 @@ Bass tones selected from `.l6c` and `.vwb` collections open as translated
 copies after two optional warnings; the source collection stays unchanged.
 The read-only browser and CLI selection cover three synthetic collection and
 bank cases ([#608](https://github.com/guirossibrum/VariaxWorkbench/issues/608)).
-The four explicit legacy repair rules are implemented and checked against Line 6 Edit 3.06 on synthetic examples, but are **not yet applied on open**. In `L6TonePatcher.TranslatePatch` order: `FixVariaxParams_L6E_Pre_2_10_2` converts eight Variax controls for Line 6 Edit files older than 2.10.2; `FixOldBPxt` moves two Bass parameters for unknown or Line 6 Edit creators older than 2.10; `FixSharcToneReverb_L6E_Pre_2_12_12` exchanges reverb values before 2.12.12; and `FixSharcToneNoiseGate_L6E_Pre_2_09_09` repairs gate parameters before 2.09.09. The latter three accept unknown or Line 6 Edit creators and all apply to Sharc targets. `GetSetAllParams` target-map normalization and creator overwrite remain pending before the pipeline can be wired ([#606](https://github.com/guirossibrum/VariaxWorkbench/issues/606)).
+Line 6 Edit 3.06 `L6TonePatcher.TranslatePatch` repairs older Sharc tones
+before Bass-to-guitar substitution. `FixVariaxParams_L6E_Pre_2_10_2` converts
+eight linked-guitar controls for Line 6 Edit files older than 2.10.2.
+For unknown or Line 6 Edit creators, `FixOldBPxt` moves two Bass parameters
+before 2.10, `FixSharcToneReverb_L6E_Pre_2_12_12` swaps reverb values before
+2.12.12, and `FixSharcToneNoiseGate_L6E_Pre_2_09_09` repairs the gate before
+2.09.09. `GetSetAllParams` then normalizes files before 2.09.18 through the
+97 ordered PODxt Live selectors in `L6SharcToneParamMap`; finally the creator
+is overwritten with the Line 6 Edit 3.06 defaults. A missing metadata container
+inherits current editor defaults; an existing container with missing creator
+tags is unknown. These stages run on individual editor imports and selected
+collection members ([#606](https://github.com/guirossibrum/VariaxWorkbench/issues/606)).
+
+The map's reads may create missing models and parameters, replace an incorrect
+fixed-slot model, or choose the first of two routing slots. Its writes keep value
+bits and set the target definition's type, including integer for an absent
+definition. Synthetic Java-oracle comparisons cover the complete selector list,
+effect layouts, routing, creator/version boundaries, and cross-reader saves;
+they do not establish physical device behavior. The reference is the local
+Line 6 Edit 3.06 `Line 6 Edit.app/Contents/Resources/Java/Line6Edit.jar`.
+Serializer differences, projection-equal: Java generates a current-time IDAT
+and amp name, emits a shorter PINF, and may reorder model records; Rust retains
+unknown fields, extended PINF bytes, and its existing model order.
+
 An original X3 file fixture has not been established.
 Other librarian actions and their prompts/order remain outside this slice and
 are tracked by [#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573).

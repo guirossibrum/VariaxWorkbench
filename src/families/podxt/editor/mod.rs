@@ -575,10 +575,8 @@ impl PodxtEditor {
             self.pod_eq_reset_quit_dialog(services, ui);
             return;
         }
-        if self
-            .pod_bundle
-            .as_ref()
-            .is_some_and(|bundle| bundle.is_dirty())
+        if self.pod_bundle.is_some()
+            && self.pod_dirty()
             && !services.discard_approved(egui::Id::new("pod-close-bank"))
         {
             self.pod_bundle_quit_dialog(services, ui);
@@ -2539,6 +2537,12 @@ impl PodxtEditor {
     }
 
     fn select_pod_index(&mut self, index: usize) {
+        if self.pod_bundle.is_some()
+            && let Err(error) = self.pod_library.prepare_editor_tone(index)
+        {
+            self.pod_message = error.detail();
+            return;
+        }
         if self.pod_selected != Some(index) {
             self.pod_cab_pending = None;
             #[cfg(test)]
@@ -2694,6 +2698,13 @@ impl PodxtEditor {
         let staged_amp = self.pod_amp_model_pending;
         if let Err(error) =
             pod_preset::revert_podxt_draft(&mut self.pod_library, self.pod_bundle.as_mut())
+        {
+            self.pod_message = error.detail();
+            return false;
+        }
+        if self.pod_bundle.is_some()
+            && let Some(index) = self.pod_selected
+            && let Err(error) = self.pod_library.prepare_editor_tone(index)
         {
             self.pod_message = error.detail();
             return false;

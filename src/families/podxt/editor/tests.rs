@@ -3344,7 +3344,10 @@ fn offline_pod_bundle_window_navigates_edits_saves_and_guards_quit() {
     let second_row = app.podxt().pod_rows[&1].center();
     click_pod_at(&context, &mut app, second_row);
     assert_eq!(app.podxt().pod_selected, Some(1));
-    assert_eq!(app.podxt().pod_library.tone(1).unwrap().as_bytes(), second);
+    let opened_second = pod_preset::PodTone::import_editor_tone(second.clone())
+        .unwrap()
+        .0;
+    assert_eq!(app.podxt().pod_library.tone(1).unwrap(), &opened_second);
     let first_row = app.podxt().pod_rows[&0].center();
     click_pod_at(&context, &mut app, first_row);
     drag_pod_drive_slider(&context, &mut app);
@@ -3369,7 +3372,7 @@ fn offline_pod_bundle_window_navigates_edits_saves_and_guards_quit() {
         reopened.tone(0, 0).unwrap().amp_drive_fraction().unwrap(),
         selected_value
     );
-    assert_eq!(reopened.tone(1, 0).unwrap().as_bytes(), second);
+    assert_eq!(reopened.tone(1, 0).unwrap(), opened_second);
     assert_eq!(saved, app.podxt().pod_bundle.as_ref().unwrap().as_bytes());
     assert_eq!(std::fs::read(&original_path).unwrap(), original);
     assert!(!app.podxt().pod_bundle.as_ref().unwrap().is_dirty());
