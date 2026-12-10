@@ -4,6 +4,9 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 ## Pending implementation or validation
 
+- [ ] [#585](https://github.com/guirossibrum/VariaxWorkbench/issues/585) awaits
+  the owner's native PODxt and Variax header retest at wide and 960 px widths.
+
 - [ ] [#455](https://github.com/guirossibrum/VariaxWorkbench/issues/455) awaits
   the owner’s native retest of the shared header and family toolbars at 960 px,
   including macOS window-control clearance and the unchanged action behavior.
@@ -33,7 +36,6 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 
 - [ ] [#448](https://github.com/guirossibrum/VariaxWorkbench/issues/448) awaits the owner’s Linux verification of Undo, Redo and Revert in the Variax and PODxt editors after integration.
-- [ ] [#596](https://github.com/guirossibrum/VariaxWorkbench/issues/596) tracks moving other Live commands onto the retained receiver.
 
 - [ ] [#445](https://github.com/guirossibrum/VariaxWorkbench/issues/445) tracks native macOS checks and power-cycle and hot-plug verification. Verify automatic configuration, publication of USB interfaces 0 and 1, and ordinary PODxt Live identity with no extra interaction.
 - [ ] [#428](https://github.com/guirossibrum/VariaxWorkbench/issues/428) awaits a native Hyprland Wayland run. Switch workspaces for at least 30 seconds with the guitar connected and verify that Workbench stays responsive and shows current Follow and status on return. Repeat the workspace and minimize checks in Rig Check practice and correlate the window records with worker progress.

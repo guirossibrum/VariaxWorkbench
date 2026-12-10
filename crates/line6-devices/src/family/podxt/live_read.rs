@@ -920,10 +920,23 @@ impl<L: Link> Reader<'_, '_, '_, L> {
     fn library(&mut self, banks: &[BankKind]) -> Result<(), String> {
         self.check_cancel()?;
         (self.updates.publish)(ReadUpdate::LibraryStarted);
-        for location in Location::all(banks) {
-            self.stored(location, StoredRead::Library)?;
-        }
-        Ok(())
+        self.session
+            .observe_stage(crate::session::Stage::BulkRead, Outcome::Started);
+        let result = (|| {
+            for location in Location::all(banks) {
+                self.stored(location, StoredRead::Library)?;
+            }
+            Ok(())
+        })();
+        self.session.observe_stage(
+            crate::session::Stage::BulkRead,
+            if result.is_ok() {
+                Outcome::Succeeded
+            } else {
+                Outcome::Failed
+            },
+        );
+        result
     }
 
     fn refresh_phase(&mut self, phase: RefreshPhase) {

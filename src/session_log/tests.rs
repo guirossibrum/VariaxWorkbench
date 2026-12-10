@@ -853,6 +853,7 @@ fn variax_transport_serializes_bounded_family_facts_and_keeps_checked_route() {
         route: RouteClass::LinuxVariaxViaPodxtUsb,
         request_kind: None,
         send_size: None,
+        received_bytes: None,
         reply_kind: None,
         sequence: None,
     };
@@ -1145,6 +1146,7 @@ fn paired_startup_distinguishes_interrupt_wait_recovery_and_terminal_failure() {
             route: RouteClass::LinuxVariaxViaPodxtUsb,
             request_kind: Some(RequestKind::Identity),
             send_size: None,
+            received_bytes: None,
             reply_kind: None,
             sequence: Some(1),
         });
@@ -1352,4 +1354,194 @@ fn session_send_records_report_redacted_sizes_for_variax_and_podxt() {
         assert_eq!(row["changed_words"], json!(words));
     }
     assert!(sent.next().is_none());
+}
+
+#[test]
+fn bulk_read_is_bounded_for_direct_and_observed_sessions() {
+    use line6_devices::{
+        family::podxt::{BankKind, Location, PodxtRequest},
+        gate::{GatePolicy, Operation as GateOperation},
+        session::{Log, Outcome, Quiet, Session, Stage, Wait},
+    };
+    struct ReadOnly;
+    impl GatePolicy for ReadOnly {
+        fn allows(&self, operation: GateOperation) -> bool {
+            operation == GateOperation::PodxtLibraryRead
+        }
+    }
+    fn run(log: &mut dyn Log) {
+        let request = PodxtRequest::Stored(Location::new(BankKind::Tones, 0).unwrap());
+        let script = (0..299).map(|_| (request, Some(vec![0xf0, 0, 1, 0x0c, 3, 0x74, 0xf7])));
+        let mut session = Session::new(ScriptedLink::new(request.path(), script), &ReadOnly, log);
+        session.observe_stage(Stage::BulkRead, Outcome::Started);
+        for _ in 0..299 {
+            session.send(request).unwrap();
+            assert!(matches!(
+                session.wait_for(Duration::from_millis(100), |_| true, false),
+                Ok(Wait::Found(_))
+            ));
+        }
+        session.observe_stage(Stage::BulkRead, Outcome::Succeeded);
+        session.link.assert_finished();
+    }
+    for direct in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(directory.path().into()), Severity::Trace);
+        let operation = Operation::with_log(&log, Endpoint::Podxt);
+        if direct {
+            run(&mut operation.clone());
+        } else {
+            operation.observe_device(|| run(&mut Quiet));
+        }
+        drop(guard);
+        let contents = fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let rows: Vec<Value> = contents
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert!(rows.len() < 20, "{} lines", rows.len());
+        let summary = rows
+            .iter()
+            .find(|row| row["category"] == "bulk_read_finished")
+            .unwrap();
+        assert_eq!(summary["requests"]["PodxtStoredTone"], 299);
+        assert_eq!(summary["replies"]["PodxtTone"], 299);
+        assert_eq!(summary["received_bytes"], 299 * 7);
+        assert_eq!(summary["slowest_request"], "PodxtStoredTone");
+        assert!(summary["slowest_sequence"].as_u64().is_some());
+    }
+}
+
+#[test]
+fn bulk_timeout_flushes_recent_observations_and_keeps_user_sends() {
+    use line6_devices::session::{Observation, Outcome, RequestKind, RouteClass, Stage};
+    let directory = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(directory.path().into()), Severity::Trace);
+    let operation = Operation::with_log(&log, Endpoint::Podxt);
+    let event = |stage, outcome, kind, sequence| Observation {
+        stage,
+        request: Some(line6_devices::gate::Operation::PodxtLibraryRead),
+        outcome,
+        duration: Some(Duration::from_millis(1)),
+        route: RouteClass::Unspecified,
+        request_kind: kind,
+        send_size: None,
+        received_bytes: None,
+        reply_kind: None,
+        sequence,
+    };
+    operation.transport(event(Stage::BulkRead, Outcome::Started, None, None));
+    for sequence in 0..60 {
+        operation.transport(event(
+            Stage::Send,
+            Outcome::Sent,
+            Some(RequestKind::PodxtStoredTone),
+            Some(sequence),
+        ));
+    }
+    operation.transport(event(
+        Stage::Send,
+        Outcome::Sent,
+        Some(RequestKind::PodxtStoreCommit),
+        Some(99),
+    ));
+    operation.transport(event(
+        Stage::WaitForReply,
+        Outcome::Timeout,
+        Some(RequestKind::PodxtStoredTone),
+        Some(60),
+    ));
+    operation.transport(event(Stage::BulkRead, Outcome::Failed, None, None));
+    drop(guard);
+    let contents = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let rows: Vec<Value> = contents
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let transports: Vec<_> = rows
+        .iter()
+        .filter(|row| row["category"] == "transport")
+        .collect();
+    assert_eq!(transports.len(), 52);
+    assert!(
+        transports
+            .iter()
+            .any(|row| row["observation"]["request_kind"] == "PodxtStoreCommit")
+    );
+    assert!(
+        !transports
+            .iter()
+            .any(|row| row["observation"]["sequence"] == 9)
+    );
+    assert!(
+        transports
+            .iter()
+            .any(|row| row["observation"]["sequence"] == 10)
+    );
+    assert!(
+        transports
+            .iter()
+            .any(|row| row["observation"]["outcome"] == "Timeout")
+    );
+}
+
+#[test]
+fn variax_sweep_uses_the_same_bulk_collector() {
+    use line6_devices::{
+        family::variax::diagnostic::{Observation as Fact, Operation as Kind},
+        session::{Observation, Outcome, RequestKind, RouteClass, Stage},
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(directory.path().into()), Severity::Trace);
+    let operation = Operation::with_log(&log, Endpoint::Variax);
+    let fact = Fact {
+        operation: Kind::LibrarySweep,
+        retry: false,
+        reply: None,
+        reason: None,
+        ordinal: None,
+        preset: None,
+        counts: None,
+    };
+    let event = |stage, outcome, kind| Observation {
+        stage,
+        request: None,
+        outcome,
+        duration: Some(Duration::from_millis(3)),
+        route: RouteClass::Unspecified,
+        request_kind: kind,
+        send_size: None,
+        received_bytes: None,
+        reply_kind: None,
+        sequence: None,
+    };
+    operation.transport(event(Stage::Variax(fact), Outcome::Started, None));
+    for _ in 0..60 {
+        operation.transport(event(
+            Stage::Send,
+            Outcome::Sent,
+            Some(RequestKind::VariaxSlotRead),
+        ));
+    }
+    operation.transport(event(Stage::Variax(fact), Outcome::Succeeded, None));
+    drop(guard);
+    let contents = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let rows: Vec<Value> = contents
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let summary = rows
+        .iter()
+        .find(|row| row["category"] == "bulk_read_finished")
+        .unwrap();
+    assert_eq!(summary["requests"]["VariaxSlotRead"], 60);
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row["category"] == "transport")
+            .count(),
+        2
+    );
 }

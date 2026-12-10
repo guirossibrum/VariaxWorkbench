@@ -175,6 +175,10 @@ impl LiveHandle {
             .cloned()
     }
 
+    pub fn current_generation(&self) -> Option<ChannelGeneration> {
+        self.ingress.ordered.channel_generation(&self.attachment)
+    }
+
     pub fn mark_pending_reply(&self) {
         self.ingress.pending_reply.store(true, Ordering::Release);
     }
@@ -231,6 +235,46 @@ impl LiveHandle {
                 return result;
             }
             std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Run an owned request on the retained receiver under its operation policy.
+    pub fn submit_owned<T: Send + 'static>(
+        &self,
+        policy: impl line6_devices::gate::GatePolicy + Send + 'static,
+        run: impl FnOnce(&mut Session<'_, &mut dyn Link>, &AtomicBool) -> Result<T, String>
+        + Send
+        + 'static,
+    ) -> Result<T, Failure> {
+        let ingress = Arc::clone(&self.ingress);
+        let ticket = self.ingress.ordered.submit_retained_nonblocking(
+            &self.attachment, policy, Some(self.trace.clone()), move |session, _| {
+                run_if_unlocked(Gate::OsDiscovery, || {
+                    run_if_unlocked(Gate::CurrentSettingsRead, || {
+                        if ingress.pending_reply.load(Ordering::Acquire) {
+                            return Err("An earlier PODxt reply may still be pending. Reconnect the PODxt Live.".into());
+                        }
+                        run(session, &ingress.pending_reply).map(AfterExchange::Retain)
+                    })
+                })
+            },
+        ).ok_or_else(|| Failure::refused("The retained PODxt receiver is unavailable."))?;
+        loop {
+            match ticket.try_result() {
+                Err(mpsc::TryRecvError::Empty) => std::thread::sleep(Duration::from_millis(10)),
+                Err(mpsc::TryRecvError::Disconnected) | Ok(None) => {
+                    return Err(Failure {
+                        state: State::Incomplete,
+                        detail: "The retained PODxt receiver stopped before completion.".into(),
+                    });
+                }
+                Ok(Some(result)) => {
+                    return result.map_err(|detail| Failure {
+                        state: State::Incomplete,
+                        detail,
+                    });
+                }
+            }
         }
     }
 

@@ -144,7 +144,7 @@ impl Link for RetainedWire<'_> {
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
         if let Some((started, resume)) = self.hold_first_write.take() {
             started.send(()).unwrap();
-            resume.recv_timeout(WAIT).unwrap();
+            resume.recv().unwrap();
         }
         if self.fail_library_write {
             return Err("private scripted library failure".into());
@@ -285,7 +285,7 @@ fn edit_offline_preserves_paired_scripted_startup_in_both_orders() {
                 &ctx,
             );
         }
-        finish_split_shell_startup(&ctx, &mut app, &saved, &other);
+        finish_split_shell_startup(&ctx, &mut app, &saved, &other, false);
         if pod_finished {
             assert!(
                 !app.tabs
@@ -584,11 +584,47 @@ fn finish_split_shell_startup(
     app: &mut Workbench,
     a: &EditBuffer,
     b: &EditBuffer,
+    observe_progress: bool,
 ) {
     let mut first_script = startup_library(a, b);
     let second_request = first_script.pop().unwrap();
-    let mut first = RetainedReceiver::start(&app.podxt().live, first_script, None);
+    let expected_writes = first_script.len();
+    let (reached, waiting) = mpsc::channel();
+    let (resume, release) = mpsc::channel();
+    let hold = observe_progress.then_some((reached, release));
+    let mut first = RetainedReceiver::start_worker_controlled(
+        &app.podxt().live,
+        first_script,
+        None,
+        ReceiverFixture::Idle(Box::new(|| Ok(false))),
+        VecDeque::new(),
+        None,
+        hold,
+        false,
+    );
     let deadline = Instant::now() + WAIT;
+    if observe_progress {
+        while waiting.try_recv().is_err() {
+            assert!(
+                Instant::now() < deadline,
+                "first startup request did not start"
+            );
+            render_stage(ctx, app, vec![]);
+            std::thread::yield_now();
+        }
+        loop {
+            assert!(
+                Instant::now() < deadline,
+                "startup progress was not painted"
+            );
+            if stage_frame(ctx, app).contains("Model Sync") {
+                break;
+            }
+            std::thread::yield_now();
+        }
+        resume.send(()).unwrap();
+    }
+
     while first.closed.try_recv().is_err() {
         assert!(
             Instant::now() < deadline,
@@ -598,6 +634,7 @@ fn finish_split_shell_startup(
         std::thread::yield_now();
     }
     first.thread.take().unwrap().join().unwrap();
+    assert_eq!(first.wire_writes.load(Ordering::Acquire), expected_writes);
     let mut second = RetainedReceiver::start(&app.podxt().live, vec![second_request], None);
     while second.closed.try_recv().is_err() {
         assert!(
@@ -1185,39 +1222,37 @@ fn linux_sidebar_uses_one_receiver_from_retained_bank_through_clean_round_trip()
     });
     let bank_id = &rows[bank]["operation"];
     assert_eq!(*bank_id, serde_json::to_value(startup_operation).unwrap());
-    assert!(rows[..bank].iter().any(|row| row["operation"] == *bank_id
-        && row["observation"]["request"] == "PodxtLibraryRead"
-        && row["observation"]["outcome"] == "Reply"
-        && row["observation"]["request_kind"] == "PodxtStoredTone"
-        && row["observation"]["reply_kind"] == "PodxtTone"));
-    let stored: Vec<_> = rows[..bank]
+    let summary = rows[..bank]
+        .iter()
+        .find(|row| row["operation"] == *bank_id && row["category"] == "bulk_read_finished")
+        .expect("bulk summary");
+    assert_eq!(summary["requests"]["PodxtStoredTone"], 299);
+    assert_eq!(summary["replies"]["PodxtTone"], 299);
+    assert!(summary["received_bytes"].as_u64().unwrap() > 0);
+    let bulk_rows = rows[..bank]
         .iter()
         .filter(|row| {
-            row["operation"] == *bank_id && row["observation"]["request_kind"] == "PodxtStoredTone"
+            row["operation"] == *bank_id
+                && (row["category"] == "bulk_read_started"
+                    || row["category"] == "bulk_read_finished"
+                    || row["observation"]["request_kind"] == "PodxtStoredTone")
         })
-        .collect();
-    for (stage, outcome) in [
-        ("Send", "Sent"),
-        ("Poll", "Packet"),
-        ("WaitForReply", "Reply"),
-    ] {
-        assert_eq!(
-            stored
-                .iter()
-                .filter(|row| row["observation"]["stage"] == stage
-                    && row["observation"]["outcome"] == outcome)
-                .count(),
-            299
-        );
-    }
-    assert!(!stored.iter().any(|row| matches!(
-        (
-            row["observation"]["stage"].as_str(),
-            row["observation"]["outcome"].as_str()
-        ),
-        (Some("Poll"), Some("Started" | "NoPacket"))
-            | (Some("Continuity"), Some("Started" | "Succeeded"))
-    )));
+        .count();
+    assert!(bulk_rows < 20, "{bulk_rows} bulk read records");
+    let start = position(&rows, |row| {
+        row["operation"] == *bank_id && row["category"] == "bulk_read_started"
+    });
+    let end = position(&rows, |row| {
+        row["operation"] == *bank_id && row["category"] == "bulk_read_finished"
+    });
+    let transfer_rows = rows[start..=end]
+        .iter()
+        .filter(|row| row["operation"] == *bank_id)
+        .count();
+    assert!(
+        transfer_rows < 20,
+        "{transfer_rows} records during bulk read"
+    );
     for target in [a, b] {
         let operation = operation_for(&rows, target);
         assert!(
@@ -1614,7 +1649,7 @@ fn paired_linux_startup_and_due_guitar_watch_preserve_clean_normal_sidebar_round
         .unwrap()
         .linux_guitar_watch_for_test(&attachment);
     let (checked, outcome) = mpsc::channel();
-    finish_split_shell_startup(&ctx, &mut app, &saved_a, &saved_b);
+    finish_split_shell_startup(&ctx, &mut app, &saved_a, &saved_b, false);
     let mut script = startup_library(&saved_a, &saved_b);
     script.truncate(script.len() - 2);
     script.remove(0);
@@ -1834,7 +1869,7 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
             .as_ref()
             .unwrap()
             .variax_companion_for_test(&parent);
-        finish_split_shell_startup(&ctx, &mut app, &saved_a, &saved_b);
+        finish_split_shell_startup(&ctx, &mut app, &saved_a, &saved_b, trace.is_some());
         let mut script = startup_library(&saved_a, &saved_b);
         script.truncate(script.len() - 2);
         script.remove(0);

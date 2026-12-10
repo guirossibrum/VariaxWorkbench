@@ -5,8 +5,10 @@ use variax_workbench::{pod_preset::Library, session_log::Disposition, ui::chrome
 mod diagnostics;
 #[cfg(feature = "usb")]
 mod edit_buffer;
-#[cfg(feature = "usb")]
+#[cfg(all(feature = "usb", not(test)))]
 mod live_panel;
+#[cfg(all(feature = "usb", test))]
+pub(in crate::editor) mod live_panel;
 #[cfg(feature = "usb")]
 mod patch_transfer;
 use diagnostics::{PodxtAction, PodxtClick};

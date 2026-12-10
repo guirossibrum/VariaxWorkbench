@@ -998,6 +998,66 @@ pub enum VariaxReconnectCase {
     BothChanged,
 }
 
+const BULK_REQUEST_KINDS: &[&str] = &[
+    "PodxtStoredTone",
+    "VariaxMetadataFirst",
+    "VariaxMetadataSecond",
+    "VariaxBankName",
+    "VariaxPresetSpan",
+    "VariaxSlotRead",
+];
+const BULK_REPLY_KINDS: &[&str] = &[
+    "Identity",
+    "VariaxSysEx",
+    "PodxtSysEx",
+    "PodxtTone",
+    "PodxtGlobal",
+    "PodxtStoreAck",
+    "PodxtStoredReadEnd",
+    "OtherSysEx",
+    "ProgramChange",
+    "Controller",
+    "OtherMidi",
+    "Multiple",
+];
+
+#[derive(Clone, Copy)]
+struct BulkCounts {
+    counts: [u32; 12],
+    kinds: &'static [&'static str],
+}
+
+impl BulkCounts {
+    fn new(
+        counts: std::collections::BTreeMap<&'static str, u64>,
+        kinds: &'static [&'static str],
+    ) -> Self {
+        let mut result = Self {
+            counts: [0; 12],
+            kinds,
+        };
+        for (key, value) in counts {
+            if let Some(index) = kinds.iter().position(|kind| *kind == key) {
+                result.counts[index] = u32::try_from(value).unwrap_or(u32::MAX);
+            }
+        }
+        result
+    }
+}
+
+impl Serialize for BulkCounts {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(None)?;
+        for (key, value) in self.kinds.iter().zip(self.counts) {
+            if value != 0 {
+                map.serialize_entry(key, &value)?;
+            }
+        }
+        map.end()
+    }
+}
+
 #[derive(Clone, Copy, Serialize)]
 #[serde(tag = "category", rename_all = "snake_case")]
 enum Event {
@@ -1143,6 +1203,17 @@ enum Event {
         scans: u64,
         elapsed_ms: u64,
         max_duration_ms: u64,
+    },
+    BulkReadStarted,
+    BulkReadFinished {
+        success: bool,
+        elapsed_ms: u64,
+        requests: BulkCounts,
+        replies: BulkCounts,
+        received_bytes: u64,
+        slowest_ms: u64,
+        slowest_request: Option<&'static str>,
+        slowest_sequence: Option<u64>,
     },
     Transport {
         #[serde(serialize_with = "serialize_observation")]
@@ -1653,7 +1724,9 @@ impl Operation {
     }
 
     pub fn transport(&self, observation: line6_devices::session::Observation) {
-        self.transport_event(observation, Event::Transport { observation });
+        if !transport::collect_bulk(self, observation) {
+            self.transport_event(observation, Event::Transport { observation });
+        }
     }
 
     pub(crate) fn transport_summary(

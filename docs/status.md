@@ -32,8 +32,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 ## Verified offline, hardware still pending
 
 - Home uses shared responsive cards for verified connected devices and other supported devices; connected cards offer live and offline editors, and guitar recovery appears on its supported card. Fake layout and action tests cover connection and disconnection states. Physical verification remains pending ([#587](https://github.com/guirossibrum/VariaxWorkbench/issues/587)).
-- Paired Variax String Volume uses the PODxt receiver companion lease; fake tests cover foreground save handling, cancellation and presence quiet time. Physical verification remains pending ([#593](https://github.com/guirossibrum/VariaxWorkbench/issues/593)).
 - Linux PODxt raw-MIDI opens retry a temporary permission denial for up to two seconds; fake tests cover recovery, timeout and cancellation. Replug verification on hardware remains pending ([#581](https://github.com/guirossibrum/VariaxWorkbench/issues/581)).
+- Paired Variax String Volume uses the PODxt receiver companion lease; fake tests cover foreground save handling, cancellation and presence quiet time. Live edits use the held Follow session on the same lease, with checked release when Follow ends. An integrated fake covers a save notice during an edit and its delayed PODxt read. Sync retains its scoped direct rig lock, as in the original transfer flow. Physical verification remains pending ([#593](https://github.com/guirossibrum/VariaxWorkbench/issues/593); missed-save hardware check [#447](https://github.com/guirossibrum/VariaxWorkbench/issues/447)).
 
 - Shared Close and Quit prompts identify the current tab and other unsaved
   tabs; offline titles carry an offline marker and disabled shared Save buttons
@@ -43,6 +43,7 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 - A below-3.00 PODxt Live identity remains in checking while awaiting the next USB enumeration, with a bounded still-starting retry state; other unsupported identities remain unverified. Cold-start hardware retesting is pending ([#590](https://github.com/guirossibrum/VariaxWorkbench/issues/590)).
 - A completed, verified device sync or confirmed session-library reuse opens its editor after the connection completion delay. The shared shell rechecks the attachment, keeps an active editor focused and records the action; fake startup, disconnect and replug tests cover the transition. Hardware verification remains pending ([#587](https://github.com/guirossibrum/VariaxWorkbench/issues/587)).
 - Same-host Variax reconnect identifies the current slot without a sweep and reconciles the four owner cases. Fake transports cover the read sequence, sends and preserved drafts; identity requires the same host attachment and verified model and firmware. Hardware verification remains pending ([#582](https://github.com/guirossibrum/VariaxWorkbench/issues/582)).
+- PODxt CLI edit-buffer transfers, Apply, Recover and the disabled whole-tone diagnostic use the retained receiver with the GUI's message order. Fake wire transcripts cover Apply, Recover, patch Get/Send and diagnostic resend; hardware verification is pending ([#596](https://github.com/guirossibrum/VariaxWorkbench/issues/596)).
 - Linux and macOS PODxt CLI Live sessions retain the verified route for direct edits, apply observed Follow notices, and accept or cancel a pending Undo during an in-flight send. Fake links and channel-driven input cover the retained read, stale binding, Follow reads and saves, Undo and cancellation; physical verification is pending ([#588](https://github.com/guirossibrum/VariaxWorkbench/issues/588), [#595](https://github.com/guirossibrum/VariaxWorkbench/issues/595)).
 - Variax tone follow retains observed tone with Save off and applies it while Save is on; enabling Save locally copies the last observation when available. Fake coverage verifies the model behavior; owner hardware verification remains pending ([#202](https://github.com/guirossibrum/VariaxWorkbench/issues/202)).
 - Entering the editor offline during startup leaves device downloads running. The shared shell shows both families' waiting, reading, cancellation, and empty or failed-library states; explicitly opened offline files remain editable. Fake readers cover both family sequences, queued and running cancellation, and the PODxt decision between checked sessions. The startup connection window itself has no Cancel control. Owner hardware verification remains pending ([#568](https://github.com/guirossibrum/VariaxWorkbench/issues/568)).
@@ -398,6 +399,10 @@ Connections and startup:
   editor toolbars. Headless geometry checks cover a single shared row at 960 px
   and stable tab position across families; native layout retest remains
   pending ([#455](https://github.com/guirossibrum/VariaxWorkbench/issues/455)).
+- PODxt places its audio notice in the toolbar and uses the footer for the
+  existing editor status; shared document notices use normal-size inline text.
+  Native PODxt and Variax header retesting remains pending
+  ([#585](https://github.com/guirossibrum/VariaxWorkbench/issues/585)).
 
 Other:
 
