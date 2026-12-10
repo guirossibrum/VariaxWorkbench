@@ -125,7 +125,7 @@ fn wrong_target(mut bytes: Vec<u8>, target: u32) -> Vec<u8> {
 #[test]
 fn wrong_target_cannot_be_imported_or_produce_a_saved_or_exported_file() {
     for (extension, original) in fixtures() {
-        for target in [0x0007_0004, 0x0003_000b, 0xdead_beef] {
+        for target in [0x0007_0004, 0xdead_beef] {
             let root = tempfile::tempdir().unwrap();
             let input = wrong_target(original.clone(), target);
             let source = root.path().join(format!("wrong.{extension}"));
@@ -142,6 +142,66 @@ fn wrong_target_cannot_be_imported_or_produce_a_saved_or_exported_file() {
     assert!(parse_podxt_editor_draft(hd.to_vec()).is_err());
     assert!(
         parse_podxt_editor_draft(include_bytes!("fixtures/editor-preset.vwm").to_vec()).is_err()
+    );
+}
+
+#[test]
+fn bass_live_individual_open_and_import_translate_without_changing_source() {
+    let (_, original) = fixtures()
+        .into_iter()
+        .find(|(ext, _)| *ext == "l6t")
+        .unwrap();
+    let input = wrong_target(original, 0x0003_000b);
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("bass.l6t");
+    fs::write(&source, &input).unwrap();
+    let (tone, translated) = PodTone::import_editor_tone(input.clone()).unwrap();
+    assert!(
+        translated,
+        "individual import must create an untitled translated draft"
+    );
+    assert_eq!(tone.device_id(), 0x0003_000a);
+    assert!(tone.as_bytes().windows(OPAQUE.len()).any(|w| w == OPAQUE));
+    let (opened, bundle, retagged) = parse_podxt_editor_draft(input.clone()).unwrap();
+    assert!(
+        retagged,
+        "individual open must detach the original filename"
+    );
+    assert!(bundle.is_none());
+    assert_eq!(opened.tone(0).unwrap().as_bytes(), tone.as_bytes());
+    let script = root.path().join("session.txt");
+    let copy = root.path().join("translated.l6t");
+    fs::write(
+        &script,
+        format!(
+            "open podxt {}\npodxt open {}\nsave-as {}\nquit\n",
+            source.display(),
+            source.display(),
+            copy.display()
+        ),
+    )
+    .unwrap();
+    let output = workbench_command!("variax-workbench", root.path().join("app-data"))
+        .arg("session")
+        .arg(&script)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        text.matches("models in this tone are not supported")
+            .count(),
+        2,
+        "{text}"
+    );
+    assert_eq!(fs::read(&source).unwrap(), input);
+    assert_eq!(
+        PodTone::parse(fs::read(copy).unwrap()).unwrap().device_id(),
+        0x0003_000a
     );
 }
 
