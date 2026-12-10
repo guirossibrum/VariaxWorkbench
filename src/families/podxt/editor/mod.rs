@@ -3328,7 +3328,10 @@ impl PodxtEditor {
             ));
         }
         let bundle = pod_preset::PodBundleLibrary::parse(bytes)?;
-        let library = pod_preset::podxt_bundle_tones(&bundle)?;
+        let mut library = pod_preset::podxt_bundle_tones(&bundle)?;
+        if !library.is_empty() {
+            library.prepare_editor_tone(0)?;
+        }
         self.pod_library = library;
         self.pod_bundle = Some(bundle);
         self.parameter_panel.clear_history();
@@ -3348,12 +3351,15 @@ impl PodxtEditor {
     }
 
     fn refresh_pod_library_from_bundle(&mut self) -> Result<(), pod_preset::ToneError> {
-        let library = self
+        let mut library = self
             .pod_bundle
             .as_ref()
             .map(pod_preset::podxt_bundle_tones)
             .transpose()?
             .unwrap_or_default();
+        if let Some(index) = self.pod_selected.filter(|&index| index < library.len()) {
+            library.prepare_editor_tone(index)?;
+        }
         self.pod_library = library;
         self.parameter_panel.clear_history();
         self.pod_cab_pending = None;
@@ -3420,7 +3426,11 @@ impl PodxtEditor {
             PodMembershipAction::MoveDown => candidate.move_entry(bank, preset, preset + 1),
             PodMembershipAction::MoveUp => return Disposition::Blocked,
         }
-        .and_then(|selected| Ok((selected, pod_preset::podxt_bundle_tones(&candidate)?)));
+        .and_then(|selected| {
+            let mut library = pod_preset::podxt_bundle_tones(&candidate)?;
+            library.prepare_editor_tone(selected)?;
+            Ok((selected, library))
+        });
         match result {
             Ok((selected, library)) => {
                 self.pod_bundle = Some(candidate);
