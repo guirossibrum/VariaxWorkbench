@@ -599,6 +599,16 @@ impl LockerDrafts {
         Ok(())
     }
 
+    /// The PODxt Live has one bank per patch type. The original validator
+    /// permits a bank swap only when every patch type and bank size matches.
+    pub fn drop_device_bank(&self, source: BankKind, target: BankKind) -> Result<(), String> {
+        if source == target {
+            Ok(())
+        } else {
+            Err("Device banks have different patch types or sizes and cannot be swapped.".into())
+        }
+    }
+
     pub fn swap(
         &mut self,
         from: Location,

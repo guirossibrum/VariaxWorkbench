@@ -90,6 +90,7 @@ fn file_browser_refresh_preserves_selected_sort_mode() {
 #[derive(Default)]
 struct Child {
     events: Vec<egui::Event>,
+    dropped_files: Vec<egui::DroppedFile>,
     modifiers: egui::Modifiers,
     closing: bool,
     size: Option<[f32; 2]>,
@@ -106,16 +107,18 @@ impl HeadlessLocker {
         let render_child = Rc::clone(&child);
         ctx.set_embed_viewports(false);
         egui::Context::set_immediate_viewport_renderer(move |ctx, mut viewport| {
-            let (events, closing, size, modifiers) = {
+            let (events, dropped_files, closing, size, modifiers) = {
                 let mut child = render_child.borrow_mut();
                 (
                     std::mem::take(&mut child.events),
+                    std::mem::take(&mut child.dropped_files),
                     std::mem::take(&mut child.closing),
                     child.size.unwrap_or(INITIAL_SIZE),
                     child.modifiers,
                 )
             };
             let mut input = input(size, events);
+            input.dropped_files = dropped_files;
             input.modifiers = modifiers;
             input.viewport_id = viewport.ids.this;
             let info = input.viewports.entry(viewport.ids.this).or_default();
@@ -242,6 +245,60 @@ fn input(size: [f32; 2], events: Vec<egui::Event>) -> egui::RawInput {
         events,
         ..Default::default()
     }
+}
+
+#[test]
+fn operating_system_file_drop_opens_tone_and_library_without_a_device_target() {
+    let ctx = egui::Context::default();
+    let mut app = Workbench::new(
+        &ctx,
+        EditorDefaults {
+            artwork: PathBuf::new(),
+            preferences: None,
+            startup_panel: None,
+        },
+    );
+    app.theme_polled = Instant::now();
+    #[cfg(feature = "usb")]
+    {
+        app.detection = None;
+    }
+    app.new_tab(&super::super::FAMILY);
+    app.podxt_mut().table_view_in_test = true;
+    app.podxt_mut().locker.set_visible(true);
+    let temp = tempfile::tempdir().unwrap();
+    let tone = temp.path().join("source.l6t");
+    PodTone::new_podxt_tone("Dropped")
+        .unwrap()
+        .save_copy(&tone)
+        .unwrap();
+    let library = temp.path().join("source.l6c");
+    pod_preset::new_empty_podxt_collection()
+        .unwrap()
+        .save_copy(&library)
+        .unwrap();
+    let headless = HeadlessLocker::new(&ctx);
+    headless.render(&ctx, &mut app, vec![]);
+    headless
+        .child
+        .borrow_mut()
+        .dropped_files
+        .push(egui::DroppedFile {
+            path: Some(tone),
+            ..Default::default()
+        });
+    headless.render(&ctx, &mut app, vec![]);
+    assert_eq!(app.podxt().pod_name, "Dropped");
+    headless
+        .child
+        .borrow_mut()
+        .dropped_files
+        .push(egui::DroppedFile {
+            path: Some(library),
+            ..Default::default()
+        });
+    headless.render(&ctx, &mut app, vec![]);
+    assert!(app.podxt().locker.files.browser.is_some());
 }
 
 fn key(key: egui::Key) -> egui::Event {

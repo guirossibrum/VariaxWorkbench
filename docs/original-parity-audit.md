@@ -16,6 +16,13 @@ functional or release-delivery work remains. Native results are tracked
 separately; connection, transport, drivers and OS integration may differ
 under #389.
 
+PODxt desktop file drag integration differs under #389: an OS-dropped tone or
+library opens by type rather than targeting a device row, and dragging a tree
+item out to the desktop is unavailable. Use Save selected tones or the in-app
+file browser export. The pinned egui/winit integration does not provide a
+reliable drop position or an outbound file-drag API. Native integration is
+tracked in [#612](https://github.com/guirossibrum/VariaxWorkbench/issues/612).
+
 | Open item | Remaining work |
 | --- | --- |
 | V11 | Verify Variax connected audition and playing-entry replacements. [#402](https://github.com/guirossibrum/VariaxWorkbench/issues/402) |

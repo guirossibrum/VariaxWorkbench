@@ -582,7 +582,7 @@ impl Locker {
                             let response = response
                                 .interact(egui::Sense::click_and_drag())
                                 .on_hover_text(format!(
-                                    "Drop here to stage changes for {}.",
+                                    "Drop here to stage changes for {}. Use Save selected tones to export a file.",
                                     slot.slot_name()
                                 ));
                             diagnostics::drag_start(&response, PodxtAction::StartLockerDeviceDrag);
@@ -673,7 +673,7 @@ impl Locker {
                                 let operation = diagnostics::operation(ui.ctx());
                                 let input = PodxtCommandInput::Pointer;
                                 let direction = match payload.as_ref() {
-                                    Drag::Device(..) | Drag::DeviceBank(_) => {
+                                    Drag::Device(..) | Drag::DeviceBank(..) => {
                                         PodxtDropDirection::DeviceToDevice
                                     }
                                     Drag::File(_) => PodxtDropDirection::FileToDevice,
@@ -708,14 +708,25 @@ impl Locker {
                                             }
                                         }
                                     }
-                                    Drag::DeviceBank(_) => {
+                                    Drag::DeviceBank(..) => {
                                         Err("Drop a bank onto a bank heading.".into())
                                     }
-                                    Drag::File(path) => read_file(path)
-                                        .and_then(|bytes| {
-                                            PodTone::parse(bytes).map_err(|error| error.detail())
+                                    Drag::File(path) => {
+                                        let bytes = read_file(path);
+                                        bytes.and_then(|bytes| {
+                                            match PodTone::parse(bytes.clone()) {
+                                                Ok(tone) => self.revise_marked(slot, &tone, snapshot),
+                                                Err(_) => {
+                                                    let bundle = PodBundleLibrary::parse(bytes)
+                                                        .map_err(|error| error.detail())?;
+                                                    let log = CommandLog::begin(ui.ctx(), PodxtAction::StageDeviceBundle)
+                                                        .with_input(PodxtCommandInput::Pointer);
+                                                    self.bundle_pending = Some((bundle, log));
+                                                    Ok(())
+                                                }
+                                            }
                                         })
-                                        .and_then(|tone| self.revise_marked(slot, &tone, snapshot)),
+                                    }
                                 };
                                 operation.podxt_drop(
                                     direction,
@@ -749,7 +760,8 @@ impl Locker {
                             }
                         }
                     });
-                    let heading = heading.interact(egui::Sense::click_and_drag());
+                    let heading = heading.interact(egui::Sense::click_and_drag())
+                        .on_hover_text("Export a bank by dragging it to the file browser.");
                     diagnostics::drag_start(&heading, PodxtAction::StartLockerDeviceDrag);
                     if heading.drag_started() {
                         let result = Location::all(&[bank])
@@ -763,8 +775,29 @@ impl Locker {
                                 .map_err(|error| error.detail())
                             });
                         match result {
-                            Ok(bundle) => heading.dnd_set_drag_payload(Drag::DeviceBank(bundle)),
+                            Ok(bundle) => heading.dnd_set_drag_payload(Drag::DeviceBank(bank, bundle)),
                             Err(error) => self.remember(Err(error), ""),
+                        }
+                    }
+                    if let Some(payload) = release_payload::<Drag>(&heading) {
+                        let operation = diagnostics::operation(ui.ctx());
+                        let direction = if matches!(payload.as_ref(), Drag::File(_)) { PodxtDropDirection::FileToDevice } else { PodxtDropDirection::DeviceToDevice };
+                        let input = PodxtCommandInput::Pointer;
+                        if self.syncing() || !ui.is_enabled() {
+                            operation.podxt_drop(direction, input, Disposition::Blocked);
+                        } else {
+                            let result = match payload.as_ref() {
+                                Drag::DeviceBank(source, _) => self.staging.drop_device_bank(*source, bank),
+                                Drag::File(path) => read_file(path).and_then(|bytes| {
+                                    let bundle = PodBundleLibrary::parse(bytes).map_err(|error| error.detail())?;
+                                    let log = CommandLog::begin(ui.ctx(), PodxtAction::StageDeviceBundle).with_input(input);
+                                    self.bundle_pending = Some((bundle, log));
+                                    Ok(())
+                                }),
+                                Drag::Device(..) => Err("Drop a tone onto a device row.".into()),
+                            };
+                            operation.podxt_drop(direction, input, if result.is_ok() { Disposition::Applied } else { Disposition::Failed });
+                            self.remember(result, "Drop received.");
                         }
                     }
                     if let Some(payload) = release_payload::<TreeDrag>(&heading) {
