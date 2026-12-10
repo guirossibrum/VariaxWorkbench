@@ -713,6 +713,23 @@ fn click_shell_command(ctx: &egui::Context, app: &mut Workbench, label: &str) {
     click_shell_at(ctx, app, pos);
 }
 
+fn click_family_command(ctx: &egui::Context, app: &mut Workbench, label: &str) {
+    let mut output = egui::FullOutput::default();
+    for _ in 0..2 {
+        output = ctx.run(layout_input(1120.0, 760.0, 1.0), |ctx| app.render(ctx));
+    }
+    let header = egui::containers::panel::PanelState::load(ctx, egui::Id::new("header"))
+        .unwrap()
+        .rect;
+    let pos = painted_text(&output)
+        .into_iter()
+        .find(|(text, rect)| text == label && !header.contains(rect.center()))
+        .unwrap_or_else(|| panic!("missing family command {label}"))
+        .1
+        .center();
+    click_shell_at(ctx, app, pos);
+}
+
 fn click_shell_at(ctx: &egui::Context, app: &mut Workbench, pos: egui::Pos2) {
     for pressed in [true, false] {
         let mut input = layout_input(1120.0, 760.0, 1.0);
@@ -1108,7 +1125,7 @@ fn workbench_hd_device_info_shows_unavailable_without_a_detection_route() {
     let ctx = egui::Context::default();
     let mut app = empty_shell(&ctx);
     app.new_tab(&workbench_hd_panel::FAMILY);
-    click_shell_command(&ctx, &mut app, "Device Info…");
+    click_family_command(&ctx, &mut app, "Device Info…");
     let output = ctx.run(layout_input(1120.0, 760.0, 1.0), |ctx| app.render(ctx));
     let labels = painted_text(&output);
     for label in [
@@ -1203,6 +1220,7 @@ fn shell_menu_buttons_align_and_wrap_at_each_tab_and_width() {
     for width in [1280.0, 1120.0, 960.0, 720.0, 400.0] {
         for (inset, scale, modal) in [(false, 1.0, false), (true, 2.0, false), (true, 2.0, true)] {
             let mut home_rects = Vec::new();
+            let mut home_tab_top = None;
             for family in [None, Some("podxt"), Some("variax"), Some("workbench-hd")] {
                 let ctx = egui::Context::default();
                 let mut app = empty_shell(&ctx);
@@ -1225,6 +1243,11 @@ fn shell_menu_buttons_align_and_wrap_at_each_tab_and_width() {
                     egui::containers::panel::PanelState::load(&ctx, egui::Id::new("header"))
                         .unwrap()
                         .rect;
+                let tab_top =
+                    egui::containers::panel::PanelState::load(&ctx, egui::Id::new("tabs"))
+                        .unwrap()
+                        .rect
+                        .top();
                 let buttons = output
                     .shapes
                     .windows(2)
@@ -1241,6 +1264,22 @@ fn shell_menu_buttons_align_and_wrap_at_each_tab_and_width() {
                     })
                     .collect::<Vec<_>>();
                 let case = format!("{family:?} at {width}, traffic inset={inset}, modal={modal}");
+                for family_action in [
+                    "Save",
+                    "Save As…",
+                    "New Variax file",
+                    "Sync",
+                    "Guitar actions",
+                    "Device Info…",
+                    "Open Preset…",
+                    "Open Bank…",
+                    "Open Bundle…",
+                ] {
+                    assert!(
+                        buttons.iter().all(|(label, _, _)| *label != family_action),
+                        "{case}: {family_action} leaked into the shared header"
+                    );
+                }
                 let title = painted_text(&output)
                     .into_iter()
                     .find(|(label, rect)| {
@@ -1286,7 +1325,9 @@ fn shell_menu_buttons_align_and_wrap_at_each_tab_and_width() {
                 }
                 if family.is_none() {
                     home_rects = shared_rects;
+                    home_tab_top = Some(tab_top);
                 } else {
+                    assert_eq!(home_tab_top, Some(tab_top), "{case}: tab row moved");
                     for (label, (expected, actual)) in std::iter::once("Variax Workbench")
                         .chain(labels)
                         .zip(home_rects.iter().zip(shared_rects))
@@ -1294,11 +1335,61 @@ fn shell_menu_buttons_align_and_wrap_at_each_tab_and_width() {
                         assert_eq!(*expected, actual, "{case}: {label} differs from Home");
                     }
                 }
-                if width == 1280.0 {
-                    assert_eq!(row_count, 1, "{case}");
+                if width == 1280.0 || width == 960.0 {
+                    assert_eq!(row_count, 1, "{case}: {buttons:?}; title={title:?}");
+                    let first = buttons
+                        .iter()
+                        .find(|(text, _, _)| *text == "Open…")
+                        .unwrap()
+                        .1;
+                    assert!(
+                        (title.1.center().y - first.center().y).abs() < 10.0,
+                        "{case}: title and commands are on different rows"
+                    );
                 } else if width == 400.0 {
                     assert!(row_count > 1, "{case}");
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn switching_tabs_at_960_keeps_the_shared_header_and_tab_row_in_place() {
+    for inset in [false, true] {
+        let ctx = egui::Context::default();
+        let mut app = empty_shell(&ctx);
+        app.clear_window_controls = inset;
+        for _ in 0..2 {
+            let _ = ctx.run(layout_input(960.0, 760.0, 1.0), |ctx| app.render(ctx));
+        }
+        let original_top = egui::containers::panel::PanelState::load(&ctx, egui::Id::new("tabs"))
+            .unwrap()
+            .rect
+            .top();
+        let mut targets = vec![None];
+        for family in ["podxt", "variax", "workbench-hd"] {
+            app.new_tab(
+                *registry::FAMILIES
+                    .iter()
+                    .find(|item| item.info().id == family)
+                    .unwrap(),
+            );
+            targets.push(app.tabs.active);
+        }
+        targets.push(None);
+        for active in targets {
+            app.tabs.active = active;
+            for _ in 0..2 {
+                let _ = ctx.run(layout_input(960.0, 760.0, 1.0), |ctx| app.render(ctx));
+                let top = egui::containers::panel::PanelState::load(&ctx, egui::Id::new("tabs"))
+                    .unwrap()
+                    .rect
+                    .top();
+                assert_eq!(
+                    top, original_top,
+                    "tab row moved with active={active:?}, inset={inset}"
+                );
             }
         }
     }
@@ -1848,7 +1939,7 @@ fn workbench_hd_dirty_preset_save_as_changes_only_the_edited_value() {
     assert_ne!(edited, 0.0);
     assert!(editor.dirty());
 
-    click_shell_command(&ctx, &mut app, "Save As…");
+    click_family_command(&ctx, &mut app, "Save As…");
 
     // BODY volume is PARM index 9, type 1, and starts at 0.0 in the fixture.
     let record = b"PARM\0\0\0\x0c\0\0\0\x09\0\0\0\x01\0\0\0\0";
@@ -1924,7 +2015,7 @@ fn workbench_hd_dirty_bank_save_as_keeps_selection_and_history_through_failures(
     assert!(app.tabs.entries[0].editor.dirty());
 
     for failure in [false, true, true] {
-        click_shell_command(&ctx, &mut app, "Save Bank As…");
+        click_family_command(&ctx, &mut app, "Save Bank As…");
         let editor = app.tabs.entries[0].editor.as_ref();
         assert_eq!(editor.source_path(), Some(source.as_path()));
         assert!(editor.dirty());
@@ -1934,7 +2025,7 @@ fn workbench_hd_dirty_bank_save_as_keeps_selection_and_history_through_failures(
     assert_eq!(fs::read(&collision).unwrap(), b"existing");
     assert!(!missing.exists());
 
-    click_shell_command(&ctx, &mut app, "Save Bank As…");
+    click_family_command(&ctx, &mut app, "Save Bank As…");
     assert_eq!(
         app.tabs.entries[0].editor.source_path(),
         Some(saved.as_path())

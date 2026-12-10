@@ -74,11 +74,30 @@ pub(super) struct EditorServices<'a> {
     pub close_discards: Option<&'a mut Vec<DeferredDiscard>>,
     pub close_saving: Option<variax_workbench::session_log::Disposition>,
     pub operation: Option<variax_workbench::session_log::Operation>,
+    pub family_actions_enabled: bool,
+    pub requested_action: Option<variax_workbench::session_log::ShellAction>,
     #[cfg(test)]
     pub prompt_buttons: &'a mut std::collections::HashMap<&'static str, egui::Rect>,
 }
 
 impl EditorServices<'_> {
+    pub fn show_family_actions<E: FamilyTab + ?Sized>(
+        &mut self,
+        ui: &mut egui::Ui,
+        editor: &mut E,
+    ) {
+        let menu_enabled = !self.picker.is_open() && !editor.menu_busy();
+        let action = ui
+            .push_id((self.family_actions_enabled, menu_enabled), |ui| {
+                ui.add_enabled_ui(self.family_actions_enabled, |ui| editor.actions(ui, self))
+                    .inner
+            })
+            .inner;
+        if action.is_some() {
+            self.requested_action = action;
+        }
+    }
+
     /// Supply a completion for a discarded result whose editor is unavailable.
     pub fn request_picker_with_discard<E: FamilyTab>(
         &mut self,

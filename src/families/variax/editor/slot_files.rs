@@ -23,6 +23,7 @@ impl VariaxEditor {
         let library = self.library_label();
         let selection = document.selection();
         if self.parked_library.is_some() || selection.is_none() {
+            ui.horizontal_wrapped(|ui| services.show_family_actions(ui, self));
             // Clear the selector reference when there is no active bank.
             self.factory_selector_reference(ui);
             if let Some(library) = library {
@@ -46,6 +47,7 @@ impl VariaxEditor {
             spacing.item_spacing = egui::vec2(6.0, 2.0);
             spacing.button_padding = egui::vec2(6.0, 2.0);
             ui.horizontal_wrapped(|ui| {
+                services.show_family_actions(ui, self);
                 let model = ui
                     .add_enabled_ui(enabled, |ui| {
                         ui.menu_button("Model actions", |ui| {

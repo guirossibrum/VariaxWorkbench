@@ -1661,6 +1661,7 @@ impl VariaxEditor {
             ui.label("Guitar actions are paused after an unverified store. Follow the store recovery instructions before using the guitar again.");
         }
         if self.document.is_none() {
+            ui.horizontal_wrapped(|ui| services.show_family_actions(ui, self));
             self.device_edit_controls(ui);
             guitar_panel().show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -1706,6 +1707,7 @@ impl VariaxEditor {
             .and_then(EditorDocument::selected_preset)
             .is_none()
         {
+            ui.horizontal_wrapped(|ui| services.show_family_actions(ui, self));
             self.device_edit_controls(ui);
             guitar_panel().show(ui, |ui| {
                 self.empty_collection(ui, available, services);

@@ -491,6 +491,7 @@ impl FamilyTab for WorkbenchHdTab {
     }
 
     fn show(&mut self, ui: &mut egui::Ui, services: &mut EditorServices<'_>) {
+        ui.horizontal_wrapped(|ui| services.show_family_actions(ui, self));
         layout::show(ui, self, None);
         self.show_device_info(ui.ctx(), services.log);
         dialogs::show(ui.ctx(), self);
