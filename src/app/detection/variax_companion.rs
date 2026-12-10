@@ -132,6 +132,22 @@ impl std::fmt::Debug for State {
 }
 
 impl Dispatch {
+    fn bind_watch_to_parent(state: &mut State, parent: &AttachmentKey) {
+        if state
+            .watch_guitar
+            .as_ref()
+            .is_some_and(|key| key.attachment != *parent)
+        {
+            state.watch_guitar = None;
+        }
+        if state.watch_guitar.is_none() {
+            state.watch_guitar = state
+                .guitar
+                .as_ref()
+                .filter(|key| key.attachment == *parent)
+                .cloned();
+        }
+    }
     pub(super) fn set_presence_gate(&self, gate: Arc<RwLock<()>>) {
         *self.presence_gate.lock().expect("Variax presence gate") = Some(gate);
     }
@@ -735,9 +751,7 @@ impl Dispatch {
         let route = Self::route(parent);
         state.parent = Some(parent.clone());
         state.last_parent = Some(parent.clone());
-        if state.watch_guitar.is_none() {
-            state.watch_guitar = state.guitar.clone();
-        }
+        Self::bind_watch_to_parent(&mut state, parent);
         state.parent_released = false;
         state.stopping = false;
         self.changed.notify_all();
@@ -850,7 +864,6 @@ impl Dispatch {
             job.cancel_wait(route, ConnectionReason::LeaseLost);
         }
         state.parent = None;
-        state.watch_guitar = None;
         state.monitor_notices.clear();
         state.stopping = true;
         if state.failed {
@@ -1006,6 +1019,34 @@ mod tests {
         fn drop(&mut self) {
             self.0.stop();
         }
+    }
+
+    #[test]
+    fn disconnected_watch_survives_parent_handoff_but_not_host_replacement() {
+        let parent = AttachmentKey {
+            path: "fake-port".into(),
+            address: Some(10),
+            generation: 1,
+            standalone_variax: false,
+            registry_id: None,
+        };
+        let key = DeviceKey {
+            attachment: parent.clone(),
+            family_id: "variax",
+            linked_generation: Some(2),
+        };
+        let mut state = State {
+            guitar: Some(key.clone()),
+            ..State::default()
+        };
+        Dispatch::bind_watch_to_parent(&mut state, &parent);
+        state.guitar = None;
+        Dispatch::bind_watch_to_parent(&mut state, &parent);
+        assert_eq!(state.watch_guitar, Some(key));
+        let mut replacement = parent;
+        replacement.generation += 1;
+        Dispatch::bind_watch_to_parent(&mut state, &replacement);
+        assert!(state.watch_guitar.is_none());
     }
 
     #[test]
