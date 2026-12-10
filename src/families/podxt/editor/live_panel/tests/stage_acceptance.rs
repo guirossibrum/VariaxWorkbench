@@ -2514,7 +2514,10 @@ fn local_swap_buffer_frames_preserve_tone_metadata_and_position_history() {
     );
 
     click_text(&ctx, &mut app, "Undo");
-    assert_eq!(app.podxt().pod_library.tone(1), Some(&b));
+    let opened_b = PodTone::import_editor_tone(b.as_bytes().to_vec())
+        .unwrap()
+        .0;
+    assert_eq!(app.podxt().pod_library.tone(1), Some(&opened_b));
     let buffer = |app: &Workbench| {
         app.podxt()
             .parameter_panel

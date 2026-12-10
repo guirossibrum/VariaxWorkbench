@@ -247,7 +247,12 @@ impl Draft {
             .ok_or_else(|| "BANK:TONE must select an existing bank or collection entry.".into())
     }
 
-    fn select(&mut self, index: usize, operation: &Operation) {
+    fn select(&mut self, index: usize, operation: &Operation) -> Result<(), String> {
+        if self.bundle.is_some() {
+            self.library
+                .prepare_editor_tone(index)
+                .map_err(|error| error.detail())?;
+        }
         let old = self.location();
         let changed = self.selected != Some(index);
         self.selected = Some(index);
@@ -277,6 +282,7 @@ impl Draft {
                 Disposition::NoOp
             },
         );
+        Ok(())
     }
 
     fn edit(&mut self, args: &[String], operation: &Operation) -> Result<String, String> {
@@ -290,6 +296,11 @@ impl Draft {
             Some(entry) => self.entry_index(entry)?,
             None => self.selected()?,
         };
+        if self.bundle.is_some() {
+            self.library
+                .prepare_editor_tone(index)
+                .map_err(|error| error.detail())?;
+        }
         let tone = self
             .library
             .tone(index)
@@ -307,7 +318,7 @@ impl Draft {
         }
         let changed = result.map_err(|error| error.detail())?;
         if options.entry.is_some() {
-            self.select(index, operation);
+            self.select(index, operation)?;
         }
         let action = match edit {
             Edit::Name(_) => Some(PodxtAction::ApplyName),
@@ -465,6 +476,11 @@ impl Draft {
             .is_none_or(|index| index >= self.library.len())
         {
             self.selected = (!self.library.is_empty()).then_some(0);
+        }
+        if self.bundle.is_some()
+            && let Some(index) = self.selected
+        {
+            self.library.prepare_editor_tone(index)?;
         }
         self.history.clear_history();
         record(
@@ -786,7 +802,11 @@ impl Draft {
         self.library = podxt_bundle_tones(&bundle).map_err(|error| error.detail())?;
         self.bundle = Some(bundle);
         self.history.clear_history();
-        self.select(index, operation);
+        if index < self.library.len() {
+            self.select(index, operation)?;
+        } else {
+            self.selected = None;
+        }
         record(operation, action, Disposition::Applied);
         Ok("Updated PODxt library entries.\n".into())
     }
@@ -1119,7 +1139,7 @@ impl Document for Draft {
             }
             [command, selector] if command == "select" => {
                 let index = self.entry_index(Entry::parse(selector)?)?;
-                self.select(index, operation);
+                self.select(index, operation)?;
                 Ok(format!("Selected PODxt entry {selector}.\n"))
             }
             [command, block] if command == "block" => {

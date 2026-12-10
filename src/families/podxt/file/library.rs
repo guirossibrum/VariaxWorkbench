@@ -60,6 +60,26 @@ impl Library {
         self.tones.get(index).map(|entry| &entry.tone)
     }
 
+    /// Apply the original file translator when a bundle member enters the editor.
+    pub fn prepare_editor_tone(&mut self, index: usize) -> Result<(), ToneError> {
+        let entry = self
+            .tones
+            .get_mut(index)
+            .ok_or_else(|| ToneError::format("tone index is outside the library"))?;
+        let (tone, retagged) = PodTone::import_editor_tone(entry.tone.as_bytes().to_vec())?;
+        let (clean, clean_retagged) =
+            PodTone::import_editor_tone(entry.clean.as_deref().unwrap_or(&entry.saved).to_vec())?;
+        if retagged || clean_retagged {
+            return Err(ToneError::format(
+                "A translated member must be opened as a separate tone",
+            ));
+        }
+        entry.tone = tone;
+        let clean = clean.into_bytes();
+        entry.clean = (clean != entry.saved).then_some(clean);
+        Ok(())
+    }
+
     /// Apply a source read without treating its automatic initialization as an edit.
     pub fn initialize_source_read(
         &mut self,

@@ -54,23 +54,22 @@ impl PodMetadata {
 }
 
 impl PodTone {
-    fn metadata_container(&self) -> Result<Option<(preset::Chunk, bool)>, ToneError> {
+    pub(super) fn metadata_container(&self) -> Result<Option<(preset::Chunk, bool)>, ToneError> {
         let chunks =
             preset::chunks(&self.bytes, 12..self.bytes.len()).map_err(ToneError::format)?;
-        let mut found = chunks.into_iter().filter_map(|chunk| {
-            if preset::container(&self.bytes, &chunk, b"UNFO") {
-                Some((chunk, true))
-            } else if preset::container(&self.bytes, &chunk, b"INFO") {
-                Some((chunk, false))
-            } else {
-                None
-            }
-        });
-        let first = found.next();
-        if found.next().is_some() {
-            return Err(ToneError::format("Ambiguous metadata containers"));
-        }
-        Ok(first)
+        // L6Patch.AddIFFContainer replaces the metadata set each time.
+        Ok(chunks
+            .into_iter()
+            .filter_map(|chunk| {
+                if preset::container(&self.bytes, &chunk, b"UNFO") {
+                    Some((chunk, true))
+                } else if preset::container(&self.bytes, &chunk, b"INFO") {
+                    Some((chunk, false))
+                } else {
+                    None
+                }
+            })
+            .next_back())
     }
 
     fn metadata_field(
@@ -80,12 +79,8 @@ impl PodTone {
     ) -> Result<Option<preset::Chunk>, ToneError> {
         let fields = preset::chunks(&self.bytes, container.data.start + 4..container.data.end)
             .map_err(ToneError::format)?;
-        let mut matches = fields.into_iter().filter(|chunk| &chunk.id == tag);
-        let first = matches.next();
-        if matches.next().is_some() {
-            return Err(ToneError::format("Ambiguous metadata field"));
-        }
-        Ok(first)
+        // L6MetaTagSet.SetTag replaces a previous tag with the same ID.
+        Ok(fields.into_iter().rfind(|chunk| &chunk.id == tag))
     }
 
     pub fn metadata(&self, key: PodMetadata) -> Result<Option<String>, ToneError> {
@@ -122,12 +117,16 @@ impl PodTone {
     }
 
     pub fn set_metadata(&mut self, key: PodMetadata, value: &str) -> Result<(), ToneError> {
+        self.set_metadata_tag(key.tag(), value)
+    }
+
+    pub(super) fn set_metadata_tag(&mut self, tag: &[u8; 4], value: &str) -> Result<(), ToneError> {
         if value.contains('\0') || value.len() > TONE_BYTES_CEILING as usize / 2 {
             return Err(ToneError::format(
                 "Metadata exceeds the text limit or contains NUL",
             ));
         }
-        let old = self.metadata(key)?;
+        let old = self.metadata_tag(tag)?;
         if old.as_deref() == Some(value) || old.is_none() && value.is_empty() {
             return Ok(());
         }
@@ -146,10 +145,10 @@ impl PodTone {
             ));
         };
         let mut candidate = self.bytes.clone();
-        let leaf = iff_chunk(key.tag(), &bytes);
+        let leaf = iff_chunk(tag, &bytes);
         if let Some((container, _)) = current {
             let range = self
-                .metadata_field(&container, key.tag())?
+                .metadata_field(&container, tag)?
                 .map_or(container.data.end..container.data.end, |field| {
                     field.data.start - 8..field.data.end + (field.data.len() & 1)
                 });
@@ -165,7 +164,7 @@ impl PodTone {
                 &[4],
             )?;
         }
-        *self = Self::parse(candidate)?;
+        *self = Self::parse_file(candidate, true)?;
         Ok(())
     }
 }

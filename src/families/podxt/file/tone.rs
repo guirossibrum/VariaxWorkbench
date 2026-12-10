@@ -232,6 +232,10 @@ impl PodTone {
     /// makes a Live draft that must be saved to a new path.
     pub fn import_editor_tone(bytes: Vec<u8>) -> Result<(Self, bool), ToneError> {
         let tone = Self::parse_file(bytes, true)?;
+        let mut tone = bass_translation::legacy_pipeline(tone)?;
+        // L6TonePatcher.OverwriteCreatorInfo uses the Line 6 Edit 3.06 defaults.
+        tone.set_metadata_tag(b"IAPP", "Line 6 Edit")?;
+        tone.set_metadata_tag(b"IAPV", "3.06.00")?;
         if tone.device_id == 0x0003_000b {
             return Ok((bass_translation::translate(tone)?, true));
         }
@@ -255,7 +259,7 @@ impl PodTone {
         self
     }
 
-    fn parse_file(bytes: Vec<u8>, allow_guitarport: bool) -> Result<Self, ToneError> {
+    pub(super) fn parse_file(bytes: Vec<u8>, allow_guitarport: bool) -> Result<Self, ToneError> {
         if bytes.len() as u64 > TONE_BYTES_CEILING {
             return Err(ToneError::format(
                 "tone file exceeds the 1 MiB offline librarian ceiling",

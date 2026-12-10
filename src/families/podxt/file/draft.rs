@@ -19,13 +19,24 @@ pub fn parse_podxt_editor_draft(
     bytes: Vec<u8>,
 ) -> Result<(Library, Option<PodBundleLibrary>, bool), ToneError> {
     if matches!(bytes.get(8..12), Some(b"L6BA" | b"L6CO")) {
-        let (library, bundle) = parse_podxt_draft(bytes)?;
+        let (mut library, bundle) = parse_podxt_draft(bytes)?;
+        if !library.is_empty() {
+            library.prepare_editor_tone(0)?;
+        }
         return Ok((library, bundle, false));
     }
 
+    let original = bytes.clone();
     let (tone, retagged) = PodTone::import_editor_tone(bytes)?;
     let mut library = Library::default();
     library.import_tone(tone);
+    // The source may differ from the normalized clean editor model. Retain
+    // both the disk baseline for atomic Save and the clean model for dirty checks.
+    let entry = &mut library.tones[0];
+    if entry.saved != original {
+        entry.clean = Some(entry.saved.clone());
+        entry.saved = original;
+    }
     // The original Live editor's registered controls read the selected
     // patch on open; their getters create any missing model/parameters.
     // Keep malformed or non-Live files open without guessing a repair.
@@ -88,9 +99,26 @@ pub fn save_open_podxt_draft_bundle(
     bundle: &mut PodBundleLibrary,
     source: &Path,
 ) -> Result<(), ToneError> {
-    save_open_podxt_bundle(bundle, source)?;
+    let mut candidate = bundle_with_editor_tones(library, bundle)?;
+    save_open_podxt_bundle(&mut candidate, source)?;
+    *bundle = candidate;
     note_bundle_tones_saved(library);
     Ok(())
+}
+
+// Selected bundle members are translated in memory when opened. Include
+// those clean editor states when the bundle is explicitly saved.
+fn bundle_with_editor_tones(
+    library: &Library,
+    bundle: &PodBundleLibrary,
+) -> Result<PodBundleLibrary, ToneError> {
+    let mut candidate = bundle.clone();
+    for (index, entry) in library.tones.iter().enumerate() {
+        if entry.clean.is_some() {
+            candidate.replace_entry(index, entry.tone.as_bytes().to_vec())?;
+        }
+    }
+    Ok(candidate)
 }
 
 fn note_bundle_tones_saved(library: &mut Library) {
@@ -111,7 +139,29 @@ pub fn podxt_bundle_tones(bundle: &PodBundleLibrary) -> Result<Library, ToneErro
 }
 
 pub fn podxt_draft_dirty(library: &Library, bundle: Option<&PodBundleLibrary>) -> bool {
-    library.any_dirty() || bundle.is_some_and(PodBundleLibrary::is_dirty)
+    if library.any_dirty() {
+        return true;
+    }
+    let Some(bundle) = bundle.filter(|bundle| bundle.is_dirty()) else {
+        return false;
+    };
+    // Source-style preparation is clean even if an undo wrote that prepared
+    // member into the bundle. Compare both forms with the same clean members.
+    let compare = || -> Result<bool, ToneError> {
+        let mut current = bundle.clone();
+        let mut baseline = PodBundleLibrary::parse(bundle.saved.clone())?;
+        if baseline.entry_count() != library.len() || current.entry_count() != library.len() {
+            return Ok(true);
+        }
+        for (index, entry) in library.tones.iter().enumerate() {
+            if let Some(clean) = &entry.clean {
+                current.replace_entry(index, clean.clone())?;
+                baseline.replace_entry(index, clean.clone())?;
+            }
+        }
+        Ok(current.as_bytes() != baseline.as_bytes())
+    };
+    compare().unwrap_or(true)
 }
 
 pub fn podxt_pending_file_changes(
@@ -176,8 +226,10 @@ pub fn save_podxt_draft_copy(
     path: &Path,
 ) -> Result<(), ToneError> {
     if let Some(bundle) = bundle {
-        bundle.save_copy(path)?;
-        bundle.note_saved();
+        let mut candidate = bundle_with_editor_tones(library, bundle)?;
+        candidate.save_copy(path)?;
+        candidate.note_saved();
+        *bundle = candidate;
         note_bundle_tones_saved(library);
     } else {
         let tone = library
@@ -198,8 +250,11 @@ pub fn save_podxt_draft_open(
     path: &Path,
 ) -> Result<(), ToneError> {
     if let Some(bundle) = bundle {
-        document::save_open(path, &bundle.saved, bundle.as_bytes()).map_err(ToneError::format)?;
-        bundle.note_saved();
+        let mut candidate = bundle_with_editor_tones(library, bundle)?;
+        document::save_open(path, &candidate.saved, candidate.as_bytes())
+            .map_err(ToneError::format)?;
+        candidate.note_saved();
+        *bundle = candidate;
         note_bundle_tones_saved(library);
     } else {
         let entry = library

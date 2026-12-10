@@ -267,8 +267,12 @@ fn guitar_xt_stage_uses_the_selected_file_targets_panel_visibility() {
             product == SharcProduct::PodxtPro
         );
         if product != SharcProduct::PodxtLive {
-            assert_eq!(gui.tone(0).as_bytes(), bytes);
+            assert_eq!(&gui.tone(0).as_bytes()[8..bytes.len()], &bytes[8..]);
         }
+        assert_eq!(
+            gui.tone(0).creator_metadata().unwrap(),
+            (Some("Line 6 Edit".into()), Some("3.06.00".into()))
+        );
         assert!(!gui.app.podxt().pod_dirty());
     }
 }

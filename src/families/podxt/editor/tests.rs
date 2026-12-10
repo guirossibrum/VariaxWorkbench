@@ -4,6 +4,13 @@ use super::super::tests::{
 use super::*;
 use variax_workbench::recording::ClockSelection;
 
+fn prepared_tone_bytes(bytes: &[u8]) -> Vec<u8> {
+    pod_preset::PodTone::import_editor_tone(bytes.to_vec())
+        .unwrap()
+        .0
+        .into_bytes()
+}
+
 #[test]
 fn pod_save_waits_for_picker_and_cancel_keeps_the_document() {
     let (ctx, mut app) = app();
@@ -1397,7 +1404,7 @@ fn pod_tab_navigates_banks_channels_and_preserves_block_edits() {
     let edited_d = app.podxt().pod_library.tone(3).unwrap().as_bytes().to_vec();
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
-        original_a
+        prepared_tone_bytes(&original_a)
     );
 
     click_pod(&context, &mut app, "pod-channel-a");
@@ -1657,7 +1664,7 @@ fn l6pa_cab_stage_replacement_and_save_quit_failures_use_real_gui_paths() {
     assert!(app.podxt().pod_cab_pending.is_none());
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
-        replacement
+        prepared_tone_bytes(&replacement)
     );
     assert!(!app.podxt().pod_dirty());
 
@@ -1665,7 +1672,7 @@ fn l6pa_cab_stage_replacement_and_save_quit_failures_use_real_gui_paths() {
     choose_cab_popup(&context, &mut app, 0x0102_0003);
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
-        replacement
+        prepared_tone_bytes(&replacement)
     );
     click_pod(&context, &mut app, "pod-cab-apply");
     assert_eq!(
@@ -3070,7 +3077,10 @@ fn pod_amp_stage_load_navigation_and_explicit_discard_are_preserving() {
     click_pod_button_tall(&context, &mut app, "load-pod");
     assert_eq!(app.podxt().pod_amp_model_pending, None);
     assert_eq!(app.podxt().pod_library.len(), 1);
-    assert_eq!(app.podxt().pod_library.tone(0).unwrap().as_bytes(), second);
+    assert_eq!(
+        app.podxt().pod_library.tone(0).unwrap().as_bytes(),
+        prepared_tone_bytes(&second)
+    );
     assert_eq!(
         app.podxt()
             .pod_bundle
@@ -3115,7 +3125,7 @@ fn pod_amp_bundle_quit_discard_preserves_only_matching_stage_origin() {
     );
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
-        original_tone
+        prepared_tone_bytes(&original_tone)
     );
     assert!(!app.podxt().pod_dirty());
 
@@ -3179,7 +3189,7 @@ fn pod_amp_bundle_quit_discard_preserves_only_matching_stage_origin() {
     );
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
-        original_tone
+        prepared_tone_bytes(&original_tone)
     );
 
     let (context, mut app) = super::super::tests::app();
@@ -3193,7 +3203,7 @@ fn pod_amp_bundle_quit_discard_preserves_only_matching_stage_origin() {
     recording_frame_tall(&context, &mut app, vec![]);
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
-        original_tone
+        prepared_tone_bytes(&original_tone)
     );
     click_pod_button_tall(&context, &mut app, "pod-amp-line6-clean");
     assert!(app.podxt().pod_bundle.as_ref().unwrap().is_dirty());
@@ -3212,7 +3222,7 @@ fn pod_amp_bundle_quit_discard_preserves_only_matching_stage_origin() {
     );
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
-        original_tone
+        prepared_tone_bytes(&original_tone)
     );
     assert_eq!(app.podxt().pod_amp_model_pending, None);
     assert!(app.permit_close);
@@ -3344,7 +3354,10 @@ fn offline_pod_bundle_window_navigates_edits_saves_and_guards_quit() {
     let second_row = app.podxt().pod_rows[&1].center();
     click_pod_at(&context, &mut app, second_row);
     assert_eq!(app.podxt().pod_selected, Some(1));
-    assert_eq!(app.podxt().pod_library.tone(1).unwrap().as_bytes(), second);
+    let opened_second = pod_preset::PodTone::import_editor_tone(second.clone())
+        .unwrap()
+        .0;
+    assert_eq!(app.podxt().pod_library.tone(1).unwrap(), &opened_second);
     let first_row = app.podxt().pod_rows[&0].center();
     click_pod_at(&context, &mut app, first_row);
     drag_pod_drive_slider(&context, &mut app);
@@ -3369,7 +3382,7 @@ fn offline_pod_bundle_window_navigates_edits_saves_and_guards_quit() {
         reopened.tone(0, 0).unwrap().amp_drive_fraction().unwrap(),
         selected_value
     );
-    assert_eq!(reopened.tone(1, 0).unwrap().as_bytes(), second);
+    assert_eq!(reopened.tone(1, 0).unwrap(), opened_second);
     assert_eq!(saved, app.podxt().pod_bundle.as_ref().unwrap().as_bytes());
     assert_eq!(std::fs::read(&original_path).unwrap(), original);
     assert!(!app.podxt().pod_bundle.as_ref().unwrap().is_dirty());
@@ -3452,7 +3465,7 @@ fn pod_membership_controls_are_folder_only_and_refresh_selection_and_pending_cho
     assert_eq!(app.podxt().pod_selected, Some(2));
     assert_eq!(
         app.podxt().pod_library.tone(2).unwrap().as_bytes(),
-        folder_tone
+        prepared_tone_bytes(&folder_tone)
     );
     assert!(bundle.is_dirty());
     assert_ne!(
@@ -3479,15 +3492,20 @@ fn pod_membership_controls_are_folder_only_and_refresh_selection_and_pending_cho
     let saved = std::fs::read(&saved_path).unwrap();
     let reopened = pod_preset::PodBundleLibrary::parse(saved.clone()).unwrap();
     assert_eq!(reopened.entry_count(), 3);
-    assert_eq!(reopened.tone(1, 1).unwrap().as_bytes(), folder_tone);
+    assert_eq!(
+        reopened.tone(1, 1).unwrap().as_bytes(),
+        prepared_tone_bytes(&folder_tone)
+    );
     assert_eq!(saved, app.podxt().pod_bundle.as_ref().unwrap().as_bytes());
     assert!(!app.podxt().pod_bundle.as_ref().unwrap().is_dirty());
     assert_eq!(std::fs::read(&source_path).unwrap(), original);
 
     click_pod(&context, &mut app, "pod-move-entry-up");
     assert_eq!(app.podxt().pod_selected, Some(1));
-    assert_eq!(app.podxt().pod_bundle.as_ref().unwrap().as_bytes(), saved);
-    assert!(!app.podxt().pod_bundle.as_ref().unwrap().is_dirty());
+    // Opening the duplicated member gives it current creator fields, so it
+    // is no longer byte-identical to the unopened sibling when reordered.
+    assert_ne!(app.podxt().pod_bundle.as_ref().unwrap().as_bytes(), saved);
+    assert!(app.podxt().pod_bundle.as_ref().unwrap().is_dirty());
 
     click_pod(&context, &mut app, "pod-remove-entry");
     assert_eq!(app.podxt().pod_bundle.as_ref().unwrap().entry_count(), 2);
@@ -3584,7 +3602,10 @@ fn fixed_bank_reorder_controls_keep_selection_save_and_quit_state_offline() {
     let bundle = app.podxt().pod_bundle.as_ref().unwrap();
     assert_eq!(bundle.tone(0, 0).unwrap().as_bytes(), second);
     assert_eq!(bundle.tone(0, 1).unwrap().as_bytes(), first);
-    assert_eq!(app.podxt().pod_library.tone(0).unwrap().as_bytes(), second);
+    assert_eq!(
+        app.podxt().pod_library.tone(0).unwrap().as_bytes(),
+        prepared_tone_bytes(&second)
+    );
     assert_eq!(app.podxt().pod_selected, Some(0));
     assert_eq!(
         app.podxt().pod_name,
@@ -3898,7 +3919,7 @@ fn podxt_eq_staged_in_bundle_cannot_cross_cancelled_or_successful_document_repla
     );
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
-        original
+        prepared_tone_bytes(&original)
     );
     assert!(!app.podxt().pod_library.is_dirty(0));
 
@@ -3917,7 +3938,7 @@ fn podxt_eq_staged_in_bundle_cannot_cross_cancelled_or_successful_document_repla
     );
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
-        original
+        prepared_tone_bytes(&original)
     );
 
     // Replacing with a different Library document at the same index and EQ context
@@ -3975,7 +3996,7 @@ fn podxt_eq_and_amp_stages_resolve_against_a_loaded_bundle() {
     );
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
-        original
+        prepared_tone_bytes(&original)
     );
 
     click_pod_button_tall(&context, &mut app, "pod-eq-reset-stage");
@@ -3989,7 +4010,7 @@ fn podxt_eq_and_amp_stages_resolve_against_a_loaded_bundle() {
     );
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
-        original
+        prepared_tone_bytes(&original)
     );
     assert!(!app.podxt().pod_dirty());
 
@@ -4015,7 +4036,7 @@ fn podxt_eq_and_amp_stages_resolve_against_a_loaded_bundle() {
     );
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
-        original
+        prepared_tone_bytes(&original)
     );
     assert!(!app.podxt().pod_dirty());
 
@@ -4028,7 +4049,7 @@ fn podxt_eq_and_amp_stages_resolve_against_a_loaded_bundle() {
     assert_eq!(app.podxt().pod_amp_model_pending, amp_stage);
     assert_ne!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
-        original
+        prepared_tone_bytes(&original)
     );
     assert!(app.podxt().pod_bundle.as_ref().unwrap().is_dirty());
     click_prompt(&context, &mut app, "cancel");
@@ -4052,7 +4073,7 @@ fn podxt_eq_and_amp_stages_resolve_against_a_loaded_bundle() {
     assert_eq!(app.podxt().pod_amp_model_pending, None);
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
-        original
+        prepared_tone_bytes(&original)
     );
     assert_eq!(
         app.podxt().pod_bundle.as_ref().unwrap().as_bytes(),
@@ -5636,7 +5657,7 @@ fn stomp_model_gui_discards_and_bundle_apply_reopens_preserving_copy() {
     click_pod_button_tall(&context, &mut app, "pod-stomp-model-discard");
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
-        original
+        prepared_tone_bytes(&original)
     );
     assert!(!app.podxt().pod_bundle.as_ref().unwrap().is_dirty());
 
@@ -5773,7 +5794,7 @@ fn mod_model_gui_applies_and_discards_within_the_selected_bundle_entry() {
     click_pod_button_tall(&context, &mut app, "pod-mod-model-discard");
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
-        original
+        prepared_tone_bytes(&original)
     );
     assert!(!app.podxt().pod_bundle.as_ref().unwrap().is_dirty());
 
@@ -6422,7 +6443,7 @@ fn delay_time_gui_bundle_apply_reverts_through_shared_bundle_path() {
     assert!(matches!(pending, Some((0, PendingDelayEdit::TimeMs(_)))));
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
-        original
+        prepared_tone_bytes(&original)
     );
     assert!(!app.podxt().pod_bundle.as_ref().unwrap().is_dirty());
     click_pod(&context, &mut app, "pod-delay-apply");
@@ -6456,7 +6477,7 @@ fn delay_time_gui_bundle_apply_reverts_through_shared_bundle_path() {
     );
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
-        original
+        prepared_tone_bytes(&original)
     );
     const {
         assert!(!hardware_gates::is_locked(Gate::CurrentSettingsRead));
@@ -7299,6 +7320,11 @@ fn table_panel_shows_named_models_and_undoes_model_and_metadata_edits_in_a_bank(
     let editor = app.podxt_mut();
     editor.table_view_in_test = true;
     editor.load_pod_bundle_bytes(original.clone()).unwrap();
+    let mut prepared_bundle = pod_preset::PodBundleLibrary::parse(original.clone()).unwrap();
+    prepared_bundle
+        .replace_entry(0, editor.pod_library.tone(0).unwrap().as_bytes().to_vec())
+        .unwrap();
+    let prepared_baseline = prepared_bundle.as_bytes().to_vec();
     app.select_test_editor::<PodxtEditor>();
     click_pod(&context, &mut app, "pod-block-stomp");
     app.podxt_mut()
@@ -7352,7 +7378,7 @@ fn table_panel_shows_named_models_and_undoes_model_and_metadata_edits_in_a_bank(
     click_pod(&context, &mut app, "pod-undo");
     assert_eq!(
         app.podxt().pod_bundle.as_ref().unwrap().as_bytes(),
-        original
+        prepared_baseline
     );
     assert!(!app.podxt().pod_dirty());
     click_pod(&context, &mut app, "pod-redo");
