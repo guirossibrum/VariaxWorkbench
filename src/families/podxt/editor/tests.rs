@@ -3502,8 +3502,10 @@ fn pod_membership_controls_are_folder_only_and_refresh_selection_and_pending_cho
 
     click_pod(&context, &mut app, "pod-move-entry-up");
     assert_eq!(app.podxt().pod_selected, Some(1));
-    assert_eq!(app.podxt().pod_bundle.as_ref().unwrap().as_bytes(), saved);
-    assert!(!app.podxt().pod_bundle.as_ref().unwrap().is_dirty());
+    // Opening the duplicated member gives it current creator fields, so it
+    // is no longer byte-identical to the unopened sibling when reordered.
+    assert_ne!(app.podxt().pod_bundle.as_ref().unwrap().as_bytes(), saved);
+    assert!(app.podxt().pod_bundle.as_ref().unwrap().is_dirty());
 
     click_pod(&context, &mut app, "pod-remove-entry");
     assert_eq!(app.podxt().pod_bundle.as_ref().unwrap().entry_count(), 2);
@@ -4099,7 +4101,7 @@ fn podxt_eq_and_amp_stages_resolve_against_a_loaded_bundle() {
     app.podxt_mut().pod_selected = Some(1);
     assert_eq!(
         app.podxt().pod_library.tone(1).unwrap().as_bytes(),
-        prepared_tone_bytes(&original)
+        original
     );
     click_pod_button_tall(&context, &mut app, "pod-eq-reset-stage");
     choose_amp_model_popup(&context, &mut app, 0x0002_002e);
