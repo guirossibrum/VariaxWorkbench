@@ -1160,6 +1160,10 @@ direct send is in flight. On macOS, commands remain synchronous and `--cancel`
 declines an Undo only before it starts. Neither route cancels an Undo that has
 already begun sending.
 
+Linux Live also applies observed controller notices and the same notification
+reads as the editor. When a physical channel change has no session library
+image, it invalidates the playing tone; use `recover --yes` before editing.
+
 On Linux, other Live commands release the retained route with a checked close,
 run their existing one-shot operation, and verify a reattachment. The session
 reports that handoff. [#596](https://github.com/guirossibrum/VariaxWorkbench/issues/596)

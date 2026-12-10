@@ -274,7 +274,9 @@ impl Snapshot {
             ReadUpdate::TunerMode(active) => self.tuner_mode = active,
             ReadUpdate::Controller { number, value } => {
                 if let Some(tone) = &mut self.tone {
-                    Self::apply_controller(tone, number, value);
+                    variax_workbench::podxt_live_actions::apply_follow_controller(
+                        tone, number, value,
+                    );
                 }
             }
             ReadUpdate::Clip => self.clip = Some(now + CLIP_PULSE),
@@ -282,35 +284,6 @@ impl Snapshot {
             ReadUpdate::Channel(location) => self.channel = Some(location),
             ReadUpdate::SaveNotice(_) => (),
             ReadUpdate::FollowWarning(message) => self.warning = Some(message),
-        }
-    }
-
-    fn apply_controller(tone: &mut EditBuffer, number: u8, value: u8) {
-        if number > 127 || value > 127 {
-            return;
-        }
-        if number == 1 {
-            // The original Tweak handler applies the mapped control directly,
-            // preserving NOTE even when the destination is a timing control.
-            if let Some((primary, low)) = variax_workbench::pod_preset::followed_tweak_ccs(tone) {
-                if let Some(low) = low {
-                    let raw = (16_383.0 * (f32::from(value) / 127.0)) as u16;
-                    tone.raw[39 + usize::from(primary)] = (raw >> 7) as u8;
-                    tone.raw[39 + usize::from(low)] = (raw & 127) as u8;
-                } else {
-                    tone.raw[39 + usize::from(primary)] = value;
-                }
-            }
-            return;
-        }
-        let number = if number == 11 { 12 } else { number };
-        if let Some(byte) = tone.raw.get_mut(39 + usize::from(number)) {
-            *byte = value;
-        }
-        match number {
-            29 | 61 => tone.raw[39 + 51] = 0,
-            30 | 62 => tone.raw[39 + 31] = 0,
-            _ => {}
         }
     }
 }
@@ -1443,23 +1416,9 @@ impl LivePanel {
         // Line 6 Edit tracks the short messages already waiting while
         // SetCurrentPatch runs. Its latest queued PC clears earlier CCs.
         // Keep wrapped CC and other SysEx notices in receive order.
-        let latest = self
-            .follow_notices
-            .iter()
-            .take_while(|(_, notice)| {
-                matches!(
-                    notice,
-                    podxt::FollowNotice::Channel(_) | podxt::FollowNotice::Controller(..)
-                )
-            })
-            .enumerate()
-            .filter_map(|(index, (_, notice))| {
-                matches!(notice, podxt::FollowNotice::Channel(_)).then_some(index)
-            })
-            .last();
-        if let Some(index) = latest {
-            self.follow_notices.drain(..index);
-        }
+        variax_workbench::podxt_live_actions::retain_latest_follow_channel(
+            &mut self.follow_notices,
+        );
     }
 
     fn poll_follow(&mut self, ctx: &egui::Context) {

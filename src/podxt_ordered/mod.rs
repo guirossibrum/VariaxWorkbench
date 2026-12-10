@@ -697,6 +697,7 @@ struct Observe<'a, O: SaveOwner + 'static> {
     saves: &'a SaveListener<O>,
     dispatch: &'a DispatchFor<O>,
     passive: Cell<bool>,
+    initial: Cell<bool>,
     route: RouteClass,
     echoes: RefCell<VecDeque<RecallEcho>>,
     forward_presence: Option<(&'a AttachmentKey, &'a dyn Fn(Notice))>,
@@ -748,6 +749,7 @@ impl<O: SaveOwner + 'static> ReceiveObserver for Observe<'_, O> {
         // A playing-channel or control change invalidates the snapshot even
         // while the foreground exchange suppresses ordinary follow updates.
         if !self.passive.get()
+            && !self.initial.get()
             && matches!(
                 follow_notification(event),
                 Some(
@@ -762,7 +764,7 @@ impl<O: SaveOwner + 'static> ReceiveObserver for Observe<'_, O> {
                 .fetch_add(1, Ordering::AcqRel);
         }
         if let Some(notice) = follow_notification(event)
-            && (self.passive.get() || matches!(notice, FollowNotice::Save(_)))
+            && (self.passive.get() || self.initial.get() || matches!(notice, FollowNotice::Save(_)))
         {
             let now = Instant::now();
             match notice {
@@ -1091,6 +1093,7 @@ impl<O: SaveOwner + 'static> ReceiverFor<'_, O> {
             saves: self.saves,
             dispatch: self.dispatch,
             passive: Cell::new(true),
+            initial: Cell::new(false),
             route: link.route_class(),
             echoes: RefCell::default(),
             forward_presence: forward_presence.map(|callback| (self.attachment, callback)),
@@ -1106,9 +1109,11 @@ impl<O: SaveOwner + 'static> ReceiverFor<'_, O> {
             .fetch_add(1, Ordering::AcqRel);
         let has_initial = initial.is_some();
         if let Some((hook, ready, initial_error)) = initial {
+            observe.initial.set(true);
             observe.passive.set(false);
             let result = hook(&mut session);
             observe.passive.set(true);
+            observe.initial.set(false);
             let result = result.and_then(|()| {
                 if stopping()
                     || !self.saves.covers_stream()

@@ -61,6 +61,7 @@ pub(in crate::cli_device) fn accept_live_initial(
 ) -> String {
     let buffer = handle.initial.clone();
     let channel = buffer.channel.label();
+    editor.follow_context = Some((location.clone(), buffer.packs));
     editor.drafts.set_history_baseline(&buffer);
     editor.playing = Some(Playing {
         attachment: location,
@@ -98,8 +99,98 @@ pub(in crate::cli_device) fn verify_live_reattachment(
         editor.drafts.observe_playing_snapshot();
     }
     playing.current = handle.initial.clone();
+    editor.follow_context = Some((location.clone(), handle.initial.packs));
     playing.patch_models = None;
     Ok(())
+}
+
+/// Apply Follow events that do not require a notification-driven device read.
+#[cfg(all(feature = "usb", target_os = "linux"))]
+pub(in crate::cli_device) fn apply_live_follow(
+    editor: &mut EditSession,
+    notice: podxt::FollowNotice,
+) -> Option<String> {
+    apply_live_update(editor, notice.update()?)
+}
+
+#[cfg(all(feature = "usb", target_os = "linux"))]
+pub(in crate::cli_device) fn apply_live_update(
+    editor: &mut EditSession,
+    update: podxt::ReadUpdate,
+) -> Option<String> {
+    match update {
+        podxt::ReadUpdate::Current(mut tone) => {
+            let playing = editor.playing.as_mut()?;
+            tone.raw[7..23].copy_from_slice(&playing.current.tone.raw[7..23]);
+            playing.current.tone = tone;
+            playing.patch_models = None;
+            editor.drafts.observe_playing_snapshot();
+            Some("PODxt playing tone refreshed.".into())
+        }
+        podxt::ReadUpdate::Stored(stored) => {
+            editor.drafts.reset_history(stored.location);
+            editor.drafts.attached.remove(&stored.location.address());
+            if stored.location.kind() != podxt::BankKind::Tones {
+                return None;
+            }
+            let current = if let Some(playing) = editor.playing.as_mut() {
+                let mut current = playing.current.clone();
+                current.channel = stored.location;
+                current.tone.raw[7..23].copy_from_slice(&stored.tone.raw[7..23]);
+                playing.current = current.clone();
+                playing.original = current.clone();
+                playing.patch_models = None;
+                current
+            } else {
+                let (attachment, packs) = editor.follow_context.clone()?;
+                let current = EditorBuffer {
+                    channel: stored.location,
+                    tone: stored.tone,
+                    packs,
+                };
+                editor.playing = Some(Playing {
+                    attachment,
+                    original: current.clone(),
+                    current: current.clone(),
+                    patch_models: None,
+                });
+                current
+            };
+            editor.drafts.set_history_baseline(&current);
+            Some(format!(
+                "PODxt saved tone {} refreshed.",
+                stored.location.label()
+            ))
+        }
+        podxt::ReadUpdate::Controller { number, value } => {
+            let playing = editor.playing.as_mut()?;
+            let before = playing.current.clone();
+            crate::podxt_live_actions::apply_follow_controller(
+                &mut playing.current.tone,
+                number,
+                value,
+            );
+            if number != 7
+                && let Some(payload) = playing.current.changed_draft_from(&before)
+            {
+                editor
+                    .drafts
+                    .mark_unsynchronized(playing.current.channel, payload);
+            }
+            editor.drafts.observe_playing_snapshot();
+            playing.patch_models = None;
+            Some(format!("PODxt control {number} changed to {value}."))
+        }
+        podxt::ReadUpdate::Channel(channel) => {
+            editor.drafts.observe_playing_snapshot();
+            editor.playing = None;
+            Some(format!(
+                "PODxt channel changed to {}. Recover before editing.",
+                channel.label()
+            ))
+        }
+        _ => None,
+    }
 }
 
 #[cfg(all(feature = "usb", target_os = "linux"))]

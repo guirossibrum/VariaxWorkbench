@@ -25,12 +25,31 @@ pub struct StandaloneIngress {
 
 impl StandaloneIngress {
     pub fn new(trace: Operation) -> Self {
+        let state = SaveState {
+            follow_wake: Some(Arc::new(|| {})),
+            ..SaveState::default()
+        };
         Self {
-            state: Mutex::default(),
+            state: Mutex::new(state),
             trace,
             ordered: DispatchFor::default(),
             pending_reply: AtomicBool::new(false),
         }
+    }
+
+    /// Drain notices observed by this retained route in arrival order.
+    pub fn take_follow(
+        &self,
+    ) -> std::collections::VecDeque<(
+        std::time::Instant,
+        line6_devices::family::podxt::FollowNotice,
+    )> {
+        std::mem::take(&mut self.state.lock().expect("PODxt save ingress").follow)
+    }
+
+    pub fn follows_stream(&self) -> bool {
+        let state = self.state.lock().expect("PODxt save ingress");
+        state.listener.is_some_and(|window| state.observes(window))
     }
 
     pub fn begin(self: &Arc<Self>) -> SaveListener<Self> {
@@ -397,6 +416,15 @@ mod tests {
                         assert!(ready_ingress.ordered.ready(&ready_key));
                         assert_eq!(buffer.channel.index(), 17);
                         assert_eq!(generation.is_none(), inject_notice);
+                        let notices = ready_ingress.take_follow();
+                        if inject_notice {
+                            assert!(notices.iter().any(|(_, notice)| matches!(
+                                notice,
+                                line6_devices::family::podxt::FollowNotice::Controller(7, 64)
+                            )));
+                        } else {
+                            assert!(notices.is_empty());
+                        }
                         ready.send(generation).unwrap();
                         Ok(())
                     },

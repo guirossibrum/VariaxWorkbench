@@ -76,12 +76,25 @@ pub(super) struct PendingLive {
 }
 
 #[cfg(all(feature = "usb", target_os = "linux"))]
+pub(super) struct PendingFollow {
+    ticket: super::workflow::podxt_live::FollowTicket,
+    operation: Operation,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[cfg(all(feature = "usb", target_os = "linux"))]
 #[derive(Default)]
 pub(super) struct NativeLiveState {
     #[cfg(not(test))]
     retained: Option<super::workflow::podxt_live::NativeLiveManager>,
     pub(super) handle: Option<super::workflow::podxt_live::LiveHandle>,
     pub(super) pending: Option<PendingLive>,
+    pub(super) follow_pending: VecDeque<(
+        std::time::Instant,
+        line6_devices::family::podxt::FollowNotice,
+    )>,
+    pub(super) follow_read: Option<PendingFollow>,
+    pub(super) follow_lost: bool,
 }
 
 #[cfg(all(feature = "usb", target_os = "linux"))]
@@ -153,6 +166,156 @@ impl NativeLiveState {
                 self.handle = None;
                 if let Err(failure) = live.close() {
                     return (false, Some(Err((Disposition::Failed, failure.detail))));
+                }
+            }
+            if words.is_some() {
+                if matches!(words, Some(["quit"] | ["enter-edit"])) {
+                    if let Some(read) = &self.follow_read {
+                        read.stop.store(true, std::sync::atomic::Ordering::Release);
+                    } else {
+                        self.follow_pending.clear();
+                        if let Some(handle) = &self.handle {
+                            handle.take_follow();
+                        }
+                    }
+                }
+                return (
+                    self.follow_read.is_some() || !self.follow_pending.is_empty(),
+                    None,
+                );
+            }
+            if let Some(read) = &self.follow_read {
+                let result = match read.ticket.try_result() {
+                    Err(mpsc::TryRecvError::Empty) => return (true, None),
+                    Err(mpsc::TryRecvError::Disconnected) | Ok(None) => {
+                        Err("The PODxt Follow receiver stopped before completion.".into())
+                    }
+                    Ok(Some(result)) => result,
+                };
+                let read = self.follow_read.take().expect("Follow read exists");
+                let mut notices = read.ticket.take_notices();
+                if let Some(handle) = &self.handle {
+                    notices.append(&mut handle.take_follow());
+                }
+                self.follow_pending.append(&mut notices);
+                self.follow_pending
+                    .make_contiguous()
+                    .sort_by_key(|item| item.0);
+                return match result {
+                    Ok(update) => {
+                        read.operation
+                            .podxt_action(PodxtAction::FollowPlayingTone, Disposition::Applied);
+                        read.operation.finished(true);
+                        let update = match update {
+                            super::workflow::podxt_live::FollowUpdate::Read(update) => Some(update),
+                            super::workflow::podxt_live::FollowUpdate::Saved(saved) => saved
+                                .and_then(|saved| self.handle.as_ref()?.current_saved(saved))
+                                .map(line6_devices::family::podxt::ReadUpdate::Stored),
+                        };
+                        let message = update.and_then(|update| {
+                            super::workflow::podxt_session::apply_live_update(editor, update)
+                        });
+                        (!self.follow_pending.is_empty(), message.map(Ok))
+                    }
+                    Err(error) => {
+                        if read.stop.load(std::sync::atomic::Ordering::Acquire)
+                            && matches!(
+                                error.as_str(),
+                                "PODxt Live operation cancelled." | "PODxt read cancelled."
+                            )
+                        {
+                            read.operation.podxt_action(
+                                PodxtAction::FollowPlayingTone,
+                                Disposition::Cancelled,
+                            );
+                            read.operation.finished(false);
+                            self.follow_lost = true;
+                            self.follow_pending.clear();
+                            editor.playing = None;
+                            return (false, None);
+                        }
+                        read.operation
+                            .podxt_action(PodxtAction::FollowPlayingTone, Disposition::Failed);
+                        read.operation.finished(false);
+                        editor.playing = None;
+                        (
+                            !self.follow_pending.is_empty(),
+                            Some(Err((Disposition::Failed, error))),
+                        )
+                    }
+                };
+            }
+            if self
+                .handle
+                .as_ref()
+                .is_some_and(|handle| !handle.follows_stream())
+                && !self.follow_lost
+            {
+                self.follow_lost = true;
+                self.follow_pending.clear();
+                editor.playing = None;
+                return (
+                    false,
+                    Some(Err((
+                        Disposition::Failed,
+                        "PODxt Follow lost receive coverage. Recover before editing.".into(),
+                    ))),
+                );
+            }
+            if self.follow_lost {
+                return (false, None);
+            }
+            if let Some(handle) = &self.handle {
+                self.follow_pending.append(&mut handle.take_follow());
+            }
+            while let Some((at, notice)) = self.follow_pending.front().copied() {
+                if crate::podxt_live_actions::NOTIFICATION_READS_APPROVED
+                    && let Some((delay, request)) = notice.read()
+                {
+                    if std::time::Instant::now() < at + delay {
+                        return (true, None);
+                    }
+                    let Some(handle) = &self.handle else {
+                        return (false, None);
+                    };
+                    let operation = trace.child(Endpoint::Podxt);
+                    operation.podxt_action(PodxtAction::FollowPlayingTone, Disposition::Accepted);
+                    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                    let ticket = match handle.start_follow(
+                        request,
+                        operation.clone(),
+                        std::sync::Arc::clone(&stop),
+                    ) {
+                        Ok(ticket) => ticket,
+                        Err(error) => {
+                            operation.finished(false);
+                            editor.playing = None;
+                            self.follow_pending.clear();
+                            return (false, Some(Err((Disposition::Failed, error.detail))));
+                        }
+                    };
+                    self.follow_pending.pop_front();
+                    let message = super::workflow::podxt_session::apply_live_follow(editor, notice);
+                    self.follow_read = Some(PendingFollow {
+                        ticket,
+                        operation,
+                        stop,
+                    });
+                    return (true, message.map(Ok));
+                }
+                self.follow_pending.pop_front();
+                if matches!(
+                    notice,
+                    line6_devices::family::podxt::FollowNotice::Channel(_)
+                ) {
+                    crate::podxt_live_actions::retain_latest_follow_channel(
+                        &mut self.follow_pending,
+                    );
+                }
+                if let Some(message) =
+                    super::workflow::podxt_session::apply_live_follow(editor, notice)
+                {
+                    return (!self.follow_pending.is_empty(), Some(Ok(message)));
                 }
             }
             return (false, None);
@@ -555,6 +718,8 @@ pub(super) struct Session {
         all(feature = "usb", any(target_os = "linux", target_os = "macos"))
     ))]
     pub(super) playing: Option<super::workflow::podxt_session::Playing>,
+    #[cfg(all(feature = "usb", target_os = "linux"))]
+    pub(super) follow_context: Option<(super::Location, line6_devices::family::podxt::Packs)>,
 }
 
 type CommandError = (Disposition, String);
@@ -626,6 +791,7 @@ pub fn run(args: &[OsString]) -> Result<(), super::CommandError> {
                 let message =
                     workflow::accept_live_initial(session, live.location.clone(), &live.handle);
                 state.handle = Some(live.handle.clone());
+                state.follow_lost = false;
                 state.retained = Some(live);
                 return Ok(message);
             }
@@ -634,6 +800,7 @@ pub fn run(args: &[OsString]) -> Result<(), super::CommandError> {
             }
             if let Some(live) = state.retained.take() {
                 state.handle = None;
+                state.follow_pending.clear();
                 let handoff = super::workflow::podxt_live::handoff(
                     session,
                     || live.close(),
@@ -683,6 +850,7 @@ pub fn run(args: &[OsString]) -> Result<(), super::CommandError> {
                 match reattached {
                     Ok(live) => {
                         state.handle = Some(live.handle.clone());
+                        state.follow_lost = false;
                         state.retained = Some(live);
                         return result.map(|message| format!("PODxt Live route briefly released and reattached.\n{message}"))
                             .map_err(|(disposition, message)| (disposition, format!("PODxt Live route briefly released and reattached. {message}")));
@@ -1308,6 +1476,10 @@ impl Session {
                 self.live = false;
                 self.targets.clear();
                 self.drafts.end_attachment();
+                #[cfg(all(feature = "usb", target_os = "linux"))]
+                {
+                    self.follow_context = None;
+                }
                 #[cfg(any(
                     test,
                     all(feature = "usb", any(target_os = "linux", target_os = "macos"))

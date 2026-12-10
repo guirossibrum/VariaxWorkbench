@@ -44,7 +44,118 @@ pub(in crate::cli_device) struct LiveHandle {
     trace: Trace,
 }
 
+pub(in crate::cli_device) enum FollowUpdate {
+    Read(line6_devices::family::podxt::ReadUpdate),
+    Saved(Option<crate::podxt_save_state::FreshSavedSlot<StandaloneIngress>>),
+}
+
+pub(in crate::cli_device) struct FollowTicket {
+    ticket: RetainedCompletion<FollowUpdate>,
+    notices: Arc<
+        std::sync::Mutex<
+            std::collections::VecDeque<(
+                std::time::Instant,
+                line6_devices::family::podxt::FollowNotice,
+            )>,
+        >,
+    >,
+}
+
+impl FollowTicket {
+    pub fn try_result(&self) -> Result<Option<Result<FollowUpdate, String>>, mpsc::TryRecvError> {
+        self.ticket.try_result()
+    }
+    pub fn take_notices(
+        &self,
+    ) -> std::collections::VecDeque<(
+        std::time::Instant,
+        line6_devices::family::podxt::FollowNotice,
+    )> {
+        std::mem::take(&mut *self.notices.lock().expect("PODxt Follow notices"))
+    }
+}
+
 impl LiveHandle {
+    /// Use the same gated notification read and save-window proof as GUI Follow.
+    pub fn start_follow(
+        &self,
+        request: line6_devices::family::podxt::FollowRead,
+        trace: Trace,
+        stop: Arc<AtomicBool>,
+    ) -> Result<FollowTicket, Failure> {
+        use crate::{
+            device_stream::PodxtEditorReadPolicy,
+            podxt_live_actions::{NOTIFICATION_READS_APPROVED, notification_request},
+            podxt_save_state::FreshSavedSlot,
+        };
+        use line6_devices::family::podxt::{FollowNotice, FollowRead, ReadCommand, ReadUpdate};
+        let ingress = Arc::clone(&self.ingress);
+        let notices = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+        let captured = Arc::clone(&notices);
+        let ticket = self
+            .ingress
+            .ordered
+            .submit_retained_nonblocking(
+                &self.attachment,
+                PodxtEditorReadPolicy(ReadCommand::Follow),
+                Some(trace),
+                move |session, saves| {
+                    let refresh = match request {
+                        FollowRead::Saved(slot) => {
+                            Some(saves.begin_saved_slot_refresh(slot).ok_or(
+                                "The PODxt save receiver lost coverage before the slot read.",
+                            )?)
+                        }
+                        FollowRead::MergeCurrent => None,
+                    };
+                    let update = notification_request(
+                        NOTIFICATION_READS_APPROVED,
+                        session,
+                        request,
+                        &stop,
+                        &ingress.pending_reply,
+                        |notice| {
+                            if !matches!(notice, FollowNotice::Save(_)) {
+                                captured
+                                    .lock()
+                                    .expect("PODxt Follow notices")
+                                    .push_back((std::time::Instant::now(), notice));
+                            }
+                        },
+                    )?;
+                    Ok(match (refresh, update) {
+                        (Some(refresh), ReadUpdate::Stored(stored)) => {
+                            let saved = FreshSavedSlot::reconcile(&*ingress, refresh, stored);
+                            AfterExchange::RetainLibrary(FollowUpdate::Saved(saved))
+                        }
+                        (_, update) => AfterExchange::Retain(FollowUpdate::Read(update)),
+                    })
+                },
+            )
+            .ok_or_else(|| Failure::refused("The PODxt Follow receiver became unavailable."))?;
+        Ok(FollowTicket { ticket, notices })
+    }
+
+    pub fn current_saved(
+        &self,
+        saved: crate::podxt_save_state::FreshSavedSlot<StandaloneIngress>,
+    ) -> Option<line6_devices::family::podxt::StoredTone> {
+        saved.into_current(&self.ingress)
+    }
+
+    pub fn take_follow(
+        &self,
+    ) -> std::collections::VecDeque<(
+        std::time::Instant,
+        line6_devices::family::podxt::FollowNotice,
+    )> {
+        self.ingress.take_follow()
+    }
+
+    pub fn follows_stream(&self) -> bool {
+        self.ingress.follows_stream()
+    }
+
     pub fn with_trace(&self, trace: Trace) -> Self {
         let mut handle = self.clone();
         handle.trace = trace;
