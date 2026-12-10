@@ -2474,6 +2474,8 @@ struct FakeSync {
     close_blocked: bool,
     shared_presentation: bool,
     sync_pending: bool,
+    local_read: bool,
+    close_calls: usize,
 }
 
 struct SyncEditor {
@@ -2483,6 +2485,17 @@ struct SyncEditor {
 }
 
 impl FamilyTab for SyncEditor {
+    fn local_sync_phase(&self) -> Option<super::sync_presentation::Phase> {
+        self.state
+            .borrow()
+            .local_read
+            .then_some(super::sync_presentation::Phase::Reading { done: 1, total: 10 })
+    }
+
+    fn cancel_local_sync(&mut self) {
+        self.state.borrow_mut().cancellations += 1;
+    }
+
     fn observe_sync_pending(&mut self, pending: bool) {
         self.state.borrow_mut().sync_pending = pending;
     }
@@ -2514,6 +2527,7 @@ impl FamilyTab for SyncEditor {
     }
     fn begin_close(&mut self) {
         let mut state = self.state.borrow_mut();
+        state.close_calls += 1;
         if state.starts > 0 && !state.complete_library && state.cancellations == 0 {
             state.cancellations += 1;
         }
@@ -4006,24 +4020,207 @@ fn quitting_during_startup_stops_the_running_sync() {
 }
 
 #[test]
-fn closing_a_tab_during_startup_does_not_stop_its_sync() {
+fn close_during_startup_confirms_running_read_and_waits_for_release() {
+    let StartupRig {
+        ctx,
+        mut app,
+        pod,
+        guitar,
+        ..
+    } = startup_rig_with_fake_downloads();
+    let pod_id = entries(&app)[0].1;
+    let guitar_id = entries(&app)[1].1;
+    app.apply_connection_action(Some(connections::Action::EditOffline), &ctx);
+    // A queued guitar read never started and can close immediately.
+    app.close_tab(guitar_id, &ctx);
+    frame(&ctx, &mut app, vec![]);
+    assert!(app.tabs.index(guitar_id).is_none());
+    assert_eq!(guitar.borrow().starts, 0);
+    assert_eq!(guitar.borrow().cancellations, 0);
+
+    pod.borrow_mut().busy = true;
+    app.close_tab(pod_id, &ctx);
+    assert!(matches!(app.close_request, Some(CloseRequest::ConfirmRead { id }) if id == pod_id));
+    frame(&ctx, &mut app, vec![]);
+    let prompt = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&prompt.shapes, "Stop and close"));
+    click_sync_label(&ctx, &mut app, "Keep reading");
+    assert!(app.tabs.index(pod_id).is_some());
+    assert_eq!(pod.borrow().cancellations, 0);
+    app.close_tab(pod_id, &ctx);
+    click_sync_label(&ctx, &mut app, "Stop and close");
+    assert_eq!(pod.borrow().cancellations, 1);
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![]);
+    }
+    assert!(
+        app.tabs.index(pod_id).is_some(),
+        "read has not reported checked release"
+    );
+    pod.borrow_mut().busy = false;
+    pod.borrow_mut().close_blocked = true;
+    pod.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Err("Read cancelled".into())));
+    frame(&ctx, &mut app, vec![]);
+    assert!(
+        app.tabs.index(pod_id).is_some(),
+        "tab release is still pending"
+    );
+    pod.borrow_mut().close_blocked = false;
+    frame(&ctx, &mut app, vec![]);
+    assert!(app.tabs.index(pod_id).is_none());
+}
+
+#[test]
+fn closing_running_guitar_read_waits_for_its_checked_release() {
+    let StartupRig {
+        ctx,
+        mut app,
+        pod,
+        guitar,
+        ..
+    } = startup_rig_with_fake_downloads();
+    app.apply_connection_action(Some(connections::Action::EditOffline), &ctx);
+    pod.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Ok(())));
+    frame(&ctx, &mut app, vec![]);
+    frame(&ctx, &mut app, vec![]);
+    let guitar_id = entries(&app)[1].1;
+    assert_eq!(guitar.borrow().starts, 1);
+    app.close_tab(guitar_id, &ctx);
+    frame(&ctx, &mut app, vec![]);
+    click_sync_label(&ctx, &mut app, "Stop and close");
+    assert_eq!(guitar.borrow().cancellations, 1);
+    frame(&ctx, &mut app, vec![]);
+    assert!(app.tabs.index(guitar_id).is_some());
+    guitar.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Err("Read cancelled".into())));
+    frame(&ctx, &mut app, vec![]);
+    assert!(app.tabs.index(guitar_id).is_none());
+}
+
+#[test]
+fn closing_local_read_waits_for_the_reader_to_finish() {
+    let StartupRig {
+        ctx, mut app, pod, ..
+    } = completed_startup_rig();
+    let pod_id = entries(&app)[0].1;
+    pod.borrow_mut().local_read = true;
+    pod.borrow_mut().busy = true;
+    app.close_tab(pod_id, &ctx);
+    frame(&ctx, &mut app, vec![]);
+    click_sync_label(&ctx, &mut app, "Stop and close");
+    assert_eq!(pod.borrow().cancellations, 1);
+    frame(&ctx, &mut app, vec![]);
+    assert!(app.tabs.index(pod_id).is_some());
+    pod.borrow_mut().local_read = false;
+    pod.borrow_mut().busy = false;
+    frame(&ctx, &mut app, vec![]);
+    assert!(app.tabs.index(pod_id).is_none());
+}
+
+#[test]
+fn unverified_guitar_without_library_closes_and_stops_follow() {
+    let StartupRig {
+        ctx,
+        mut app,
+        source,
+        guitar,
+        ..
+    } = startup_rig_with_fake_downloads();
+    app.apply_connection_action(Some(connections::Action::EditOffline), &ctx);
+    let (_, guitar_id, tab) = entries(&app)[1];
+    let relay = tab.device.key.attachment.clone();
+    assert!(tab.verified_attachment().is_some());
+    source.finish(relay.clone(), SimulatedGuitar::Silent);
+    app.refresh_guitar(&ctx, &relay);
+    frame(&ctx, &mut app, vec![]);
+    let index = app.tabs.index(guitar_id).unwrap();
+    assert!(
+        app.tabs.entries[index]
+            .device
+            .as_ref()
+            .unwrap()
+            .verified_attachment()
+            .is_none()
+    );
+    app.close_tab(guitar_id, &ctx);
+    frame(&ctx, &mut app, vec![]);
+    assert!(app.tabs.index(guitar_id).is_none());
+    assert_eq!(guitar.borrow().close_calls, 1);
+}
+
+#[test]
+fn failed_checked_release_keeps_tab_open_and_reports_failure() {
     let StartupRig {
         ctx, mut app, pod, ..
     } = startup_rig_with_fake_downloads();
-    let id = entries(&app)[0].1;
-    pod.borrow_mut().busy = true;
+    let pod_id = entries(&app)[0].1;
     app.apply_connection_action(Some(connections::Action::EditOffline), &ctx);
-    app.tabs.active = Some(id);
-    let editor = frame(&ctx, &mut app, vec![]);
-    assert!(!has_label(&editor.shapes, "Cancel read"));
-    app.close_tab(id, &ctx);
+    app.close_tab(pod_id, &ctx);
     frame(&ctx, &mut app, vec![]);
-    assert!(app.tabs.index(id).is_some());
-    assert_eq!(pod.borrow().cancellations, 0);
-    let guitar_id = entries(&app)[1].1;
-    app.close_tab(guitar_id, &ctx);
+    click_sync_label(&ctx, &mut app, "Stop and close");
+    pod.borrow_mut().update = Some(tabs::SyncUpdate::CleanupFailed("release failed".into()));
     frame(&ctx, &mut app, vec![]);
-    assert!(app.tabs.index(guitar_id).is_some());
+    assert!(app.tabs.index(pod_id).is_some());
+    assert!(app.close_request.is_none());
+    app.close_tab(pod_id, &ctx);
+    assert!(app.tabs.index(pod_id).is_some());
+    assert!(
+        app.shell_error
+            .as_deref()
+            .is_some_and(|error| error.contains("release failed"))
+    );
+}
+
+#[test]
+fn close_read_decisions_are_recorded_without_private_device_data() {
+    use variax_workbench::session_log::{SessionLog, Severity};
+    let root = tempfile::tempdir().unwrap();
+    let (log, guard) =
+        SessionLog::open_lossless_for_test(Some(root.path().join("logs")), Severity::Trace);
+    let StartupRig {
+        ctx, mut app, pod, ..
+    } = startup_rig_with_log(Some(log.clone()));
+    let pod_id = entries(&app)[0].1;
+    app.apply_connection_action(Some(connections::Action::EditOffline), &ctx);
+    app.close_tab(pod_id, &ctx);
+    frame(&ctx, &mut app, vec![]);
+    click_sync_label(&ctx, &mut app, "Keep reading");
+    app.close_tab(pod_id, &ctx);
+    frame(&ctx, &mut app, vec![]);
+    click_sync_label(&ctx, &mut app, "Stop and close");
+    pod.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Err("Read cancelled".into())));
+    frame(&ctx, &mut app, vec![]);
+    drop(guard);
+    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let rows: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    for action in ["cancel_close", "cancel_editor_read"] {
+        assert!(
+            rows.iter().any(|row| row["action"]["id"] == action),
+            "missing {action}: {text}"
+        );
+    }
+    assert!(!text.contains("8-2.1"));
+}
+
+#[test]
+fn close_after_stopping_read_preserves_the_unsaved_changes_prompt() {
+    let StartupRig {
+        ctx, mut app, pod, ..
+    } = startup_rig_with_fake_downloads();
+    let pod_id = entries(&app)[0].1;
+    app.apply_connection_action(Some(connections::Action::EditOffline), &ctx);
+    pod.borrow_mut().gain = 1;
+    app.close_tab(pod_id, &ctx);
+    frame(&ctx, &mut app, vec![]);
+    click_sync_label(&ctx, &mut app, "Stop and close");
+    pod.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Err("Read cancelled".into())));
+    frame(&ctx, &mut app, vec![]);
+    assert_eq!(app.closing_tab, Some(pod_id));
+    click_sync_label(&ctx, &mut app, "Keep test edits");
+    assert!(app.tabs.index(pod_id).is_some());
+    assert_eq!(pod.borrow().gain, 1);
 }
 
 #[test]
@@ -6666,6 +6863,40 @@ fn retry_guitar_stays_in_place_while_a_known_loss_is_checked() {
     tick(&ctx, &mut app);
     let recovered = frame(&ctx, &mut app, vec![]);
     assert!(!has_label(&recovered.shapes, "Retry guitar connection"));
+}
+
+#[cfg(all(feature = "usb", target_os = "linux"))]
+#[test]
+fn unverified_real_variax_tab_closes_after_fake_follow_release() {
+    let (ctx, mut app, source, _) = startup_with_pod_and_no_guitar(None);
+    let parent = app.detection.as_ref().unwrap().attachment_key("8-2.1");
+    enable_frame_guitar_reader(&ctx);
+    app.refresh_guitar(&ctx, &parent);
+    source.guitar(parent.clone());
+    tick(&ctx, &mut app);
+    finish_frame_guitar_download(&ctx, &mut app);
+    let guitar_tab = app.test_editor_id::<VariaxEditor>();
+    app.tabs.active = Some(guitar_tab);
+    app.connections.dismiss();
+    app.variax_mut().use_fake_follow_for_shell_test();
+    frame(&ctx, &mut app, vec![]);
+    assert!(app.variax().fake_follow_is_enabled());
+    simulate_guitar_poll(&ctx, &mut app, &source, &parent, SimulatedGuitar::Silent);
+    assert!(
+        app.tabs.entries[app.tabs.index(guitar_tab).unwrap()]
+            .device
+            .as_ref()
+            .unwrap()
+            .verified_attachment()
+            .is_none()
+    );
+    app.close_tab(guitar_tab, &ctx);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.tabs.index(guitar_tab).is_some() {
+        assert!(Instant::now() < deadline, "fake follow did not release");
+        frame(&ctx, &mut app, vec![]);
+        std::thread::yield_now();
+    }
 }
 
 #[cfg(all(feature = "usb", target_os = "linux"))]

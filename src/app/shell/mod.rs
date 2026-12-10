@@ -47,6 +47,12 @@ const SUPPORTED_LIVE_DEVICES: &[(&str, &str)] = &[
 
 pub(super) enum CloseRequest {
     Tab(TabId),
+    ConfirmRead {
+        id: TabId,
+    },
+    StoppingRead {
+        id: TabId,
+    },
     Quit {
         approved: Vec<TabId>,
     },
@@ -540,7 +546,17 @@ impl Workbench {
         if self.picker.is_open() {
             return;
         }
-        if matches!(
+        if let Some(CloseRequest::ConfirmRead { id }) = self.close_request {
+            self.close_read_dialog(ctx, id);
+        } else if matches!(self.close_request, Some(CloseRequest::StoppingRead { .. })) {
+            egui::Window::new("Stopping read…")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.label("Waiting for the connection to be released.");
+                });
+        } else if matches!(
             self.close_request,
             Some(CloseRequest::ConfirmWb2Quit { .. } | CloseRequest::Wb2QuitResults { .. })
         ) {
@@ -709,6 +725,37 @@ impl Workbench {
                 self.shell_status.clear();
             }
         }
+        if let Some(CloseRequest::Tab(id)) = self.close_request
+            && let Some(index) = self.tabs.index(id)
+        {
+            let entry = &self.tabs.entries[index];
+            let key = entry
+                .device
+                .as_ref()
+                .map(|device| device.device.key.clone());
+            if key
+                .as_ref()
+                .is_some_and(|key| self.connection_inventory.tab_sync_cleanup_failed(key))
+            {
+                self.shell_error =
+                    Some("Could not close the tab: the read's connection release failed.".into());
+                self.finish_close(Disposition::Failed);
+                return;
+            }
+            let running = key
+                .as_ref()
+                .is_some_and(|key| self.connection_inventory.tab_sync_running(key));
+            if running || entry.editor.local_sync_phase().is_some() {
+                self.tabs.active = Some(id);
+                self.close_request = Some(CloseRequest::ConfirmRead { id });
+                return;
+            }
+            if let Some(key) = key
+                && self.connection_inventory.tab_sync_pending(&key)
+            {
+                self.cancel_tab_connection_sync(&key, ctx);
+            }
+        }
         let Some(request) = &self.close_request else {
             return;
         };
@@ -719,6 +766,8 @@ impl Workbench {
                 CloseRequest::Quit { approved } => !approved.contains(&entry.id),
                 CloseRequest::ReleaseTab { .. }
                 | CloseRequest::ReleaseQuit
+                | CloseRequest::ConfirmRead { .. }
+                | CloseRequest::StoppingRead { .. }
                 | CloseRequest::ConfirmWb2Quit { .. }
                 | CloseRequest::Wb2QuitResults { .. } => return,
             };
@@ -729,11 +778,6 @@ impl Workbench {
                 self.connection_inventory
                     .startup_sync_active(&device.device.key)
             });
-            if startup_sync && matches!(request, CloseRequest::Tab(_)) {
-                self.tabs.active = Some(entry.id);
-                self.cancel_close();
-                return;
-            }
             if entry.editor.busy_for_close() || entry.editor.blocking_prompt() {
                 if startup_sync {
                     if matches!(request, CloseRequest::Quit { .. })
@@ -743,11 +787,21 @@ impl Workbench {
                         continue;
                     }
                     self.tabs.active = Some(entry.id);
+                    if matches!(request, CloseRequest::Tab(_)) {
+                        self.shell_error =
+                            Some("Finish the open dialog before closing this tab.".into());
+                    }
                     self.cancel_close();
                     return;
                 }
                 entry.editor.cancel_operation();
                 self.tabs.active = Some(entry.id);
+                if matches!(request, CloseRequest::Tab(_)) {
+                    self.shell_error = Some(
+                        "Stopping the current operation. Close the tab again after it finishes."
+                            .into(),
+                    );
+                }
                 self.cancel_close();
                 return;
             }
@@ -765,6 +819,91 @@ impl Workbench {
         } else {
             self.begin_close_release(None, ctx);
         }
+    }
+
+    fn close_read_dialog(&mut self, ctx: &egui::Context, id: TabId) {
+        egui::Window::new("Stop reading the library and close this tab?")
+            .id(egui::Id::new("close-tab-during-read"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let stop = toolbar_command(ui, "Stop and close", true);
+                    let keep = toolbar_command(ui, "Keep reading", true);
+                    #[cfg(test)]
+                    {
+                        self.pending_buttons.insert("stop-read-close", stop.rect);
+                        self.pending_buttons.insert("keep-reading", keep.rect);
+                    }
+                    if button_input(&stop).is_some() {
+                        self.stop_read_for_close(id, ctx);
+                    }
+                    if button_input(&keep).is_some() {
+                        self.record_close_decision(
+                            id,
+                            ShellAction::CancelClose,
+                            Disposition::Cancelled,
+                        );
+                        self.cancel_close();
+                    }
+                });
+            });
+    }
+
+    fn stop_read_for_close(&mut self, id: TabId, ctx: &egui::Context) {
+        let Some(index) = self.tabs.index(id) else {
+            self.cancel_close();
+            return;
+        };
+        let key = self.tabs.entries[index]
+            .device
+            .as_ref()
+            .map(|device| device.device.key.clone());
+        let local_running = self.tabs.entries[index].editor.local_sync_phase().is_some();
+        if let Some(key) = key
+            .as_ref()
+            .filter(|key| self.connection_inventory.tab_sync_running(key))
+        {
+            self.cancel_tab_connection_sync(key, ctx);
+        }
+        if local_running {
+            self.tabs.entries[index].editor.cancel_local_sync();
+            self.record_close_decision(id, ShellAction::CancelEditorRead, Disposition::Cancelled);
+        }
+        self.close_request = Some(CloseRequest::StoppingRead { id });
+        ctx.request_repaint();
+    }
+
+    fn poll_read_for_close(&mut self, ctx: &egui::Context) {
+        let Some(CloseRequest::StoppingRead { id }) = self.close_request else {
+            return;
+        };
+        let Some(index) = self.tabs.index(id) else {
+            self.cancel_close();
+            return;
+        };
+        let entry = &self.tabs.entries[index];
+        let running = entry.device.as_ref().is_some_and(|device| {
+            self.connection_inventory
+                .tab_sync_running(&device.device.key)
+        });
+        let cleanup_failed = entry.device.as_ref().is_some_and(|device| {
+            self.connection_inventory
+                .tab_sync_cleanup_failed(&device.device.key)
+        });
+        if running || entry.editor.local_sync_phase().is_some() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+            return;
+        }
+        if cleanup_failed {
+            self.shell_error =
+                Some("Could not close the tab: the read's connection release failed.".into());
+            self.finish_close(Disposition::Failed);
+            return;
+        }
+        self.close_request = Some(CloseRequest::Tab(id));
+        self.advance_close(ctx);
     }
 
     fn begin_close_release(&mut self, tab: Option<TabId>, ctx: &egui::Context) {
@@ -1113,6 +1252,7 @@ impl Workbench {
             self.apply_device_event(tab, event);
         }
         self.poll_connection_sync(ctx);
+        self.poll_read_for_close(ctx);
         for entry in &mut self.tabs.entries {
             let pending = entry
                 .device

@@ -307,6 +307,10 @@ Editors and CLI:
   art and panel. The owner-reported Build 1064 mismatch still needs a physical
   retest ([#315](https://github.com/guirossibrum/VariaxWorkbench/issues/315)).
 - Variax String Volume read, temporary edit and store (#206, #461).
+- Closing a device tab during a library read offers to stop the read, waits
+  for checked release and then handles unsaved changes; queued reads cancel
+  without starting. Fake sync and Follow fixtures cover both families and an
+  unverified guitar; native owner retest remains open (#586).
 - The six-string Variax tuning panel uses the original fretboard artwork in a
   compact band. Offline render fixtures cover three window sizes at 1× and 2×,
   including a string-lane click; native owner acceptance remains open (#415).
