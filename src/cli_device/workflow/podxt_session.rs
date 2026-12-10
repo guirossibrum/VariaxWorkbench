@@ -1,5 +1,7 @@
 use super::*;
 
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+pub(in crate::cli_device) mod live;
 mod patch;
 use crate::{
     cli_device::{
