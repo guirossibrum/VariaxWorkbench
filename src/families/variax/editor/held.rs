@@ -31,6 +31,7 @@ pub(super) struct Held {
     offer: Mutex<Option<SyncSender<Command>>>,
     trace: Option<(Operation, ConnectionRoute)>,
     presence_gate: Option<Arc<RwLock<()>>>,
+    companion: Option<Arc<crate::editor::detection::variax_companion::Dispatch>>,
 }
 
 impl Held {
@@ -38,11 +39,13 @@ impl Held {
         trace: Operation,
         route: ConnectionRoute,
         presence_gate: Option<Arc<RwLock<()>>>,
+        companion: Option<Arc<crate::editor::detection::variax_companion::Dispatch>>,
     ) -> Self {
         Self {
             offer: Mutex::default(),
             trace: Some((trace, route)),
             presence_gate,
+            companion,
         }
     }
 
@@ -166,6 +169,10 @@ impl Held {
                 } else {
                     let guard = self.presence_gate.as_ref().map(|gate| gate.try_read());
                     if !matches!(guard, Some(Err(_)))
+                        && !self
+                            .companion
+                            .as_ref()
+                            .is_some_and(|companion| companion.presence_edit_quiet())
                         && !self.check_presence(
                             session,
                             cancelled,

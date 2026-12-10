@@ -21,6 +21,7 @@ pub(in crate::editor) enum Operation {
     TimedCheck(TimedCheckPurpose),
     Follow,
     Sweep,
+    Foreground,
 }
 
 impl Operation {
@@ -97,6 +98,7 @@ struct State {
     active: Option<Active>,
     interrupted_follow: Option<(DeviceKey, TraceOperation)>,
     last_guitar_release: Option<Instant>,
+    last_foreground_release: Option<Instant>,
     queue: VecDeque<Job>,
 }
 
@@ -165,6 +167,16 @@ impl Dispatch {
     }
     pub(super) fn set_presence_gate(&self, gate: Arc<RwLock<()>>) {
         *self.presence_gate.lock().expect("Variax presence gate") = Some(gate);
+    }
+
+    pub(in crate::editor) fn presence_edit_quiet(&self) -> bool {
+        self.state
+            .lock()
+            .expect("Variax companion")
+            .last_foreground_release
+            .is_some_and(|at| {
+                at.elapsed() < line6_devices::family::variax::FOLLOW_EDIT_QUIET_INTERVAL
+            })
     }
 
     pub(in crate::editor) fn presence_gate(&self) -> Option<Arc<RwLock<()>>> {
@@ -451,7 +463,7 @@ impl Dispatch {
             if verified && session.link.elapsed() >= next {
                 let gate = self.presence_gate();
                 let guard = gate.as_ref().map(|gate| gate.try_read());
-                if !matches!(guard, Some(Err(_))) {
+                if !matches!(guard, Some(Err(_))) && !self.presence_edit_quiet() {
                     let mut disconnected = false;
                     let mut reconnected = false;
                     let now = session.link.elapsed();
@@ -563,11 +575,27 @@ impl Dispatch {
         // the next Follow admission does not race a due check.
         let holder = active.and_then(|job| job.trace.as_ref());
         let busy = active.is_some() || !state.queue.is_empty();
-        let unavailable = matches!(operation, Operation::TimedCheck(_))
-            && (busy
-                || state.last_guitar_release.is_some_and(|released| {
-                    released.elapsed() < super::LINUX_GUITAR_ABSENT_INTERVAL
-                }))
+        let edit_quiet = state.last_foreground_release.is_some_and(|released| {
+            released.elapsed() < line6_devices::family::variax::FOLLOW_EDIT_QUIET_INTERVAL
+        });
+        let unavailable = edit_quiet
+            && matches!(
+                operation,
+                Operation::Follow | Operation::Identity | Operation::TimedCheck(_)
+            )
+            || matches!(
+                operation,
+                Operation::Follow | Operation::Identity | Operation::TimedCheck(_)
+            ) && (active.is_some_and(|job| job.operation == Operation::Foreground)
+                || state
+                    .queue
+                    .iter()
+                    .any(|job| job.operation == Operation::Foreground))
+            || matches!(operation, Operation::TimedCheck(_))
+                && (busy
+                    || state.last_guitar_release.is_some_and(|released| {
+                        released.elapsed() < super::LINUX_GUITAR_ABSENT_INTERVAL
+                    }))
             || operation == Operation::Identity
                 && (active.is_some_and(|job| job.operation != Operation::Follow)
                     || !state.queue.is_empty())
@@ -597,7 +625,10 @@ impl Dispatch {
         if unavailable {
             return Ok(None);
         }
-        if matches!(operation, Operation::Follow | Operation::Sweep) {
+        if matches!(
+            operation,
+            Operation::Follow | Operation::Sweep | Operation::Foreground
+        ) {
             // Drop an idle check that has not opened the route. An active
             // check keeps the link until it has finished checked release.
             state.queue.retain(|job| {
@@ -857,8 +888,14 @@ impl Dispatch {
             if job.operation.is_identity() {
                 state.monitor_waiting_identity = false;
             }
-            if matches!(job.operation, Operation::Follow | Operation::Sweep) {
+            if matches!(
+                job.operation,
+                Operation::Follow | Operation::Sweep | Operation::Foreground
+            ) {
                 state.last_guitar_release = Some(Instant::now());
+            }
+            if job.operation == Operation::Foreground {
+                state.last_foreground_release = Some(Instant::now());
             }
             state.failed |= publication.cleanup_failed;
 
@@ -1344,6 +1381,61 @@ mod tests {
                 .unwrap();
             sweep.recv_timeout(WAIT).unwrap();
             defer_timed(); // The sweep just returned the interface.
+
+            let (opened, started) = mpsc::channel();
+            let (finish, finish_requested) = mpsc::channel();
+            let foreground = companion
+                .submit(
+                    &parent,
+                    Some(&guitar),
+                    Operation::Foreground,
+                    Arc::default(),
+                    None,
+                    move |_, _, _| {
+                        opened.send(()).unwrap();
+                        finish_requested.recv_timeout(WAIT).unwrap();
+                        Completed {
+                            result: (),
+                            cleanup_failed: false,
+                            retired_diagnostic: false,
+                        }
+                    },
+                )
+                .unwrap()
+                .unwrap();
+            started.recv_timeout(WAIT).unwrap();
+            assert!(
+                companion
+                    .submit::<()>(
+                        &parent,
+                        Some(&guitar),
+                        Operation::Follow,
+                        Arc::default(),
+                        None,
+                        |_, _, _| panic!("Follow must not queue during a foreground edit"),
+                    )
+                    .unwrap()
+                    .is_none()
+            );
+            finish.send(()).unwrap();
+            foreground.recv_timeout(WAIT).unwrap();
+            assert!(companion.presence_edit_quiet());
+            assert!(
+                companion
+                    .submit::<()>(
+                        &parent,
+                        Some(&guitar),
+                        Operation::Follow,
+                        Arc::default(),
+                        None,
+                        |_, _, _| panic!("presence must wait after the foreground edit"),
+                    )
+                    .unwrap()
+                    .is_none()
+            );
+            companion.state.lock().unwrap().last_foreground_release =
+                Some(Instant::now() - line6_devices::family::variax::FOLLOW_EDIT_QUIET_INTERVAL);
+            assert!(!companion.presence_edit_quiet());
 
             companion.record_checked_follow(&guitar, &recovered_trace);
 
