@@ -3518,3 +3518,61 @@ fn tone_panel(ui: &mut egui::Ui, heading: &str, tone: &EditBuffer, show_values: 
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, feature = "usb", target_os = "linux"))]
+pub(in crate::editor) fn fixture_saved_tone_bytes() -> Vec<u8> {
+    tests::valid_dump("Saved by PODxt").raw
+}
+
+#[cfg(all(test, feature = "usb", target_os = "linux"))]
+pub(in crate::editor) fn fixture_assert_delayed_save_read(
+    ctx: &egui::Context,
+    ingress: Arc<detection::PodxtSaveIngress>,
+    parent: &detection::AttachmentKey,
+    notice: (Instant, podxt::FollowNotice),
+) {
+    let (app, _) = tests::connected_fixture(ctx);
+    let mut panel = LivePanel::default();
+    assert!(panel.set_device(app.tabs.entries[0].device.as_ref()));
+    panel.device.as_mut().unwrap().attachment = parent.clone();
+    let slot = match notice.1 {
+        podxt::FollowNotice::Save(slot) => slot,
+        _ => panic!("expected save notice"),
+    };
+    let original = podxt::EditorBuffer {
+        channel: slot,
+        tone: tests::valid_dump("Playing"),
+        packs: podxt::Packs(4),
+    };
+    panel.editor.accept_follow(original.clone());
+    panel.accept_editor_read(original, ctx);
+    panel.initial_refresh = false;
+    panel.save_ingress = Arc::clone(&ingress);
+    assert!(
+        ingress.ordered.ready(parent),
+        "receiver not offered before delayed read"
+    );
+    panel.editor.ordered_ingress = Some(ingress);
+    panel.follow_notices.push_back(notice);
+    let due = notice.0 + Duration::from_millis(2500);
+    panel.poll_follow_at(ctx, due - Duration::from_millis(1));
+    assert!(panel.follow_read.is_none());
+    panel.poll_follow_at(ctx, due);
+    assert!(panel.follow_read.is_some());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while panel.follow_read.is_some() {
+        panel.poll_follow_at(ctx, due);
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert_eq!(
+        panel
+            .snapshot
+            .library
+            .get(&slot.address())
+            .map(|tone| tone.name()),
+        Some("Saved by PODxt".to_owned()),
+        "PODxt read message: {:?}",
+        panel.message
+    );
+}

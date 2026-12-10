@@ -16,6 +16,7 @@ use crate::{
     session::{Link, Path},
 };
 use inventory::{AttachmentIdentity, NodeIdentity, probe};
+use std::cell::RefCell;
 use std::fs::File;
 use std::{
     fmt, io,
@@ -184,13 +185,20 @@ impl<'rig> ScopedRawMidiLink<'rig> {
         rig: &'rig DeviceLock,
         cancelled: impl FnMut() -> bool,
     ) -> Result<Self, RawMidiOpenError> {
+        let cancelled = RefCell::new(cancelled);
         observe_open(|| {
             Self::open_with(
                 selected,
                 rig,
-                cancelled,
+                || (cancelled.borrow_mut())(),
                 || probe(&selected.usb_path, selected.address),
-                |node| open_port(node, libc::O_NOFOLLOW),
+                |node| {
+                    permission_retry(
+                        || open_port(node, libc::O_NOFOLLOW),
+                        || (cancelled.borrow_mut())(),
+                        std::thread::sleep,
+                    )
+                },
                 |port| NodeIdentity::from_metadata(&port.metadata()?),
                 native::close_once,
             )
@@ -358,12 +366,19 @@ impl<'rig> ScopedRawMidiInput<'rig> {
         rig: &'rig DeviceLock,
         cancelled: impl FnMut() -> bool,
     ) -> Result<Self, RawMidiOpenError> {
+        let cancelled = RefCell::new(cancelled);
         let port = observe_open(|| {
             open_verified_port(
                 selected,
-                cancelled,
+                || (cancelled.borrow_mut())(),
                 || probe(&selected.usb_path, selected.address),
-                open_read_only,
+                |node| {
+                    permission_retry(
+                        || open_read_only(node),
+                        || (cancelled.borrow_mut())(),
+                        std::thread::sleep,
+                    )
+                },
                 |port| NodeIdentity::from_metadata(&port.metadata()?),
                 native::close_once,
             )
@@ -425,6 +440,36 @@ fn open_read_only(_: &std::path::Path) -> io::Result<File> {
     ))
 }
 
+fn permission_retry<T>(
+    mut open: impl FnMut() -> io::Result<T>,
+    mut cancelled: impl FnMut() -> bool,
+    mut sleep: impl FnMut(Duration),
+) -> io::Result<T> {
+    const INTERVAL: Duration = Duration::from_millis(100);
+    const RETRIES: usize = 20;
+    for attempt in 0..=RETRIES {
+        match open() {
+            Err(error) if error.raw_os_error() == Some(libc::EACCES) && attempt < RETRIES => {
+                if cancelled() {
+                    return Err(io::Error::from(io::ErrorKind::Interrupted));
+                }
+                record_boundary(
+                    RouteClass::LinuxPodxtRawMidi,
+                    Stage::Retry,
+                    Outcome::Started,
+                    Some(INTERVAL),
+                );
+                sleep(INTERVAL);
+                if cancelled() {
+                    return Err(io::Error::from(io::ErrorKind::Interrupted));
+                }
+            }
+            result => return result,
+        }
+    }
+    unreachable!()
+}
+
 fn open_verified_port(
     selected: &RawMidiAttachment,
     mut cancelled: impl FnMut() -> bool,
@@ -452,7 +497,13 @@ fn open_verified_port(
     if cancelled() {
         return Err(error(Cancelled, None));
     }
-    let port = open(device).map_err(|source| error(Open(source), None))?;
+    let port = match open(device) {
+        Ok(port) => port,
+        Err(source) if source.kind() == io::ErrorKind::Interrupted && cancelled() => {
+            return Err(error(Cancelled, None));
+        }
+        Err(source) => return Err(error(Open(source), None)),
+    };
     let verified = (|| {
         if cancelled() {
             return Err(Cancelled);
