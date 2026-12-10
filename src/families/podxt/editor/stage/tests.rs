@@ -273,3 +273,32 @@ fn direct_tap_counts_press_and_focused_space_without_release_or_repeat() {
     assert!(frame(vec![key(Key::Space, false, false)]).1.is_none());
     assert!(frame(vec![key(Key::Enter, true, false)]).1.is_none());
 }
+
+#[test]
+fn bass_translation_warning_precedes_dirty_document_decision() {
+    let mut editor = PodxtEditor::new();
+    let tone = PodTone::new_podxt_tone("Original").unwrap();
+    editor.open_stage_document(tone.into_bytes());
+    editor
+        .table_edit(0, |tone| {
+            tone.rename("Dirty")?;
+            Ok(PodModelChange::default())
+        })
+        .unwrap();
+    let mut bass = PodTone::new_podxt_tone("Bass").unwrap().into_bytes();
+    let target = bass.windows(4).position(|w| w == b"PINF").unwrap() + 12;
+    bass[target..target + 4].copy_from_slice(&0x3000bu32.to_be_bytes());
+    editor.open_stage_document(bass);
+    assert_eq!(editor.pod_library.tone(0).unwrap().name(), "Dirty");
+    assert!(editor.stage.pending_document.is_none());
+    let (candidate, log) = editor.stage.pending_warning.take().unwrap();
+    assert!(candidate.path.is_none());
+    editor.continue_translated_document(
+        candidate,
+        log,
+        #[cfg(feature = "usb")]
+        None,
+    );
+    assert!(editor.stage.pending_document.is_some());
+    assert_eq!(editor.pod_library.tone(0).unwrap().name(), "Dirty");
+}

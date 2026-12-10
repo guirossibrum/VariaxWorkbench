@@ -105,12 +105,20 @@ def main():
                     attempt = subprocess.run([str(binary), "podxt", action, str(bad), str(destination)], env=env, capture_output=True)
                     assert attempt.returncode != 0 and not destination.exists()
                 if not is_bundle:
-                    # Line 6 Edit offers a translation for Bass PODxt Live;
-                    # this app's current file import refuses that target.
+                    # Single-tone copy/export remain target-preserving. Editor
+                    # opening follows the original's separate translation path.
                     expected = "1" if target == 0x0003000b else "0"
                     assert run(*java, compatibility, bad).strip() == expected
+                    if target == 0x0003000b:
+                        translated = root / "bass-translated.l6t"
+                        session = root / "bass-session.txt"
+                        session.write_text(f"open podxt {bad}\nsave-as {translated}\nquit\n")
+                        result = run(binary, "session", session, cwd=root, env=env)
+                        assert "models in this tone are not supported" in result
+                        assert "device\t0003000a\n" in run(*java, preset, translated)
+                        assert bad.read_bytes() == wrong
             print(f"PASS {label}: Java open and edited Save/Save As; Rust byte-preserving import, copy, HTML export and wrong-target refusal")
-    print("Java reads known fields; unknown-chunk retention and backup protection are Rust checks, not Java writer parity. Java rejects odd unknown chunks with EOFException, which Rust retains. Java offers Bass PODxt translation; Rust currently refuses it.")
+    print("Java reads known fields; unknown-chunk retention and backup protection are Rust checks, not Java writer parity. Java rejects odd unknown chunks with EOFException, which Rust retains. Bass individual-tone editor opening translates to a new PODxt Live draft; direct copy/export retain strict target admission.")
 
 
 if __name__ == "__main__":

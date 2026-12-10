@@ -23,6 +23,18 @@ after failed saves.
 | S08, P01, V01 | `L6Editor.SetCurrentPatch` calls the family preselection hook before AskSave. If AskSave rejects the transition, it retains the current patch and file. On the paths for which the original did not request a device selection send, it calls `SendEditBuffer` on the old patch. An explicit selection that has yet to send does not replay it. `L6EditorApp.OnEditorClosed` calls AskSave without a replay. | Variax and PODxt file replacement Cancel currently preserve the local draft. Applying the original distinction to working-buffer replay belongs in the editor paths with first-run owner switches. #388 owns the Variax explicit preset selection send. |
 | S04 | `L6Editor.CopyCurrentPatchToClipboard` is local. Paste and swap-buffer application use `L6PatchManager.SetCurrentPatchData` and `L6Patch.CopyModelDataFrom`: the destination keeps its identity and file metadata, the model data is cloned, and a device position is marked unsynchronized. A connected application sends the working buffer with no AskSave or stored write. The swap buffer is separate from the clipboard. The first Swap only seeds the buffer. | Both file stages have current-patch Copy/Paste and individual Swap Buffer directions. They preserve destination metadata. The Variax #205 slot Paste remains a separate librarian operation. #393 owns connected PODxt Swap. #402 owns bulk export and library transfers, including the remainder of `SaveSelectedPatches`. |
 
+## Bass PODxt Live translation (#605)
+
+Line 6 Edit 3.06's `L6SharcToneModelSubstitution.TranslateBassXTToGuitarXT`
+substitutes the no-amp and no-cab IDs, adjusts selected stomp and modulation
+parameters, separates the combined delay/reverb, replaces the bass EQ with
+neutral guitar EQ and reverses the volume mix. Its optional warning appears
+before the save-or-discard decision. The translated patch becomes an untitled
+PODxt Live draft; the source stays unchanged. Synthetic offline fixtures cover
+the reverb and delay branches, refusal of Variax and unknown targets, and the
+warning's ordering. The earlier general version-dependent `L6TonePatcher`
+repairs are not implemented here and remain tracked by [#606](https://github.com/guirossibrum/VariaxWorkbench/issues/606).
+
 ## Shipped controls
 
 Both builds install `L6EditorApp.AppMenuBar` with its editor branch enabled.
