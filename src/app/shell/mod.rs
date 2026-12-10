@@ -669,7 +669,10 @@ impl Workbench {
                         approved.push(id);
                         self.advance_close(ctx);
                     }
-                    Some(CloseRequest::Tab(_)) => self.begin_close_release(Some(id), ctx),
+                    Some(CloseRequest::Tab(_)) => {
+                        self.cancel_pending_tab_sync(id, ctx);
+                        self.begin_close_release(Some(id), ctx);
+                    }
                     _ => {}
                 }
             }
@@ -752,7 +755,8 @@ impl Workbench {
                 self.close_request = Some(CloseRequest::ConfirmRead { id });
                 return;
             }
-            if let Some(key) = key
+            if !entry.editor.dirty()
+                && let Some(key) = key
                 && self.connection_inventory.tab_sync_pending(&key)
             {
                 self.cancel_tab_connection_sync(&key, ctx);
@@ -820,6 +824,20 @@ impl Workbench {
             self.recording_close_pending = true;
         } else {
             self.begin_close_release(None, ctx);
+        }
+    }
+
+    fn cancel_pending_tab_sync(&mut self, id: TabId, ctx: &egui::Context) {
+        let key = self.tabs.index(id).and_then(|index| {
+            self.tabs.entries[index]
+                .device
+                .as_ref()
+                .map(|device| device.device.key.clone())
+        });
+        if let Some(key) = key
+            && self.connection_inventory.tab_sync_pending(&key)
+        {
+            self.cancel_tab_connection_sync(&key, ctx);
         }
     }
 

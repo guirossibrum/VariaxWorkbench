@@ -4076,6 +4076,53 @@ fn close_during_startup_confirms_running_read_and_waits_for_release() {
 }
 
 #[test]
+fn cancelling_a_dirty_queued_tab_close_keeps_its_read_queued() {
+    let StartupRig {
+        ctx,
+        mut app,
+        pod,
+        guitar,
+        ..
+    } = startup_rig_with_fake_downloads();
+    app.apply_connection_action(Some(connections::Action::EditOffline), &ctx);
+    let guitar_id = entries(&app)[1].1;
+    guitar.borrow_mut().gain = 1;
+    app.close_tab(guitar_id, &ctx);
+    assert_eq!(app.closing_tab, Some(guitar_id));
+    frame(&ctx, &mut app, vec![]);
+    click_sync_label(&ctx, &mut app, "Keep test edits");
+    assert!(app.tabs.index(guitar_id).is_some());
+    assert_eq!(guitar.borrow().cancellations, 0);
+    pod.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Ok(())));
+    frame(&ctx, &mut app, vec![]);
+    frame(&ctx, &mut app, vec![]);
+    assert_eq!(guitar.borrow().starts, 1);
+}
+
+#[test]
+fn confirming_a_dirty_queued_tab_close_cancels_the_unstarted_read() {
+    let StartupRig {
+        ctx,
+        mut app,
+        pod,
+        guitar,
+        ..
+    } = startup_rig_with_fake_downloads();
+    app.apply_connection_action(Some(connections::Action::EditOffline), &ctx);
+    let guitar_id = entries(&app)[1].1;
+    guitar.borrow_mut().gain = 1;
+    app.close_tab(guitar_id, &ctx);
+    assert_eq!(app.closing_tab, Some(guitar_id));
+    app.apply_tab_close_result(guitar_id, Some(CloseResult::Ready), &ctx);
+    frame(&ctx, &mut app, vec![]);
+    assert!(app.tabs.index(guitar_id).is_none());
+    pod.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Ok(())));
+    frame(&ctx, &mut app, vec![]);
+    frame(&ctx, &mut app, vec![]);
+    assert_eq!(guitar.borrow().starts, 0);
+}
+
+#[test]
 fn closing_running_guitar_read_waits_for_its_checked_release() {
     let StartupRig {
         ctx,
