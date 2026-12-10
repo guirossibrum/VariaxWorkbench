@@ -3,6 +3,26 @@ use crate::editor::podxt_panel::live_panel::tests::valid_dump;
 use line6_devices::session::Path as MidiPath;
 
 #[test]
+fn same_channel_is_only_already_playing_when_its_draft_matches() {
+    let ctx = egui::Context::default();
+    let (app, _) = super::super::super::tests::connected_fixture(&ctx);
+    let device = app.podxt().live.device.as_ref().unwrap();
+    let before = sample(20, 3);
+    let after = sample(45, 3);
+    let mut editor = LiveEditor::default();
+    editor.publish_test_edit(device, before.clone(), after.clone());
+    assert!(editor.already_playing(after.channel));
+    editor.accept_follow(before.clone());
+    assert_eq!(
+        editor.playing_draft_status(before.channel),
+        Some(PlayingDraftStatus::Differs)
+    );
+    assert!(!editor.already_playing(before.channel));
+    editor.invalidate_follow_selection();
+    assert!(!editor.already_playing(before.channel));
+}
+
+#[test]
 fn a_direct_drag_is_one_history_step_and_channel_changes_keep_its_history() {
     use HistoryAction::*;
     let mut editor = LiveEditor::default();

@@ -1388,7 +1388,8 @@ supports offline file editing and has no eligible live control route.
 
 The PODxt Live sidebar selection from
 [#386](https://github.com/guirossibrum/VariaxWorkbench/issues/386) is available
-as a single Program Change. The CLI verifies the PODxt Live identity on the
+as a single Program Change. The GUI suppresses a repeat selection only when
+its current playing channel is verified ([#583](https://github.com/guirossibrum/VariaxWorkbench/issues/583)). The standalone CLI has no retained playing-channel evidence, so it follows the unverified selection path without adding a read. The CLI verifies the PODxt Live identity on the
 selected route and reports `sent` after checked release. Switching leaves
 unsaved hardware tweaks behind. Both consent flags are required.
 

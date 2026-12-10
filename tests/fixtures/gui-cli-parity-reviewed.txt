@@ -68,6 +68,7 @@ src/families/podxt/editor/live_panel/edit.rs LiveEditor::recall_blocked button
 src/families/podxt/editor/live_panel/edit.rs LiveEditor::show Button::new*4 clicked*3
 src/families/podxt/editor/live_panel/edit.rs LiveEditor::toolbar Button::new*2 button*2 clicked*4
 src/families/podxt/editor/live_panel/edit/diagnostics.rs RecallLog::cancel_queued button
+src/families/podxt/editor/live_panel/edit/diagnostics.rs RecallLog::no_op button
 src/families/podxt/editor/live_panel/edit/diagnostics.rs RecallLog::queued button
 src/families/podxt/editor/live_panel/edit/diagnostics.rs RecallLog::requested button
 src/families/podxt/editor/live_panel/locker.rs Locker::confirm_bundle button*2 click_input*2 should_close
