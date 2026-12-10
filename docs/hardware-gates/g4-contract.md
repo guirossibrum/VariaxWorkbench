@@ -29,23 +29,52 @@ callbacks and call relocations. This confirms the relevant declarations and
 the bounded callback behavior below in the installed files. A full
 source-to-binary comparison and identification of a loaded module remain open.
 
+On 2026-12-09 the host reported `7.3.6-11-omarchy` via `uname`, and the
+installed package is `linux-omarchy 1:7.3.6-11`. The complete 7.3.6 source
+and the loaded module were not inspected. Against the locally cached -4
+package, the installed 7.3.6 POD module's 184-byte `pod_pcm_properties`,
+16-byte `pod_ratden`, 336-byte property table and 1,269-byte `.text` are
+byte-identical at their corresponding ELF section offsets. The four little-
+endian `pod_ratden` words are `78125, 78125, 1, 2`. These comparisons do not
+establish relocation resolution, the loaded driver, or full source equivalence.
+The installed compressed POD module SHA-256 is
+`e875fd070d4a8400ef899c038ce9a7973404d0c185b665622e157ac8950ddc71`
+(`srcversion EE6A32A951A48D986260E80`); its common Line 6 module SHA-256 is
+`5b77d229835ce4c14de0d9f245880377ef8300a57fd405486ed6244710f7475c`
+(`srcversion B3E8C60D5A0947B834D4936`). These are file observations, not a
+claim that either module is loaded. No device or real `/proc`/`/sys` was read.
+
 | Parameter | Source declaration and adapter requirement |
 | --- | --- |
 | Attachment | Variax 600 through PODxt Live. The POD driver matches USB `0e41:4650` interface 0. It names capture endpoint `0x82`. The Variax control interface is separate. |
 | PCM | `snd_line6_new_pcm` registers device 0 with one capture and one playback substream. Use direct hardware capture on device 0, subdevice 0, for the verified POD attachment. Card number comes from the verified attachment. |
 | Format | Two channels, signed packed `S24_3LE`, six bytes per interleaved frame. The adapter requires `RW_INTERLEAVED`. Physical left/right correspondence must be verified for the selected Record Send. |
 | Clock | `pod_ratden` declares only `78125/2` Hz. The `39062` and `39063` fields bound the integer rate interval. The adapter requires the exact rational getter result. |
-| Buffer | Period 64–8192 bytes, 1–1024 periods, buffer up to 60,000 bytes. The adapter admits whole frames and an exact buffer made up of the reported number of equal periods. |
+| Buffer | The POD capability record declares period 64–8192 bytes, 1–1024 periods, buffer up to 60,000 bytes. The current common module adds the dynamic minimum below. The adapter admits whole frames and an exact buffer made up of the reported number of equal periods. |
+
+The current 7.3.6 common module is not byte-identical to the older common
+module. Its `snd_line6_capture_open` calls
+`snd_pcm_hw_constraint_ratdens`, then
+`snd_pcm_hw_constraint_minmax(runtime, SNDRV_PCM_HW_PARAM_BUFFER_BYTES,
+2 * max(max_packet_size_in, max_packet_size_out), UINT_MAX)`, before
+`line6_pcm_acquire` with start false. This is a static disassembly and
+relocation observation; `snd_line6_pcm` field offsets come from the installed
+module's BTF with the matching installed `vmlinux` BTF, and parameter 18 is
+`BUFFER_BYTES` in the installed UAPI header. The packet sizes and resulting
+minimum depend on the actual attachment and are not known from this check.
+The older source trace below must not be assumed to establish all 7.3.6
+callback behavior. Exact 7.3.6 source and loaded-driver identification remain
+pending.
 
 The POD USB driver uses `KBUILD_MODNAME`. The installed module contains
 `snd_usb_pod`, which the adapter maps to the contract spelling `snd-usb-pod`.
 
 ## Setup and traffic
 
-| Stage | Statically traced effect |
+| Stage | 7.2.15 source and -4 module trace |
 | --- | --- |
 | USB probe | `line6_probe` calls `usb_set_interface` with the POD row's altsetting 1 on interface 0. The existing startup control traffic is documented in [G1](g1.md). |
-| Capture open | The `-4` `snd_line6_capture_open` callback calls `snd_pcm_hw_constraint_ratdens` and `line6_pcm_acquire` with its start argument false. It initializes the capture capability record. The acquisition path handles stream buffers and waits for old URBs as needed. |
+| Capture open | On the older 7.2.15-4 evidence, the `snd_line6_capture_open` callback calls `snd_pcm_hw_constraint_ratdens` and `line6_pcm_acquire` with its start argument false. It initializes the capture capability record. The acquisition path handles stream buffers and waits for old URBs as needed. |
 | Hardware parameters and prepare | Direct libasound `hw_params` uses the PCM HW_PARAMS ioctl and calls prepare. The Line 6 callbacks allocate or acquire buffer ownership, store period bytes, synchronize with prior URBs when needed, and reset internal counters. The traced driver paths have no alternate-setting or USB rate-control call. |
 | Start | The direct PCM start ioctl reaches `snd_line6_trigger`. It starts the PCM capture stream and submits isochronous input URBs when required. The capture-helper playback branch is conditional on `LINE6_CAP_IN_NEEDS_OUT`, which the PODxt Live row lacks. Use an unlinked capture handle to avoid grouped stream triggers. |
 | Drop and close | The trigger clears PCM stream ownership and unlinks URBs when the underlying stream has no remaining users. Capture close releases its Line 6 acquisition. Libasound close drops a configured handle and frees hardware parameters and the handle. The adapter reports failures from its explicit drop and close calls separately. |

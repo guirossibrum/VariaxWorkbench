@@ -31,6 +31,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- Linux PODxt capture readiness: installed 7.3.6-11 module files retain the recorded POD rate and PCM capability bytes, while the current common module adds a packet-size-dependent buffer minimum. A G4 owner authorization form is prepared; the current source, loaded route, native negotiation and hardware signals remain unverified ([#118](https://github.com/guirossibrum/VariaxWorkbench/issues/118)).
+
 - PODxt file compatibility first slice: six tests cover four synthetic tone/collection/fixed-bank extension cases across five file actions, unknown chunks, 12 target mutations, two foreign fixtures and 40 protected-source cases. Line 6 Edit Java reopens all four edited and copied cases; odd-chunk, Bass translation ([#605](https://github.com/guirossibrum/VariaxWorkbench/issues/605)) and the missing X3 fixture remain documented ([#574](https://github.com/guirossibrum/VariaxWorkbench/issues/574)).
 
 - Home uses shared responsive cards for verified connected devices and other supported devices; connected cards offer live and offline editors, and guitar recovery appears on its supported card. Fake layout and action tests cover connection and disconnection states. Physical verification remains pending ([#587](https://github.com/guirossibrum/VariaxWorkbench/issues/587)).
