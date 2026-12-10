@@ -41,9 +41,7 @@ mod workbench_hd_panel;
 #[path = "tools/recording/panel.rs"]
 mod recording_panel;
 
-#[path = "shared/picker.rs"]
-mod picker;
-use picker::{FileFilter, PickFuture, PickRequest, Picker};
+use variax_workbench::file_picker::{FileFilter, PickFuture, PickRequest, Picker};
 
 #[path = "app/detection/mod.rs"]
 pub(crate) mod detection;
@@ -78,7 +76,9 @@ trait FileDialogs {
     fn save_wav(&mut self, suggested: &str) -> Option<PathBuf>;
     #[cfg(test)]
     fn save_aiff(&mut self, suggested: &str) -> Option<PathBuf>;
+    #[cfg(test)]
     fn open_pod_tone(&mut self) -> Option<PathBuf>;
+    #[cfg(test)]
     fn save_pod_tone(&mut self, suggested: &str) -> Option<PathBuf>;
     #[cfg(test)]
     fn pick_folder(&mut self) -> Option<PathBuf>;
@@ -94,19 +94,6 @@ struct NativeDialogs;
 impl FileDialogs for NativeDialogs {
     fn start_picker(&mut self, request: PickRequest) -> PickFuture {
         request.native()
-    }
-
-    fn open_pod_tone(&mut self) -> Option<PathBuf> {
-        #[cfg(target_os = "macos")]
-        return variax_workbench::macos_dialog::Dialog::Open.select();
-        #[cfg(not(target_os = "macos"))]
-        rfd::FileDialog::new().pick_file()
-    }
-    fn save_pod_tone(&mut self, suggested: &str) -> Option<PathBuf> {
-        #[cfg(target_os = "macos")]
-        return variax_workbench::macos_dialog::Dialog::Save(suggested.to_owned()).select();
-        #[cfg(not(target_os = "macos"))]
-        rfd::FileDialog::new().set_file_name(suggested).save_file()
     }
 }
 
@@ -158,6 +145,9 @@ impl FileDialogs for FakeDialogs {
             PickRequest::OpenTone => self.open_pod_tone(),
             PickRequest::SaveTone { name } => self.save_pod_tone(&name),
             PickRequest::Folder => self.pick_folder(),
+            PickRequest::OpenRigReport(_) | PickRequest::SaveRigReport => {
+                unreachable!("Rig Check owns its picker")
+            }
         };
         Box::pin(std::future::ready(path))
     }
@@ -2330,13 +2320,24 @@ impl Workbench {
         });
     }
     fn load_pod_tone(&mut self) {
-        self.test_action(PodxtEditor::load_pod_tone);
+        let ctx = egui::Context::default();
+        self.test_action(|editor: &mut PodxtEditor, services| editor.load_pod_tone(&ctx, services));
+        self.poll_picker(&ctx);
     }
     fn load_hd_editor_file(&mut self) {
-        self.test_action(HdEditor::load_hd_editor_file);
+        let ctx = egui::Context::default();
+        self.test_action(|editor: &mut HdEditor, services| {
+            editor.load_hd_editor_file(&ctx, services)
+        });
+        self.poll_picker(&ctx);
     }
     fn write_hd_copy(&mut self, index: usize) -> bool {
-        self.test_action(|editor: &mut HdEditor, services| editor.write_hd_copy(services, index))
+        let ctx = egui::Context::default();
+        self.test_action(|editor: &mut HdEditor, services| {
+            editor.write_hd_copy(&ctx, services, index)
+        });
+        self.poll_picker(&ctx);
+        self.hd().hd_message.starts_with("Saved a new offline copy")
     }
 }
 

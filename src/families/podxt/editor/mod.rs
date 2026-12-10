@@ -845,7 +845,28 @@ impl PodxtEditor {
                 log.record(outcome);
                 outcome
             } else {
-                self.write_logged_pod_copy_outcome(services, Some(index), log)
+                self.queue_pod_copy(
+                    ui.ctx(),
+                    services,
+                    Some(index),
+                    false,
+                    Some(log),
+                    |editor, services, saved| {
+                        services.close_save(saved);
+                        if saved == Disposition::Applied {
+                            services.finish_close_if(!editor.pod_close_remaining(services));
+                        } else {
+                            if saved == Disposition::Failed {
+                                editor.pod_message =
+                                    variax_workbench::document::ask_save_write_error(
+                                        &editor.pod_message,
+                                    );
+                            }
+                            services.close = CloseResult::Cancelled;
+                        }
+                    },
+                );
+                return;
             };
             services.close_save(saved);
             if saved == Disposition::Applied {
@@ -1061,7 +1082,7 @@ impl PodxtEditor {
                 let mut membership_action = None;
                 ui.horizontal(|ui| {
                     if self.pod_button(ui, "load-pod", "Load tone or bank…") {
-                        self.load_pod_tone(services);
+                        self.load_pod_tone(ui.ctx(), services);
                     }
                     if self.pod_button(ui, "apply-pod-name", "Apply name") {
                         self.apply_pod_name();
@@ -3418,12 +3439,19 @@ impl PodxtEditor {
         }
     }
 
-    pub(super) fn load_pod_tone(&mut self, services: &mut EditorServices<'_>) {
-        let Some(path) = services.dialogs.open_pod_tone() else {
-            self.pod_message = "Load cancelled. No file was read.".into();
-            return;
-        };
-        self.open_stage_file(&path);
+    pub(super) fn load_pod_tone(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>) {
+        services.request_picker_with_discard::<Self>(
+            ctx,
+            crate::editor::PickRequest::OpenTone,
+            |editor, path, _| {
+                if let Some(path) = path {
+                    editor.open_stage_file(&path);
+                } else {
+                    editor.pod_message = "Load cancelled. No file was read.".into();
+                }
+            },
+            || {},
+        );
     }
 
     fn open_stage_file(&mut self, path: &Path) {
@@ -3831,113 +3859,81 @@ impl PodxtEditor {
         services: &mut EditorServices<'_>,
         index: Option<usize>,
         action: PodxtAction,
-    ) -> bool {
+    ) {
         let log = diagnostics::CommandLog::for_file_command(ctx, services, action);
-        self.write_logged_pod_copy(services, index, log)
+        self.queue_pod_copy(ctx, services, index, false, Some(log), |_, _, _| {});
     }
 
-    fn write_logged_pod_copy(
+    fn queue_pod_copy(
         &mut self,
+        ctx: &egui::Context,
         services: &mut EditorServices<'_>,
         index: Option<usize>,
-        log: diagnostics::CommandLog,
-    ) -> bool {
-        self.write_logged_pod_copy_outcome(services, index, log) == Disposition::Applied
-    }
-
-    fn write_logged_pod_copy_outcome(
-        &mut self,
-        services: &mut EditorServices<'_>,
-        index: Option<usize>,
-        log: diagnostics::CommandLog,
-    ) -> Disposition {
-        self.write_logged_copy(services, index, log, false)
-    }
-
-    fn write_stage_pod_copy(
-        &mut self,
-        services: &mut EditorServices<'_>,
-        index: Option<usize>,
-        log: diagnostics::CommandLog,
-    ) -> Disposition {
-        self.write_logged_copy(services, index, log, true)
-    }
-
-    fn write_logged_copy(
-        &mut self,
-        services: &mut EditorServices<'_>,
-        index: Option<usize>,
-        log: diagnostics::CommandLog,
         adopt: bool,
-    ) -> Disposition {
-        let outcome = if let Some(index) = index {
-            log.record(Disposition::Accepted);
-            if adopt {
-                self.write_pod_copy_to(services, index, true)
-            } else {
-                self.write_pod_copy(services, index)
-            }
-        } else {
-            self.pod_message = "Select a tone before saving a copy.".into();
-            Disposition::Blocked
-        };
-        log.record(outcome);
-        outcome
-    }
-
-    fn write_pod_copy(&mut self, services: &mut EditorServices<'_>, index: usize) -> Disposition {
-        self.write_pod_copy_to(services, index, false)
-    }
-
-    fn write_pod_copy_to(
-        &mut self,
-        services: &mut EditorServices<'_>,
-        index: usize,
-        adopt: bool,
-    ) -> Disposition {
-        let is_bundle = self.pod_bundle.is_some();
+        log: Option<diagnostics::CommandLog>,
+        complete: impl FnOnce(&mut Self, &mut EditorServices<'_>, Disposition) + 'static,
+    ) {
         let name = if let Some(bundle) = &self.pod_bundle {
             if bundle.as_bytes().get(8..12) == Some(b"L6CO") {
-                "PODxt Live Collection.l6c".into()
+                Some("PODxt Live Collection.l6c".into())
             } else {
-                "PODxt Live Bundle.l6b".into()
+                Some("PODxt Live Bundle.l6b".into())
             }
-        } else if let Some(tone) = self.pod_library.tone(index) {
-            suggested_tone_name(tone.name())
         } else {
+            index
+                .and_then(|index| self.pod_library.tone(index))
+                .map(|tone| suggested_tone_name(tone.name()))
+        };
+        let Some((index, name)) = index.zip(name) else {
             self.pod_message = "Select a tone before saving a copy.".into();
-            return Disposition::Blocked;
-        };
-        let Some(path) = services.dialogs.save_pod_tone(&name) else {
-            self.pod_message = "Save cancelled. No file was written.".into();
-            return Disposition::Cancelled;
-        };
-        match pod_preset::save_podxt_draft_copy(
-            &mut self.pod_library,
-            self.pod_bundle.as_mut(),
-            index,
-            &path,
-        ) {
-            Ok(()) => {
-                if adopt {
-                    self.stage.path = Some(path.clone());
-                }
-                let kind = if is_bundle {
-                    "bank/collection copy"
-                } else {
-                    "copy"
-                };
-                self.pod_message = format!(
-                    "Saved a new {kind} at {}. Existing files were not replaced. Nothing was sent.",
-                    path.display()
-                );
-                Disposition::Applied
+            if let Some(log) = &log {
+                log.record(Disposition::Blocked);
             }
-            Err(error) => {
-                self.pod_message = error.detail();
-                Disposition::Failed
+            complete(self, services, Disposition::Blocked);
+            return;
+        };
+        if services.picker.is_open() {
+            if let Some(log) = &log {
+                log.record(Disposition::Blocked);
             }
+            complete(self, services, Disposition::Blocked);
+            return;
         }
+        if let Some(log) = &log {
+            log.record(Disposition::Accepted);
+        }
+        let discarded = log.clone();
+        let is_bundle = self.pod_bundle.is_some();
+        services.request_picker_with_discard::<Self>(
+            ctx,
+            crate::editor::PickRequest::SaveTone { name },
+            move |editor, path, services| {
+                let outcome = if let Some(path) = path {
+                    match pod_preset::save_podxt_draft_copy(
+                        &mut editor.pod_library, editor.pod_bundle.as_mut(), index, &path,
+                    ) {
+                        Ok(()) => {
+                            if adopt { editor.stage.path = Some(path.clone()); }
+                            let kind = if is_bundle { "bank/collection copy" } else { "copy" };
+                            editor.pod_message = format!(
+                                "Saved a new {kind} at {}. Existing files were not replaced. Nothing was sent.", path.display()
+                            );
+                            Disposition::Applied
+                        }
+                        Err(error) => {
+                            editor.pod_message = error.detail();
+                            Disposition::Failed
+                        }
+                    }
+                } else {
+                    editor.pod_message = "Save cancelled. No file was written.".into();
+                    Disposition::Cancelled
+                };
+                if let Some(log) = &log { log.record(outcome); }
+                complete(editor, services, outcome);
+            },
+            move || { if let Some(log) = discarded { log.record(Disposition::Cancelled); } },
+        );
     }
 }
 

@@ -1,9 +1,94 @@
-use super::super::tests::{click_prompt, prompt_frame, recording_frame};
+use super::super::tests::{click_prompt as click_prompt_once, prompt_frame, recording_frame};
 use super::*;
 use variax_workbench::hd_editor::{
     PendingHdType8Choice, PendingHdType10Choice, PendingHdType11Choice, PendingHdType12Choice,
     PendingHdType13Choice, PendingHdType19Choice,
 };
+
+fn click_prompt(context: &egui::Context, app: &mut Workbench, action: &'static str) {
+    click_prompt_once(context, app, action);
+    if action == "save" {
+        prompt_frame(context, app, vec![]);
+    }
+}
+
+#[test]
+fn hd_open_waits_for_picker_without_blocking_frames() {
+    let (ctx, mut app) = app();
+    app.select_test_editor::<HdEditor>();
+    let ready = std::rc::Rc::new(std::cell::Cell::new(false));
+    let completion = ready.clone();
+    app.dialogs = Box::new(FakeDialogs {
+        next_picker: Some(Box::pin(std::future::poll_fn(move |_| {
+            if completion.get() {
+                std::task::Poll::Ready(None)
+            } else {
+                std::task::Poll::Pending
+            }
+        }))),
+        ..Default::default()
+    });
+    app.test_action(|editor: &mut HdEditor, services| editor.load_hd_editor_file(&ctx, services));
+    app.poll_picker(&ctx);
+    assert!(app.picker.is_open());
+    let before = app.frame_count;
+    for _ in 0..3 {
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.render(ctx));
+    }
+    assert!(app.frame_count >= before + 3);
+    ready.set(true);
+    app.poll_picker(&ctx);
+    assert!(!app.picker.is_open());
+    assert_eq!(app.hd().hd_message, "Load cancelled. No file was read.");
+}
+
+#[test]
+fn hd_save_waits_for_picker_and_cancel_keeps_the_document() {
+    let (ctx, mut app) = app();
+    app.select_test_editor::<HdEditor>();
+    let original = sample_hd_editor_preset();
+    let index = app
+        .hd_mut()
+        .hd_library
+        .import_bytes(original.clone())
+        .unwrap();
+    let ready = std::rc::Rc::new(std::cell::Cell::new(false));
+    let completion = ready.clone();
+    app.dialogs = Box::new(FakeDialogs {
+        next_picker: Some(Box::pin(std::future::poll_fn(move |_| {
+            if completion.get() {
+                std::task::Poll::Ready(None)
+            } else {
+                std::task::Poll::Pending
+            }
+        }))),
+        ..Default::default()
+    });
+    app.test_action(|editor: &mut HdEditor, services| {
+        editor.save_hd_file(
+            &ctx,
+            services,
+            Some(index),
+            Hd500xFileCommand::SaveCopy,
+            WidgetInput::Other,
+        )
+    });
+    app.poll_picker(&ctx);
+    assert!(app.picker.is_open());
+    let before = app.frame_count;
+    for _ in 0..3 {
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.render(ctx));
+    }
+    assert!(app.frame_count >= before + 3);
+    ready.set(true);
+    app.poll_picker(&ctx);
+    assert!(!app.picker.is_open());
+    assert_eq!(app.hd().hd_message, "Save cancelled. No file was written.");
+    assert_eq!(
+        app.hd().hd_library.file(index).unwrap().as_bytes(),
+        original
+    );
+}
 
 fn app() -> (egui::Context, Workbench) {
     let (ctx, mut app) = super::super::tests::app();

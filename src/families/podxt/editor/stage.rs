@@ -862,7 +862,14 @@ impl PodxtEditor {
         };
         let log = diagnostics::CommandLog::for_file_command(ctx, services, action);
         if save_as {
-            self.write_stage_pod_copy(services, self.pod_selected, log);
+            self.queue_pod_copy(
+                ctx,
+                services,
+                self.pod_selected,
+                true,
+                Some(log),
+                |_, _, _| {},
+            );
         } else if self.stage_is_current() {
             log.finish(Disposition::Blocked);
         } else {
@@ -898,12 +905,25 @@ impl PodxtEditor {
                 self.save_named_stage(services, log, action, false, ctx);
             }
         } else {
-            let outcome = if matches!(action, StageSave::Close(_)) {
-                self.write_logged_pod_copy_outcome(services, index, log.clone())
-            } else {
-                self.write_stage_pod_copy(services, index, log.clone())
-            };
-            self.finish_stage_save(services, &log, action, outcome, false, ctx);
+            let continuation_ctx = ctx.clone();
+            let continuation_log = log.clone();
+            self.queue_pod_copy(
+                ctx,
+                services,
+                index,
+                !matches!(action, StageSave::Close(_)),
+                Some(log),
+                move |editor, services, outcome| {
+                    editor.finish_stage_save(
+                        services,
+                        &continuation_log,
+                        action,
+                        outcome,
+                        false,
+                        &continuation_ctx,
+                    );
+                },
+            );
         }
     }
 
@@ -1399,11 +1419,16 @@ impl PodxtEditor {
                 #[cfg(test)]
                 self.pod_buttons.insert("save-pod", save_copy.rect);
                 if let Some(input) = diagnostics::click_input(&save_copy) {
-                    self.write_stage_pod_copy(
+                    self.queue_pod_copy(
+                        ui.ctx(),
                         services,
                         self.pod_selected,
-                        diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::SaveCopy)
-                            .with_input(input.into()),
+                        true,
+                        Some(
+                            diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::SaveCopy)
+                                .with_input(input.into()),
+                        ),
+                        |_, _, _| {},
                     );
                     ui.close();
                 }

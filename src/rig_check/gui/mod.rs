@@ -11,6 +11,8 @@
 
 pub mod raster;
 
+use crate::file_picker::{PickRequest, Picker};
+
 use super::catalogue::{self, Risk, SaveNotice, Step, StepId};
 use super::diagnostics::{
     self, Active, Choice, Control, Prompt as DiagnosticPrompt, PromptInterruption,
@@ -367,6 +369,20 @@ pub struct Wizard {
     diagnostic: Arc<Mutex<PromptLog>>,
     local: Option<Active>,
     focus_armed: bool,
+    picker: Picker<RigPickerAction>,
+    #[cfg(test)]
+    next_picker: Option<crate::file_picker::PickFuture>,
+}
+
+enum RigPickerAction {
+    Open {
+        log: Option<Active>,
+        control: Control,
+    },
+    Save {
+        log: Option<Active>,
+        report: String,
+    },
 }
 
 impl Default for Wizard {
@@ -399,6 +415,9 @@ impl Default for Wizard {
             diagnostic: Arc::default(),
             local: None,
             focus_armed: true,
+            picker: Picker::default(),
+            #[cfg(test)]
+            next_picker: None,
         }
     }
 }
@@ -575,6 +594,26 @@ impl Wizard {
 
     pub fn show(&mut self, ctx: &egui::Context) {
         self.poll();
+        if self.launch.as_ref().is_none_or(|launch| launch.show_modes)
+            && let Some(RigPickerAction::Open { log, control }) = self
+                .picker
+                .take_action_if(|action| matches!(action, RigPickerAction::Open { .. }))
+            && let Some(log) = log
+        {
+            log.control(control, Disposition::Cancelled);
+        }
+        if let Some((action, path)) = self.picker.poll(ctx) {
+            match action {
+                RigPickerAction::Open { log, control } => {
+                    if let Some(launch) = &mut self.launch {
+                        launch.picked(path, log.as_ref(), control);
+                    }
+                }
+                RigPickerAction::Save { log, report } => {
+                    self.saved = Some(finish_report_save(&report, log.as_ref(), path));
+                }
+            }
+        }
         egui::TopBottomPanel::bottom("rig-check-footer")
             .resizable(false)
             .exact_height(24.0)
@@ -831,7 +870,31 @@ impl Wizard {
             if let Some(launch) = &mut self.launch
                 && !launch.show_modes
             {
-                self.mode = launch.show(ui, self.local.as_ref(), open_report_dialog);
+                let picker = &mut self.picker;
+                let repaint = ui.ctx().clone();
+                #[cfg(test)]
+                let next_picker = &mut self.next_picker;
+                self.mode = launch.show(ui, self.local.as_ref(), |dir, log, control| {
+                    let request = PickRequest::OpenRigReport(dir.to_path_buf());
+                    let started = picker.start(RigPickerAction::Open { log, control }, || {
+                        #[cfg(test)]
+                        {
+                            next_picker
+                                .take()
+                                .unwrap_or_else(|| Box::pin(std::future::pending()))
+                        }
+                        #[cfg(not(test))]
+                        {
+                            request.native()
+                        }
+                    });
+                    #[cfg(test)]
+                    let _ = request;
+                    if started {
+                        repaint.request_repaint();
+                    }
+                    started
+                });
                 return;
             }
             ui.label(
@@ -1733,7 +1796,36 @@ impl Wizard {
                 self.toggle_preview();
             }
             if button(ui, "Save report…", true).clicked() {
-                self.saved = Some(save_dialog(report, self.local.as_ref(), report_destination));
+                let log = self.local.as_ref().map(Active::child);
+                let action = RigPickerAction::Save {
+                    log: log.clone(),
+                    report: report.into(),
+                };
+                let started = self.picker.start(action, || {
+                    #[cfg(test)]
+                    {
+                        self.next_picker
+                            .take()
+                            .unwrap_or_else(|| Box::pin(std::future::pending()))
+                    }
+                    #[cfg(not(test))]
+                    {
+                        PickRequest::SaveRigReport.native()
+                    }
+                });
+                if let Some(log) = &log {
+                    log.control(
+                        Control::SaveReport,
+                        if started {
+                            Disposition::Accepted
+                        } else {
+                            Disposition::Blocked
+                        },
+                    );
+                }
+                if started {
+                    ui.ctx().request_repaint();
+                }
             }
         });
         if let Some(saved) = &self.saved {
@@ -1777,25 +1869,7 @@ impl Wizard {
 }
 
 /// Save a copy of the report where the person chooses (never overwrites).
-fn report_destination() -> Option<PathBuf> {
-    if cfg!(test) {
-        return None;
-    }
-    let name = "rig-check-report.txt";
-    let folder = crate::output_paths::picker_directory(crate::output_paths::report_copies());
-    #[cfg(target_os = "macos")]
-    return crate::macos_dialog::Dialog::save_in(name.into(), folder).select();
-    #[cfg(not(target_os = "macos"))]
-    {
-        let dialog = rfd::FileDialog::new().set_file_name(name);
-        match folder {
-            Some(folder) => dialog.set_directory(folder),
-            None => dialog,
-        }
-        .save_file()
-    }
-}
-
+#[cfg(test)]
 fn save_dialog(
     report: &str,
     log: Option<&Active>,
@@ -1805,14 +1879,18 @@ fn save_dialog(
     if let Some(log) = &log {
         log.control(Control::SaveReport, Disposition::Accepted);
     }
-    let (message, disposition) = match pick() {
+    finish_report_save(report, log.as_ref(), pick())
+}
+
+fn finish_report_save(report: &str, log: Option<&Active>, path: Option<PathBuf>) -> String {
+    let (message, disposition) = match path {
         Some(path) => match super::report::save_copy(report, &path) {
             Ok(()) => (format!("Saved {}.", path.display()), Disposition::Applied),
             Err(error) => (format!("Not saved: {error}"), Disposition::Failed),
         },
         None => ("Not saved.".into(), Disposition::Cancelled),
     };
-    if let Some(log) = &log {
+    if let Some(log) = log {
         log.control(Control::SaveReport, disposition);
     }
     message
@@ -1868,7 +1946,7 @@ impl Launch {
         &mut self,
         ui: &mut egui::Ui,
         log: Option<&Active>,
-        pick: impl Fn(&Path) -> Option<PathBuf>,
+        mut pick: impl FnMut(&Path, Option<Active>, Control) -> bool,
     ) -> Option<Mode> {
         ui.label(RichText::new("Welcome to Rig Check").size(TITLE).strong());
         let mut mode = None;
@@ -1906,7 +1984,11 @@ impl Launch {
                 if let Some(log) = &log {
                     log.control(Control::ChooseReport, Disposition::Accepted);
                 }
-                self.picked(pick(&self.dir), log.as_ref(), Control::ChooseReport);
+                if !pick(&self.dir, log.clone(), Control::ChooseReport)
+                    && let Some(log) = &log
+                {
+                    log.control(Control::ChooseReport, Disposition::Blocked);
+                }
             }
         });
         let mut browse = None;
@@ -1936,8 +2018,11 @@ impl Launch {
             if let Some(log) = &log {
                 log.control(Control::BrowseLegacyReports, Disposition::Accepted);
             }
-            let path = pick(dir);
-            self.picked(path, log.as_ref(), Control::BrowseLegacyReports);
+            if !pick(dir, log.clone(), Control::BrowseLegacyReports)
+                && let Some(log) = &log
+            {
+                log.control(Control::BrowseLegacyReports, Disposition::Blocked);
+            }
         }
         if let Some(path) = &self.report {
             ui.add_space(SPACE_16);
@@ -2016,27 +2101,6 @@ impl Launch {
         }
         mode
     }
-}
-
-fn open_report_dialog(dir: &Path) -> Option<PathBuf> {
-    if cfg!(test) {
-        return None;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        use crate::macos_dialog::Dialog;
-        if std::fs::create_dir_all(dir).is_ok()
-            && let Ok(dir) = dir.canonicalize()
-        {
-            return Dialog::OpenIn(dir).select();
-        }
-        Dialog::Open.select()
-    }
-    #[cfg(not(target_os = "macos"))]
-    rfd::FileDialog::new()
-        .set_directory(dir)
-        .add_filter("Rig Check reports", &["txt"])
-        .pick_file()
 }
 
 type StartRun = Arc<dyn Fn(Mode, Option<Plan>, ChannelOperator) + Send + Sync>;

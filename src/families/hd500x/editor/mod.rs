@@ -210,7 +210,7 @@ impl HdEditor {
 
     pub(super) fn show_hd_panel(&mut self, services: &mut EditorServices<'_>, ui: &mut egui::Ui) {
         if let Some(input) = self.hd_button(ui, "load-hd-file", "Open HD Edit file…") {
-            self.open_hd_file(services, input);
+            self.open_hd_file(ui.ctx(), services, input);
         }
         let selected_enable = self.hd_selected.and_then(|index| {
             let slot = pod_preset::HdFxSlot::new(self.hd_effect_slot).ok()?;
@@ -365,7 +365,13 @@ impl HdEditor {
             .filter(|&index| self.hd_library.file(index).is_some())
             && let Some(input) = self.hd_button(ui, "save-hd-copy", "Save HD file copy…")
         {
-            self.save_hd_file(services, Some(index), Hd500xFileCommand::SaveCopy, input);
+            self.save_hd_file(
+                ui.ctx(),
+                services,
+                Some(index),
+                Hd500xFileCommand::SaveCopy,
+                input,
+            );
         }
 
         ui.separator();
@@ -667,14 +673,13 @@ impl HdEditor {
             self.record_hd(input, Hd500xIntent::KeepEditing, Disposition::Cancelled);
             services.close = CloseResult::Cancelled;
         } else if let Some(input) = save_continue {
-            if self.save_hd_file(
+            self.save_hd_file(
+                ui.ctx(),
                 services,
                 Some(index),
                 Hd500xFileCommand::SaveAndClose,
                 input,
-            ) {
-                services.finish_close_if(!self.hd_close_remaining(services));
-            }
+            );
         } else if let Some(input) = discard {
             services.defer_discard::<Self>(
                 egui::Id::new(("hd-close-file", index)),
@@ -2174,11 +2179,20 @@ impl HdEditor {
     }
 
     #[cfg(test)]
-    pub(super) fn load_hd_editor_file(&mut self, services: &mut EditorServices<'_>) {
-        self.open_hd_file(services, WidgetInput::Other);
+    pub(super) fn load_hd_editor_file(
+        &mut self,
+        ctx: &egui::Context,
+        services: &mut EditorServices<'_>,
+    ) {
+        self.open_hd_file(ctx, services, WidgetInput::Other);
     }
 
-    fn open_hd_file(&mut self, services: &mut EditorServices<'_>, input: WidgetInput) {
+    fn open_hd_file(
+        &mut self,
+        ctx: &egui::Context,
+        services: &mut EditorServices<'_>,
+        input: WidgetInput,
+    ) {
         let command = Hd500xFileCommand::Open;
         let operation = self.log_operation();
         record_hd_file(
@@ -2188,55 +2202,86 @@ impl HdEditor {
             Hd500xFilePhase::Requested,
             Disposition::Accepted,
         );
-        let Some(path) = services.dialogs.open_pod_tone() else {
+        let completion = operation.clone();
+        let discarded = operation.clone();
+        let started = services.request_picker_with_discard::<Self>(
+            ctx,
+            crate::editor::PickRequest::OpenTone,
+            move |editor, path, _| {
+                let operation = completion;
+                let Some(path) = path else {
+                    record_hd_file(
+                        &operation,
+                        input,
+                        command,
+                        Hd500xFilePhase::Picker,
+                        Disposition::Cancelled,
+                    );
+                    editor.hd_message = "Load cancelled. No file was read.".into();
+                    return;
+                };
+                record_hd_file(
+                    &operation,
+                    input,
+                    command,
+                    Hd500xFilePhase::Picker,
+                    Disposition::Accepted,
+                );
+                let bytes =
+                    pod_preset::read_regular_hd_editor_file(pod_preset::path_facts(&path), || {
+                        pod_preset::open_regular_file(&path)
+                    });
+                let result = bytes.and_then(|bytes| {
+                    editor
+                        .import_hd_bytes(bytes)
+                        .map_err(pod_preset::ToneError::format)
+                });
+                record_hd_file(
+                    &operation,
+                    input,
+                    command,
+                    Hd500xFilePhase::Completed,
+                    if result.is_ok() {
+                        Disposition::Applied
+                    } else {
+                        Disposition::Failed
+                    },
+                );
+                operation.finished(result.is_ok());
+                if let Err(error) = result {
+                    editor.hd_message = error.detail();
+                }
+            },
+            move || {
+                record_hd_file(
+                    &discarded,
+                    input,
+                    command,
+                    Hd500xFilePhase::Picker,
+                    Disposition::Cancelled,
+                )
+            },
+        );
+        if !started {
             record_hd_file(
                 &operation,
                 input,
                 command,
                 Hd500xFilePhase::Picker,
-                Disposition::Cancelled,
+                Disposition::Blocked,
             );
-            self.hd_message = "Load cancelled. No file was read.".into();
-            return;
-        };
-        record_hd_file(
-            &operation,
-            input,
-            command,
-            Hd500xFilePhase::Picker,
-            Disposition::Accepted,
-        );
-        let bytes = pod_preset::read_regular_hd_editor_file(pod_preset::path_facts(&path), || {
-            pod_preset::open_regular_file(&path)
-        });
-        let result = bytes.and_then(|bytes| {
-            self.import_hd_bytes(bytes)
-                .map_err(pod_preset::ToneError::format)
-        });
-        record_hd_file(
-            &operation,
-            input,
-            command,
-            Hd500xFilePhase::Completed,
-            if result.is_ok() {
-                Disposition::Applied
-            } else {
-                Disposition::Failed
-            },
-        );
-        operation.finished(result.is_ok());
-        if let Err(error) = result {
-            self.hd_message = error.detail();
         }
     }
 
     #[cfg(test)]
     pub(super) fn write_hd_copy(
         &mut self,
+        ctx: &egui::Context,
         services: &mut EditorServices<'_>,
         index: usize,
     ) -> bool {
         self.save_hd_file(
+            ctx,
             services,
             Some(index),
             Hd500xFileCommand::SaveCopy,
@@ -2246,6 +2291,7 @@ impl HdEditor {
 
     fn save_hd_file(
         &mut self,
+        ctx: &egui::Context,
         services: &mut EditorServices<'_>,
         index: Option<usize>,
         command: Hd500xFileCommand,
@@ -2276,45 +2322,76 @@ impl HdEditor {
             HdEditFile::H5eb(_) => "hd-edit-bundle.5xb",
             _ => "hd-edit-preset.5xe",
         };
-        let Some(path) = services.dialogs.save_pod_tone(suggested) else {
-            record(Hd500xFilePhase::Picker, Disposition::Cancelled);
-            self.hd_message = "Save cancelled. No file was written.".into();
-            if closing {
-                services.close_save(Disposition::Cancelled);
-            }
-            return false;
-        };
-        record(Hd500xFilePhase::Picker, Disposition::Accepted);
-        let saved = match self.document.save_copy(index, &path) {
-            Ok(()) => {
-                self.hd_message = format!(
-                    "Saved a new offline copy to {}. No device operation occurred.",
-                    path.display()
+        let completed = operation.clone();
+        let discarded = operation.clone();
+        let started = services.request_picker_with_discard::<Self>(
+            ctx,
+            crate::editor::PickRequest::SaveTone {
+                name: suggested.into(),
+            },
+            move |editor, path, services| {
+                let record = |phase, disposition| {
+                    record_hd_file(&completed, input, command, phase, disposition)
+                };
+                let Some(path) = path else {
+                    record(Hd500xFilePhase::Picker, Disposition::Cancelled);
+                    editor.hd_message = "Save cancelled. No file was written.".into();
+                    if closing {
+                        services.close_save(Disposition::Cancelled);
+                    }
+                    return;
+                };
+                record(Hd500xFilePhase::Picker, Disposition::Accepted);
+                let saved = match editor.document.save_copy(index, &path) {
+                    Ok(()) => {
+                        editor.hd_message = format!(
+                            "Saved a new offline copy to {}. No device operation occurred.",
+                            path.display()
+                        );
+                        true
+                    }
+                    Err(error) => {
+                        editor.hd_message = error;
+                        false
+                    }
+                };
+                record(
+                    Hd500xFilePhase::Completed,
+                    if saved {
+                        Disposition::Applied
+                    } else {
+                        Disposition::Failed
+                    },
                 );
-                true
-            }
-            Err(error) => {
-                self.hd_message = error;
-                false
-            }
-        };
-        record(
-            Hd500xFilePhase::Completed,
-            if saved {
-                Disposition::Applied
-            } else {
-                Disposition::Failed
+                completed.finished(saved);
+                if closing {
+                    services.close_save(if saved {
+                        Disposition::Applied
+                    } else {
+                        Disposition::Failed
+                    });
+                    if saved {
+                        services.finish_close_if(!editor.hd_close_remaining(services));
+                    }
+                }
+            },
+            move || {
+                record_hd_file(
+                    &discarded,
+                    input,
+                    command,
+                    Hd500xFilePhase::Picker,
+                    Disposition::Cancelled,
+                )
             },
         );
-        operation.finished(saved);
-        if closing {
-            services.close_save(if saved {
-                Disposition::Applied
-            } else {
-                Disposition::Failed
-            });
+        if !started {
+            record(Hd500xFilePhase::Picker, Disposition::Blocked);
+            if closing {
+                services.close_save(Disposition::Blocked);
+            }
         }
-        saved
+        started
     }
 }
 
@@ -2358,10 +2435,11 @@ impl FamilyTab for HdEditor {
             .clicked()
             .then_some(variax_workbench::session_log::ShellAction::SaveCopy)
     }
-    fn save_copy(&mut self, _ctx: &egui::Context, services: &mut EditorServices<'_>) {
+    fn save_copy(&mut self, ctx: &egui::Context, services: &mut EditorServices<'_>) {
         // The shell records the provenance and distinguishes Save from Save As.
         // Both dispatch the same offline copy operation here.
         self.save_hd_file(
+            ctx,
             services,
             self.hd_selected,
             Hd500xFileCommand::SaveCopy,
