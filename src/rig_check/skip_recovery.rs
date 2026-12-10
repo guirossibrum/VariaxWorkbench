@@ -95,7 +95,7 @@ pub(super) fn eligible(
         return Err("A store outcome is unknown. Further recovery checks are stopped.".into());
     }
     if history().any(|rec| {
-        (catalogue::step(rec.id).is_some_and(|s| s.risk == Risk::Live)
+        (catalogue::step(rec.id).is_some_and(Step::automated_live)
             || matches!(
                 rec.id,
                 StepId(1, 2) | StepId(3, 4 | 5) | StepId(6, 1) | StepId(7, 1 | 3)
@@ -117,8 +117,8 @@ pub(super) fn eligible(
     // Recovery must not silently redefine a snapshot used by an executed
     // later check. A live action must still be in its original device order.
     let last_device_step =
-        matches!(id, StepId(2, 1 | 2) | StepId(3, 1..=3)) || step.risk == Risk::Live;
-    if step.risk == Risk::Live
+        matches!(id, StepId(2, 1 | 2) | StepId(3, 1..=3)) || step.automated_live();
+    if !step.allowed_after_failure()
         && (data.read_only || history().any(|rec| matches!(rec.outcome, Outcome::Failed(_))))
     {
         return Err("The run is read-only after a safety failure.".into());
