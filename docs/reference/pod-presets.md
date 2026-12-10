@@ -26,7 +26,7 @@ PODxt Live drafts with a warning ([#605](https://github.com/guirossibrum/VariaxW
 Bass tones inside `.l6c` and `.vwb` collections remain refused: the original
 translates a selected member and warns that the source collection is unchanged;
 that workflow is tracked on [#608](https://github.com/guirossibrum/VariaxWorkbench/issues/608).
-Legacy-version repairs remain pending ([#606](https://github.com/guirossibrum/VariaxWorkbench/issues/606)).
+The four explicit legacy repair rules are implemented and checked against Line 6 Edit 3.06 on synthetic examples, but are **not yet applied on open**. In `L6TonePatcher.TranslatePatch` order: `FixVariaxParams_L6E_Pre_2_10_2` converts eight Variax controls for Line 6 Edit files older than 2.10.2; `FixOldBPxt` moves two Bass parameters for unknown or Line 6 Edit creators older than 2.10; `FixSharcToneReverb_L6E_Pre_2_12_12` exchanges reverb values before 2.12.12; and `FixSharcToneNoiseGate_L6E_Pre_2_09_09` repairs gate parameters before 2.09.09. The latter three accept unknown or Line 6 Edit creators and all apply to Sharc targets. `GetSetAllParams` target-map normalization and creator overwrite remain pending before the pipeline can be wired ([#606](https://github.com/guirossibrum/VariaxWorkbench/issues/606)).
 An original X3 file fixture has not been established.
 Other librarian actions and their prompts/order remain outside this slice and
 are tracked by [#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573).

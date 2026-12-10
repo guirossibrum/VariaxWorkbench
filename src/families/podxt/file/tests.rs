@@ -103,15 +103,15 @@ fn swap_settings_replaces_only_models_and_preserves_opaque_iff_data() {
 
 #[cfg(test)]
 #[derive(Clone, Copy)]
-struct BuiltModel<'a> {
-    slot: u32,
-    model_id: u32,
-    tail: &'a [u8],
-    parameters: &'a [&'a [u8]],
+pub(super) struct BuiltModel<'a> {
+    pub(super) slot: u32,
+    pub(super) model_id: u32,
+    pub(super) tail: &'a [u8],
+    pub(super) parameters: &'a [&'a [u8]],
 }
 
 #[cfg(test)]
-fn custom_tone(kind: ContainerKind, models: &[BuiltModel<'_>]) -> Vec<u8> {
+pub(super) fn custom_tone(kind: ContainerKind, models: &[BuiltModel<'_>]) -> Vec<u8> {
     custom_tone_with_pinf_len(kind, models, 80)
 }
 
@@ -11837,6 +11837,33 @@ fn table_metadata_has_original_tag_bytes_and_preserves_unknown_chunks() {
     let before = tone.clone();
     assert!(tone.set_metadata(PodMetadata::Notes, "Invalid\0").is_err());
     assert_eq!(tone, before);
+}
+
+#[test]
+fn creator_metadata_reads_synthetic_unicode_tags_without_changing_file() {
+    let original = table_test_tone().as_bytes().to_vec();
+    let mut bytes = original.clone();
+    let mut body = b"UNFO".to_vec();
+    for (tag, value) in [(b"IAPP", "Line 6 Edit"), (b"IAPV", "2.09.08")] {
+        let encoded: Vec<_> = value.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        body.extend(super::iff_edit::iff_chunk(tag, &encoded));
+    }
+    bytes.extend(super::iff_edit::iff_chunk(b"LIST", &body));
+    let len = (bytes.len() - 8) as u32;
+    bytes[4..8].copy_from_slice(&len.to_be_bytes());
+    let tone = PodTone::parse(bytes.clone()).unwrap();
+    assert_eq!(
+        tone.creator_metadata().unwrap(),
+        (Some("Line 6 Edit".into()), Some("2.09.08".into()))
+    );
+    assert_eq!(tone.as_bytes(), bytes);
+    assert_eq!(
+        PodTone::parse(original)
+            .unwrap()
+            .creator_metadata()
+            .unwrap(),
+        (None, None)
+    );
 }
 
 #[test]
