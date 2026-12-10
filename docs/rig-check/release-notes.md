@@ -2,7 +2,7 @@
 
 Rig Check walks you through tests of a PODxt Live and Variax rig one
 explained, confirmed step at a time and writes a text report. Catalogue:
-[catalogue](catalogue.md) (version 1.6) and [device-message coverage](coverage.md).
+[catalogue](catalogue.md) (version 1.7) and [device-message coverage](coverage.md).
 The macOS app uses direct USB without a Line 6 MIDI driver.
 
 ## Release (0.9.0, catalogue 1.5)

@@ -19,7 +19,7 @@ struct Hint {
 const HINTS: &[Hint] = &[
     Hint {
         signs: Signs::PodxtChannelNoReply,
-        text: "Choose Repeat this step. A successful read clears this failure. If you continue now, later edits and saves stay blocked.",
+        text: "You may repeat this read. After a failure, later sound-changing checks and saves stay blocked for this run.",
     },
     Hint {
         signs: Signs::Fragments(&[

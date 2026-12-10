@@ -755,6 +755,41 @@ mod tests {
     }
 
     #[test]
+    fn failed_guided_check_makes_the_guard_read_only_with_unsaved_starting_edits() {
+        let rig = SimRig::shared(Faults::default());
+        {
+            let mut model = rig.borrow_mut();
+            let channel = model.podxt.channel.unwrap() as usize;
+            model.podxt.stored[channel][32 + 15] = 75;
+            model.podxt.playing[32 + 15] = 61;
+            model.variax.active[2] ^= 1;
+            let mut image = line6_devices::family::variax::procedures::pack(&model.variax.active);
+            line6_devices::family::variax::procedures::set_firmware_checksum(&mut image);
+            model.variax.active = crate::rig_check::procedures::unpack_program(&image);
+        }
+        let changed = rig.clone();
+        let mut person = Script::run_all();
+        person.different = Some((StepId(7, 3), "unexpected display".into()));
+        person.on_card = Some(Box::new(move |id| {
+            if id == RIG_GUARD {
+                changed.borrow_mut().podxt.playing[32 + 15] = 50;
+            }
+        }));
+        let mut port = crate::rig_check::port::PracticePort::new(rig);
+        let (run, _) = run_on(&mut port, &mut person, &mut NoReport, RunData::default());
+        assert!(matches!(run.step(StepId(7, 3)).outcome, Outcome::Failed(_)));
+        let guard = run.step(RIG_GUARD);
+        assert!(matches!(guard.outcome, Outcome::Failed(_)));
+        assert!(
+            !guard.messages.iter().any(|line| line.contains("OUT c0")
+                || line.contains("OUT f0 00 01 0c 07 00 43")
+                || line.contains("OUT f0 00 01 0c 03 74")),
+            "{:?}",
+            guard.messages
+        );
+    }
+
+    #[test]
     fn stop_at_any_step_leaves_the_rig_at_its_start() {
         for &stop in RUN_ORDER.iter().filter(|id| **id != RIG_GUARD) {
             for during in [false, true] {
