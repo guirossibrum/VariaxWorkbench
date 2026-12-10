@@ -81,7 +81,7 @@ fn open_podxt_link<'rig>(
 
 /// Keep the selected Linux PODxt link under its lease for the Live callback.
 pub(super) fn with_podxt_live<T>(
-    rig: &DeviceLock,
+    rig: &std::sync::Arc<DeviceLock>,
     location: &Location,
     trace: &Trace,
     session: impl FnOnce(&super::super::workflow::podxt_live::LiveHandle) -> Result<T, Failure>,

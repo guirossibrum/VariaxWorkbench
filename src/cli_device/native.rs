@@ -61,7 +61,7 @@ impl Drop for Cancellation {
 }
 
 pub(super) struct NativeLease {
-    rig: DeviceLock,
+    rig: std::sync::Arc<DeviceLock>,
     _cancellation: Option<Cancellation>,
 }
 
@@ -84,7 +84,7 @@ impl Backend for Native {
         let cancellation = Cancellation::install()?;
         let rig = DeviceLock::acquire().map_err(|error| Failure::refused(error.to_string()))?;
         Ok(NativeLease {
-            rig,
+            rig: std::sync::Arc::new(rig),
             _cancellation: Some(cancellation),
         })
     }
@@ -126,7 +126,7 @@ impl Backend for Native {
             }
         })?;
         Ok(NativeLease {
-            rig,
+            rig: std::sync::Arc::new(rig),
             _cancellation: None,
         })
     }
@@ -178,7 +178,6 @@ impl Backend for Native {
         adapter::verify_guitar(lease, location, trace)
     }
 
-    #[cfg(target_os = "linux")]
     fn with_podxt_live<T>(
         &self,
         lease: &NativeLease,

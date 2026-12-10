@@ -21,8 +21,8 @@ pub(in crate::cli_device) struct Playing {
 }
 
 /// Acquire the same discovered attachment and rig lease used by one-shot work,
-/// and keep them for one Linux Live input session.
-#[cfg(all(feature = "usb", target_os = "linux"))]
+/// and keep them for one Live input session.
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
 pub(in crate::cli_device) fn with_live_session<B: Backend, T>(
     unit: Option<&str>,
     trace: &Trace,
@@ -53,7 +53,7 @@ pub(in crate::cli_device) fn with_live_session<B: Backend, T>(
     .map_err(Failure::refused)?
 }
 
-#[cfg(all(feature = "usb", target_os = "linux"))]
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
 pub(in crate::cli_device) fn accept_live_initial(
     editor: &mut EditSession,
     location: Location,
@@ -75,7 +75,7 @@ pub(in crate::cli_device) fn accept_live_initial(
     format!("{channel}: playing tone read. PODxt session is in Live mode.")
 }
 
-#[cfg(all(feature = "usb", target_os = "linux"))]
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
 pub(in crate::cli_device) fn verify_live_reattachment(
     editor: &mut EditSession,
     location: &Location,
@@ -105,7 +105,7 @@ pub(in crate::cli_device) fn verify_live_reattachment(
 }
 
 /// Apply Follow events that do not require a notification-driven device read.
-#[cfg(all(feature = "usb", target_os = "linux"))]
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
 pub(in crate::cli_device) fn apply_live_follow(
     editor: &mut EditSession,
     notice: podxt::FollowNotice,
@@ -113,7 +113,7 @@ pub(in crate::cli_device) fn apply_live_follow(
     apply_live_update(editor, notice.update()?)
 }
 
-#[cfg(all(feature = "usb", target_os = "linux"))]
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
 pub(in crate::cli_device) fn apply_live_update(
     editor: &mut EditSession,
     update: podxt::ReadUpdate,
@@ -193,7 +193,7 @@ pub(in crate::cli_device) fn apply_live_update(
     }
 }
 
-#[cfg(all(feature = "usb", target_os = "linux"))]
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
 pub(in crate::cli_device) fn prepare_live_direct(
     editor: &EditSession,
     send: Send<'_>,
@@ -230,7 +230,7 @@ pub(in crate::cli_device) fn prepare_live_direct(
     Ok((before, transaction))
 }
 
-#[cfg(all(feature = "usb", target_os = "linux"))]
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
 pub(in crate::cli_device) fn accept_live_direct(
     editor: &mut EditSession,
     send: Send<'_>,

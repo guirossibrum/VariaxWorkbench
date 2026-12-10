@@ -33,7 +33,7 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 
 - [ ] [#448](https://github.com/guirossibrum/VariaxWorkbench/issues/448) awaits the owner’s Linux verification of Undo, Redo and Revert in the Variax and PODxt editors after integration.
-- [ ] [#595](https://github.com/guirossibrum/VariaxWorkbench/issues/595) tracks the macOS retained CLI Live route; [#596](https://github.com/guirossibrum/VariaxWorkbench/issues/596) tracks moving other Linux Live commands onto the retained receiver.
+- [ ] [#596](https://github.com/guirossibrum/VariaxWorkbench/issues/596) tracks moving other Live commands onto the retained receiver.
 
 - [ ] [#445](https://github.com/guirossibrum/VariaxWorkbench/issues/445) tracks native macOS checks and power-cycle and hot-plug verification. Verify automatic configuration, publication of USB interfaces 0 and 1, and ordinary PODxt Live identity with no extra interaction.
 - [ ] [#428](https://github.com/guirossibrum/VariaxWorkbench/issues/428) awaits a native Hyprland Wayland run. Switch workspaces for at least 30 seconds with the guitar connected and verify that Workbench stays responsive and shows current Follow and status on return. Repeat the workspace and minimize checks in Rig Check practice and correlate the window records with worker progress.
@@ -98,7 +98,7 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 - [ ] [#349](https://github.com/guirossibrum/VariaxWorkbench/issues/349) tracks the first hardware verification for CLI rig check.
 - [ ] [#363](https://github.com/guirossibrum/VariaxWorkbench/issues/363) tracks the first hardware verification for CLI Variax Follow, PODxt Live Follow and PODxt tuner runs.
 - [ ] [#413](https://github.com/guirossibrum/VariaxWorkbench/issues/413) tracks hardware verification after the build 722 follow-ups. [#418](https://github.com/guirossibrum/VariaxWorkbench/issues/418) supplies the held receiver on routes that still open for each tuner run.
-- [ ] [#317](https://github.com/guirossibrum/VariaxWorkbench/issues/317) Owner desktop acceptance of queued PODxt Live Undo and cancellation remains open. [#556](https://github.com/guirossibrum/VariaxWorkbench/issues/556) tracks the unavailable interactive CLI queue and cancellation; the owner approved temporary exemptions for requesting and canceling Undo during an in-flight send until that work lands.
+- [ ] [#317](https://github.com/guirossibrum/VariaxWorkbench/issues/317) Owner desktop acceptance of queued PODxt Live Undo and cancellation remains open. The Linux and macOS CLI support the interactive queue and cancellation; physical verification remains pending.
 - [ ] [#314](https://github.com/guirossibrum/VariaxWorkbench/issues/314) Native verification covers the tuner shortcut, polling, manual stop and physical off. Physical-on auto-open stays disabled under the pedal-started-session rule.
 - [ ] [#437](https://github.com/guirossibrum/VariaxWorkbench/issues/437) tracks the first hardware verification for macOS Variax Device Check library backup and verification on the rig.
 - [ ] [#355](https://github.com/guirossibrum/VariaxWorkbench/issues/355) tracks the first hardware verification for CLI PODxt tone read and Variax and PODxt Device Check backups.
