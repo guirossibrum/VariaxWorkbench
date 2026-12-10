@@ -543,14 +543,18 @@ impl LockerDrafts {
         if bank == BankKind::AmpSetups || sources.iter().any(|source| source.kind() != bank) {
             return Err("Only tones or FX setups in the same bank can be reordered.".into());
         }
-        let positions: std::collections::BTreeSet<_> =
-            sources.iter().map(|slot| slot.index()).collect();
+        let mut positions = std::collections::BTreeSet::new();
+        let selected: Vec<_> = sources
+            .iter()
+            .map(|slot| slot.index())
+            .filter(|index| positions.insert(*index))
+            .collect();
         let boundary = target.index() + u16::from(after);
         let start = usize::from(boundary) - positions.range(..boundary).count();
         let mut order: Vec<_> = (0..bank.size())
             .filter(|position| !positions.contains(position))
             .collect();
-        order.splice(start..start, positions);
+        order.splice(start..start, selected);
         let mut next = self.candidate();
         for (destination, source) in (0..bank.size()).zip(order) {
             if source != destination {

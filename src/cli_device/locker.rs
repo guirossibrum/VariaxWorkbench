@@ -35,9 +35,9 @@ pub const HELP: &str = "PODxt Tone Locker in an editor session (podxt device-loc
   stage-clipboard SLOT...                  Stage into the first selected slot
   drop-file PATH SLOT                      Stage a tone file at a destination
   drop-device SOURCE DESTINATION           Stage a swap between slots
-  drop-device-group DESTINATION SOURCE...  Swap with successive destination slots
+  drop-device-group DESTINATION SOURCE...  Swap in source-selection order
   drop-device-reorder before|after DESTINATION SOURCE...
-  drop-device-copy DESTINATION SOURCE...   Copy into successive destination slots
+  drop-device-copy DESTINATION SOURCE...   Copy in source-selection order
   drop-browser-tones PATH SLOT BANK:TONE...
   drop-browser-banks PATH BANK SOURCE_BANK...
                                            Stage a grouped browser drop
@@ -320,9 +320,19 @@ impl Locker {
                     self.idle()?;
                     let dest = self.slot(dest)?;
                     if cmd == "drop-file" {
-                        self.stage(dest, &file_tone(label)?)
+                        self.staging.stage_locker_patch_marked(
+                            dest,
+                            &file_tone(label)?,
+                            &self.library,
+                        )?;
+                        Ok(format!(
+                            "{} reviewed. {} staged.\n",
+                            dest.slot_name(),
+                            self.staging.slots.len()
+                        ))
                     } else {
-                        self.staging.swap(self.slot(label)?, dest, &self.library)?;
+                        self.staging
+                            .swap_group(&[self.slot(label)?], dest, &self.library)?;
                         Ok("Swapped slots in the staged library.\n".into())
                     }
                 })();
@@ -339,8 +349,8 @@ impl Locker {
                         .iter()
                         .map(|slot| self.slot(slot))
                         .collect::<Result<Vec<_>, _>>()?;
-                    sources.sort_by_key(|slot| slot.address());
-                    sources.dedup();
+                    let mut seen = std::collections::BTreeSet::new();
+                    sources.retain(|slot| seen.insert(slot.address()));
                     self.staging.swap_group(&sources, target, &self.library)
                 })();
                 trace.podxt_drop(direction, INPUT, outcome(&result));
@@ -369,8 +379,8 @@ impl Locker {
                         .iter()
                         .map(|slot| self.slot(slot))
                         .collect::<Result<Vec<_>, _>>()?;
-                    sources.sort_by_key(|slot| slot.address());
-                    sources.dedup();
+                    let mut seen = std::collections::BTreeSet::new();
+                    sources.retain(|slot| seen.insert(slot.address()));
                     if let Some(edge) = edge {
                         self.staging
                             .reorder_group(&sources, target, edge == "after", &self.library)

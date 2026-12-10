@@ -31,6 +31,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- PODxt in-tree grouped drag swap, insertion and copy preserve selection order; identical valid swaps and file drops mark slots unsynchronized. Offline fake-snapshot GUI and CLI coverage performs no device sends ([#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573)).
+
 - PODxt device-tree clipboard copy and paste use the first selected slot, including multi-selection, and mark an identical pasted slot unsynchronized; fake snapshots and CLI tests verify no device send ([#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573)).
 
 - The PODxt file browser and CLI can create folders, rename without replacement, and request confirmed system Trash for selected items; fake Trash checks cover ordered multi-selection and per-folder decisions without deleting user files ([#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573)).
