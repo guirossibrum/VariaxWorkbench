@@ -845,6 +845,16 @@ impl Document for Draft {
 
     fn save(&mut self, destination: Option<&Path>) -> Result<(), String> {
         let Some(path) = destination else {
+            if self.named_file
+                && let Some(bundle) = &mut self.bundle
+            {
+                return variax_workbench::pod_preset::save_open_podxt_draft_bundle(
+                    &mut self.library,
+                    bundle,
+                    &self.source,
+                )
+                .map_err(|error| error.detail());
+            }
             return self.save_named_tone(false);
         };
         let index = self.selected.unwrap_or(0);

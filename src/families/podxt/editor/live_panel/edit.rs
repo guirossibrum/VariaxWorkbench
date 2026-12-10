@@ -1001,6 +1001,19 @@ impl LiveEditor {
         self.session.is_some() && !self.playing_unverified()
     }
 
+    pub(super) fn already_playing(&self, slot: Location) -> bool {
+        self.recall_ready()
+            && !self.reply_pending.load(Ordering::Acquire)
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|active| active.current.channel == slot)
+            && !matches!(
+                self.playing_draft_status(slot),
+                Some(PlayingDraftStatus::Differs | PlayingDraftStatus::Unverified)
+            )
+    }
+
     pub(super) fn playing_unverified(&self) -> bool {
         self.needs_get
     }

@@ -1,11 +1,11 @@
-//! Per-step owner approvals for real devices.
+//! Owner-controlled per-step availability for real devices.
 //! Switch reason: Rig Check device and guided steps were released on 2026-11-25 (#267).
 //!
-//! The owner released device and guided steps for the first real run
-//! (2026-11-25, #267). Audio stays closed. Each step also requires open
-//! hardware gates and the person's Run choice. Saves require every applicable
-//! earlier step to pass and a separate typed confirmation. Practice uses only
-//! simulated devices.
+//! The owner released device and guided steps in #267. Under #449, community
+//! members with supported equipment may use the test cards with the project's
+//! disclaimer. Audio remains unavailable. Each step also requires open gates
+//! and the person's Run choice; saves require every applicable earlier step to
+//! pass and a separate typed confirmation. Practice uses simulated devices.
 
 use super::catalogue::{self, StepId};
 use crate::hardware_gates::{self, Gate};

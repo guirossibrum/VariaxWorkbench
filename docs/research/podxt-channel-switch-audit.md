@@ -35,8 +35,7 @@ applies to every Live channel click. Line 6 Edit 3.06 uses
 `L6Editor.SetCurrentPatch` → `SendEditBufferOrPC` → `ChangeDeviceProgram`
 to send one Program Change before Swing paints the selected local tone.
 
-Workbench serializes accepted clicks FIFO and sends one Program Change per
-click, including a reselect of the playing channel. The worker uses the
+Workbench serializes accepted clicks FIFO. Under the [#583 owner decision](https://github.com/guirossibrum/VariaxWorkbench/issues/583), a click on the verified playing channel sends nothing when its displayed draft is already playing. An unverified channel or a retained draft that differs from the playing tone follows the existing selection path. Other clean selections send one Program Change. The worker uses the
 verified attachment and rig lease and publishes the local saved copy after
 the send. It sends no pre-switch globals, pack queries, or tone reads. A
 missing local copy gets one addressed read after Program Change and enters

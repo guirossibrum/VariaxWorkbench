@@ -645,7 +645,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_vdi_attempt_can_be_repeated_and_the_pass_unblocks_saves() {
+    fn a_failed_vdi_attempt_cannot_be_repeated_and_blocks_saves() {
         use crate::rig_check::run_on;
         let id = StepId(6, 1);
         let rig = SimRig::shared(Faults::default());
@@ -668,19 +668,17 @@ mod tests {
             }
         }));
         let (run, _) = run_on(&mut port, &mut script, &mut NoReport, RunData::default());
-        assert_eq!(run.prior_attempts.len(), 1);
-        assert_eq!(run.prior_attempts[0].id, id);
-        assert_eq!(run.prior_attempts[0].attempt, Some(1));
+        assert!(run.prior_attempts.is_empty());
         assert!(matches!(
-            &run.prior_attempts[0].outcome,
+            &run.step(id).outcome,
             Outcome::Failed(error) if error.contains("different identity than in step 3.1")
         ));
-        assert!(run.step(id).outcome.passed());
-        assert_eq!(run.step(id).attempt, Some(2));
-        assert!(run.step(StepId(5, 1)).outcome.passed());
-        assert!(
-            crate::rig_check::report::render_plain(&run, "practice").contains("EARLIER ATTEMPTS")
-        );
+        assert!(!run.step(id).can_repeat());
+        assert_eq!(run.step(id).attempt, Some(1));
+        assert!(matches!(
+            run.step(StepId(5, 1)).outcome,
+            Outcome::SkippedNeeds(_)
+        ));
     }
 
     #[test]

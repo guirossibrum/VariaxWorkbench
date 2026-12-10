@@ -101,11 +101,20 @@ pub(super) fn drag_start(response: &egui::Response, action: PodxtAction) {
 
 pub(super) trait PodxtClick {
     fn podxt_command(&self, action: PodxtAction) -> Option<CommandLog>;
+    fn podxt_double_command(&self, action: PodxtAction) -> Option<CommandLog>;
     fn podxt_clicked(&self, action: PodxtAction) -> bool;
     fn podxt_cancelled(&self, action: PodxtAction) -> bool;
 }
 
 impl PodxtClick for egui::Response {
+    fn podxt_double_command(&self, action: PodxtAction) -> Option<CommandLog> {
+        self.double_clicked().then(|| {
+            let log = CommandLog::begin(&self.ctx, action).with_input(PodxtCommandInput::Pointer);
+            log.record(Disposition::Accepted);
+            log
+        })
+    }
+
     fn podxt_command(&self, action: PodxtAction) -> Option<CommandLog> {
         click_input(self).map(|input| {
             let log = CommandLog::begin(&self.ctx, action).with_input(input.into());

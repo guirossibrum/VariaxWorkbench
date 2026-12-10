@@ -687,14 +687,12 @@ impl FileBrowser {
             return document;
         }
         let mut open_document = None;
-        ui.strong("Files");
         if let Some(log) = ui
-            .button(if self.sort_by_type {
-                "Sort by name"
-            } else {
-                "Sort by type"
-            })
-            .podxt_command(PodxtAction::SortLockerFiles)
+            .add(
+                egui::Label::new(egui::RichText::new("Files").strong()).sense(egui::Sense::click()),
+            )
+            .on_hover_text("Double-click to switch between sorting by name and type.")
+            .podxt_double_command(PodxtAction::SortLockerFiles)
         {
             self.sort_by_type = !self.sort_by_type;
             let result = self.refresh_files();
