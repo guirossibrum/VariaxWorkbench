@@ -18,7 +18,7 @@ type Exchange = (Vec<u8>, Option<Vec<u8>>);
 
 mod podxt_diagnostics;
 mod podxt_edits;
-#[cfg(all(feature = "usb", target_os = "linux"))]
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
 mod podxt_retained;
 mod podxt_review;
 mod podxt_sessions;

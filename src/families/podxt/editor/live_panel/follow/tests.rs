@@ -308,8 +308,34 @@ fn ordered_physical_save_waits_and_refreshes_the_addressed_name() {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
-fn ordered_save_during_guitar_check_waits_then_clears_matching_draft() {
-    use line6_devices::session::{Link, Path};
+fn ordered_save_during_guitar_foreground_waits_then_clears_matching_draft() {
+    use line6_devices::{
+        gate::{GatePolicy, Operation},
+        session::{Link, Path, Quiet, Session},
+    };
+    struct AllowEdit;
+    impl GatePolicy for AllowEdit {
+        fn allows(&self, _: Operation) -> bool {
+            true
+        }
+    }
+    struct GuitarWire<'a>(&'a std::sync::Mutex<Vec<Vec<u8>>>);
+    impl Link for GuitarWire<'_> {
+        fn path(&self) -> Path {
+            Path::VariaxViaPodxt
+        }
+        fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+            self.0.lock().unwrap().push(bytes.to_vec());
+            Ok(())
+        }
+        fn read(&mut self, _: Duration) -> Result<Option<Vec<u8>>, String> {
+            Ok(None)
+        }
+        fn elapsed(&self) -> Duration {
+            Duration::ZERO
+        }
+        fn pause(&mut self, _: Duration) {}
+    }
     struct Gated<'a> {
         inner: FakeLink<'a>,
         active: &'a AtomicBool,
@@ -357,6 +383,7 @@ fn ordered_save_during_guitar_check_waits_then_clears_matching_draft() {
     let pending = Arc::clone(&panel.editor.reply_pending);
     let stop = AtomicBool::new(false);
     let active = AtomicBool::new(false);
+    let guitar_writes = std::sync::Mutex::new(Vec::new());
     let writes = std::sync::atomic::AtomicUsize::new(0);
     std::thread::scope(|scope| {
         let receiver = scope.spawn(|| {
@@ -386,6 +413,14 @@ fn ordered_save_during_guitar_check_waits_then_clears_matching_draft() {
                 },
                 detection::ordered::Companion {
                     serve: |cancelled: &dyn Fn() -> bool| {
+                        let mut wire = GuitarWire(&guitar_writes);
+                        let mut quiet = Quiet;
+                        let mut session = Session::new(&mut wire, &AllowEdit, &mut quiet);
+                        variax_workbench::variax_live_buffer::send_tone_connected(
+                            &mut session,
+                            0.5,
+                            cancelled,
+                        )?;
                         active.store(true, Ordering::Release);
                         while !cancelled() {
                             std::thread::yield_now();
@@ -418,6 +453,7 @@ fn ordered_save_during_guitar_check_waits_then_clears_matching_draft() {
             std::thread::yield_now();
         }
         assert!(active.load(Ordering::Acquire));
+        assert_eq!(*guitar_writes.lock().unwrap(), [vec![0xb0, 79, 63]]);
         let at = panel.follow_notices.front().unwrap().0;
         let due = at + Duration::from_millis(2500);
         panel.poll_follow_at(&ctx, due - Duration::from_millis(1));

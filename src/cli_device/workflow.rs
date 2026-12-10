@@ -1,5 +1,5 @@
 pub(super) mod podxt_edit;
-#[cfg(all(feature = "usb", target_os = "linux"))]
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
 pub(in crate::cli_device) mod podxt_live;
 pub(super) mod podxt_session;
 
@@ -126,7 +126,7 @@ pub(super) trait Backend {
     fn backup_preferences(&self) -> Option<crate::variax_library::LibraryPreferences> {
         None
     }
-    #[cfg(all(feature = "usb", target_os = "linux"))]
+    #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
     fn with_podxt_live<T>(
         &self,
         _lease: &Self::Lease,
@@ -654,7 +654,7 @@ pub(super) fn run<B: Backend>(
                             "device edit-session podxt",
                         ]);
                     }
-                    #[cfg(all(feature = "usb", target_os = "linux"))]
+                    #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
                     if !is_pod {
                         use crate::variax_device_sync::Action as SyncAction;
                         for (action, commands) in [

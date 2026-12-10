@@ -567,6 +567,7 @@ impl Follow {
                     .companion
                     .as_ref()
                     .and_then(|companion| companion.presence_gate()),
+                attachment.companion.clone(),
             )),
             #[cfg(test)]
             held_fixture: self.held_fixture,

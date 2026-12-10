@@ -3,7 +3,7 @@ use super::transfer::Transfer;
 use super::{
     Completion, Gap, Ingress, InterruptBackend, QUARANTINED, ROUTE, Receiver, interrupt_fact,
 };
-use crate::device_lock::FollowDeviceLock;
+use crate::device_lock::{DeviceLock, FollowDeviceLock};
 use crate::session::{Boundary, Link, Outcome, Path, Receive};
 use crate::transport::usb::UsbInterfaceLink;
 use rusb::{UsbContext, ffi};
@@ -18,9 +18,54 @@ pub struct PodxtInterruptLink {
     receiver: Receiver<NativeBackend>,
 }
 
+enum InterruptLease {
+    Follow(Arc<FollowDeviceLock<'static>>),
+    Foreground(Arc<DeviceLock>),
+}
+
+impl InterruptLease {
+    fn cleanup_failed(&self) {
+        match self {
+            Self::Follow(lease) => lease.cleanup_failed(),
+            Self::Foreground(lease) => {
+                let _ = lease;
+            }
+        }
+    }
+}
+
 impl PodxtInterruptLink {
     pub fn open_ready(
         rig: Arc<FollowDeviceLock<'static>>,
+        registry_id: u64,
+        expected: &Attachment,
+        before_open: impl FnOnce() -> Result<(), String>,
+    ) -> Result<Self, String> {
+        Self::open_with_lease(
+            InterruptLease::Follow(rig),
+            registry_id,
+            expected,
+            before_open,
+        )
+    }
+
+    /// Hold the foreground CLI lease even if an outstanding transfer is quarantined.
+    pub fn open_foreground(
+        rig: Arc<DeviceLock>,
+        registry_id: u64,
+        expected: &Attachment,
+        before_open: impl FnOnce() -> Result<(), String>,
+    ) -> Result<Self, String> {
+        Self::open_with_lease(
+            InterruptLease::Foreground(rig),
+            registry_id,
+            expected,
+            before_open,
+        )
+    }
+
+    fn open_with_lease(
+        rig: InterruptLease,
         registry_id: u64,
         expected: &Attachment,
         before_open: impl FnOnce() -> Result<(), String>,
@@ -140,11 +185,11 @@ impl Link for PodxtInterruptLink {
 
 struct NativeBackend {
     pending: Option<Transfer>,
-    link: Option<UsbInterfaceLink<Arc<FollowDeviceLock<'static>>>>,
+    link: Option<UsbInterfaceLink<InterruptLease>>,
 }
 
 impl NativeBackend {
-    fn link(&mut self) -> &mut UsbInterfaceLink<Arc<FollowDeviceLock<'static>>> {
+    fn link(&mut self) -> &mut UsbInterfaceLink<InterruptLease> {
         self.link.as_mut().expect("PODxt USB link retained")
     }
 }

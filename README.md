@@ -87,7 +87,7 @@ Earlier captures from floating windows using test presets with device discovery 
   Preview or explicitly edit PODxt Live controls with checked read-back. Use
   `device edit-session podxt` to Apply staged controls together, restore the
   playing snapshot or discard local drafts.
-  On Linux, request or cancel a pending Undo while a direct edit is sending.
+  On Linux and macOS, request or cancel a pending Undo while a direct edit is sending.
   Stream Variax or PODxt Live Follow events and PODxt tuner samples with
   explicit consent. On Linux, reload saved Variax models and bank names
   independently into a new library copy. Use `podxt device-locker` in a session to stage, preview and queue

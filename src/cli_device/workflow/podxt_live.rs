@@ -389,6 +389,7 @@ impl Drop for StopOnDrop<'_> {
 }
 
 /// Hold a caller-owned native link and its lease through the entire callback.
+#[cfg(any(test, target_os = "linux"))]
 pub(in crate::cli_device) fn with_owned_link<L, T>(
     attachment: AttachmentKey,
     link: L,
@@ -401,6 +402,30 @@ pub(in crate::cli_device) fn with_owned_link<L, T>(
 where
     L: Link + Send,
 {
+    with_link_factory(
+        attachment,
+        move || Ok(link),
+        trace,
+        stopped,
+        revalidate,
+        finish,
+        session,
+    )
+}
+
+/// Open a native link on the receiver worker, preserving non-Send transfer ownership.
+pub(in crate::cli_device) fn with_link_factory<L, T>(
+    attachment: AttachmentKey,
+    open: impl FnOnce() -> Result<L, Failure> + Send,
+    trace: &Trace,
+    stopped: impl Fn() -> bool + Sync,
+    revalidate: impl Fn() -> Result<(), String> + Send,
+    finish: impl FnOnce(L) -> Result<(), String> + Send,
+    session: impl FnOnce(&LiveHandle) -> Result<T, Failure>,
+) -> Result<T, Failure>
+where
+    L: Link,
+{
     let ingress = Arc::new(StandaloneIngress::new(trace.clone()));
     let stop = AtomicBool::new(false);
     let cleanup_failed = AtomicBool::new(false);
@@ -412,6 +437,13 @@ where
         let cleanup_ref = &cleanup_failed;
         let stopped_ref = &stopped;
         let worker = scope.spawn(move || {
+            let link = match open() {
+                Ok(link) => link,
+                Err(error) => {
+                    cleanup_ref.store(error.state == State::CleanupFailed, Ordering::Release);
+                    return Err(error.detail);
+                }
+            };
             worker_ingress.run_verified_live(
                 &worker_attachment,
                 link,

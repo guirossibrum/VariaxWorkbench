@@ -130,6 +130,7 @@ struct Request {
     serial: u64,
     scan: Scan,
     trace: Operation,
+    started: Instant,
 }
 
 struct Running {
@@ -143,6 +144,10 @@ pub(in crate::editor) struct InventoryRefresh {
     pending: Option<Request>,
     running: Option<Running>,
     startup: Option<Operation>,
+    last_devices: Option<Vec<(super::DeviceKey, super::DeviceSupport)>>,
+    summary_started: Option<Instant>,
+    summary_scans: u64,
+    summary_max: std::time::Duration,
 }
 
 impl InventoryRefresh {
@@ -182,18 +187,13 @@ impl InventoryRefresh {
                 ConnectionOutcome::Started,
                 ConnectionReason::ConfirmedScan,
             );
-        } else {
-            trace.connection(
-                ConnectionRoute::Unspecified,
-                ConnectionStage::Scan,
-                ConnectionOutcome::Started,
-            );
         }
         self.serial += 1;
         if let Some(previous) = self.pending.replace(Request {
             serial: self.serial,
             scan,
             trace,
+            started: Instant::now(),
         }) {
             previous.record(ConnectionOutcome::Stale);
         }
@@ -248,7 +248,7 @@ impl InventoryRefresh {
                     snapshot,
                     Some(&request.trace),
                 );
-                request.record_result(&result);
+                self.record_result(&request, &result);
                 return Some((request.scan, result));
             }
             request.record(ConnectionOutcome::Stale);
@@ -264,7 +264,7 @@ impl InventoryRefresh {
                 snapshot,
                 Some(&request.trace),
             );
-            request.record_result(&result);
+            self.record_result(&request, &result);
             return Some((request.scan, result));
         }
         match service.source.start(profiles) {
@@ -277,11 +277,52 @@ impl InventoryRefresh {
                     Err(error),
                     Some(&request.trace),
                 );
-                request.record_result(&result);
+                self.record_result(&request, &result);
                 return Some((request.scan, result));
             }
         }
         None
+    }
+
+    fn record_result(
+        &mut self,
+        request: &Request,
+        result: &Result<Vec<DetectedDevice>, MetadataError>,
+    ) {
+        if result.is_err() {
+            self.last_devices = None;
+            request.record_result(result);
+            return;
+        }
+        if matches!(request.scan, Scan::Confirmed) {
+            request.record_result(result);
+            return;
+        }
+        let devices = result.as_ref().expect("checked successful scan");
+        let fingerprint: Vec<_> = devices
+            .iter()
+            .map(|device| (device.key.clone(), device.support.clone()))
+            .collect();
+        if self.last_devices.as_ref() != Some(&fingerprint) {
+            request.record_result(result);
+            self.last_devices = Some(fingerprint);
+        }
+        let now = Instant::now();
+        let start = *self.summary_started.get_or_insert(now);
+        self.summary_scans = self.summary_scans.saturating_add(1);
+        self.summary_max = self
+            .summary_max
+            .max(now.saturating_duration_since(request.started));
+        if now.saturating_duration_since(start) >= std::time::Duration::from_secs(60) {
+            request.trace.inventory_summary(
+                self.summary_scans,
+                now.saturating_duration_since(start),
+                self.summary_max,
+            );
+            self.summary_started = Some(now);
+            self.summary_scans = 0;
+            self.summary_max = std::time::Duration::ZERO;
+        }
     }
 }
 
@@ -297,5 +338,85 @@ impl Request {
             Ok(_) => ConnectionOutcome::Observed,
             Err(_) => ConnectionOutcome::Failed,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use variax_workbench::session_log::Severity;
+
+    #[test]
+    fn repeated_automatic_scans_emit_a_periodic_summary() {
+        let temp = tempfile::tempdir().unwrap();
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(temp.path().into()), Severity::Trace);
+        let trace = Operation::with_log(&log, Endpoint::Workbench);
+        let mut refresh = InventoryRefresh::default();
+        let request = Request {
+            serial: 1,
+            scan: Scan::Automatic,
+            trace,
+            started: Instant::now(),
+        };
+        for _ in 0..120 {
+            refresh.record_result(&request, &Ok(Vec::new()));
+        }
+        refresh.summary_started = Some(Instant::now() - std::time::Duration::from_secs(60));
+        refresh.record_result(&request, &Ok(Vec::new()));
+        drop(guard);
+        let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let rows: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let scans = rows
+            .iter()
+            .filter(|row| row["category"] == "connection" && row["stage"] == "scan")
+            .count();
+        assert_eq!(scans, 1);
+        let summary = rows
+            .iter()
+            .find(|row| row["category"] == "inventory_summary")
+            .unwrap();
+        assert_eq!(summary["scans"], 121);
+    }
+    #[test]
+    fn scan_errors_and_confirmed_scans_remain_visible() {
+        let temp = tempfile::tempdir().unwrap();
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(temp.path().into()), Severity::Trace);
+        let trace = Operation::with_log(&log, Endpoint::Workbench);
+        let mut refresh = InventoryRefresh::default();
+        let automatic = Request {
+            serial: 1,
+            scan: Scan::Automatic,
+            trace: trace.clone(),
+            started: Instant::now(),
+        };
+        let confirmed = Request {
+            scan: Scan::Confirmed,
+            ..automatic.clone()
+        };
+        refresh.record_result(&automatic, &Ok(Vec::new()));
+        refresh.record_result(&automatic, &Ok(Vec::new()));
+        refresh.record_result(&confirmed, &Ok(Vec::new()));
+        refresh.record_result(
+            &automatic,
+            &Err(MetadataError::Unreadable("fixture".into())),
+        );
+        refresh.record_result(&automatic, &Ok(Vec::new()));
+        drop(guard);
+        let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let rows: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let scans: Vec<_> = rows
+            .iter()
+            .filter(|row| row["category"] == "connection" && row["stage"] == "scan")
+            .collect();
+        assert_eq!(scans.len(), 4);
+        assert_eq!(scans[2]["outcome"], "failed");
     }
 }

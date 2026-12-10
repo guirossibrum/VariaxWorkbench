@@ -48,6 +48,83 @@ pub(super) fn open_link<T>(
     checked_link(link, trace, read, |mut link| link.finish())
 }
 
+/// Run the shared retained Live session on the exact macOS interrupt route.
+pub(super) fn with_podxt_live<T>(
+    rig: &std::sync::Arc<DeviceLock>,
+    location: &Location,
+    trace: &Trace,
+    session: impl FnOnce(&super::super::workflow::podxt_live::LiveHandle) -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    use crate::{
+        attachment_key::AttachmentKey,
+        hardware_gates::{Gate, run_if_unlocked},
+    };
+    use line6_devices::transport::usb::macos::{self, interrupt::PodxtInterruptLink};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    };
+    static GENERATION: AtomicU64 = AtomicU64::new(1);
+    let stopping = || super::STOP.load(Ordering::Acquire);
+    let expected = macos::Attachment {
+        path: location.path.clone(),
+        address: location.address,
+    };
+    let registry_id = location.registry_id;
+    let attachment = AttachmentKey {
+        path: location.path.clone(),
+        address: Some(location.address),
+        generation: GENERATION.fetch_add(1, Ordering::Relaxed),
+        registry_id: Some(registry_id),
+        standalone_variax: false,
+    };
+    let owned_rig = Arc::clone(rig);
+    let open_expected = expected.clone();
+    super::super::workflow::podxt_live::with_link_factory(
+        attachment,
+        move || {
+            run_if_unlocked(Gate::CurrentSettingsRead, || {
+                run_if_unlocked(Gate::OsDiscovery, || {
+                    run_if_unlocked(Gate::IdentityRequest, || {
+                        macos::activate_for_identity(
+                            &owned_rig,
+                            registry_id,
+                            &open_expected,
+                            || check_stop(&stopping),
+                        )?;
+                        let mut link = PodxtInterruptLink::open_foreground(
+                            owned_rig,
+                            registry_id,
+                            &open_expected,
+                            || check_stop(&stopping),
+                        )?;
+                        if let Err(error) = link.arm() {
+                            return match link.finish_checked() {
+                                Ok(()) => Err(error),
+                                Err(cleanup) => Err(format!("{error} Cleanup: {cleanup}")),
+                            };
+                        }
+                        Ok(link)
+                    })
+                })
+            })
+            .map_err(|detail| Failure {
+                state: if detail.contains(" Cleanup: ") {
+                    super::State::CleanupFailed
+                } else {
+                    super::State::Refused
+                },
+                detail,
+            })
+        },
+        trace,
+        stopping,
+        move || macos::verify_ready_generation(registry_id, &expected),
+        PodxtInterruptLink::finish_checked,
+        session,
+    )
+}
+
 #[cfg(not(feature = "test-support"))]
 pub(in crate::cli_device) fn mac_inventory() -> Result<Vec<super::super::Bridge>, String> {
     use line6_devices::transport::usb::{
