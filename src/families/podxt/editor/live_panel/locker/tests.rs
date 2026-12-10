@@ -42,9 +42,11 @@ fn reverse_selection_order_is_preserved_for_in_tree_operations() {
         .enumerate()
         .map(|(index, name)| (slot(index as u16).address(), fixture(name, 0)))
         .collect();
-    let mut locker = Locker::default();
-    locker.selected_slots = [slot(0).address(), slot(2).address()].into();
-    locker.selected_order = vec![slot(2).address(), slot(0).address()];
+    let locker = Locker {
+        selected_slots: [slot(0).address(), slot(2).address()].into(),
+        selected_order: vec![slot(2).address(), slot(0).address()],
+        ..Locker::default()
+    };
     assert_eq!(locker.ordered_drag_slots(), [slot(2), slot(0)]);
 
     let mut swapped = LockerDrafts::default();
