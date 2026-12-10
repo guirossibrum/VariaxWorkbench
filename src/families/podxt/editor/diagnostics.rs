@@ -101,11 +101,20 @@ pub(super) fn drag_start(response: &egui::Response, action: PodxtAction) {
 
 pub(super) trait PodxtClick {
     fn podxt_command(&self, action: PodxtAction) -> Option<CommandLog>;
+    fn podxt_double_command(&self, action: PodxtAction) -> Option<CommandLog>;
     fn podxt_clicked(&self, action: PodxtAction) -> bool;
     fn podxt_cancelled(&self, action: PodxtAction) -> bool;
 }
 
 impl PodxtClick for egui::Response {
+    fn podxt_double_command(&self, action: PodxtAction) -> Option<CommandLog> {
+        self.double_clicked().then(|| {
+            let log = CommandLog::begin(&self.ctx, action).with_input(PodxtCommandInput::Pointer);
+            log.record(Disposition::Accepted);
+            log
+        })
+    }
+
     fn podxt_command(&self, action: PodxtAction) -> Option<CommandLog> {
         click_input(self).map(|input| {
             let log = CommandLog::begin(&self.ctx, action).with_input(input.into());
@@ -336,5 +345,60 @@ pub(super) fn read_action(command: line6_devices::family::podxt::ReadCommand) ->
         ReadCommand::Globals => PodxtAction::ReadDiagnosticGlobals,
         ReadCommand::Tuner => PodxtAction::OpenTuner,
         ReadCommand::Follow => PodxtAction::FollowPlayingTone,
+    }
+}
+
+#[cfg(test)]
+mod double_click_tests {
+    use super::*;
+
+    #[test]
+    fn header_command_requires_double_click() {
+        let ctx = egui::Context::default();
+        let mut position = egui::Pos2::ZERO;
+        let mut triggered = 0;
+        for (frame, pressed) in [None, Some(true), Some(false), Some(true), Some(false)]
+            .into_iter()
+            .enumerate()
+        {
+            let events = pressed
+                .map(|pressed| {
+                    vec![
+                        egui::Event::PointerMoved(position),
+                        egui::Event::PointerButton {
+                            pos: position,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ]
+                })
+                .unwrap_or_default();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(400.0, 300.0),
+                )),
+                time: Some(frame as f64 * 0.05),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let response = ui.add(egui::Label::new("Files").sense(egui::Sense::click()));
+                    position = response.rect.center();
+                    if response
+                        .podxt_double_command(PodxtAction::SortLockerFiles)
+                        .is_some()
+                    {
+                        triggered += 1;
+                    }
+                });
+            });
+            if frame < 4 {
+                assert_eq!(triggered, 0);
+            }
+        }
+        assert_eq!(triggered, 1);
     }
 }

@@ -303,17 +303,25 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
         }
         (W::PodxtExport, [input, output]) => write_document(input, output, Document::save_html),
         (W::PodxtFiles, args) => {
-            let directory = match args {
-                [directory] => Path::new(directory).to_path_buf(),
-                [directory, flag] if flag == "--parent" => Path::new(directory)
-                    .parent()
-                    .filter(|parent| !parent.as_os_str().is_empty())
-                    .unwrap_or(Path::new("."))
-                    .to_path_buf(),
+            let (directory, by_type) = match args {
+                [directory] => (Path::new(directory).to_path_buf(), false),
+                [directory, flag] if flag == "--sort-type" => {
+                    (Path::new(directory).to_path_buf(), true)
+                }
+                [directory, flag] if flag == "--parent" => (
+                    Path::new(directory)
+                        .parent()
+                        .filter(|parent| !parent.as_os_str().is_empty())
+                        .unwrap_or(Path::new("."))
+                        .to_path_buf(),
+                    false,
+                ),
                 _ => return Err(usage()),
             };
             let directory = directory.as_path();
-            for path in list_podxt_files(directory).map_err(|error| error.to_string())? {
+            let mut files = list_podxt_files(directory).map_err(|error| error.to_string())?;
+            variax_workbench::pod_preset::sort_podxt_paths(&mut files, by_type);
+            for path in files {
                 outputln!("{path:?}")?;
             }
             Ok(())

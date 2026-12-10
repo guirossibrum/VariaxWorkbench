@@ -291,6 +291,21 @@ fn create_edit_copy_and_report_a_tone_through_the_shared_editor() {
 }
 
 #[test]
+fn file_listing_sorts_names_or_types_without_changing_files() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["z.l6c", "A.vwb", "b.L6C"] {
+        fs::write(dir.path().join(name), b"synthetic").unwrap();
+    }
+    let path = dir.path().to_str().unwrap();
+    let names = success(cli(["files", path]));
+    assert!(names.find("A.vwb").unwrap() < names.find("b.L6C").unwrap());
+    let types = success(cli(["files", path, "--sort-type"]));
+    assert!(types.find("b.L6C").unwrap() < types.find("z.l6c").unwrap());
+    assert!(types.find("z.l6c").unwrap() < types.find("A.vwb").unwrap());
+    assert_eq!(fs::read(dir.path().join("A.vwb")).unwrap(), b"synthetic");
+}
+
+#[test]
 fn empty_and_starter_collection_commands_remain_distinct() {
     let dir = tempfile::tempdir().unwrap();
     let empty = dir.path().join("empty.l6c");
