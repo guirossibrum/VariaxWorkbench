@@ -31,6 +31,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- Paired Variax String Volume uses the PODxt receiver companion lease; fake tests cover foreground save handling, cancellation and presence quiet time. Physical verification remains pending ([#593](https://github.com/guirossibrum/VariaxWorkbench/issues/593)).
+
 - Shared Close and Quit prompts identify the current tab and other unsaved
   tabs; offline titles carry an offline marker and disabled shared Save buttons
   explain their reason. Offline UI tests cover mixed Live/Offline steps and

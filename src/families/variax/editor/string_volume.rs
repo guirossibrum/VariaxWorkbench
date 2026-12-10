@@ -41,12 +41,20 @@ impl WorkerIo {
 
 type Preview<'a> = dyn FnMut([f32; 6]) -> Result<(), String> + 'a;
 
-fn run_dialog(io: &WorkerIo, values: [f32; 6], preview: &mut Preview<'_>) -> Result<Exit, String> {
+fn run_dialog(
+    io: &WorkerIo,
+    values: [f32; 6],
+    preview: &mut Preview<'_>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Exit, String> {
     let _ = io.ready.send(values);
-    while !io.cancelled()
-        && let Ok(command) = io.commands.recv()
-    {
-        if io.cancelled() {
+    while !io.cancelled() && !cancelled() {
+        let command = match io.commands.recv_timeout(Duration::from_millis(20)) {
+            Ok(command) => command,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        };
+        if io.cancelled() || cancelled() {
             break;
         }
         match command {
@@ -253,11 +261,7 @@ impl VariaxEditor {
                     .clone()
                     .unwrap_or_else(diagnostics::begin);
                 match Worker::spawn(store_approved(), move |io| {
-                    trace.observe_device(|| {
-                        edit_attached(&attachment, &|| io.cancelled(), |values, preview| {
-                            run_dialog(&io, values, preview)
-                        })
-                    })
+                    trace.observe_device(|| edit_attached(attachment, io))
                 }) {
                     Ok(worker) => self.string_volume.worker = Some(worker),
                     Err(error) => {
@@ -378,56 +382,102 @@ impl VariaxEditor {
 }
 
 #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
-fn edit_attached(
+fn edit_attached(attachment: Attachment, io: WorkerIo) -> Result<Exit, String> {
+    use crate::editor::detection::variax_companion::{Completed, Operation as CompanionOperation};
+    use line6_devices::device_lock::DeviceLock;
+    use variax_workbench::string_volume::check_edit_approval;
+
+    check_edit_approval()?;
+    if io.cancelled() {
+        return Ok(Exit::Cancel);
+    }
+    if let Some(companion) = attachment.companion.clone() {
+        let stop = Arc::clone(&io.stop);
+        let request = attachment.clone();
+        let received = companion.submit(
+            &attachment.key.attachment,
+            Some(&attachment.key),
+            CompanionOperation::Foreground,
+            stop,
+            attachment.command_trace.clone(),
+            move |rig, _, cancelled| edit_on_rig(rig, &request, &io, cancelled, false),
+        )?;
+        return received
+            .ok_or_else(|| "The paired Variax companion is not available.".to_owned())?
+            .recv()
+            .map_err(|_| "The paired Variax operation was cancelled.".to_owned())?;
+    }
+    let rig = DeviceLock::acquire().map_err(|error| error.to_string())?;
+    let Completed { result, .. } = edit_on_rig(&rig, &attachment, &io, &|| io.cancelled(), true);
+    result
+}
+
+#[cfg(all(feature = "usb", target_os = "linux", not(test)))]
+fn edit_on_rig(
+    rig: &line6_devices::device_lock::DeviceLock,
     attachment: &Attachment,
+    io: &WorkerIo,
     cancelled: &dyn Fn() -> bool,
-    run: impl FnOnce([f32; 6], &mut Preview<'_>) -> Result<Exit, String>,
-) -> Result<Exit, String> {
+    direct: bool,
+) -> crate::editor::detection::variax_companion::Completed<Result<Exit, String>> {
+    use crate::editor::detection::variax_companion::Completed;
     use line6_devices::{
-        device_lock::DeviceLock,
         family::variax::string_levels::with_editor_dialog,
         session::{Quiet, Session},
     };
     use variax_workbench::{
         hardware_gates::{Gate, run_if_unlocked},
-        string_volume::{StringVolumePolicy, check_edit_approval},
+        string_volume::StringVolumePolicy,
     };
-
-    check_edit_approval()?;
     if cancelled() {
-        return Ok(Exit::Cancel);
+        return Completed {
+            result: Ok(Exit::Cancel),
+            cleanup_failed: false,
+            retired_diagnostic: false,
+        };
     }
-    let rig = DeviceLock::acquire().map_err(|error| error.to_string())?;
-    if cancelled() {
-        return Ok(Exit::Cancel);
-    }
-    let link = attachment
-        .open_checked(&rig, cancelled)
-        .map_err(|error| error.message)?;
+    let link = if direct {
+        attachment.open_direct_checked(rig, cancelled)
+    } else {
+        attachment.open_checked(rig, cancelled)
+    };
+    let link = match link {
+        Ok(link) => link,
+        Err(error) => {
+            return Completed {
+                result: Err(error.message),
+                cleanup_failed: error.cleanup_uncertain,
+                retired_diagnostic: false,
+            };
+        }
+    };
     let mut log = Quiet;
     let mut session = Session::new(link, &StringVolumePolicy, &mut log);
     session.log_packets = false;
     let result = with_editor_dialog(&mut session, |dialog, values| {
-        let exit = run(values, &mut |values| dialog.preview(values))?;
+        let exit = run_dialog(io, values, &mut |values| dialog.preview(values), cancelled)?;
         match exit {
             Exit::Cancel => dialog.cancel()?,
             Exit::Store => run_if_unlocked(Gate::StoreRestore, || dialog.request_store())?,
         }
         Ok(exit)
     });
-    match (result, session.link.finish()) {
+    let release = session.link.finish();
+    let cleanup_failed = release.is_err();
+    let result = match (result, release) {
         (Ok(exit), Ok(())) => Ok(exit),
         (Ok(_), Err(error)) | (Err(error), Ok(())) => Err(error),
         (Err(error), Err(cleanup)) => Err(format!("{error} {cleanup}")),
+    };
+    Completed {
+        result,
+        cleanup_failed,
+        retired_diagnostic: false,
     }
 }
 
 #[cfg(not(all(feature = "usb", target_os = "linux", not(test))))]
-fn edit_attached(
-    _: &Attachment,
-    _: &dyn Fn() -> bool,
-    _: impl FnOnce([f32; 6], &mut Preview<'_>) -> Result<Exit, String>,
-) -> Result<Exit, String> {
+fn edit_attached(_: Attachment, _: WorkerIo) -> Result<Exit, String> {
     Err("This build cannot open a USB link for String Volume Setup.".into())
 }
 

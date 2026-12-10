@@ -4,10 +4,15 @@ use std::{path::PathBuf, time::Instant};
 fn fake_worker(can_store: bool) -> (Worker, Receiver<[f32; 6]>) {
     let (sent, received) = mpsc::channel();
     let worker = Worker::spawn(can_store, move |io| {
-        run_dialog(&io, [0.5; 6], &mut |values| {
-            sent.send(values).unwrap();
-            Ok(())
-        })
+        run_dialog(
+            &io,
+            [0.5; 6],
+            &mut |values| {
+                sent.send(values).unwrap();
+                Ok(())
+            },
+            &|| false,
+        )
     })
     .unwrap();
     (worker, received)
@@ -192,4 +197,33 @@ fn dialog_renders_the_shipped_controls_with_piezo_hidden() {
         })
         .collect();
     assert_eq!(actionable, ["E", "A", "D", "G", "B", "E", "Cancel", "OK"]);
+}
+
+#[test]
+fn parent_cancellation_releases_an_idle_dialog() {
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let child_cancelled = Arc::clone(&cancelled);
+    let (mut worker, _) = fake_worker_with_cancel(child_cancelled);
+    cancelled.store(true, Ordering::Release);
+    assert_eq!(
+        worker.thread.take().unwrap().join().unwrap(),
+        Ok(Exit::Cancel)
+    );
+}
+
+fn fake_worker_with_cancel(cancelled: Arc<AtomicBool>) -> (Worker, Receiver<[f32; 6]>) {
+    let (sent, received) = mpsc::channel();
+    let worker = Worker::spawn(false, move |io| {
+        run_dialog(
+            &io,
+            [0.5; 6],
+            &mut |values| {
+                sent.send(values).unwrap();
+                Ok(())
+            },
+            &|| cancelled.load(Ordering::Acquire),
+        )
+    })
+    .unwrap();
+    (worker, received)
 }
