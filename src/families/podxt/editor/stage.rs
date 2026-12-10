@@ -1510,6 +1510,7 @@ impl PodxtEditor {
             if self.stage_is_current() {
                 self.live.stage_status(ui);
             }
+            controls::readout(ui, "No live audio");
         });
         #[cfg(feature = "usb")]
         if let Some((button, tone_locker)) = tuner_controls {
@@ -1600,54 +1601,60 @@ impl PodxtEditor {
         {
             ui.weak(reason);
         }
-        ui.horizontal_wrapped(|ui| {
-            match &self.stage.connection {
-                None => {
-                    chrome::status_chip(ui, chrome::LinkState::NoDevice);
-                }
-                Some((tabs::Connection::Uncertain, _)) => {
-                    chrome::status_chip(ui, chrome::LinkState::Uncertain);
-                }
-                Some((tabs::Connection::Disconnected, _)) => {
-                    chrome::status_chip(ui, chrome::LinkState::Disconnected);
-                }
-                Some((tabs::Connection::Present, detection::DeviceSupport::Verified(_))) => {}
-                Some((tabs::Connection::Present, detection::DeviceSupport::UsbOnly)) => {
-                    controls::readout(ui, "USB detected · identity unverified");
-                }
-                Some((tabs::Connection::Present, _)) => {
-                    chrome::status_chip(ui, chrome::LinkState::IdentityPending);
-                }
-            }
-            let source = if current {
-                #[cfg(feature = "usb")]
-                if self.live.live_editing || self.stage_uses_direct_edit(CURRENT_STAGE) {
-                    None
-                } else if self.live.connected() {
-                    Some("Edit · Send applies staged edits")
-                } else {
-                    Some("Edit · staged tone offline")
-                }
-                #[cfg(not(feature = "usb"))]
-                Some("Current tone")
+        let source = if current {
+            #[cfg(feature = "usb")]
+            if self.live.live_editing || self.stage_uses_direct_edit(CURRENT_STAGE) {
+                None
+            } else if self.live.connected() {
+                Some("Edit · Send applies staged edits")
             } else {
-                Some(match self.stage.source {
-                    StageSource::File => "File editor · nothing is sent",
-                    StageSource::Default => "Default tone · offline",
-                    #[cfg(feature = "usb")]
-                    StageSource::ManualEditBuffer => "Manual tone",
-                    StageSource::Backup(_) => "Library backup · offline",
-                    StageSource::DeviceCopy(_) => "Device library copy · file only",
-                    StageSource::HistoricalCopy(_) => "Previous PODxt library copy · file only",
-                })
-            };
-            if let Some(source) = source {
-                controls::readout(ui, source);
+                Some("Edit · staged tone offline")
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                controls::readout(ui, "No live audio");
+            #[cfg(not(feature = "usb"))]
+            Some("Current tone")
+        } else {
+            Some(match self.stage.source {
+                StageSource::File => "File editor · nothing is sent",
+                StageSource::Default => "Default tone · offline",
+                #[cfg(feature = "usb")]
+                StageSource::ManualEditBuffer => "Manual tone",
+                StageSource::Backup(_) => "Library backup · offline",
+                StageSource::DeviceCopy(_) => "Device library copy · file only",
+                StageSource::HistoricalCopy(_) => "Previous PODxt library copy · file only",
+            })
+        };
+        let show_connection = !matches!(
+            &self.stage.connection,
+            Some((
+                tabs::Connection::Present,
+                detection::DeviceSupport::Verified(_)
+            ))
+        );
+        if show_connection || source.is_some() {
+            ui.horizontal_wrapped(|ui| {
+                match &self.stage.connection {
+                    None => {
+                        chrome::status_chip(ui, chrome::LinkState::NoDevice);
+                    }
+                    Some((tabs::Connection::Uncertain, _)) => {
+                        chrome::status_chip(ui, chrome::LinkState::Uncertain);
+                    }
+                    Some((tabs::Connection::Disconnected, _)) => {
+                        chrome::status_chip(ui, chrome::LinkState::Disconnected);
+                    }
+                    Some((tabs::Connection::Present, detection::DeviceSupport::Verified(_))) => {}
+                    Some((tabs::Connection::Present, detection::DeviceSupport::UsbOnly)) => {
+                        controls::readout(ui, "USB detected · identity unverified");
+                    }
+                    Some((tabs::Connection::Present, _)) => {
+                        chrome::status_chip(ui, chrome::LinkState::IdentityPending);
+                    }
+                }
+                if let Some(source) = source {
+                    controls::readout(ui, source);
+                }
             });
-        });
+        }
     }
 
     fn stage_header(&mut self, ui: &mut egui::Ui, index: usize, tone: &PodTone) {
