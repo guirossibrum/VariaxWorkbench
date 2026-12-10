@@ -6863,11 +6863,8 @@ fn mac_silent_timed_check_keeps_pod_and_editor_document_then_reverifies() {
         );
     assert!(devices.iter().any(|device| device.key.family_id == "podxt"
         && device.support == DeviceSupport::Verified("3.01")));
-    assert!(
-        !devices
-            .iter()
-            .any(|device| device.key.family_id == "variax")
-    );
+    assert!(devices.iter().any(|device| device.key == key
+        && device.support == DeviceSupport::Verified("3.10")));
     rig.app.reconcile_connection_inventory(&devices);
     rig.app
         .tabs
@@ -6876,7 +6873,7 @@ fn mac_silent_timed_check_keeps_pod_and_editor_document_then_reverifies() {
     frame(&rig.ctx, &mut rig.app, vec![]);
     assert_eq!(entries(&rig.app)[0].1, pod_tab);
     assert_eq!(entries(&rig.app)[1].1, guitar_tab);
-    assert!(entries(&rig.app)[1].2.verified_attachment().is_none());
+    assert!(entries(&rig.app)[1].2.verified_attachment().is_some());
     assert_eq!(rig.guitar.borrow().gain, 7);
     let devices = rig
         .app

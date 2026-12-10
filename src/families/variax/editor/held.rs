@@ -7,7 +7,7 @@ use line6_devices::{
 };
 use std::cell::Cell;
 use std::sync::{
-    Mutex,
+    Arc, Mutex, RwLock,
     atomic::{AtomicBool, Ordering},
     mpsc::{self, SyncSender},
 };
@@ -30,13 +30,19 @@ type Command = Box<dyn FnOnce(&mut Session<'_, &mut dyn Link>, &dyn Fn() -> bool
 pub(super) struct Held {
     offer: Mutex<Option<SyncSender<Command>>>,
     trace: Option<(Operation, ConnectionRoute)>,
+    presence_gate: Option<Arc<RwLock<()>>>,
 }
 
 impl Held {
-    pub(super) fn new(trace: Operation, route: ConnectionRoute) -> Self {
+    pub(super) fn new(
+        trace: Operation,
+        route: ConnectionRoute,
+        presence_gate: Option<Arc<RwLock<()>>>,
+    ) -> Self {
         Self {
             offer: Mutex::default(),
             trace: Some((trace, route)),
+            presence_gate,
         }
     }
 
@@ -136,6 +142,7 @@ impl Held {
         self.record_session(ConnectionOutcome::Verified);
         let _armed = Armed(self);
         let mut reported_connected = false;
+        let mut silent_checks = 0u8;
         let standalone = session.link.route_class().is_variax_usb_interface();
         let interval = if standalone {
             USB_INTERFACE_PRESENCE_INTERVAL
@@ -153,12 +160,16 @@ impl Held {
                     next_presence = session.link.elapsed() + interval;
                 } else {
                     next_presence = session.link.elapsed() + interval;
-                    if !self.check_presence(
-                        session,
-                        cancelled,
-                        &mut publish,
-                        &mut reported_connected,
-                    )? {
+                    let guard = self.presence_gate.as_ref().map(|gate| gate.try_read());
+                    if !matches!(guard, Some(Err(_)))
+                        && !self.check_presence(
+                            session,
+                            cancelled,
+                            &mut publish,
+                            &mut reported_connected,
+                            &mut silent_checks,
+                        )?
+                    {
                         break;
                     }
                 }
@@ -187,6 +198,7 @@ impl Held {
         cancelled: &dyn Fn() -> bool,
         publish: &mut impl FnMut(FollowUpdate),
         reported_connected: &mut bool,
+        silent_checks: &mut u8,
     ) -> Result<bool, String> {
         let missing = Cell::new(false);
         let mut run = || {
@@ -226,8 +238,14 @@ impl Held {
         } else {
             run()
         };
-        if missing.get() {
+        if missing.get() && matches!(result, Ok(false)) {
+            *silent_checks = silent_checks.saturating_add(1);
+            if *silent_checks < 2 {
+                return Ok(true);
+            }
             publish(FollowUpdate::Disconnected);
+        } else if matches!(result, Ok(true)) {
+            *silent_checks = 0;
         }
         result
     }
@@ -435,14 +453,17 @@ mod tests {
                 .unwrap();
 
             let interval = variax::FOLLOW_PRESENCE_INTERVAL;
-            assert_eq!(wire.requests.len(), 2, "{route:?}");
+            assert_eq!(wire.requests.len(), 3, "{route:?}");
             assert_eq!(wire.requests[0], interval);
             assert!(
                 (interval..interval + EDITOR_RECEIVE_WAIT * 2)
                     .contains(&(wire.requests[1] - wire.requests[0]))
             );
-            assert!(wire.elapsed < wire.requests[0] + interval * 2);
-            assert_eq!(wire.elapsed - wire.requests[1], Duration::from_secs(3));
+            assert!(
+                (interval..interval + EDITOR_RECEIVE_WAIT * 2)
+                    .contains(&(wire.requests[2] - wire.requests[1]))
+            );
+            assert_eq!(wire.elapsed - wire.requests[2], Duration::from_secs(3));
             assert!(wire.checks.take().is_empty());
             assert_eq!(
                 updates,
@@ -458,6 +479,43 @@ mod tests {
                 ),
                 Err(RECONNECTING.into())
             );
+        }
+    }
+
+    #[test]
+    fn held_presence_does_not_send_during_host_work() {
+        use line6_devices::session::RouteClass;
+        for route in [
+            RouteClass::LinuxVariaxViaPodxtUsb,
+            RouteClass::MacVariaxViaPodxtUsb,
+        ] {
+            let gate = Arc::new(RwLock::new(()));
+            let _host = gate.write().unwrap();
+            let held = Held {
+                presence_gate: Some(Arc::clone(&gate)),
+                ..Held::default()
+            };
+            let mut wire = PresenceWire {
+                route,
+                elapsed: Duration::ZERO,
+                requests: Vec::new(),
+                checks: Cell::default(),
+                reply: None,
+            };
+            let mut quiet = Quiet;
+            let mut session = Session::new(&mut wire as &mut dyn Link, &AllowAll, &mut quiet);
+            let calls = Cell::new(0usize);
+            held.serve(
+                &mut session,
+                &|| {
+                    calls.set(calls.get() + 1);
+                    calls.get() > 5000
+                },
+                |_| panic!("no presence result while host is busy"),
+            )
+            .unwrap();
+            assert!(wire.elapsed >= variax::FOLLOW_PRESENCE_INTERVAL);
+            assert!(wire.requests.is_empty(), "{route:?}");
         }
     }
 

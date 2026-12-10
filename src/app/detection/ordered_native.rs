@@ -17,6 +17,7 @@ pub(super) fn run(
     yield_requested: impl Fn() -> bool,
 ) -> Result<(), String> {
     let parent = receiver.attachment;
+    companion.set_presence_gate(receiver.dispatch.presence_gate());
     let result = receiver.run_scoped(
         link,
         || cancel.load(Ordering::Acquire),

@@ -2716,6 +2716,22 @@ impl DetectionService {
             Arc::default(),
             Some(trace.clone()),
             move |rig, stop, cancelled| {
+                let presence_gate = companion.presence_gate();
+                let _presence_guard = if timed {
+                    match presence_gate.as_ref().map(|gate| gate.try_read()) {
+                        Some(Ok(guard)) => Some(guard),
+                        Some(Err(_)) => {
+                            return Completed {
+                                cleanup_failed: false,
+                                result: Outcome::Deferred,
+                                retired_diagnostic: false,
+                            };
+                        }
+                        None => None,
+                    }
+                } else {
+                    None
+                };
                 VerificationCause::record_presence(cause.as_ref(), &worker_trace, &trace_job);
                 diagnostics::started(&worker_trace, &trace_job);
                 let outcome =

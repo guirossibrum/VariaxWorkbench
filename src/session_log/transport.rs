@@ -233,6 +233,7 @@ fn boundary_name(boundary: Boundary) -> &'static str {
         UsbDriverDetach,
         UsbClaim,
         UsbAlternate,
+        UsbSettle,
         UsbInterfaceRelease,
         UsbDriverAttach,
         UsbDriverRetry,

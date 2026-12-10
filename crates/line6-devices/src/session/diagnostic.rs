@@ -121,6 +121,7 @@ pub enum Boundary {
     UsbDriverDetach,
     UsbClaim,
     UsbAlternate,
+    UsbSettle,
     UsbInterfaceRelease,
     UsbDriverAttach,
     UsbDriverRetry,

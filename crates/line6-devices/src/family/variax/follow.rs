@@ -17,6 +17,21 @@ use crate::{
 /// Cadence for attachment presence checks on a held PODxt Variax link.
 pub const FOLLOW_PRESENCE_INTERVAL: Duration = Duration::from_secs(8);
 
+/// A passive indication that warrants a fresh identity check. This is not
+/// itself proof of a connected guitar and never sends a device message.
+pub fn reconnect_presence_hint(event: &Event) -> bool {
+    let Event::Sysex(frame) = event else {
+        return false;
+    };
+    if let Some(identity) = crate::identity::Identity::parse(frame) {
+        return super::procedures::check_identity(&identity).is_ok();
+    }
+    matches!(decode_follow_event(event), Some(FollowUpdate::Connected))
+        || [0x69, 0x6a, 0x6b]
+            .into_iter()
+            .any(|command| is_reply(frame, command))
+}
+
 /// A device event delivered in MIDI arrival order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FollowUpdate {

@@ -560,7 +560,14 @@ impl Follow {
         let worker_progress = progress.clone();
         let connection = Arc::new(WorkerConnection {
             #[cfg(any(test, target_os = "linux", target_os = "macos"))]
-            held: Arc::new(super::held::Held::new(trace.clone(), route)),
+            held: Arc::new(super::held::Held::new(
+                trace.clone(),
+                route,
+                attachment
+                    .companion
+                    .as_ref()
+                    .and_then(|companion| companion.presence_gate()),
+            )),
             #[cfg(test)]
             held_fixture: self.held_fixture,
             reason: Mutex::new(None),

@@ -4,7 +4,7 @@ use line6_devices::device_lock::DeviceLock;
 use std::{
     collections::VecDeque,
     sync::{
-        Arc, Condvar, Mutex,
+        Arc, Condvar, Mutex, RwLock,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver},
     },
@@ -100,6 +100,7 @@ struct State {
 pub(in crate::editor) struct Dispatch {
     state: Mutex<State>,
     changed: Condvar,
+    presence_gate: Mutex<Option<Arc<RwLock<()>>>>,
     #[cfg(test)]
     fixture_input: Mutex<VecDeque<Vec<u8>>>,
     #[cfg(test)]
@@ -127,6 +128,17 @@ impl std::fmt::Debug for State {
 }
 
 impl Dispatch {
+    #[cfg_attr(test, allow(dead_code))]
+    pub(super) fn set_presence_gate(&self, gate: Arc<RwLock<()>>) {
+        *self.presence_gate.lock().expect("Variax presence gate") = Some(gate);
+    }
+
+    pub(in crate::editor) fn presence_gate(&self) -> Option<Arc<RwLock<()>>> {
+        self.presence_gate
+            .lock()
+            .expect("Variax presence gate")
+            .clone()
+    }
     /// Register only the detector's current, verified linked generation.
     pub(super) fn register(&self, guitar: Option<DeviceKey>) {
         let mut state = self.state.lock().expect("Variax companion");

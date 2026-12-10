@@ -19,7 +19,7 @@ pub use follow::{
     FOLLOW_PRESENCE_INTERVAL, FollowIdentityMiss, FollowUpdate, check_follow_presence,
     decode_follow_event, follow, follow_action, follow_after_identity, follow_on_link,
     follow_on_link_serviced, follow_reporting_cleanup, follow_reporting_preflight, follow_window,
-    poll_follow_updates, with_editor_connection,
+    poll_follow_updates, reconnect_presence_hint, with_editor_connection,
 };
 pub mod slot_read;
 pub mod span_read;
