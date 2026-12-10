@@ -1254,25 +1254,47 @@ fn ordered_receiver_observes_save_while_real_held_tone_edit_is_in_flight() {
     else {
         return;
     };
-    struct PodWire(mpsc::Receiver<Vec<u8>>);
+    struct PodWire {
+        input: mpsc::Receiver<Vec<u8>>,
+        reply: Option<Vec<u8>>,
+        writes: Arc<std::sync::atomic::AtomicUsize>,
+        slot: Location,
+        elapsed: Duration,
+    }
     impl Link for PodWire {
         fn path(&self) -> Path {
             Path::PodxtMidi
         }
-        fn write(&mut self, _: &[u8]) -> Result<(), String> {
-            panic!("no PODxt request expected")
+        fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+            use line6_devices::session::Request;
+            assert_eq!(
+                bytes,
+                line6_devices::family::podxt::PodxtRequest::Stored(self.slot).bytes()
+            );
+            self.writes.fetch_add(1, Ordering::AcqRel);
+            self.reply = Some(crate::editor::podxt_panel::live_panel::fixture_saved_tone_bytes());
+            Ok(())
         }
         fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
-            match self.0.recv_timeout(wait) {
+            if let Some(reply) = self.reply.take() {
+                return Ok(Some(reply));
+            }
+            self.elapsed += wait;
+            match self.input.recv_timeout(wait) {
                 Ok(packet) => Ok(Some(packet)),
                 Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
                 Err(mpsc::RecvTimeoutError::Disconnected) => Ok(None),
             }
         }
-        fn elapsed(&self) -> Duration {
-            Duration::ZERO
+        fn check_receive_continuity(&mut self) -> Result<(), String> {
+            Ok(())
         }
-        fn pause(&mut self, _: Duration) {}
+        fn elapsed(&self) -> Duration {
+            self.elapsed
+        }
+        fn pause(&mut self, duration: Duration) {
+            self.elapsed += duration;
+        }
     }
     let (ctx, mut app) = app();
     let mut detection = verified_rig();
@@ -1286,6 +1308,8 @@ fn ordered_receiver_observes_save_while_real_held_tone_edit_is_in_flight() {
     ingress.set_follow_repaint(Some(&ctx));
     let stop = AtomicBool::new(false);
     let pending = AtomicBool::new(false);
+    let writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let slot = Location::tone_from_label("2B").unwrap();
     let (incoming, input) = mpsc::channel();
     let (started, entered) = mpsc::channel();
     let (release, resume) = mpsc::channel();
@@ -1297,7 +1321,13 @@ fn ordered_receiver_observes_save_while_real_held_tone_edit_is_in_flight() {
                 &parent,
                 &ingress,
                 &pending,
-                PodWire(input),
+                PodWire {
+                    input,
+                    reply: None,
+                    writes: Arc::clone(&writes),
+                    slot,
+                    elapsed: Duration::ZERO,
+                },
                 || stop.load(Ordering::Acquire),
                 |_| Ok(()),
                 ordered::Companion {
@@ -1338,7 +1368,6 @@ fn ordered_receiver_observes_save_while_real_held_tone_edit_is_in_flight() {
         });
         entered.recv_timeout(WAIT).unwrap();
         let baseline = ingress.revision();
-        let slot = Location::tone_from_label("2B").unwrap();
         incoming
             .send(vec![0xf0, 0, 1, 0x0c, 3, 0x24, 1, slot.index() as u8, 0xf7])
             .unwrap();
@@ -1350,20 +1379,26 @@ fn ordered_receiver_observes_save_while_real_held_tone_edit_is_in_flight() {
             finished.try_recv().is_err(),
             "edit must still be blocked when the save is decoded"
         );
-        loop {
-            if ingress
-                .take_follow()
-                .into_iter()
-                .any(|(_, notice)| matches!(notice, FollowNotice::Save(found) if found == slot))
-            {
-                break;
-            }
-            assert!(Instant::now() < deadline);
-            thread::yield_now();
-        }
+        let notice =
+            loop {
+                if let Some(notice) = ingress.take_follow().into_iter().find(
+                    |(_, notice)| matches!(notice, FollowNotice::Save(found) if *found == slot),
+                ) {
+                    break notice;
+                }
+                assert!(Instant::now() < deadline);
+                thread::yield_now();
+            };
         release.send(()).unwrap();
         finished.recv_timeout(WAIT).unwrap().unwrap();
         edit.join().unwrap();
+        crate::editor::podxt_panel::live_panel::fixture_assert_delayed_save_read(
+            &ctx,
+            Arc::clone(&ingress),
+            &parent,
+            notice,
+        );
+        assert_eq!(writes.load(Ordering::Acquire), 1);
         assert!(companion.fixture_writes().contains(&vec![0xb0, 79, 63]));
         stop.store(true, Ordering::Release);
         worker.join().unwrap();
