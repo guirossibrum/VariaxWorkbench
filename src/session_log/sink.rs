@@ -60,6 +60,7 @@ pub type Export = Receiver<io::Result<()>>;
 
 enum QueueSender {
     Bounded(SyncSender<Message>),
+    Unbounded(mpsc::Sender<Message>),
     #[cfg(test)]
     Lossless(mpsc::Sender<Message>),
 }
@@ -68,6 +69,7 @@ impl QueueSender {
     fn send(&self, message: Message) -> Result<(), io::ErrorKind> {
         match self {
             Self::Bounded(sender) => sender.send(message),
+            Self::Unbounded(sender) => sender.send(message),
             #[cfg(test)]
             Self::Lossless(sender) => sender.send(message),
         }
@@ -80,17 +82,14 @@ impl QueueSender {
                 TrySendError::Full(_) => io::ErrorKind::WouldBlock,
                 TrySendError::Disconnected(_) => io::ErrorKind::NotConnected,
             }),
+            Self::Unbounded(_) => self.send(message),
             #[cfg(test)]
             Self::Lossless(_) => self.send(message),
         }
     }
 
     fn counts_as_routine(&self, severity: Severity) -> bool {
-        #[cfg(test)]
-        if matches!(self, Self::Lossless(_)) {
-            return false;
-        }
-        severity < Severity::Info
+        matches!(self, Self::Bounded(_)) && severity < Severity::Info
     }
 }
 
@@ -273,7 +272,7 @@ impl SessionLog {
     #[cfg(test)]
     pub(crate) fn capture_with_paused_writer(folder: &Path, produce: impl FnOnce(&Self)) {
         crate::test_path_guard::check_unit_log(folder);
-        let (log, receiver) = Self::channel(Some(folder.into()), Severity::Trace);
+        let (log, receiver) = Self::bounded_channel(Some(folder.into()), Severity::Trace);
         produce(&log);
         thread::scope(|scope| {
             let writer = scope.spawn(|| log.run(folder, receiver));
@@ -283,6 +282,17 @@ impl SessionLog {
     }
 
     fn channel(folder: Option<PathBuf>, level: Severity) -> (Self, Receiver<Message>) {
+        if level == Severity::Trace {
+            let (sender, receiver) = mpsc::channel();
+            return (
+                Self::with_sender(folder, level, QueueSender::Unbounded(sender)),
+                receiver,
+            );
+        }
+        Self::bounded_channel(folder, level)
+    }
+
+    fn bounded_channel(folder: Option<PathBuf>, level: Severity) -> (Self, Receiver<Message>) {
         let (sender, receiver) = mpsc::sync_channel(QUEUE_CAPACITY);
         let log = Self::with_sender(folder, level, QueueSender::Bounded(sender));
         (log, receiver)
@@ -746,7 +756,7 @@ mod tests {
         use crate::session_log::{ConnectionOutcome, ConnectionRoute, ConnectionStage, Operation};
 
         let dir = tempfile::tempdir().unwrap();
-        let (log, receiver) = SessionLog::channel(Some(dir.path().into()), Severity::Trace);
+        let (log, receiver) = SessionLog::bounded_channel(Some(dir.path().into()), Severity::Trace);
         let op = Operation::with_log(&log, Endpoint::Variax);
         let route = ConnectionRoute::LinuxVariaxViaPodxtUsb;
         for _ in 0..ROUTINE_CAPACITY + 70 {
@@ -932,6 +942,32 @@ mod tests {
         assert_eq!(text.matches(r#""severity":"DEBUG""#).count(), pairs);
         assert!(!text.contains(r#""category":"queue_overflow""#));
         assert!(!text.contains(r#""category":"size_limit""#));
+    }
+
+    #[test]
+    fn trace_production_queue_keeps_a_burst_before_the_writer_starts() {
+        let directory = tempfile::tempdir().unwrap();
+        let (log, receiver) = SessionLog::channel(Some(directory.path().into()), Severity::Trace);
+        assert!(matches!(log.0.sender, QueueSender::Unbounded(_)));
+        let count = QUEUE_CAPACITY * 8;
+        for _ in 0..count {
+            for severity in [Severity::Trace, Severity::Warn] {
+                log.record(
+                    severity,
+                    Endpoint::Workbench,
+                    None,
+                    None,
+                    Event::SessionStarted,
+                );
+            }
+        }
+        log.0.sender.send(Message::Shutdown).unwrap();
+        log.run(directory.path(), receiver);
+        let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+        assert_eq!(text.matches("\"severity\":\"TRACE\"").count(), count);
+        assert_eq!(text.matches("\"severity\":\"WARN\"").count(), count);
+        assert!(!text.contains("\"category\":\"queue_overflow\""));
+        assert_eq!(log.status().state, SinkState::Closed);
     }
 
     fn small_writer(folder: &Path) -> Writer {
@@ -1191,6 +1227,23 @@ mod tests {
     }
 
     #[test]
+    fn third_session_prunes_only_the_oldest_complete_group() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = directory.path();
+        let oldest = empty_session(folder, 1);
+        let previous = empty_session(folder, 2);
+        let foreign = folder.join("notes.jsonl");
+        fs::write(&foreign, "keep").unwrap();
+        let (log, guard) = SessionLog::open(Some(folder.into()), Severity::Error);
+        drop(guard);
+        let current = log.status().path.unwrap();
+        assert!(oldest.iter().all(|path| !path.exists()));
+        assert!(previous.iter().all(|path| path.exists()));
+        assert!(current.exists());
+        assert_eq!(fs::read_to_string(foreign).unwrap(), "keep");
+    }
+
+    #[test]
     fn retention_preserves_an_active_session_and_prunes_whole_sessions() {
         let directory = tempfile::tempdir().unwrap();
         let folder = directory.path();
@@ -1210,14 +1263,13 @@ mod tests {
         drop(guard);
 
         let anchors = session_files(folder).unwrap();
-        assert_eq!(anchors.len(), 8);
+        assert_eq!(anchors.len(), 2);
         assert!(anchors.contains(&log.status().path.unwrap()));
         assert!(active_parts.iter().all(|part| part.exists()));
         assert_eq!(fs::read_to_string(other).unwrap(), "retained");
-        for (index, session) in retired.iter().enumerate() {
-            let expected = index >= retired.len() - 6;
+        for session in &retired {
             for part in session {
-                assert_eq!(part.exists(), expected, "{part:?}");
+                assert!(!part.exists(), "{part:?}");
             }
         }
         active.unlock().unwrap();
@@ -1248,7 +1300,7 @@ mod tests {
             let first = scope.spawn(run);
             [run(), first.join().unwrap()]
         });
-        assert_eq!(session_files(folder).unwrap().len(), 8);
+        assert_eq!(session_files(folder).unwrap().len(), 2);
         for writer in &mut writers {
             let parts = parts(writer);
             assert!(parts.len() > 2);

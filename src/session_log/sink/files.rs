@@ -6,7 +6,7 @@ use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 
-const RETAINED_SESSIONS: usize = 8;
+const RETAINED_SESSIONS: usize = 2;
 pub(super) const LOG_PREFIX: &str = "workbench-session-";
 pub(super) const LOG_SUFFIX: &str = ".jsonl";
 pub(super) const SESSION_ID_LEN: usize = 24;

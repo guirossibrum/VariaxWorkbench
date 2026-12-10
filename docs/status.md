@@ -48,6 +48,7 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
   repeated re-enumeration. This is not hardware verification
   ([#575](https://github.com/guirossibrum/VariaxWorkbench/issues/575)).
 - PODxt save-notification TRACE records correlate observer arrival and bookkeeping completion with selection, recall echoes and baseline; offline fakes cover completed, outstanding, partial and absent notices. The trace does not establish physical store completion ([#555](https://github.com/guirossibrum/VariaxWorkbench/issues/555)).
+- Session logs retain two whole session groups, protecting active writers; TRACE uses a nonblocking unbounded queue, with burst and retention fixtures in temporary folders ([#597](https://github.com/guirossibrum/VariaxWorkbench/issues/597)).
 - A fake paired guitar check keeps the ordered PODxt save observer active through a notice and matching delayed read; receiver gaps and their causes are logged at TRACE. Owner retest remains pending ([#447](https://github.com/guirossibrum/VariaxWorkbench/issues/447)).
 
 - The #506 research harness builds a bounded type-0 stream and maps a private region into a separate Y window. The emulated stream consumed its input and reached the later check entry; synthetic tests cover the builder, bounds, hashes and guard. DMA transfer behavior and hardware timing remain unverified ([details](research/jtv-handler-emulation.md)).

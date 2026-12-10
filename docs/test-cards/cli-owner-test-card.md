@@ -65,9 +65,9 @@ outputs to check the installed build.
 ### Evidence and stop rules for steps 2–6
 
 For [#320 session evidence](../session-log.md), capture stdout and stderr
-privately and keep the relevant JSONL files as you go. Workbench retains
-eight recent sessions. Use these offline commands to locate and inspect a
-closed session file selected by timestamp. Set `LOG` to its full path.
+privately and copy the relevant JSONL files as you go. Workbench retains
+the current and previous session groups. Use these offline commands to locate
+and inspect a closed session file selected by timestamp. Set `LOG` to its full path.
 
 ```sh
 "$WB" diagnostics logs

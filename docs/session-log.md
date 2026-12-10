@@ -40,7 +40,7 @@ Development and local owner builds record TRACE, DEBUG, INFO, WARN, ERROR and CR
 
 ## Queue and part limits
 
-The worker queues up to 1,024 messages in order. TRACE and DEBUG records can occupy up to 768 slots, leaving at least 256 slots available to INFO and above or to export and shutdown requests. Connection retry scheduling and verification wait, successful Variax preflight, sweep and preset return, Variax identity sends, and successful checked release use INFO. The worker periodically writes an ERROR `queue_overflow` record with the total `dropped` and the counts in `dropped_by_severity`. A queue filled with higher-severity traffic can still lose records.
+TRACE sessions use an unbounded in-memory queue, so a burst does not block the UI or drop admitted records. Other levels retain the bounded queue of 1,024 messages, with 768 slots available to TRACE and DEBUG and the rest reserved for higher-severity records and control requests. Connection retry scheduling and verification wait, successful Variax preflight, sweep and preset return, Variax identity sends, and successful checked release use INFO. For bounded queues the worker writes an ERROR `queue_overflow` record with the total `dropped` and the counts in `dropped_by_severity` when the queue fills.
 
 Owner, development and test builds use a 16 MiB limit per part. Public builds
 use 4 MiB per part and keep the ERROR default. The last 64 KiB of each part
@@ -52,9 +52,11 @@ overflow still produces a separate ERROR record with per-severity counts.
 
 ## Retention and privacy
 
-Retention counts complete sessions. Workbench keeps eight recent sessions and
+Retention counts complete sessions. Workbench keeps the current session and
+the most recent previous session, including all continuation parts, and
 protects all parts of an active session with the first part's lock. More than
-eight concurrent writers can temporarily exceed the history count. The writer
+two concurrent writers can temporarily exceed the history count. Copy an owner
+test log before starting the app a second time after the test. The writer
 releases that lock explicitly when it finishes. `diagnostics logs` lists one
 path per session. Select any retained part with `diagnostics status --log` or
 `diagnostics export-log --log` to inspect or export the whole closed session.
