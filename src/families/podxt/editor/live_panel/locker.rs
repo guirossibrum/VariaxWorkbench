@@ -34,6 +34,7 @@ struct PendingSync {
 pub(super) struct Locker {
     selected: Option<Location>,
     selected_slots: BTreeSet<u16>,
+    selected_order: Vec<u16>,
     selected_bank: Option<BankKind>,
     bundle_pending: Option<(PodBundleLibrary, CommandLog)>,
     offer_bundle_sync: bool,
@@ -266,6 +267,7 @@ impl Locker {
         self.staging.clear_retained();
         self.selected = None;
         self.selected_slots.clear();
+        self.selected_order.clear();
         self.selected_bank = None;
         self.offer_bundle_sync = false;
         if let Some((_, log)) = self.bundle_pending.take() {
@@ -631,12 +633,23 @@ impl Locker {
                                         })
                                         .map(Location::address)
                                         .collect();
+                                    self.selected_order = Location::all(&[slot.kind()])
+                                        .filter(|item| {
+                                            self.selected_slots.contains(&item.address())
+                                        })
+                                        .map(Location::address)
+                                        .collect();
                                 } else {
                                     if !modifiers.command {
                                         self.selected_slots.clear();
+                                        self.selected_order.clear();
                                     }
-                                    if !self.selected_slots.insert(slot.address()) {
+                                    if self.selected_slots.insert(slot.address()) {
+                                        self.selected_order.push(slot.address());
+                                    } else {
                                         self.selected_slots.remove(&slot.address());
+                                        self.selected_order
+                                            .retain(|address| *address != slot.address());
                                     }
                                 }
                                 self.selected = self
@@ -785,6 +798,7 @@ impl Locker {
                             self.selected_bank = Some(bank);
                             self.selected = None;
                             self.selected_slots.clear();
+                            self.selected_order.clear();
                             log.result(true);
                             ui.close();
                         }
@@ -834,6 +848,12 @@ impl Locker {
         files: &mut FileBrowser,
         action: &mut Actions,
     ) {
+        if self.selected_slots.len() > 1 {
+            if let Some(slot) = self.first_clipboard_slot() {
+                ui.horizontal_wrapped(|ui| self.clipboard_actions(ui, snapshot, files, slot));
+            }
+            return;
+        }
         let Some(slot) = self.selected.filter(|_| self.selected_slots.len() == 1) else {
             return;
         };
@@ -871,29 +891,7 @@ impl Locker {
                     }
                 }
             }
-            if let Some(log) = ui
-                .button("Copy device tone")
-                .podxt_command(PodxtAction::CopyDeviceTone)
-            {
-                let result = self.tone(slot, snapshot);
-                log.result(result.is_ok());
-                match result {
-                    Ok(tone) => files.clipboard = Some(tone),
-                    Err(error) => self.status = error,
-                }
-            }
-            if let Some(log) = ui
-                .add_enabled(
-                    files.clipboard.is_some() && !self.syncing(),
-                    egui::Button::new(format!("Stage clipboard → {}", slot.slot_name())),
-                )
-                .podxt_command(PodxtAction::StageClipboardTone)
-            {
-                let tone = files.clipboard.clone().expect("clipboard available");
-                let result = self.revise(slot, &tone, snapshot);
-                log.result(result.is_ok());
-                self.remember(result, &format!("Changes staged for {}.", slot.slot_name()));
-            }
+            self.clipboard_actions(ui, snapshot, files, slot);
             if let Some(tone) = editor_tone
                 && let Some(log) = ui
                     .add_enabled(
@@ -989,6 +987,48 @@ impl Locker {
                         self.switch_preview = None;
                     }
                 });
+        }
+    }
+
+    fn first_clipboard_slot(&self) -> Option<Location> {
+        let address = self
+            .selected_order
+            .iter()
+            .copied()
+            .find(|address| self.selected_slots.contains(address))
+            .or_else(|| self.selected_slots.first().copied())?;
+        Location::all(&BankKind::ALL).find(|slot| slot.address() == address)
+    }
+
+    fn clipboard_actions(
+        &mut self,
+        ui: &mut egui::Ui,
+        snapshot: &Snapshot,
+        files: &mut FileBrowser,
+        slot: Location,
+    ) {
+        if let Some(log) = ui
+            .button("Copy device tone")
+            .podxt_command(PodxtAction::CopyDeviceTone)
+        {
+            let result = self.tone(slot, snapshot);
+            log.result(result.is_ok());
+            match result {
+                Ok(tone) => files.clipboard = Some(tone),
+                Err(error) => self.status = error,
+            }
+        }
+        if let Some(log) = ui
+            .add_enabled(
+                files.clipboard.is_some() && !self.syncing(),
+                egui::Button::new(format!("Stage clipboard → {}", slot.slot_name())),
+            )
+            .podxt_command(PodxtAction::StageClipboardTone)
+        {
+            let tone = files.clipboard.clone().expect("clipboard available");
+            let result = self.revise_marked(slot, &tone, snapshot);
+            log.result(result.is_ok());
+            self.remember(result, &format!("Changes staged for {}.", slot.slot_name()));
         }
     }
 

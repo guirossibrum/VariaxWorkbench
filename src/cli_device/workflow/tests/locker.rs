@@ -335,6 +335,46 @@ fn device_revert_adopts_fresh_data_only_for_the_requested_slots() {
 }
 
 #[test]
+fn clipboard_multi_selection_uses_first_slot_and_marks_equal_pastes() {
+    let temp = tempfile::tempdir().unwrap();
+    let backup = store::backup(temp.path());
+    let trace = Trace::begin(Endpoint::Podxt);
+    let mut locker = Locker::default();
+    cmd(
+        &mut locker,
+        &trace,
+        &["load-backup", backup.to_str().unwrap()],
+    );
+    cmd(&mut locker, &trace, &["rename", "1B", "First copied"]);
+    assert!(cmd(&mut locker, &trace, &["copy", "1B", "1A"]).contains("Copied 1B"));
+    cmd(&mut locker, &trace, &["stage-clipboard", "1A", "1C"]);
+    let Output::Open(_, first) = locker
+        .command(&words(&["open", "1A"]), || unreachable!(), &trace)
+        .unwrap()
+    else {
+        panic!("expected tone")
+    };
+    assert_eq!(first.name(), "First copied");
+    let Output::Open(_, untouched) = locker
+        .command(&words(&["open", "1C"]), || unreachable!(), &trace)
+        .unwrap()
+    else {
+        panic!("expected tone")
+    };
+    assert_ne!(untouched.name(), "First copied");
+    assert!(command(&mut locker, &trace, &["copy", "1A", "invalid"]).is_err());
+    let mut equal = Locker::default();
+    cmd(
+        &mut equal,
+        &trace,
+        &["load-backup", backup.to_str().unwrap()],
+    );
+    cmd(&mut equal, &trace, &["copy", "1A", "1B"]);
+    cmd(&mut equal, &trace, &["stage-clipboard", "1A", "1B"]);
+    assert!(cmd(&mut equal, &trace, &["status"]).contains("1 staged, 0 queued."));
+}
+
+#[test]
 fn stage_editor_file_clipboard_and_device_copy_then_revert_and_cancel() {
     let temp = tempfile::tempdir().unwrap();
     let trace = Trace::begin(Endpoint::Podxt);

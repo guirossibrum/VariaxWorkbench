@@ -391,6 +391,8 @@ refuse the choice.
 
 Inside `session`, the PODxt `device-locker` commands `send-file`, `send-browser` and `stage-bundle --confirm` update the local library image. `get-browser`, `save-selected`, `save-bundle` and `export-html` read that image. `queue slots SLOT... --confirm` uses the same one-block Sync command and backup admission as the desktop.
 
+`device-locker copy SLOT...` and `stage-clipboard SLOT...` use the first named slot, matching the device tree's first selected patch. Paste marks that slot unsynchronized even when its bytes match; both commands only change local state ([#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573)).
+
 In a PODxt session, use `podxt library-browser open FILE`, `list`, `detach ID` and `close ID` to manage separate browser views. The first browser opens attached. Additional browsers open detached. Opening the same source again selects its existing view. Use `podxt library swap-folders`, `move-folders`, `insert-tones`, `drop-tones` and `drop-banks` to write grouped edits to a new file.
 
 The `podxt device-locker` group commands are `drop-device-group` for swaps, `drop-device-reorder` for insertion at an edge, `drop-device-copy`, `drop-browser-tones`, `drop-browser-banks` and `get-browser-tones`. `get-bank` saves a bank as a collection. Audition with `audition-file` or `audition-browser`. `replace-bundle` stages the whole image and auditions the explicitly named playing channel. These auditions require `--yes --confirm` and use the enabled edit-buffer send path. Use `apply-setup-file` or `apply-setup-browser` for a working-tone setup transfer through the separately enabled targeted send path.
