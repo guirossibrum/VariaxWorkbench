@@ -90,6 +90,7 @@ fn file_browser_refresh_preserves_selected_sort_mode() {
 #[derive(Default)]
 struct Child {
     events: Vec<egui::Event>,
+    modifiers: egui::Modifiers,
     closing: bool,
     size: Option<[f32; 2]>,
     frame: Option<(egui::ViewportId, egui::ViewportBuilder, egui::FullOutput)>,
@@ -105,15 +106,17 @@ impl HeadlessLocker {
         let render_child = Rc::clone(&child);
         ctx.set_embed_viewports(false);
         egui::Context::set_immediate_viewport_renderer(move |ctx, mut viewport| {
-            let (events, closing, size) = {
+            let (events, closing, size, modifiers) = {
                 let mut child = render_child.borrow_mut();
                 (
                     std::mem::take(&mut child.events),
                     std::mem::take(&mut child.closing),
                     child.size.unwrap_or(INITIAL_SIZE),
+                    child.modifiers,
                 )
             };
             let mut input = input(size, events);
+            input.modifiers = modifiers;
             input.viewport_id = viewport.ids.this;
             let info = input.viewports.entry(viewport.ids.this).or_default();
             info.parent = Some(viewport.ids.parent);
@@ -201,6 +204,34 @@ impl HeadlessLocker {
                 self.render(ctx, app, events);
             }
         }
+        self.render(ctx, app, vec![]);
+    }
+
+    #[cfg(feature = "usb")]
+    pub(in crate::editor) fn command_click(
+        &self,
+        ctx: &egui::Context,
+        app: &mut Workbench,
+        label: &str,
+    ) {
+        self.render(ctx, app, vec![]);
+        let pos = self.child_position(label);
+        for pressed in [true, false] {
+            let mut child = self.child.borrow_mut();
+            child.modifiers = egui::Modifiers::COMMAND;
+            child.events = vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::COMMAND,
+                },
+            ];
+            drop(child);
+            self.render(ctx, app, vec![]);
+        }
+        self.child.borrow_mut().modifiers = egui::Modifiers::NONE;
         self.render(ctx, app, vec![]);
     }
 }

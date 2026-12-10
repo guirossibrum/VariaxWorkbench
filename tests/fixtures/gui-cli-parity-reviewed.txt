@@ -72,11 +72,12 @@ src/families/podxt/editor/live_panel/edit/diagnostics.rs RecallLog::cancel_queue
 src/families/podxt/editor/live_panel/edit/diagnostics.rs RecallLog::no_op button
 src/families/podxt/editor/live_panel/edit/diagnostics.rs RecallLog::queued button
 src/families/podxt/editor/live_panel/edit/diagnostics.rs RecallLog::requested button
+src/families/podxt/editor/live_panel/locker.rs Locker::clipboard_actions Button::new button
 src/families/podxt/editor/live_panel/locker.rs Locker::confirm_bundle button*2 click_input*2 should_close
 src/families/podxt/editor/live_panel/locker.rs Locker::confirm_bundle_sync button*2 click_input should_close
 src/families/podxt/editor/live_panel/locker.rs Locker::device_tree Sense::click_and_drag*2 button click_input context_menu dnd_set_drag_payload*2 drag_started*2 selectable_label
 # Rename uses redacted StageSlotRename and DiscardTextDraft; CLI submits device-locker rename.
-src/families/podxt/editor/live_panel/locker.rs Locker::selection Button::new*4 TextEdit::singleline button*7 changed clicked should_close
+src/families/podxt/editor/live_panel/locker.rs Locker::selection Button::new*3 TextEdit::singleline button*6 changed clicked should_close
 src/families/podxt/editor/live_panel/locker.rs Locker::sync Button::new*6 button*2 changed checkbox should_close*2
 src/families/podxt/editor/live_panel/locker.rs Locker::toolbar Button::new*4
 src/families/podxt/editor/live_panel/locker.rs Locker::transfers button*4

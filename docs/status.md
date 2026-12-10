@@ -31,6 +31,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- PODxt device-tree clipboard copy and paste use the first selected slot, including multi-selection, and mark an identical pasted slot unsynchronized; fake snapshots and CLI tests verify no device send ([#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573)).
+
 - The PODxt file browser and CLI can create folders, rename without replacement, and request confirmed system Trash for selected items; fake Trash checks cover ordered multi-selection and per-folder decisions without deleting user files ([#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573)).
 - Offline software capture supports packed and 32-bit-container S24 at exactly 78125/2 Hz, with exact tuple matching; inactive ALSA buffer admission requires packet-size evidence. Synthetic lifecycle and boundary tests apply; no native audio route is opened ([#610](https://github.com/guirossibrum/VariaxWorkbench/issues/610)).
 
