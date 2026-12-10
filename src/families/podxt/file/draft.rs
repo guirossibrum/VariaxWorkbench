@@ -26,14 +26,16 @@ pub fn parse_podxt_editor_draft(
     let (tone, retagged) = PodTone::import_editor_tone(bytes)?;
     let mut library = Library::default();
     library.import_tone(tone);
-    // The original Live editor's registered amp Drive control reads the
-    // selected patch on open; its getter creates any missing model/parameter.
+    // The original Live editor's registered amp controls read the selected
+    // patch on open; their getters create any missing model/parameters.
     // Keep malformed or non-Live files open without guessing a repair.
     if library
         .tone(0)
         .is_some_and(|tone| tone.container() == ContainerKind::L6pa)
     {
-        let _ = library.initialize_source_read(0, "DRIVE");
+        for key in super::SOURCE_AMP_CONTROLS {
+            let _ = library.initialize_source_read(0, key);
+        }
     }
     Ok((library, None, retagged))
 }
