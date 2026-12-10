@@ -1315,7 +1315,11 @@ fn opening_a_single_tone_initializes_drive_without_marking_it_dirty() {
     let mut gui = StageGui::from_bytes(VIEWPORTS[0], bytes.clone());
     gui.app.podxt_mut().stage.block = Block::Amp;
     gui.frame(vec![]);
-    assert_eq!(gui.bits(0, "DRIVE"), Some(0));
+    for key in ["DRIVE", "BASS", "MID", "TREBLE", "PRESENCE", "CHANVOL"] {
+        let control = gui.tone(0).editor_control(key, 0).unwrap();
+        assert_eq!(control.bits, Some(0), "{key}");
+        assert!(!control.source_initialized, "{key} was not initialized");
+    }
     assert!(!gui.app.podxt().pod_library.is_dirty(0));
     assert_ne!(gui.tone(0).as_bytes(), bytes);
 }

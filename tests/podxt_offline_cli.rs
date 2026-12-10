@@ -2772,6 +2772,10 @@ fn cli_edit_serializes_the_source_initialized_drive_without_touching_input() {
         "Renamed",
     ]));
     let tone = PodTone::parse(fs::read(output).unwrap()).unwrap();
-    assert_eq!(tone.editor_control("DRIVE", 0).unwrap().bits, Some(0));
+    for key in ["DRIVE", "BASS", "MID", "TREBLE", "PRESENCE", "CHANVOL"] {
+        let control = tone.editor_control(key, 0).unwrap();
+        assert_eq!(control.bits, Some(0), "{key}");
+        assert!(!control.source_initialized, "{key} was not persisted");
+    }
     assert_eq!(fs::read(source).unwrap(), bytes);
 }
