@@ -117,8 +117,11 @@ On that same PCM the platform must report the current negotiated
 RW_INTERLEAVED, packed S24_3LE, two-channel format, and exact `78125/2`
 rate from the rational getter. The adapter also requires whole-frame period
 and buffer geometry within the existing source-declared window, with the
-buffer composed of the reported number of equal periods. These bounds come
-from source. Runtime negotiation remains unverified. The adapter starts the
+buffer composed of the reported number of equal periods. Independently
+observed nonzero input and output packet sizes must accompany the same route;
+the buffer must be at least twice the larger packet size, with overflow rejected.
+The dynamic minimum is an installed-module file observation, while the other
+bounds come from pinned source. Runtime negotiation remains unverified. The adapter starts the
 PCM only after all checks pass. The same owner
 thread reads a bounded period and feeds the existing translator and common
 session. Stop, cancel, disconnect and terminal read or storage failure
