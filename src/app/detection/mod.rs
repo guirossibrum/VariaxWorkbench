@@ -995,6 +995,19 @@ impl Bridge {
         }
     }
 
+    #[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
+    fn observe_monitor_notice(&mut self, notice: Notice) {
+        if notice == Notice::Connected {
+            // A short unplug can leave the old guitar visible. Withhold its
+            // proof until this new presence hint has been verified.
+            if self.guitar.is_some() {
+                self.mark_guitar_uncertain();
+            }
+            self.last_notice = None;
+        }
+        self.observe_notice(notice);
+    }
+
     fn label(&self) -> String {
         self.label_with_status(None, false)
     }
@@ -2651,12 +2664,7 @@ impl DetectionService {
             .and_then(|attachment| attachment.bridge.as_mut())
             .expect("current relay");
         for notice in bridge.companion.take_monitor_notices() {
-            if notice == Notice::Connected {
-                // A short unplug can leave the previous connected notice in
-                // place; a new burst still requires a fresh verification.
-                bridge.last_notice = None;
-            }
-            bridge.observe_notice(notice);
+            bridge.observe_monitor_notice(notice);
         }
         if bridge.suspended
             || bridge.driver_unbound

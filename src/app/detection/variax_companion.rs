@@ -132,6 +132,21 @@ impl std::fmt::Debug for State {
 }
 
 impl Dispatch {
+    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    fn record_monitor_notice(state: &mut State, notice: Notice) {
+        if notice == Notice::Connected {
+            state.monitor_waiting_identity = true;
+            if state.guitar.is_some() {
+                state.waiting_for_identity = state.guitar.clone();
+                Self::replace_guitar(state, None);
+            }
+        } else if notice == Notice::Disconnected {
+            Self::invalidate_guitar(state);
+            Self::cancel_identity_inner(state);
+        }
+        state.monitor_notices.push_back(notice);
+    }
+
     fn bind_watch_to_parent(state: &mut State, parent: &AttachmentKey) {
         if state
             .watch_guitar
@@ -450,11 +465,10 @@ impl Dispatch {
                     }
                     if !present && !stopping() && disconnected {
                         verified = false;
-                        self.state
-                            .lock()
-                            .expect("Variax companion")
-                            .monitor_notices
-                            .push_back(Notice::Disconnected);
+                        Self::record_monitor_notice(
+                            &mut self.state.lock().expect("Variax companion"),
+                            Notice::Disconnected,
+                        );
                     }
                 }
                 next = session.link.elapsed() + variax::FOLLOW_PRESENCE_INTERVAL;
@@ -470,11 +484,10 @@ impl Dispatch {
                 ) {
                     if verified {
                         verified = false;
-                        self.state
-                            .lock()
-                            .expect("Variax companion")
-                            .monitor_notices
-                            .push_back(Notice::Disconnected);
+                        Self::record_monitor_notice(
+                            &mut self.state.lock().expect("Variax companion"),
+                            Notice::Disconnected,
+                        );
                     }
                 } else if variax::reconnect_presence_hint(&event) {
                     return Ok(Some(Notice::Connected));
@@ -767,12 +780,7 @@ impl Dispatch {
                     state = self.state.lock().expect("Variax companion");
                     state.monitor_active = false;
                     match result {
-                        Ok(Some(notice)) => {
-                            if notice == Notice::Connected {
-                                state.monitor_waiting_identity = true;
-                            }
-                            state.monitor_notices.push_back(notice);
-                        }
+                        Ok(Some(notice)) => Self::record_monitor_notice(&mut state, notice),
                         Ok(None) => {}
                         Err(error) => {
                             state.failed = true;
@@ -1047,6 +1055,58 @@ mod tests {
         replacement.generation += 1;
         Dispatch::bind_watch_to_parent(&mut state, &replacement);
         assert!(state.watch_guitar.is_none());
+    }
+
+    #[test]
+    fn replug_hint_immediately_withholds_the_prior_guitar_generation() {
+        let key = DeviceKey {
+            attachment: AttachmentKey {
+                path: "fake-port".into(),
+                address: Some(10),
+                generation: 1,
+                standalone_variax: false,
+                registry_id: None,
+            },
+            family_id: "variax",
+            linked_generation: Some(2),
+        };
+        let mut state = State {
+            guitar: Some(key.clone()),
+            ..State::default()
+        };
+        Dispatch::record_monitor_notice(&mut state, Notice::Connected);
+        assert!(state.guitar.is_none());
+        assert_eq!(state.waiting_for_identity, Some(key));
+        assert!(state.monitor_waiting_identity);
+        assert_eq!(state.monitor_notices.pop_front(), Some(Notice::Connected));
+    }
+
+    #[test]
+    fn passive_disconnect_immediately_revokes_the_old_guitar_generation() {
+        let key = DeviceKey {
+            attachment: AttachmentKey {
+                path: "fake-port".into(),
+                address: Some(10),
+                generation: 1,
+                standalone_variax: false,
+                registry_id: None,
+            },
+            family_id: "variax",
+            linked_generation: Some(2),
+        };
+        let mut state = State {
+            guitar: Some(key.clone()),
+            watch_guitar: Some(key.clone()),
+            ..State::default()
+        };
+        Dispatch::record_monitor_notice(&mut state, Notice::Disconnected);
+        assert!(state.guitar.is_none());
+        assert_eq!(state.invalidated, Some(key.clone()));
+        assert_eq!(state.watch_guitar, Some(key));
+        assert_eq!(
+            state.monitor_notices.pop_front(),
+            Some(Notice::Disconnected)
+        );
     }
 
     #[test]

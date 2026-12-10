@@ -460,6 +460,27 @@ fn mac_intermediate_readiness_rejects_stale_and_cancelled_observations() {
 
 #[cfg(feature = "usb")]
 #[test]
+fn short_replug_hint_withholds_old_proof_until_fresh_identity() {
+    let (mut service, _, job, _) = in_flight(JobKind::PollLinuxGuitar);
+    let bridge = service.bridge_mut(&job.attachment).unwrap();
+    bridge.guitar = Some((42, GuitarIdentity::Verified("3.10")));
+    bridge.last_notice = Some(Notice::Connected);
+    bridge.running = None;
+    let key = DeviceKey {
+        attachment: job.attachment.clone(),
+        family_id: "variax",
+        linked_generation: Some(42),
+    };
+    bridge.companion.register(Some(key.clone()));
+    assert!(bridge.companion.is_current(&key));
+    bridge.observe_monitor_notice(Notice::Connected);
+    assert!(bridge.guitar_verification_uncertain);
+    assert!(!bridge.companion.is_current(&key));
+    assert_eq!(bridge.queued, Some(JobKind::VerifyGuitarOnReturn));
+}
+
+#[cfg(feature = "usb")]
+#[test]
 fn mac_companion_two_silent_requests_disconnect_and_later_reverify() {
     let (mut service, _, job, now) = in_flight(JobKind::PollLinuxGuitar);
     let profiles = super::super::registry::DEVICE_PROFILES;
