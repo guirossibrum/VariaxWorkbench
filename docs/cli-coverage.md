@@ -39,6 +39,14 @@ producer yet. Rust's exhaustive matches catch additions to the action types.
 The [GUI source guard](#gui-source-guard) adds a review check for code that
 can bypass those matches.
 
+Home device cards route their live and offline buttons through the existing
+`OpenConnectedEditor` and `OpenOfflineEditor` shell actions. Their matching
+CLI workflow is `session`; the card's guitar recovery and detection retry use
+the existing `RetryGuitar` and `DetectDevices` actions and their recorded
+inventory mappings. The card renderer lives in shared UI code outside the
+source guard's scanned directories; its returned actions are dispatched and
+redacted by the shell ([#587](https://github.com/guirossibrum/VariaxWorkbench/issues/587)).
+
 The offline device help uses the current shared product profiles, archived
 firmware declarations, and capability matrix. The GUI test checks the actual
 desktop registration and connected discovery registrations against the

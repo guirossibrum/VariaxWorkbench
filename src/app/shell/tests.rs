@@ -113,7 +113,7 @@ fn default_startup_renders_an_empty_shell_with_offline_entry_points() {
         "Tools",
         "Help",
         "Home",
-        "Edit offline",
+        "Supported devices",
         "No file open",
         "No device",
     ] {
@@ -136,11 +136,12 @@ fn default_startup_renders_an_empty_shell_with_offline_entry_points() {
         "missing build number"
     );
     for family in registry::FAMILIES {
-        assert!(
-            labels
-                .iter()
-                .any(|label| label.ends_with(family.info().new_label))
-        );
+        let name = super::shell::home_families()
+            .into_iter()
+            .find(|card| card.id == family.info().id)
+            .unwrap()
+            .name;
+        assert!(labels.iter().any(|label| label == name));
     }
     assert!(app.tabs.active.is_none());
     assert!(app.tabs.entries.is_empty());
@@ -1439,6 +1440,21 @@ fn shell_layout_stays_readable_at_laptop_and_narrow_widths() {
                         )
                         .expect("footer")
                         .rect;
+                        for (text, rect) in &texts {
+                            if matches!(
+                                text.as_str(),
+                                "Show sync progress"
+                                    | "Cancel read"
+                                    | "Retry guitar connection"
+                                    | "Open guitar editor"
+                                    | "USB details"
+                            ) {
+                                assert!(
+                                    !footer.contains(rect.center()),
+                                    "{where_} action {text} remained in footer"
+                                );
+                            }
+                        }
                         let title = texts
                             .iter()
                             .filter(|(text, _)| text == "Variax Workbench")
@@ -1483,7 +1499,7 @@ fn shell_layout_stays_readable_at_laptop_and_narrow_widths() {
                                 "Tools",
                                 "Help",
                                 "Home",
-                                "Edit offline",
+                                "Supported devices",
                             ]
                         };
                         for label in required {
@@ -1528,7 +1544,11 @@ fn shell_layout_stays_readable_at_laptop_and_narrow_widths() {
                         if !editor {
                             let mut family_titles = Vec::new();
                             for family in registry::FAMILIES {
-                                let label = family.info().new_label;
+                                let label = super::shell::home_families()
+                                    .into_iter()
+                                    .find(|card| card.id == family.info().id)
+                                    .unwrap()
+                                    .name;
                                 let rect = texts
                                     .iter()
                                     .filter(|(text, _)| text == label)
@@ -1554,7 +1574,7 @@ fn shell_layout_stays_readable_at_laptop_and_narrow_widths() {
                                 .iter()
                                 .map(|rect| rect.top())
                                 .fold(f32::MIN, f32::max);
-                            if width >= 960.0 {
+                            if width >= 1100.0 {
                                 assert!(
                                     max_top - min_top < 4.0,
                                     "{where_} family cards wrapped ({min_top}..{max_top})"

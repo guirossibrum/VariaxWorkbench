@@ -1566,7 +1566,7 @@ fn home_reopen_reads_the_current_tone_then_selects_a_local_copy() {
         );
     }
     assert!(app.tabs.entries.is_empty());
-    click_text(&ctx, &mut app, "Open PODxt Live");
+    click_text(&ctx, &mut app, "Open live editor");
     assert_eq!(app.tabs.active, Some(tab));
     render_stage(&ctx, &mut app, vec![]);
     assert_eq!(app.podxt().live.device_requests, requests);

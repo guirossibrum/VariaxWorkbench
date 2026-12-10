@@ -9,7 +9,8 @@ use crate::session_log::{ConnectionCardState, Endpoint, Operation};
 
 mod view;
 pub use view::{
-    Action, show, show_home_connections, show_observing_close, show_startup, show_supported,
+    Action, HomeFamily, HomeRecovery, show, show_home, show_home_connections, show_observing_close,
+    show_startup, show_supported,
 };
 
 #[cfg(test)]
