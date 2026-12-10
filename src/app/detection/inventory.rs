@@ -381,4 +381,42 @@ mod tests {
             .unwrap();
         assert_eq!(summary["scans"], 121);
     }
+    #[test]
+    fn scan_errors_and_confirmed_scans_remain_visible() {
+        let temp = tempfile::tempdir().unwrap();
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(temp.path().into()), Severity::Trace);
+        let trace = Operation::with_log(&log, Endpoint::Workbench);
+        let mut refresh = InventoryRefresh::default();
+        let automatic = Request {
+            serial: 1,
+            scan: Scan::Automatic,
+            trace: trace.clone(),
+            started: Instant::now(),
+        };
+        let confirmed = Request {
+            scan: Scan::Confirmed,
+            ..automatic.clone()
+        };
+        refresh.record_result(&automatic, &Ok(Vec::new()));
+        refresh.record_result(&automatic, &Ok(Vec::new()));
+        refresh.record_result(&confirmed, &Ok(Vec::new()));
+        refresh.record_result(
+            &automatic,
+            &Err(MetadataError::Unreadable("fixture".into())),
+        );
+        refresh.record_result(&automatic, &Ok(Vec::new()));
+        drop(guard);
+        let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let rows: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let scans: Vec<_> = rows
+            .iter()
+            .filter(|row| row["category"] == "connection" && row["stage"] == "scan")
+            .collect();
+        assert_eq!(scans.len(), 4);
+        assert_eq!(scans[2]["outcome"], "failed");
+    }
 }
