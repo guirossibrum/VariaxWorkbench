@@ -2833,6 +2833,10 @@ fn cli_edit_serializes_the_source_initialized_drive_without_touching_input() {
         0x0003_0004,
         0x0002_0001,
         0x0002_0002,
+        0x0002_0003,
+        0x0002_0004,
+        0x0002_0005,
+        0x0002_0006,
     ] {
         assert!(
             tone.models().iter().any(|model| model.slot == slot),
