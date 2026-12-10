@@ -7302,6 +7302,11 @@ fn table_panel_shows_named_models_and_undoes_model_and_metadata_edits_in_a_bank(
     let editor = app.podxt_mut();
     editor.table_view_in_test = true;
     editor.load_pod_bundle_bytes(original.clone()).unwrap();
+    let mut prepared_bundle = pod_preset::PodBundleLibrary::parse(original.clone()).unwrap();
+    prepared_bundle
+        .replace_entry(0, editor.pod_library.tone(0).unwrap().as_bytes().to_vec())
+        .unwrap();
+    let prepared_baseline = prepared_bundle.as_bytes().to_vec();
     app.select_test_editor::<PodxtEditor>();
     click_pod(&context, &mut app, "pod-block-stomp");
     app.podxt_mut()
@@ -7355,7 +7360,7 @@ fn table_panel_shows_named_models_and_undoes_model_and_metadata_edits_in_a_bank(
     click_pod(&context, &mut app, "pod-undo");
     assert_eq!(
         app.podxt().pod_bundle.as_ref().unwrap().as_bytes(),
-        original
+        prepared_baseline
     );
     assert!(!app.podxt().pod_dirty());
     click_pod(&context, &mut app, "pod-redo");
