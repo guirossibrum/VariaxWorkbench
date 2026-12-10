@@ -56,6 +56,7 @@ pub(super) struct LivePanel {
     receiver_close: Option<Arc<detection::ordered::ReceiverClose>>,
     worker: Option<Worker>,
     close_worker_release: Option<Result<(), String>>,
+    local_cleanup_failed: bool,
     patch_job: Option<PatchJob>,
     patch_models: Option<(Location, pod_preset::PodTone)>,
     pub(super) patch_prompt: bool,
@@ -639,7 +640,8 @@ impl LivePanel {
         })
     }
 
-    pub(super) fn cancel_local_sync(&self) {
+    pub(super) fn cancel_local_sync(&mut self) {
+        self.local_cleanup_failed = false;
         if let Some(worker) = self
             .worker
             .as_ref()
@@ -647,6 +649,10 @@ impl LivePanel {
         {
             worker.cancel_action(PodxtAction::CancelLibraryRead, None);
         }
+    }
+
+    pub(super) fn local_sync_cleanup_failed(&self) -> bool {
+        self.local_cleanup_failed
     }
 
     pub(super) fn begin_close(&mut self) {
@@ -1747,12 +1753,16 @@ impl LivePanel {
         let command = worker.command;
         let same_device = self.device.as_ref() == Some(&worker.device);
         let stopped = worker.stop.load(Ordering::Acquire);
-        let result = worker
-            .thread
-            .take()
-            .expect("worker thread")
-            .join()
-            .unwrap_or_else(|_| Err("PODxt reader stopped unexpectedly.".into()));
+        let joined = worker.thread.take().expect("worker thread").join();
+        if worker.acquired.is_none() && requires_library(command) {
+            self.local_cleanup_failed = joined.is_err()
+                || worker
+                    .snapshot
+                    .lock()
+                    .expect("snapshot mutex")
+                    .cleanup_failed;
+        }
+        let result = joined.unwrap_or_else(|_| Err("PODxt reader stopped unexpectedly.".into()));
         if command == ReadCommand::Tuner {
             if let Some(log) = &worker.log {
                 if stopped && tuner::read_cancelled(&result) {

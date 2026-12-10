@@ -61,6 +61,8 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 - [ ] [#415](https://github.com/guirossibrum/VariaxWorkbench/issues/415) awaits native owner acceptance of the compact six-string tuning band. [#592](https://github.com/guirossibrum/VariaxWorkbench/issues/592) tracks the twelve-string band resize.
 
+- [ ] [#586](https://github.com/guirossibrum/VariaxWorkbench/issues/586) awaits an owner retest of closing unverified and syncing tabs on a verified build.
+
 - [ ] [#408](https://github.com/guirossibrum/VariaxWorkbench/issues/408) awaits a local product bundle build with flatpak-builder and the Freedesktop 25.08 x86-64 SDK and Platform, followed by an installation and checked device release test. [Flatpak prerequisites](release-build.md#local-linux-flatpak)
 
 - [ ] [#407](https://github.com/guirossibrum/VariaxWorkbench/issues/407) replaces the approved Help picture placeholders with Workbench screenshots once the design is complete. [#404](https://github.com/guirossibrum/VariaxWorkbench/issues/404) tracks the legacy online account and maintenance actions.

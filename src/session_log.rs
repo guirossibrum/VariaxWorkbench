@@ -1000,6 +1000,12 @@ pub enum VariaxReconnectCase {
 #[derive(Clone, Copy, Serialize)]
 #[serde(tag = "category", rename_all = "snake_case")]
 enum Event {
+    PodxtEarlyIdentity {
+        family: u16,
+        member: u16,
+        major: u8,
+        minor: u8,
+    },
     VariaxReconnect {
         case: VariaxReconnectCase,
     },
@@ -1496,6 +1502,19 @@ impl Operation {
                 bank: slot.kind().slug(),
                 slot_index: slot.index(),
                 outcome,
+            },
+        );
+    }
+
+    /// Record the identity reported during a possible cold start.
+    pub fn podxt_early_identity(&self, family: u16, member: u16, major: u8, minor: u8) {
+        self.record(
+            Severity::Info,
+            Event::PodxtEarlyIdentity {
+                family,
+                member,
+                major,
+                minor,
             },
         );
     }

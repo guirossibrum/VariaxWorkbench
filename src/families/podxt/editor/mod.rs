@@ -4066,6 +4066,10 @@ impl FamilyTab for PodxtEditor {
         self.live.cancel_local_sync();
     }
     #[cfg(feature = "usb")]
+    fn local_sync_cleanup_failed(&self) -> bool {
+        self.live.local_sync_cleanup_failed()
+    }
+    #[cfg(feature = "usb")]
     fn observe_sync_pending(&mut self, pending: bool) {
         self.live.observe_sync_pending(pending);
     }

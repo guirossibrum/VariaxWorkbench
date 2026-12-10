@@ -893,6 +893,25 @@ impl ConnectionInventory {
         })
     }
 
+    pub(super) fn tab_sync_running(&self, key: &DeviceKey) -> bool {
+        self.rows.get(&row_key(key)).is_some_and(|row| {
+            row.current.as_ref() == Some(key) && matches!(row.sync, Sync::Running(_))
+        })
+    }
+
+    pub(super) fn tab_sync_pending(&self, key: &DeviceKey) -> bool {
+        self.rows.get(&row_key(key)).is_some_and(|row| {
+            row.current.as_ref() == Some(key)
+                && matches!(row.sync, Sync::Pending | Sync::Approved | Sync::RetryAt(_))
+        })
+    }
+
+    pub(super) fn tab_sync_cleanup_failed(&self, key: &DeviceKey) -> bool {
+        self.rows.get(&row_key(key)).is_some_and(|row| {
+            row.current.as_ref() == Some(key) && matches!(row.sync, Sync::CleanupFailed)
+        })
+    }
+
     pub(super) fn verified_devices(&self) -> impl Iterator<Item = &DetectedDevice> {
         self.devices
             .values()
@@ -1077,6 +1096,9 @@ fn verification(device: &DetectedDevice) -> Option<Verification> {
         DeviceSupport::UsbOnly => match device.pod_warning {
             Some(notice) => Verification::UnverifiedFirmware(notice.message()),
             None => {
+                if device.podxt_still_starting {
+                    return Some(Verification::StartingWithRetry);
+                }
                 if device.podxt_identity_busy {
                     return Some(Verification::IdentityBusy);
                 }

@@ -265,6 +265,10 @@ pub(super) trait FamilyTab: std::any::Any {
     fn cancel_local_sync(&mut self) {
         self.cancel_operation();
     }
+    /// Whether the last local library read failed its checked cleanup.
+    fn local_sync_cleanup_failed(&self) -> bool {
+        false
+    }
     fn observe_sync_pending(&mut self, _pending: bool) {}
     fn general_preferences_changed(&mut self) {}
 

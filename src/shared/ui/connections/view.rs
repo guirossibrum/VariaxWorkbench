@@ -408,8 +408,10 @@ fn row_status(ui: &mut egui::Ui, row: &Row, startup: bool) -> Option<Action> {
     match &row.status {
         Status::Checking => status_label(ui, row, Card::Checking, "Checking connection…"),
         Status::Connected => status_label(ui, row, Card::Connected, "Library sync has not started"),
-        Status::Unverified(_) | Status::IdentityBusy => {
-            if let Status::Unverified(reason) = &row.status {
+        Status::Starting | Status::Unverified(_) | Status::IdentityBusy => {
+            if row.status == Status::Starting {
+                status_label(ui, row, Card::Checking, "PODxt Live is still starting.");
+            } else if let Status::Unverified(reason) = &row.status {
                 status_label(ui, row, Card::IdentityUnverified, "USB identity unverified");
                 ui.label(reason);
             } else {
@@ -422,6 +424,9 @@ fn row_status(ui: &mut egui::Ui, row: &Row, startup: bool) -> Option<Action> {
             }
             if row.offer_identity_retry && ui.add(action_button("Retry")).clicked() {
                 return Some(Action::RetryPodxtIdentity(row.attachment));
+            }
+            if row.status == Status::Starting {
+                return None;
             }
             return offline_editor(ui, row);
         }

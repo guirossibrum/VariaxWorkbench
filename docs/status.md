@@ -36,6 +36,7 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
   explain their reason. Offline UI tests cover mixed Live/Offline steps and
   retain the existing draft and device-traffic checks ([#342](https://github.com/guirossibrum/VariaxWorkbench/issues/342)).
 
+- A below-3.00 PODxt Live identity remains in checking while awaiting the next USB enumeration, with a bounded still-starting retry state; other unsupported identities remain unverified. Cold-start hardware retesting is pending ([#590](https://github.com/guirossibrum/VariaxWorkbench/issues/590)).
 - Same-host Variax reconnect identifies the current slot without a sweep and reconciles the four owner cases. Fake transports cover the read sequence, sends and preserved drafts; identity requires the same host attachment and verified model and firmware. Hardware verification remains pending ([#582](https://github.com/guirossibrum/VariaxWorkbench/issues/582)).
 - Variax tone follow retains observed tone with Save off and applies it while Save is on; enabling Save locally copies the last observation when available. Fake coverage verifies the model behavior; owner hardware verification remains pending ([#202](https://github.com/guirossibrum/VariaxWorkbench/issues/202)).
 - Entering the editor offline during startup leaves device downloads running. The shared shell shows both families' waiting, reading, cancellation, and empty or failed-library states; explicitly opened offline files remain editable. Fake readers cover both family sequences, queued and running cancellation, and the PODxt decision between checked sessions. The startup connection window itself has no Cancel control. Owner hardware verification remains pending ([#568](https://github.com/guirossibrum/VariaxWorkbench/issues/568)).
@@ -312,6 +313,11 @@ Editors and CLI:
   art and panel. The owner-reported Build 1064 mismatch still needs a physical
   retest ([#315](https://github.com/guirossibrum/VariaxWorkbench/issues/315)).
 - Variax String Volume read, temporary edit and store (#206, #461).
+- Closing a device tab during a library read offers to stop the read, waits
+  for checked release and then handles unsaved changes; queued reads cancel
+  without starting once closing is confirmed. Fake sync and Follow fixtures
+  cover both families and an unverified guitar; native owner retest remains
+  open (#586).
 - The six-string Variax tuning panel uses the original fretboard artwork in a
   compact band. Offline render fixtures cover three window sizes at 1× and 2×,
   including a string-lane click; native owner acceptance remains open (#415).

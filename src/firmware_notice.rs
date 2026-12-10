@@ -17,6 +17,8 @@ pub struct FirmwareNotice {
     device: Device,
     reported: Option<(u8, u8)>,
     wrong_model: bool,
+    family: u16,
+    member: u16,
 }
 
 impl FirmwareNotice {
@@ -60,11 +62,23 @@ impl FirmwareNotice {
             device,
             reported: digits.map(|[a, b, c, d]| (a * 10 + b, c * 10 + d)),
             wrong_model: !model_matches,
+            family: identity.family,
+            member: identity.member,
         }
     }
 
     pub fn device(self) -> Device {
         self.device
+    }
+
+    pub fn podxt_below_floor(self) -> bool {
+        self.device == Device::Podxt
+            && !self.wrong_model
+            && self.reported.is_some_and(|(major, _)| major < 3)
+    }
+
+    pub fn identity_details(self) -> (u16, u16, Option<(u8, u8)>) {
+        (self.family, self.member, self.reported)
     }
 
     pub(crate) fn reported_version(self) -> Option<String> {

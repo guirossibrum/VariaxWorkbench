@@ -526,6 +526,14 @@ pub(in crate::editor) mod pod {
                 (vec![guitar_reply()], false),
                 (
                     {
+                        let mut startup = bridge_reply();
+                        startup[12..16].copy_from_slice(&[0, 0, 0, 3]);
+                        vec![startup]
+                    },
+                    false,
+                ),
+                (
+                    {
                         let mut wrong_firmware = bridge_reply();
                         wrong_firmware[15] = 2;
                         vec![wrong_firmware]

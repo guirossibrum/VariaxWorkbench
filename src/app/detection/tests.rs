@@ -334,6 +334,60 @@ fn in_flight(kind: JobKind) -> (DetectionService, Rc<Cell<InventoryState>>, Job,
     in_flight_with_registry(kind, Some(30))
 }
 
+#[test]
+fn low_pod_identity_waits_without_retry_then_offers_retry_after_timeout() {
+    let (mut service, _, job, now) = in_flight(JobKind::Initial);
+    let profiles = super::super::registry::DEVICE_PROFILES;
+    let mut bytes = variax_workbench::identity_stage::bridge_reply();
+    bytes[12..16].copy_from_slice(&[0, 0, 0, 3]);
+    let identity = line6_devices::identity::Identity::parse(&bytes).unwrap();
+    let notice = FirmwareNotice::podxt(&identity).unwrap();
+    assert!(notice.podxt_below_floor());
+    let temp = tempfile::tempdir().unwrap();
+    let (log, guard) = variax_workbench::session_log::SessionLog::open_lossless_for_test(
+        Some(temp.path().into()),
+        variax_workbench::session_log::Severity::Trace,
+    );
+    let trace = TraceOperation::with_log(&log, Endpoint::Podxt);
+    diagnostics::result(&trace, &job, &Outcome::UnverifiedPod(notice), None);
+    drop(guard);
+    let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
+    let event: serde_json::Value = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .find(|row: &serde_json::Value| row["category"] == "podxt_early_identity")
+        .unwrap();
+    assert_eq!(event["family"], identity.family);
+    assert_eq!(event["member"], identity.member);
+    assert_eq!(event["major"], 0);
+    assert_eq!(event["minor"], 3);
+    service.apply_outcome(job.clone(), Outcome::UnverifiedPod(notice), now);
+    service.rebuild_devices(Scan::Automatic, profiles);
+    let pod = service
+        .known
+        .values()
+        .find(|device| device.key.family_id == "podxt")
+        .unwrap();
+    assert_eq!(pod.support, DeviceSupport::IdentityPending);
+    assert!(!pod.retry_podxt_identity);
+    assert!(pod.pod_warning.is_none());
+    let bridge = service.bridge_mut(&job.attachment).unwrap();
+    assert!(!bridge.pending());
+    bridge.pod_starting_since = Some(Instant::now() - Duration::from_secs(61));
+    service.rebuild_devices(Scan::Automatic, profiles);
+    let pod = service
+        .known
+        .values()
+        .find(|device| device.key.family_id == "podxt")
+        .unwrap();
+    assert_eq!(pod.support, DeviceSupport::UsbOnly);
+    assert!(pod.retry_podxt_identity);
+    assert_eq!(
+        pod.guitar_status.as_deref(),
+        Some("PODxt Live is still starting.")
+    );
+}
+
 fn in_flight_with_registry(
     kind: JobKind,
     registry_id: Option<u64>,

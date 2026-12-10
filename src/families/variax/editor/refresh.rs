@@ -265,6 +265,7 @@ pub(super) struct Refresh {
     worker: Option<Worker>,
     sync_result: Option<Result<(), ReadFailure>>,
     warning: Option<DeviceEvent>,
+    local_cleanup_failed: bool,
 }
 
 impl Refresh {
@@ -960,6 +961,15 @@ impl VariaxEditor {
         })
     }
 
+    pub(super) fn local_sync_cleanup_failed(&self) -> bool {
+        self.refresh.local_cleanup_failed
+    }
+
+    pub(super) fn cancel_local_sync(&mut self) {
+        self.refresh.local_cleanup_failed = false;
+        self.refresh.cancel();
+    }
+
     pub(super) fn permit_connection_retry(&mut self) {
         self.refresh.blocked_automatic_route = None;
     }
@@ -1070,9 +1080,15 @@ impl VariaxEditor {
             return;
         }
         let worker = self.refresh.worker.take().expect("finished worker");
-        let result = worker
-            .thread
-            .join()
+        let joined = worker.thread.join();
+        if worker.acquired.is_none() {
+            self.refresh.local_cleanup_failed = match &joined {
+                Err(_) => true,
+                Ok(Ok(capture)) => capture.diagnostic().is_some(),
+                Ok(Err(failure)) => failure.diagnostic.is_some(),
+            };
+        }
+        let result = joined
             .unwrap_or_else(|_| Err("The Variax Refresh worker stopped unexpectedly.".into()));
         let result = self.finish_refresh(
             worker.attempt,
@@ -3301,6 +3317,7 @@ pub(super) mod tests {
         assert!(message.contains("No preset was reselected"));
         assert!(message.contains("Bridge release failed"));
         assert!(message.contains("USB release failed"));
+        assert!(editor.local_sync_cleanup_failed());
         assert_eq!(
             editor.refresh.latest_download.as_ref().unwrap().captured_at,
             previous
