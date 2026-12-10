@@ -1077,6 +1077,9 @@ fn verification(device: &DetectedDevice) -> Option<Verification> {
         DeviceSupport::UsbOnly => match device.pod_warning {
             Some(notice) => Verification::UnverifiedFirmware(notice.message()),
             None => {
+                if device.podxt_still_starting {
+                    return Some(Verification::StartingWithRetry);
+                }
                 if device.podxt_identity_busy {
                     return Some(Verification::IdentityBusy);
                 }

@@ -5179,6 +5179,63 @@ fn completed_startup_rig() -> StartupRig {
 }
 
 #[test]
+fn cold_pod_identity_waits_for_next_enumeration_and_reuses_library() {
+    let StartupRig {
+        ctx,
+        mut app,
+        source,
+        ..
+    } = completed_startup_rig();
+    let pod_tab = entries(&app)[0].1;
+    assert!(app.tabs.entries[app.tabs.index(pod_tab).unwrap()].has_session_library());
+    source.usb(false, false);
+    tick(&ctx, &mut app);
+    source.usb(true, false);
+    tick(&ctx, &mut app);
+    let early_key = app.detection.as_ref().unwrap().attachment_key("8-2.1");
+    let mut bytes = variax_workbench::identity_stage::bridge_reply();
+    bytes[12..16].copy_from_slice(&[0, 0, 0, 3]);
+    let identity = line6_devices::identity::Identity::parse(&bytes).unwrap();
+    source.0.borrow_mut().results.insert(
+        early_key.clone(),
+        SimulatedOutcome::UnverifiedPod(FirmwareNotice::podxt(&identity).unwrap()),
+    );
+    tick(&ctx, &mut app);
+    let checks = source.0.borrow().completed.len();
+    for _ in 0..3 {
+        tick(&ctx, &mut app);
+    }
+    assert_eq!(
+        source.0.borrow().completed.len(),
+        checks,
+        "no identity retry before another enumeration"
+    );
+    assert_eq!(
+        app.tabs.entries[app.tabs.index(pod_tab).unwrap()]
+            .device
+            .as_ref()
+            .unwrap()
+            .connection,
+        Connection::Disconnected
+    );
+    source.usb(false, false);
+    tick(&ctx, &mut app);
+    source.usb(true, false);
+    tick(&ctx, &mut app);
+    let ready_key = app.detection.as_ref().unwrap().attachment_key("8-2.1");
+    assert_ne!(early_key, ready_key);
+    source.finish(ready_key, SimulatedGuitar::Silent);
+    tick(&ctx, &mut app);
+    let pod = app.tabs.entries[app.tabs.index(pod_tab).unwrap()]
+        .device
+        .as_ref()
+        .unwrap();
+    assert_eq!(pod.connection, Connection::Present);
+    assert_eq!(pod.device.support, DeviceSupport::Verified("3.01"));
+    assert!(pod.reuses_session_library());
+}
+
+#[test]
 fn home_opens_exact_live_editors_and_keeps_offline_editors_separate() {
     let StartupRig {
         ctx,
