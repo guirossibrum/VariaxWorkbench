@@ -291,6 +291,21 @@ fn create_edit_copy_and_report_a_tone_through_the_shared_editor() {
 }
 
 #[test]
+fn file_listing_sorts_names_or_types_without_changing_files() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["z.l6c", "A.vwb", "b.L6C"] {
+        fs::write(dir.path().join(name), b"synthetic").unwrap();
+    }
+    let path = dir.path().to_str().unwrap();
+    let names = success(cli(["files", path]));
+    assert!(names.find("A.vwb").unwrap() < names.find("b.L6C").unwrap());
+    let types = success(cli(["files", path, "--sort-type"]));
+    assert!(types.find("b.L6C").unwrap() < types.find("z.l6c").unwrap());
+    assert!(types.find("z.l6c").unwrap() < types.find("A.vwb").unwrap());
+    assert_eq!(fs::read(dir.path().join("A.vwb")).unwrap(), b"synthetic");
+}
+
+#[test]
 fn empty_and_starter_collection_commands_remain_distinct() {
     let dir = tempfile::tempdir().unwrap();
     let empty = dir.path().join("empty.l6c");
@@ -2672,4 +2687,34 @@ fn cli_edit_creates_missing_model_and_parameter_with_source_sentinel() {
         Some(u32::MAX)
     );
     assert_eq!(fs::read(source).unwrap(), bytes);
+}
+
+#[test]
+fn cli_controls_reports_source_zero_for_missing_parameter_without_changing_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("missing-drive.l6t");
+    let mut bytes = PodTone::new_podxt_tone("Empty patch").unwrap().into_bytes();
+    let patch = bytes.windows(4).position(|part| part == b"PATC").unwrap();
+    let length = u32::from_be_bytes(bytes[patch - 4..patch].try_into().unwrap()) as usize;
+    let removed = length - 4;
+    bytes.drain(patch + 4..patch + length);
+    bytes[patch - 4..patch].copy_from_slice(&4_u32.to_be_bytes());
+    let root = u32::from_be_bytes(bytes[4..8].try_into().unwrap());
+    bytes[4..8].copy_from_slice(&(root - removed as u32).to_be_bytes());
+    let mut tone = PodTone::parse(bytes).unwrap();
+    tone.set_table_parameter("BASS", 0.5_f32.to_bits()).unwrap();
+    let before = tone.as_bytes().to_vec();
+    fs::write(&source, &before).unwrap();
+    let output = success(cli([
+        "controls",
+        source.to_str().unwrap(),
+        "--block",
+        "drive",
+    ]));
+    let drive = output
+        .lines()
+        .find(|line| line.starts_with("DRIVE\t"))
+        .unwrap_or_else(|| panic!("missing DRIVE in {output}"));
+    assert!(drive.contains("(initialized; not stored)"), "{drive}");
+    assert_eq!(fs::read(source).unwrap(), before);
 }

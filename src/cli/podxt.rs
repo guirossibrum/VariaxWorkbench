@@ -303,17 +303,25 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
         }
         (W::PodxtExport, [input, output]) => write_document(input, output, Document::save_html),
         (W::PodxtFiles, args) => {
-            let directory = match args {
-                [directory] => Path::new(directory).to_path_buf(),
-                [directory, flag] if flag == "--parent" => Path::new(directory)
-                    .parent()
-                    .filter(|parent| !parent.as_os_str().is_empty())
-                    .unwrap_or(Path::new("."))
-                    .to_path_buf(),
+            let (directory, by_type) = match args {
+                [directory] => (Path::new(directory).to_path_buf(), false),
+                [directory, flag] if flag == "--sort-type" => {
+                    (Path::new(directory).to_path_buf(), true)
+                }
+                [directory, flag] if flag == "--parent" => (
+                    Path::new(directory)
+                        .parent()
+                        .filter(|parent| !parent.as_os_str().is_empty())
+                        .unwrap_or(Path::new("."))
+                        .to_path_buf(),
+                    false,
+                ),
                 _ => return Err(usage()),
             };
             let directory = directory.as_path();
-            for path in list_podxt_files(directory).map_err(|error| error.to_string())? {
+            let mut files = list_podxt_files(directory).map_err(|error| error.to_string())?;
+            variax_workbench::pod_preset::sort_podxt_paths(&mut files, by_type);
+            for path in files {
                 outputln!("{path:?}")?;
             }
             Ok(())
@@ -565,7 +573,7 @@ pub(super) fn describe_controls(
     block: Option<&str>,
 ) -> Result<String, ToneError> {
     let controls: Vec<_> = tone
-        .table_controls(packs)
+        .editor_read_controls(packs)
         .into_iter()
         .filter(|row| block.is_none_or(|block| row.parameter.block.eq_ignore_ascii_case(block)))
         .collect();
@@ -671,6 +679,11 @@ pub(super) fn describe_controls(
                 format!("{bits:#x}")
             })
             .unwrap_or_else(|| "-".into());
+        let value = if control.source_initialized {
+            format!("{value} (initialized; not stored)")
+        } else {
+            value
+        };
         let domain = if control.choices.is_empty() {
             control
                 .display_range()

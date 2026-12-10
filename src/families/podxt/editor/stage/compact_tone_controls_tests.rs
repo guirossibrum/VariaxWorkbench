@@ -1273,3 +1273,31 @@ fn gui_edit_creates_missing_model_and_parameter_with_source_sentinel() {
     assert_eq!(gui.bits(0, "DRIVE"), Some(0.5_f32.to_bits()));
     assert_eq!(gui.bits(0, "AMP_MODEL"), Some(u32::MAX));
 }
+
+#[test]
+fn offline_editor_displays_source_zero_without_writing_the_open_tone() {
+    let mut bytes = PodTone::new_podxt_tone("Empty patch").unwrap().into_bytes();
+    let patch = bytes.windows(4).position(|part| part == b"PATC").unwrap();
+    let length = u32::from_be_bytes(bytes[patch - 4..patch].try_into().unwrap()) as usize;
+    let removed = length - 4;
+    bytes.drain(patch + 4..patch + length);
+    bytes[patch - 4..patch].copy_from_slice(&4_u32.to_be_bytes());
+    let root = u32::from_be_bytes(bytes[4..8].try_into().unwrap());
+    bytes[4..8].copy_from_slice(&(root - removed as u32).to_be_bytes());
+    let mut tone = PodTone::parse(bytes).unwrap();
+    tone.set_table_parameter("BASS", 0.5_f32.to_bits()).unwrap();
+    let original = tone.as_bytes().to_vec();
+    let mut gui = StageGui::new(VIEWPORTS[0], vec![tone]);
+    gui.app.podxt_mut().stage.block = Block::Amp;
+    gui.frame(vec![]);
+    assert!(gui.label("Not stored").is_some());
+    assert_eq!(gui.bits(0, "DRIVE"), None);
+    assert_eq!(gui.tone(0).as_bytes(), original);
+    let dial = gui.app.podxt().pod_buttons["stage-drive"].center();
+    gui.frame(vec![Event::PointerMoved(dial), pointer(dial, true)]);
+    gui.frame(vec![pointer(dial, false)]);
+    gui.key(Key::Enter);
+    gui.frame(vec![Event::Text("50".into())]);
+    gui.key(Key::Enter);
+    assert_eq!(gui.bits(0, "DRIVE"), Some(0.5_f32.to_bits()));
+}
