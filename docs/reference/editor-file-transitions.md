@@ -30,7 +30,9 @@ substitutes the no-amp and no-cab IDs, adjusts selected stomp and modulation
 parameters, separates the combined delay/reverb, replaces the bass EQ with
 neutral guitar EQ and reverses the volume mix. Its optional warning appears
 before the save-or-discard decision. The translated patch becomes an untitled
-PODxt Live draft; the source stays unchanged. Synthetic offline fixtures cover
+PODxt Live draft; the source stays unchanged. For a selected Bass collection
+member, an optional collection-preservation warning precedes the translation
+warning; both can be suppressed independently ([#608](https://github.com/guirossibrum/VariaxWorkbench/issues/608)). Synthetic offline fixtures cover
 the reverb and delay branches, refusal of Variax and unknown targets, and the
 warning's ordering. The earlier general version-dependent `L6TonePatcher`
 repairs are not implemented here and remain tracked by [#606](https://github.com/guirossibrum/VariaxWorkbench/issues/606).

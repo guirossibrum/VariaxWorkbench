@@ -977,3 +977,66 @@ fn mixed_podxt_large_collection_scrolls_to_last_entry() {
     assert!(app.podxt().locker.files.browser.is_none());
     assert_eq!(std::fs::read(source).unwrap(), bytes);
 }
+
+#[test]
+fn bass_collection_selection_shows_both_warnings_before_opening_copy() {
+    let tone = PodTone::new_podxt_tone("Bass source").unwrap();
+    let bundle = pod_preset::pod_bundle_from_tones(false, &[("Set", vec![tone])]).unwrap();
+    let mut original = bundle.as_bytes().to_vec();
+    let target = original.windows(4).position(|w| w == b"PINF").unwrap() + 12;
+    original[target..target + 4].copy_from_slice(&0x3000bu32.to_be_bytes());
+    let folder = tempfile::tempdir().unwrap();
+    let source = folder.path().join("bass.l6c");
+    std::fs::write(&source, &original).unwrap();
+    let ctx = egui::Context::default();
+    let mut app = Workbench::new(
+        &ctx,
+        EditorDefaults {
+            artwork: PathBuf::new(),
+            preferences: None,
+            startup_panel: None,
+        },
+    );
+    #[cfg(feature = "usb")]
+    {
+        app.detection = None;
+    }
+    app.new_tab(&super::super::FAMILY);
+    app.podxt_mut().table_view_in_test = true;
+    app.podxt_mut().locker.set_visible(true);
+    app.podxt_mut().locker.files.file = Some(source.clone());
+    let headless = HeadlessLocker::new(&ctx);
+    for _ in 0..3 {
+        headless.render(&ctx, &mut app, vec![]);
+    }
+    headless.click(&ctx, &mut app, true, "Browse library");
+    for _ in 0..3 {
+        headless.render(&ctx, &mut app, vec![]);
+    }
+    headless.click(&ctx, &mut app, true, "1:1 · Bass source");
+    let output = headless.render(&ctx, &mut app, vec![]);
+    assert!(
+        visible_text(&output)
+            .iter()
+            .any(|(s, _)| s.contains("not the original collection"))
+    );
+    assert!(
+        !visible_text(&output)
+            .iter()
+            .any(|(s, _)| s.contains("Some models in this tone"))
+    );
+    headless.click(&ctx, &mut app, false, "OK");
+    let output = headless.render(&ctx, &mut app, vec![]);
+    assert!(
+        visible_text(&output)
+            .iter()
+            .any(|(s, _)| s.contains("Some models in this tone"))
+    );
+    headless.click(&ctx, &mut app, false, "OK");
+    assert_eq!(
+        app.podxt().pod_library.tone(0).unwrap().device_id(),
+        0x3000a
+    );
+    assert!(app.podxt().stage.path.is_none());
+    assert_eq!(std::fs::read(source).unwrap(), original);
+}

@@ -20,6 +20,7 @@ const MIN_SIZE: [f32; 2] = [620.0, 340.0];
 pub(super) enum Document {
     File(PathBuf, Vec<u8>, diagnostics::CommandLog),
     LibraryTone(PodTone, diagnostics::CommandLog),
+    BassMember(Vec<u8>, diagnostics::CommandLog),
     Backup(Location, PodTone, diagnostics::CommandLog),
     #[cfg(feature = "usb")]
     Device(Location, PodTone, diagnostics::CommandLog),
@@ -39,7 +40,10 @@ pub(super) enum Document {
 impl Document {
     pub(super) fn raises_editor(&self) -> bool {
         let log = match self {
-            Self::File(_, _, log) | Self::LibraryTone(_, log) | Self::Backup(_, _, log) => log,
+            Self::File(_, _, log)
+            | Self::LibraryTone(_, log)
+            | Self::BassMember(_, log)
+            | Self::Backup(_, _, log) => log,
             #[cfg(feature = "usb")]
             Self::Device(_, _, log) => log,
             #[cfg(feature = "usb")]
@@ -429,6 +433,7 @@ pub(super) struct FileBrowser {
     next_browser: usize,
     selected_export: Option<selected_export::SelectedExport>,
     mixed_view: Option<pod_preset::MixedPodCollection>,
+    bass_view: Option<pod_preset::BassPodCollection>,
     files: Vec<PathBuf>,
     sort_by_type: bool,
     folders: Vec<PathBuf>,
@@ -475,6 +480,10 @@ pub(super) fn read_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
 }
 
 impl FileBrowser {
+    pub(super) fn show_bass(&mut self, view: pod_preset::BassPodCollection) {
+        self.bass_view = Some(view);
+    }
+
     pub(super) fn show_mixed(&mut self, view: pod_preset::MixedPodCollection) {
         self.mixed_view = Some(view);
     }
@@ -521,6 +530,15 @@ impl FileBrowser {
         if let Some(view) = source
             .as_ref()
             .and_then(|path| read_file(path).ok())
+            .and_then(|bytes| pod_preset::BassPodCollection::parse(&bytes).ok())
+        {
+            self.bass_view = Some(view);
+            log.result(true);
+            return;
+        }
+        if let Some(view) = source
+            .as_ref()
+            .and_then(|path| read_file(path).ok())
             .and_then(|bytes| pod_preset::MixedPodCollection::parse(&bytes).ok())
         {
             self.mixed_view = Some(view);
@@ -557,6 +575,39 @@ impl FileBrowser {
         services: &mut EditorServices<'_>,
     ) -> Option<Document> {
         let mut document = None;
+        if let Some(view) = &self.bass_view {
+            let mut open = true;
+            egui::Window::new("Bass PODxt collection · read only")
+                .id(egui::Id::new(("bass-podxt-collection", services.tab)))
+                .vscroll(true)
+                .open(&mut open)
+                .show(ui.ctx(), |ui| {
+                    ui.label("Select a Bass PODxt Live tone to open a translated copy.");
+                    for (bank, group) in view.banks().iter().enumerate() {
+                        ui.strong(format!("{} · {}", bank + 1, group.name));
+                        for (slot, tone) in group.entries.iter().enumerate() {
+                            if let Some(bytes) = view.member(bank, slot) {
+                                if let Some(log) = ui
+                                    .button(format!("{}:{} · {}", bank + 1, slot + 1, tone.name))
+                                    .podxt_command(PodxtAction::OpenLockerFile)
+                                {
+                                    document = Some(Document::BassMember(bytes.to_vec(), log));
+                                }
+                            } else {
+                                ui.label(format!("{}:{} · {}", bank + 1, slot + 1, tone.name));
+                            }
+                        }
+                    }
+                });
+            if !open {
+                diagnostics::record(
+                    ui.ctx(),
+                    PodxtAction::CloseLibraryBrowser,
+                    Disposition::Applied,
+                );
+                self.bass_view = None;
+            }
+        }
         if let Some(view) = &self.mixed_view {
             let mut open = true;
             egui::Window::new("Mixed PODxt collection · read only").id(egui::Id::new(("mixed-podxt-collection", services.tab))).vscroll(true).open(&mut open).show(ui.ctx(), |ui| {

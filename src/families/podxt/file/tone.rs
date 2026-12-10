@@ -217,6 +217,17 @@ impl PodTone {
         Self::parse_file(bytes.to_vec(), true).is_ok_and(|tone| tone.device_id == 0x0003_000b)
     }
 
+    /// Read a Bass PODxt Live member for display without translating it.
+    pub(super) fn parse_bass_for_listing(bytes: Vec<u8>) -> Result<Self, ToneError> {
+        let tone = Self::parse_file(bytes, true)?;
+        if tone.device_id != 0x0003_000b {
+            return Err(ToneError::WrongTarget {
+                device_id: tone.device_id,
+            });
+        }
+        Ok(tone)
+    }
+
     /// Preserve Guitar XT targets on open. The legacy GuitarPort import still
     /// makes a Live draft that must be saved to a new path.
     pub fn import_editor_tone(bytes: Vec<u8>) -> Result<(Self, bool), ToneError> {

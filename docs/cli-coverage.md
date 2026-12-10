@@ -465,6 +465,10 @@ The imported backup commands take a directory per invocation. Persistence
 of the selected startup library remains on
 [#345](https://github.com/guirossibrum/VariaxWorkbench/issues/345).
 
+`podxt collection-list FILE` and `podxt collection-open FILE BANK:TONE` browse
+and open a Bass PODxt Live collection member. `podxt collection-warning
+show|hide` controls the separate collection-preservation warning.
+
 In PODxt sessions, opening a Bass PODxt Live tone prints the translation
 warning and creates an untitled PODxt Live draft. `podxt translation-warning
 show|hide` controls the optional warning; clearing optional dialogs restores it.
