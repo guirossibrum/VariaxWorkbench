@@ -157,6 +157,27 @@ mod tests {
     };
     use std::sync::{Barrier, atomic::AtomicUsize};
     use std::time::Duration;
+    const ACK: &[u8] = &[0xf0, 0, 1, 0x0c, 7, 5, 0x71, 0xf7];
+
+    fn ack_packets() -> Vec<(Duration, Vec<u8>)> {
+        vec![
+            (Duration::from_millis(10), ACK[..4].to_vec()),
+            (Duration::from_millis(10), ACK[4..].to_vec()),
+        ]
+    }
+
+    fn checksum_packets() -> Vec<(Duration, Vec<u8>)> {
+        let mut transfer = store();
+        transfer.complete(Reply::Ack);
+        transfer.complete(Reply::Ack);
+        let TransferStep::Send(request) = transfer.step() else {
+            panic!("checksum request")
+        };
+        let mut response = vec![0; 35];
+        response[..20].copy_from_slice(&request[..20]);
+        response[34] = 0xf7;
+        vec![(Duration::from_millis(1), response)]
+    }
     fn store() -> Transfer {
         Transfer::store(
             &[0; PROGRAM_WORDS],
@@ -220,6 +241,119 @@ mod tests {
             worker.join().unwrap();
         }
     }
+
+    #[test]
+    fn packet_scripts_drive_shared_edit_store_and_timeout() {
+        for (mode, scripts, expected, succeeds) in [
+            (Mode::Edit, vec![ack_packets()], vec![0x43], true),
+            (
+                Mode::Store,
+                vec![ack_packets(), ack_packets(), checksum_packets()],
+                vec![0x43, 0x61, 0x21],
+                true,
+            ),
+            (
+                Mode::Store,
+                vec![ack_packets(), vec![]],
+                vec![0x43, 0x61],
+                false,
+            ),
+            (Mode::Store, vec![vec![]], vec![0x43], false),
+        ] {
+            let transfer = if mode == Mode::Edit {
+                Transfer::edit(&[0; PROGRAM_WORDS]).unwrap()
+            } else {
+                store()
+            };
+            let releases = Arc::new(AtomicUsize::new(0));
+            let released = Arc::clone(&releases);
+            let worker = UploadWorker::start(
+                mode,
+                vec![transfer],
+                Wire {
+                    packets: Some(scripts.into()),
+                    ..Wire::default()
+                },
+                None,
+                move || {
+                    released.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                },
+            );
+            let (result, _, wire) = finish(&worker);
+            assert_eq!(result.is_ok(), succeeds);
+            assert_eq!(
+                wire.sent
+                    .iter()
+                    .map(|send| send.bytes[6])
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            assert_eq!(releases.load(Ordering::SeqCst), 1);
+            if !succeeds {
+                assert_eq!(wire.elapsed.last(), Some(&Duration::from_secs(5)));
+            }
+            worker.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn packet_negative_reply_stops_edit_or_retains_failed_store_after_checksum() {
+        let negative = vec![(Duration::ZERO, vec![0xf0, 0, 1, 0x0c, 7, 5, 0x66, 0xf7])];
+        for (scripts, expected) in [
+            (vec![negative.clone()], vec![0x43]),
+            (
+                vec![ack_packets(), negative, checksum_packets()],
+                vec![0x43, 0x61, 0x21],
+            ),
+        ] {
+            let worker = UploadWorker::start(
+                Mode::Store,
+                vec![store()],
+                Wire {
+                    packets: Some(scripts.into()),
+                    ..Wire::default()
+                },
+                None,
+                || Ok(()),
+            );
+            let (result, _, wire) = finish(&worker);
+            assert!(result.is_err());
+            assert_eq!(
+                wire.sent
+                    .iter()
+                    .map(|send| send.bytes[6])
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            worker.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn checksum_timeout_does_not_replace_the_acknowledged_store_status() {
+        let worker = UploadWorker::start(
+            Mode::Store,
+            vec![store()],
+            Wire {
+                packets: Some(vec![ack_packets(), ack_packets(), vec![]].into()),
+                ..Wire::default()
+            },
+            None,
+            || Ok(()),
+        );
+        let (result, _, wire) = finish(&worker);
+        assert!(result.is_ok());
+        assert_eq!(
+            wire.sent
+                .iter()
+                .map(|send| send.bytes[6])
+                .collect::<Vec<_>>(),
+            [0x43, 0x61, 0x21]
+        );
+        assert_eq!(wire.elapsed.last(), Some(&Duration::from_secs(5)));
+        worker.join().unwrap();
+    }
     #[test]
     fn cancel_after_inflight_message_stops_before_next_and_checks_release() {
         let entered = Arc::new(Barrier::new(2));
@@ -232,7 +366,7 @@ mod tests {
             Mode::Store,
             vec![store()],
             Wire {
-                replies: vec![Reply::Ack, Reply::Ack].into(),
+                packets: Some(vec![ack_packets(), ack_packets()].into()),
                 ..Wire::default()
             },
             None,
@@ -251,6 +385,51 @@ mod tests {
         let (result, _, wire) = finish(&worker);
         assert!(result.unwrap_err().starts_with("Upload cancelled;"));
         assert_eq!(wire.sent.len(), 1);
+        assert_eq!(releases.load(Ordering::SeqCst), 1);
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn cancel_after_store_ack_does_not_send_checksum_and_releases() {
+        let entered = Arc::new(Barrier::new(2));
+        let resume = Arc::new(Barrier::new(2));
+        let releases = Arc::new(AtomicUsize::new(0));
+        let a = Arc::clone(&entered);
+        let b = Arc::clone(&resume);
+        let released = Arc::clone(&releases);
+        let mut count = 0;
+        let worker = UploadWorker::start_observed(
+            Mode::Store,
+            vec![store()],
+            Wire {
+                packets: Some(vec![ack_packets(), ack_packets(), checksum_packets()].into()),
+                ..Wire::default()
+            },
+            None,
+            move || {
+                released.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+            move || {
+                count += 1;
+                if count == 2 {
+                    a.wait();
+                    b.wait();
+                }
+            },
+        );
+        entered.wait();
+        worker.cancel();
+        resume.wait();
+        let (result, _, wire) = finish(&worker);
+        assert!(result.is_err());
+        assert_eq!(
+            wire.sent
+                .iter()
+                .map(|send| send.bytes[6])
+                .collect::<Vec<_>>(),
+            [0x43, 0x61]
+        );
         assert_eq!(releases.load(Ordering::SeqCst), 1);
         worker.join().unwrap();
     }

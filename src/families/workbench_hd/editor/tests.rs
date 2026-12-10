@@ -102,7 +102,7 @@ fn download_action_shows_progress_and_cancels_with_checked_release() {
 fn upload_actions_start_fake_workers_and_wait_for_release() {
     use line6_devices::family::workbench_hd::{
         PresetSlot as Slot,
-        upload::{PROGRAM_WORDS, Reply, Transfer, fake::Wire},
+        upload::{PROGRAM_WORDS, Transfer, fake::Wire},
         upload_worker::{Mode, UploadWorker},
     };
     use std::{
@@ -134,7 +134,39 @@ fn upload_actions_start_fake_workers_and_wait_for_release() {
                     .unwrap(),
                 })
                 .collect::<Vec<_>>();
-            let count = transfers.len() * if kind == Kind::Edit { 1 } else { 3 };
+            let mut packets = Vec::new();
+            for index in 0..transfers.len() {
+                let ack = vec![(Duration::ZERO, vec![0xf0, 0, 1, 0x0c, 7, 5, 0x71, 0xf7])];
+                packets.push(ack.clone());
+                if kind != Kind::Edit {
+                    packets.push(ack);
+                    let mut checksum = vec![0; 35];
+                    checksum[..20].copy_from_slice(&[
+                        0xf0,
+                        0,
+                        1,
+                        0x0c,
+                        7,
+                        5,
+                        0x21,
+                        index as u8,
+                        9,
+                        12,
+                        12,
+                        0,
+                        0,
+                        0,
+                        11,
+                        12,
+                        12,
+                        0,
+                        0,
+                        0,
+                    ]);
+                    checksum[34] = 0xf7;
+                    packets.push(vec![(Duration::ZERO, checksum)]);
+                }
+            }
             let backup = (kind == Kind::All)
                 .then(|| Box::new(|| Ok(())) as Box<dyn FnOnce() -> Result<(), String> + Send>);
             UploadWorker::start(
@@ -145,7 +177,7 @@ fn upload_actions_start_fake_workers_and_wait_for_release() {
                 },
                 transfers,
                 Wire {
-                    replies: vec![Reply::Ack; count].into(),
+                    packets: Some(packets.into()),
                     ..Wire::default()
                 },
                 backup,
