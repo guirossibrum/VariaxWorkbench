@@ -8,7 +8,7 @@ requires the separate test procedure in
 
 ## Evidence and route
 
-The reference is Linux stable `v7.2.15`, commit `497791a`, under
+**Evidence: pinned 7.2.15 source.** The reference is Linux stable `v7.2.15`, commit `497791a`, under
 `sound/usb/line6`. The local `pod.c`, `pcm.c`, `driver.c` and headers match
 the digests in [PODxt Live USB audio](../reference/pod-usb-audio.md). The linked
 [probe source record](g1.md) covers plug-in and startup. The GearBox guide
@@ -29,7 +29,7 @@ callbacks and call relocations. This confirms the relevant declarations and
 the bounded callback behavior below in the installed files. A full
 source-to-binary comparison and identification of a loaded module remain open.
 
-On 2026-12-09 the host reported `7.3.6-11-omarchy` via `uname`, and the
+**Evidence: installed-module file comparison.** On 2026-12-09 the host reported `7.3.6-11-omarchy` via `uname`, and the
 installed package is `linux-omarchy 1:7.3.6-11`. The complete 7.3.6 source
 and the loaded module were not inspected. Against the locally cached -4
 package, the installed 7.3.6 POD module's 184-byte `pod_pcm_properties`,
@@ -52,7 +52,7 @@ claim that either module is loaded. No device or real `/proc`/`/sys` was read.
 | Clock | `pod_ratden` declares only `78125/2` Hz. The `39062` and `39063` fields bound the integer rate interval. The adapter requires the exact rational getter result. |
 | Buffer | The POD capability record declares period 64–8192 bytes, 1–1024 periods, buffer up to 60,000 bytes. The current common module adds the dynamic minimum below. The adapter admits whole frames and an exact buffer made up of the reported number of equal periods. |
 
-The current 7.3.6 common module is not byte-identical to the older common
+**Evidence: installed-module file comparison.** The current 7.3.6 common module is not byte-identical to the older common
 module. Its `snd_line6_capture_open` calls
 `snd_pcm_hw_constraint_ratdens`, then
 `snd_pcm_hw_constraint_minmax(runtime, SNDRV_PCM_HW_PARAM_BUFFER_BYTES,
@@ -130,7 +130,11 @@ to avoid plugin conversion. An example geometry for a bounded setup is
 direction zero and a 2,500-frame buffer via
 `snd_pcm_hw_params_set_buffer_size`. This gives four equal periods,
 3,750 bytes per period and 15,000 bytes total, within the driver and
-adapter bounds. The geometry is a fixture choice. The installed handle
+adapter bounds from the pinned source. For the installed 7.3.6 module's
+additional constraint, the planned buffer must also be at least twice the
+larger of the input and output maximum packet sizes; those sizes are unknown
+until attachment is verified, so 15,000 bytes is not yet established as
+valid. The geometry is a fixture choice. The installed handle
 must report a valid whole-frame geometry and the exact `78125/2` pair
 after `snd_pcm_hw_params` prepares it.
 
@@ -139,8 +143,8 @@ excludes both adjacent integers and the numerator alone. The fake
 prepared-handle fixture admits the exact pair with the example geometry
 and verifies close before start on rounded, different fractional, or
 missing rational results. These fixtures exercise the rate selection
-model and the existing adapter admission. The live refinement and setup
-return values remain unobserved.
+model and the existing adapter admission. **Unobserved:** 7.3.6 attachment,
+live refinement, and setup return values.
 
 ## Authority and unresolved prerequisites
 
