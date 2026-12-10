@@ -656,15 +656,33 @@ pub(super) fn normalization_model_default(slot: u32) -> Option<(u32, bool, bool)
     Some((id, enabled, fixed_model_id(slot).is_some()))
 }
 
-/// Source-verified Live editor controls, in their relative registration order.
-/// Other registered controls require additional model-specific source tracing.
-pub const SOURCE_INITIALIZED_CONTROLS: [&str; 49] = [
+/// Original Live editor registered controls in first-registration order.
+/// The Java HashMap iteration and complete writer order are not assumed.
+pub const SOURCE_INITIALIZED_CONTROLS: [&str; 83] = [
+    "GATE_ENABLE",
+    "WAH_ENABLE",
+    "STOMP_ENABLE",
+    "AMP_ENABLE",
+    "COMP_ENABLE",
+    "EQ_ENABLE",
+    "MOD_ENABLE",
+    "DELAY_ENABLE",
+    "REVERB_ENABLE",
+    "DELAY_PREPOST",
+    "MOD_PREPOST",
+    "REVERB_PREPOST",
+    "VOL_PEDAL_PREPOST",
+    "DI_TO_MODEL",
+    "DI_DELAY",
+    "DELAY_XOVER",
+    "BYPASS_VOL",
     "DRIVE",
     "BASS",
     "MID",
     "TREBLE",
     "PRESENCE",
     "CHANVOL",
+    "AMP_MODEL",
     "CAB_MODEL",
     "ROOM_LEVEL",
     "MIC_MODEL",
@@ -705,9 +723,25 @@ pub const SOURCE_INITIALIZED_CONTROLS: [&str; 49] = [
     "EQ_GAIN3",
     "EQ_FREQ4",
     "EQ_GAIN4",
+    "VARIAX_FAMILY_0_MODEL",
+    "VARIAX_FAMILY_1_MODEL",
+    "VARIAX_FAMILY_2_MODEL",
+    "VARIAX_FAMILY_3_MODEL",
+    "VARIAX_FAMILY_4_MODEL",
+    "VARIAX_FAMILY_0_PARAM1",
+    "VARIAX_FAMILY_1_PARAM1",
+    "VARIAX_FAMILY_1_PARAM2",
+    "VARIAX_FAMILY_2_PARAM1",
+    "VARIAX_FAMILY_2_PARAM2",
+    "VARIAX_FAMILY_2_PARAM3",
+    "VARIAX_FAMILY_3_PARAM1",
+    "VARIAX_FAMILY_4_PARAM1",
     "VOL_PEDAL_MIN",
     "WAH_POSITION",
     "WAH_MODEL",
+    "PEDAL_ASSIGN",
+    "TWEAK_PARAM",
+    "TEMPO",
 ];
 
 impl PodTone {

@@ -12951,7 +12951,7 @@ fn opening_a_single_tone_initializes_source_verified_control_groups() {
     save_podxt_draft_copy(&mut library, None, 0, &copy).unwrap();
     assert_eq!(std::fs::read(source_path).unwrap(), source);
     let saved = PodTone::parse(std::fs::read(copy).unwrap()).unwrap();
-    assert_eq!(saved.models().len(), 12);
+    assert_eq!(saved.models().len(), 13);
     assert!(!library.is_dirty(0));
 }
 
@@ -13056,4 +13056,118 @@ fn effect_source_initialization_preserves_existing_model_and_value() {
         }
     )));
     assert_ne!(initialized.as_bytes(), source);
+}
+
+#[test]
+fn post_router_reads_leave_the_clean_initialized_patch_unchanged() {
+    // Line 6 Edit 3.06 synthetic oracle: the registered pass creates these
+    // records before the room, EQ, route, amp and Live Tweak reads.
+    let source = table_test_tone().into_bytes();
+    let (mut library, _, _) = parse_podxt_editor_draft(source.clone()).unwrap();
+    assert!(!library.is_dirty(0));
+    let clean = library.tone(0).unwrap().as_bytes().to_vec();
+    for key in [
+        "AMP_ENABLE",
+        "COMP_ENABLE",
+        "GATE_ENABLE",
+        "STOMP_ENABLE",
+        "MOD_ENABLE",
+        "EQ_ENABLE",
+        "DELAY_ENABLE",
+        "REVERB_ENABLE",
+        "CAB_MODEL",
+        "AMP_ENABLE",
+        "EQ_FREQ1",
+        "EQ_FREQ2",
+        "EQ_FREQ3",
+        "EQ_FREQ4",
+        "EQ_GAIN1",
+        "EQ_GAIN2",
+        "EQ_GAIN3",
+        "EQ_GAIN4",
+        "VOL_PEDAL_PREPOST",
+        "MOD_PREPOST",
+        "DELAY_PREPOST",
+        "REVERB_PREPOST",
+        "AMP_ENABLE",
+        "STOMP_MODEL",
+        "MOD_MODEL",
+        "DELAY_MODEL",
+        "REVERB_MODEL",
+        "COMP_THRESH",
+        "STOMP_PARAM2",
+        "STOMP_PARAM3",
+        "STOMP_PARAM4",
+        "MOD_SPEED",
+        "MOD_PARAM2",
+        "MOD_PARAM3",
+        "MOD_PARAM4",
+        "MOD_MIX",
+        "DELAY_TIME",
+        "DELAY_PARAM2",
+        "DELAY_PARAM3",
+        "DELAY_PARAM4",
+        "DELAY_MIX",
+        "REVERB_PREDELAY",
+        "REVERB_DECAY",
+        "REVERB_TONE",
+        "REVERB_MIX",
+        "WAH_POSITION",
+    ] {
+        let read = library
+            .initialize_source_read(0, key)
+            .unwrap_or_else(|error| panic!("{key}: {error:?}"));
+        assert!(!read.created_model && !read.created_parameter, "{key}");
+    }
+    assert_eq!(library.tone(0).unwrap().as_bytes(), clean);
+    assert!(!library.is_dirty(0));
+    let folder = tempfile::tempdir().unwrap();
+    let source_path = folder.path().join("source.l6t");
+    let saved_path = folder.path().join("copy.l6t");
+    std::fs::write(&source_path, &source).unwrap();
+    save_podxt_draft_copy(&mut library, None, 0, &saved_path).unwrap();
+    assert_eq!(std::fs::read(source_path).unwrap(), source);
+    assert_eq!(std::fs::read(saved_path).unwrap(), clean);
+}
+
+#[test]
+fn source_registered_reads_cover_all_recorded_live_tweak_layout_selectors() {
+    let oracle: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/research/podxt-live-parameters.json"
+    )))
+    .unwrap();
+    let layouts = oracle["layouts"].as_array().unwrap();
+    assert_eq!(layouts.len(), 84);
+    let mut library = parse_podxt_editor_draft(table_test_tone().into_bytes())
+        .unwrap()
+        .0;
+    let initialized = library.tone(0).unwrap().as_bytes().to_vec();
+    for layout in layouts {
+        for selector in layout["editor_tweak_order"].as_array().unwrap() {
+            let selector = selector.as_i64().unwrap();
+            if selector < 0 {
+                continue;
+            }
+            let selector = selector as u32;
+            let row = pod_parameter_table()
+                .parameters
+                .iter()
+                .find(|row| row.selector == Some(selector))
+                .unwrap();
+            assert!(
+                SOURCE_INITIALIZED_CONTROLS.contains(&row.key.as_str()),
+                "{}",
+                row.key
+            );
+            let read = library.initialize_source_read(0, &row.key).unwrap();
+            assert!(
+                !read.created_model && !read.created_parameter,
+                "{}",
+                row.key
+            );
+        }
+    }
+    assert_eq!(library.tone(0).unwrap().as_bytes(), initialized);
+    assert!(!library.is_dirty(0));
 }
