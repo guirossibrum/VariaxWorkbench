@@ -51,6 +51,10 @@ pub struct AlsaCaptureParams {
 pub trait AlsaCapturePcm {
     fn verified_route(&mut self) -> Option<VerifiedAlsaRoute>;
     fn negotiated_params(&mut self) -> Result<AlsaCaptureParams, i32>;
+    /// Independently established maximum packet sizes for this attachment.
+    fn max_packet_sizes(&mut self) -> Option<(u32, u32)> {
+        None
+    }
     fn start(&mut self) -> Result<(), i32>;
     fn read_interleaved(&mut self, frames: usize, buffer: &mut [u8]) -> isize;
     fn drop_stream(&mut self) -> Result<(), i32>;
@@ -254,6 +258,17 @@ fn prepare(
     let period = pod_audio::plan_buffer(period_bytes, negotiated.periods)
         .map_err(AlsaStartFailure::Period)?;
     if negotiated.buffer_frames != period.buffer_bytes() / pod_audio::FRAME_BYTES {
+        return Err(AlsaStartFailure::BufferGeometry);
+    }
+    let (input, output) = pcm
+        .max_packet_sizes()
+        .ok_or(AlsaStartFailure::BufferGeometry)?;
+    let minimum = input
+        .max(output)
+        .checked_mul(2)
+        .filter(|_| input > 0 && output > 0)
+        .ok_or(AlsaStartFailure::BufferGeometry)?;
+    if period.buffer_bytes() < minimum {
         return Err(AlsaStartFailure::BufferGeometry);
     }
     let capture = AlsaPodxtCaptureAdapter::from_negotiated(plan, negotiated.pcm, generation)

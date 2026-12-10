@@ -255,6 +255,24 @@ impl ValidatedPlan {
         signal_route: RecordRoute,
         max_take_bytes: u64,
     ) -> Result<Self, CaptureError> {
+        Self::software_synthetic_podxt_format(
+            SampleFormat::S24ThreeByteLe,
+            signal_route,
+            max_take_bytes,
+        )
+    }
+
+    pub fn software_synthetic_podxt_format(
+        format: SampleFormat,
+        signal_route: RecordRoute,
+        max_take_bytes: u64,
+    ) -> Result<Self, CaptureError> {
+        if !matches!(
+            format,
+            SampleFormat::S24ThreeByteLe | SampleFormat::S24In32Le
+        ) {
+            return Err(CaptureError::InvalidFormat);
+        }
         if max_take_bytes == 0 || max_take_bytes > super::TAKE_BYTES_CEILING {
             return Err(CaptureError::Take(TakeError::TakeCapInvalid));
         }
@@ -268,7 +286,7 @@ impl ValidatedPlan {
                 declaration: None,
                 channels: 2,
                 clock: (78_125, 2),
-                format: SampleFormat::S24ThreeByteLe,
+                format,
                 channel_map: ChannelMap { left: 0, right: 1 },
                 provenance: "owned deterministic software generator; no device source",
             },
@@ -378,8 +396,10 @@ impl ValidatedPlan {
                         )?;
                     }
                     "software-synthetic-podxt-clock-s24_3le-v1"
-                        if self.contract.format == SampleFormat::S24ThreeByteLe
-                            && self.contract.channels == 2
+                        if matches!(
+                            self.contract.format,
+                            SampleFormat::S24ThreeByteLe | SampleFormat::S24In32Le
+                        ) && self.contract.channels == 2
                             && self.contract.clock == (78_125, 2)
                             && self.contract.channel_map == (ChannelMap { left: 0, right: 1 })
                             && self.max_take_bytes > 0
@@ -413,7 +433,7 @@ impl ValidatedPlan {
                     },
                     FrameFormat::PcmS16Le,
                 ),
-                SampleFormat::S24ThreeByteLe => {
+                SampleFormat::S24ThreeByteLe | SampleFormat::S24In32Le => {
                     (SampleClock::native_podxt(), FrameFormat::PodS24_3Le)
                 }
                 SampleFormat::Float32 => return Err(CaptureError::InvalidFormat),
@@ -676,6 +696,7 @@ impl CaptureSession {
         let sample_bytes = match self.plan.contract.format {
             SampleFormat::S16Le => 2,
             SampleFormat::S24ThreeByteLe => 3,
+            SampleFormat::S24In32Le => 4,
             SampleFormat::Float32 => return self.fail(CaptureError::InvalidFormat),
         };
         let input_frame_bytes = usize::from(self.plan.contract.channels) * sample_bytes;
@@ -692,7 +713,7 @@ impl CaptureSession {
                 self.plan.contract.channel_map.right,
             ] {
                 let start = usize::from(channel) * sample_bytes;
-                stereo.extend_from_slice(&frame[start..start + sample_bytes]);
+                stereo.extend_from_slice(&frame[start..start + sample_bytes.min(3)]);
             }
         }
         let frame_bytes = self.output_frame_bytes();
@@ -746,6 +767,7 @@ impl CaptureSession {
         let sample_bytes = match self.plan.contract.format {
             SampleFormat::S16Le => 2,
             SampleFormat::S24ThreeByteLe => 3,
+            SampleFormat::S24In32Le => 4,
             SampleFormat::Float32 => return Err(CaptureError::InvalidFormat),
         };
         let input_frame_bytes = usize::from(self.plan.contract.channels)
@@ -769,7 +791,7 @@ impl CaptureSession {
                 self.plan.contract.channel_map.right,
             ] {
                 let start = usize::from(channel) * sample_bytes;
-                stereo.extend_from_slice(&frame[start..start + sample_bytes]);
+                stereo.extend_from_slice(&frame[start..start + sample_bytes.min(3)]);
             }
         }
 
@@ -914,6 +936,15 @@ impl CaptureSession {
             match event {
                 QueueEvent::Audio(chunk, kind) => {
                     let recorded = match kind {
+                        ChunkKind::Whole
+                            if matches!(
+                                self.plan.contract.identity,
+                                InterfaceIdentity::SoftwareSynthetic
+                                    | InterfaceIdentity::SoftwareFile
+                            ) =>
+                        {
+                            self.take.push_software_chunk(&chunk)
+                        }
                         ChunkKind::Whole => self.take.push(&chunk),
                         #[cfg(target_os = "linux")]
                         ChunkKind::CaptureRead => self.take.push_capture_read(&chunk),
@@ -1046,7 +1077,7 @@ impl CaptureSession {
     fn output_frame_bytes(&self) -> usize {
         let sample_bytes = match self.plan.contract.format {
             SampleFormat::S16Le => 2,
-            SampleFormat::S24ThreeByteLe => 3,
+            SampleFormat::S24ThreeByteLe | SampleFormat::S24In32Le => 3,
             SampleFormat::Float32 => 0,
         };
         sample_bytes * 2

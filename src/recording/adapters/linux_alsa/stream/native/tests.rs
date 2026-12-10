@@ -21,6 +21,7 @@ const ADDRESS: PcmAddress = PcmAddress {
 const EVIDENCE: PreparedPcmEvidence = PreparedPcmEvidence {
     observed_handle: NonNull::dangling(),
     address: ADDRESS,
+    max_packet_sizes: Some((32, 32)),
     route: VerifiedAlsaRoute {
         driver: "snd-usb-pod",
         usb_vendor: 0x0e41,
