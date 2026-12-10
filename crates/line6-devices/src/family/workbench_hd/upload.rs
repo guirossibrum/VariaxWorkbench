@@ -85,6 +85,27 @@ pub enum Reply {
     SendFailed,
 }
 
+/// Classify a complete reply for the source-traced upload transaction.
+/// An unrelated or incomplete frame does not satisfy the current wait.
+pub fn classify_reply(request: &[u8], frame: &[u8]) -> Option<Reply> {
+    match request.get(6) {
+        Some(0x43 | 0x61) => match frame {
+            [0xf0, 0, 1, 0x0c, 7, 5, 0x71, 0xf7] => Some(Reply::Ack),
+            [0xf0, 0, 1, 0x0c, 7, 5, 0x66, 0xf7] => Some(Reply::Negative),
+            _ => None,
+        },
+        Some(0x21)
+            if request.len() == 21
+                && frame.len() == 35
+                && frame.starts_with(&request[..20])
+                && frame.last() == Some(&0xf7) =>
+        {
+            Some(Reply::Ack)
+        }
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransferStatus {
     Succeeded,
@@ -304,12 +325,44 @@ mod sequence_tests {
             TransferStep::Finished(TransferStatus::Succeeded)
         );
     }
+
+    #[test]
+    fn reply_classifier_requires_the_matching_complete_frame() {
+        let request = edit_buffer_frame(&[0; PROGRAM_WORDS]).unwrap();
+        let ack = [0xf0, 0, 1, 0x0c, 7, 5, 0x71, 0xf7];
+        assert_eq!(classify_reply(&request, &ack), Some(Reply::Ack));
+        let mut negative = ack;
+        negative[6] = 0x66;
+        assert_eq!(classify_reply(&request, &negative), Some(Reply::Negative));
+        let mut wrong_guitar = ack;
+        wrong_guitar[5] = 4;
+        assert_eq!(classify_reply(&request, &wrong_guitar), None);
+        assert_eq!(classify_reply(&request, &ack[..7]), None);
+        let slot = super::super::PresetSlot::new(0, 0).unwrap();
+        let mut transfer = Transfer::store(&[0; PROGRAM_WORDS], slot, 0x0200_006a).unwrap();
+        transfer.complete(Reply::Ack);
+        transfer.complete(Reply::Ack);
+        let TransferStep::Send(checksum) = transfer.step() else {
+            panic!("checksum request")
+        };
+        assert_eq!(classify_reply(&checksum, &ack), None);
+        let mut response = vec![0; 35];
+        response[..20].copy_from_slice(&checksum[..20]);
+        response[34] = 0xf7;
+        assert_eq!(classify_reply(&checksum, &response), Some(Reply::Ack));
+        response[7] = 1;
+        assert_eq!(classify_reply(&checksum, &response), None);
+    }
 }
 
 /// A fake-only transport for exercising the sequencing model without a device.
 pub mod fake {
-    use super::{EVENT_WAIT, Reply, Transfer, TransferStatus, TransferStep};
+    use super::{EVENT_WAIT, Reply, Transfer, TransferStatus, TransferStep, classify_reply};
+    use crate::midi::{Assembler, Event};
     use std::{collections::VecDeque, time::Duration};
+
+    /// Delayed packet chunks for one synthetic request and reply window.
+    pub type Exchange = Vec<(Duration, Vec<u8>)>;
 
     #[derive(Debug, PartialEq, Eq)]
     pub struct Sent {
@@ -322,15 +375,43 @@ pub mod fake {
     pub struct Wire {
         pub sent: Vec<Sent>,
         pub replies: VecDeque<Reply>,
+        /// Per-send packet scripts. Delays are relative to the prior packet.
+        pub packets: Option<VecDeque<Exchange>>,
+        /// Simulated time spent waiting for each event.
+        pub elapsed: Vec<Duration>,
     }
 
     impl Wire {
         pub fn send(&mut self, bytes: Vec<u8>) -> Reply {
+            let request = bytes.clone();
             self.sent.push(Sent {
                 bytes,
                 wait: EVENT_WAIT,
             });
-            self.replies.pop_front().unwrap_or(Reply::Timeout)
+            let Some(scripts) = &mut self.packets else {
+                return self.replies.pop_front().unwrap_or(Reply::Timeout);
+            };
+            let mut decoder = Assembler::default();
+            let mut elapsed = Duration::ZERO;
+            for (delay, bytes) in scripts.pop_front().unwrap_or_default() {
+                elapsed = elapsed.saturating_add(delay);
+                if elapsed >= EVENT_WAIT {
+                    break;
+                }
+                let Ok(events) = decoder.feed(&bytes) else {
+                    break;
+                };
+                for event in events {
+                    if let Event::Sysex(frame) = event
+                        && let Some(reply) = classify_reply(&request, &frame)
+                    {
+                        self.elapsed.push(elapsed);
+                        return reply;
+                    }
+                }
+            }
+            self.elapsed.push(EVENT_WAIT);
+            Reply::Timeout
         }
 
         pub fn run(&mut self, transfer: &mut Transfer) -> TransferStatus {
@@ -350,6 +431,27 @@ pub mod fake {
     mod tests {
         use super::*;
         use crate::family::workbench_hd::{PresetSlot, upload::PROGRAM_WORDS};
+
+        #[test]
+        fn packet_wait_ignores_unrelated_frames_and_expires_at_five_seconds() {
+            let ack = vec![0xf0, 0, 1, 0x0c, 7, 5, 0x71, 0xf7];
+            let mut wrong = ack.clone();
+            wrong[5] = 4;
+            let mut wire = Wire {
+                packets: Some(
+                    vec![vec![
+                        (Duration::from_secs(1), wrong),
+                        (Duration::from_secs(4), ack),
+                    ]]
+                    .into(),
+                ),
+                ..Wire::default()
+            };
+            let mut transfer = Transfer::edit(&[0; PROGRAM_WORDS]).unwrap();
+            assert_eq!(wire.run(&mut transfer), TransferStatus::Failed);
+            assert_eq!(wire.elapsed, [Duration::from_secs(5)]);
+            assert_eq!(wire.sent.len(), 1);
+        }
 
         #[test]
         fn fake_wire_exercises_message_order_and_failure_without_device_io() {

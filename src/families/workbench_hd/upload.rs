@@ -128,6 +128,56 @@ impl Upload {
     }
 }
 
+/// Run the CLI's upload lifecycle using the same worker and typed events as
+/// the editor. A missing worker is the ordinary unavailable-route state.
+pub fn run_cli(
+    worker: Option<UploadWorker>,
+    operation: Operation,
+    kind: Kind,
+    mut stop: impl FnMut() -> bool,
+    mut progress: impl FnMut(usize, usize) -> Result<(), crate::cli_output::CommandError>,
+    mut backup_failed: impl FnMut() -> Result<(), crate::cli_output::CommandError>,
+) -> Result<(), crate::cli_output::CommandError> {
+    use crate::cli_output::CommandError;
+    let Some(worker) = worker else {
+        unavailable(&operation, kind, WidgetInput::Other);
+        return Err(CommandError::refused(
+            "Workbench HD upload is unavailable on native routes.",
+        ));
+    };
+    let mut upload = Upload::start(worker, operation, kind, WidgetInput::Other);
+    let mut displayed = 0;
+    let mut output_error = None;
+    loop {
+        if stop() {
+            upload.cancel(WidgetInput::Other);
+        }
+        upload.poll();
+        if upload.completed() != displayed {
+            displayed = upload.completed();
+            if output_error.is_none()
+                && let Err(error) = progress(displayed, upload.total())
+            {
+                output_error = Some(error);
+                upload.cancel(WidgetInput::Other);
+            }
+        }
+        if let Some(outcome) = upload.outcome() {
+            if let Some(error) = output_error {
+                return Err(error);
+            }
+            if matches!(upload.backup(), Some(Err(_))) {
+                backup_failed()?;
+            }
+            return outcome
+                .as_ref()
+                .map(|_| ())
+                .map_err(|_| CommandError::refused("Upload stopped; guitar state is unverified."));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,5 +224,115 @@ mod tests {
         assert!(text.contains("send_hd_edit"));
         assert!(!text.contains("123456"));
         assert!(!text.contains("f0 00 01 0c"));
+    }
+
+    #[test]
+    fn cli_runner_uses_the_byte_scripted_shared_store_and_checked_release() {
+        use line6_devices::family::workbench_hd::PresetSlot;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let temp = tempfile::tempdir().unwrap();
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(temp.path().into()), Severity::Trace);
+        let ack = vec![(Duration::ZERO, vec![0xf0, 0, 1, 0x0c, 7, 5, 0x71, 0xf7])];
+        let mut checksum = vec![0; 35];
+        checksum[..20].copy_from_slice(&[
+            0xf0, 0, 1, 0x0c, 7, 5, 0x21, 0, 9, 12, 12, 0, 0, 0, 11, 12, 12, 0, 0, 0,
+        ]);
+        checksum[34] = 0xf7;
+        let releases = std::sync::Arc::new(AtomicUsize::new(0));
+        let released = releases.clone();
+        let worker = UploadWorker::start(
+            Mode::Store,
+            vec![
+                Transfer::store(
+                    &[0; PROGRAM_WORDS],
+                    PresetSlot::new(0, 0).unwrap(),
+                    0x0200_006a,
+                )
+                .unwrap(),
+            ],
+            Wire {
+                packets: Some(vec![ack.clone(), ack, vec![(Duration::ZERO, checksum)]].into()),
+                ..Wire::default()
+            },
+            None,
+            move || {
+                released.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        );
+        let mut progress = Vec::new();
+        run_cli(
+            Some(worker),
+            Operation::with_log(&log, Endpoint::WorkbenchHd),
+            Kind::Store,
+            || false,
+            |done, total| {
+                progress.push((done, total));
+                Ok(())
+            },
+            || Ok(()),
+        )
+        .unwrap();
+        assert_eq!(releases.load(Ordering::SeqCst), 1);
+        assert_eq!(progress, [(1, 1)]);
+        drop(guard);
+        let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+        assert!(text.contains("store_hd_slot"));
+        assert!(!text.contains("f0 00 01 0c"));
+    }
+
+    #[test]
+    fn cli_runner_cancellation_stops_the_fake_worker_and_checks_release() {
+        use line6_devices::family::workbench_hd::PresetSlot;
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            mpsc,
+        };
+        let (resume, wait) = mpsc::channel();
+        let releases = std::sync::Arc::new(AtomicUsize::new(0));
+        let released = releases.clone();
+        let transfers = (0..60)
+            .map(|index| {
+                Transfer::store(
+                    &[0; PROGRAM_WORDS],
+                    PresetSlot::new(index / 5, index % 5).unwrap(),
+                    0x0200_006a,
+                )
+                .unwrap()
+            })
+            .collect();
+        let worker = UploadWorker::start(
+            Mode::All,
+            transfers,
+            Wire::default(),
+            Some(Box::new(move || {
+                wait.recv().unwrap();
+                Ok(())
+            })),
+            move || {
+                released.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        );
+        let mut resume = Some(resume);
+        let mut first_poll = true;
+        let result = run_cli(
+            Some(worker),
+            Operation::begin(Endpoint::WorkbenchHd),
+            Kind::All,
+            || {
+                if first_poll {
+                    first_poll = false;
+                } else if let Some(resume) = resume.take() {
+                    resume.send(()).unwrap();
+                }
+                true
+            },
+            |_, _| Ok(()),
+            || Ok(()),
+        );
+        assert!(result.is_err());
+        assert_eq!(releases.load(Ordering::SeqCst), 1);
     }
 }

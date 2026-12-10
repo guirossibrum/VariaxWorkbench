@@ -142,46 +142,16 @@ fn run_upload(
     worker: Option<line6_devices::family::workbench_hd::upload_worker::UploadWorker>,
     operation: Operation,
     kind: variax_workbench::workbench_hd_upload::Kind,
-    mut stop: impl FnMut() -> bool,
+    stop: impl FnMut() -> bool,
 ) -> Result<(), CommandError> {
-    use variax_workbench::workbench_hd_upload::{self, Upload};
-    let Some(worker) = worker else {
-        workbench_hd_upload::unavailable(&operation, kind, WidgetInput::Other);
-        return Err(CommandError::refused(
-            "Workbench HD upload is unavailable on native routes.",
-        ));
-    };
-    let mut upload = Upload::start(worker, operation, kind, WidgetInput::Other);
-    let mut displayed = 0;
-    let mut output_error = None;
-    loop {
-        if stop() {
-            upload.cancel(WidgetInput::Other);
-        }
-        upload.poll();
-        if upload.completed() != displayed {
-            displayed = upload.completed();
-            if output_error.is_none()
-                && let Err(error) = outputln!("{} of {}", displayed, upload.total())
-            {
-                output_error = Some(error);
-                upload.cancel(WidgetInput::Other);
-            }
-        }
-        if let Some(outcome) = upload.outcome() {
-            if let Some(error) = output_error {
-                return Err(error);
-            }
-            if matches!(upload.backup(), Some(Err(_))) {
-                outputln!("Backup failed; upload continued.")?;
-            }
-            return outcome
-                .as_ref()
-                .map(|_| ())
-                .map_err(|_| CommandError::refused("Upload stopped; guitar state is unverified."));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    variax_workbench::workbench_hd_upload::run_cli(
+        worker,
+        operation,
+        kind,
+        stop,
+        |completed, total| outputln!("{completed} of {total}"),
+        || outputln!("Backup failed; upload continued."),
+    )
 }
 
 pub(super) fn download_all() -> Result<(), CommandError> {
