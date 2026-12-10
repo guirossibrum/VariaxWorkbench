@@ -648,6 +648,8 @@ fn librarian_cli_keeps_selection_clipboard_history_and_lossless_draft_saves() {
             )
         );
     }
+    // Preserve the selection evidence before later CLI sessions prune it.
+    let selection_logs = session_logs(dir);
 
     let mut paste = vec![
         "edit",
@@ -709,7 +711,10 @@ fn librarian_cli_keeps_selection_clipboard_history_and_lossless_draft_saves() {
         }
     }
     assert_eq!(fs::read(dir.join("private.bun")).unwrap(), bundle);
-    let log = session_logs(dir).join("");
+    let log = selection_logs
+        .into_iter()
+        .chain(session_logs(dir))
+        .collect::<String>();
     assert!(!log.contains("private.bun") && !log.contains("pasted.bun") && !log.contains("11:4"));
     let rows: Vec<Value> = log
         .lines()
@@ -762,6 +767,8 @@ fn librarian_requires_a_copy_and_a_complete_destination_range() {
     assert!(!overflow.status.success());
     assert!(String::from_utf8_lossy(&overflow.stderr).contains("do not fit"));
     assert!(!dir.join("overflow.bun").exists());
+    // Both failed paste sessions precede two successful sessions below.
+    let mut logs = session_logs(dir);
 
     let no_op = success(cli(
         dir,
@@ -807,7 +814,7 @@ fn librarian_requires_a_copy_and_a_complete_destination_range() {
     ));
     assert!(restored.contains("BODY\t5\t1\t0x3e800000"));
     assert_eq!(fs::read(dir.join("fixture.bun")).unwrap(), bundle);
-    let logs = session_logs(dir);
+    logs.extend(session_logs(dir));
     assert!(
         logs.iter()
             .flat_map(|log| log.lines())
