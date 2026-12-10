@@ -205,6 +205,25 @@ fn bass_live_individual_open_and_import_translate_without_changing_source() {
     );
 }
 
+// Line 6 Edit translates a selected Bass member after opening the collection;
+// the current collection browser rejects it until #608 adds that workflow.
+#[test]
+fn bass_collection_members_remain_refused_pending_selected_member_translation() {
+    for (extension, original) in fixtures().into_iter().filter(|(ext, _)| *ext != "l6t") {
+        let input = wrong_target(original, 0x0003_000b);
+        let preserved = input.clone();
+        assert!(
+            parse_podxt_editor_draft(input.clone()).is_err(),
+            "{extension}"
+        );
+        assert!(
+            PodBundleLibrary::parse(input.clone()).is_err(),
+            "{extension}"
+        );
+        assert_eq!(input, preserved);
+    }
+}
+
 fn assert_protected(root: &Path, extension: &str, original: &[u8]) {
     let source = root.join(format!("original.{extension}"));
     fs::write(&source, original).unwrap();
