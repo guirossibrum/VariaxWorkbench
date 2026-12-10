@@ -2,6 +2,35 @@ use super::*;
 use crate::editor::FakeDialogs;
 use std::{cell::RefCell, rc::Rc};
 
+#[test]
+fn file_browser_refresh_preserves_selected_sort_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["z.l6c", "A.vwb", "b.L6C"] {
+        std::fs::write(dir.path().join(name), b"synthetic").unwrap();
+    }
+    let mut browser = FileBrowser {
+        directory: Some(dir.path().to_path_buf()),
+        ..Default::default()
+    };
+    browser.refresh_files().unwrap();
+    let names = || {
+        browser
+            .files
+            .iter()
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(), ["A.vwb", "b.L6C", "z.l6c"]);
+    browser.sort_by_type = true;
+    browser.refresh_files().unwrap();
+    let names = browser
+        .files
+        .iter()
+        .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["b.L6C", "z.l6c", "A.vwb"]);
+}
+
 #[derive(Default)]
 struct Child {
     events: Vec<egui::Event>,

@@ -31,6 +31,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- The PODxt file browser and CLI list tone files by name or extension, with offline synthetic ordering checks ([#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573)).
+
 - Home uses shared responsive cards for verified connected devices and other supported devices; connected cards offer live and offline editors, and guitar recovery appears on its supported card. Fake layout and action tests cover connection and disconnection states. Physical verification remains pending ([#587](https://github.com/guirossibrum/VariaxWorkbench/issues/587)).
 - Linux PODxt raw-MIDI opens retry a temporary permission denial for up to two seconds; fake tests cover recovery, timeout and cancellation. Replug verification on hardware remains pending ([#581](https://github.com/guirossibrum/VariaxWorkbench/issues/581)).
 - Paired Variax String Volume uses the PODxt receiver companion lease; fake tests cover foreground save handling, cancellation and presence quiet time. Live edits use the held Follow session on the same lease, with checked release when Follow ends. An integrated fake covers a save notice during an edit and its delayed PODxt read. Sync retains its scoped direct rig lock, as in the original transfer flow. Physical verification remains pending ([#593](https://github.com/guirossibrum/VariaxWorkbench/issues/593); missed-save hardware check [#447](https://github.com/guirossibrum/VariaxWorkbench/issues/447)).

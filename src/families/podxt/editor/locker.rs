@@ -430,6 +430,7 @@ pub(super) struct FileBrowser {
     selected_export: Option<selected_export::SelectedExport>,
     mixed_view: Option<pod_preset::MixedPodCollection>,
     files: Vec<PathBuf>,
+    sort_by_type: bool,
     folders: Vec<PathBuf>,
     pub(super) file: Option<PathBuf>,
     pub(super) clipboard: Option<PodTone>,
@@ -624,14 +625,16 @@ impl FileBrowser {
         let Some(directory) = &self.directory else {
             return Ok(());
         };
-        let files = pod_preset::list_podxt_files(directory).map_err(|error| error.to_string())?;
+        let mut files =
+            pod_preset::list_podxt_files(directory).map_err(|error| error.to_string())?;
         let mut folders: Vec<_> = std::fs::read_dir(directory)
             .map_err(|error| error.to_string())?
             .filter_map(Result::ok)
             .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
             .map(|entry| entry.path())
             .collect();
-        folders.sort();
+        pod_preset::sort_podxt_paths(&mut files, self.sort_by_type);
+        pod_preset::sort_podxt_paths(&mut folders, self.sort_by_type);
         self.files = files;
         self.folders = folders;
         Ok(())
@@ -685,6 +688,19 @@ impl FileBrowser {
         }
         let mut open_document = None;
         ui.strong("Files");
+        if let Some(log) = ui
+            .button(if self.sort_by_type {
+                "Sort by name"
+            } else {
+                "Sort by type"
+            })
+            .podxt_command(PodxtAction::SortLockerFiles)
+        {
+            self.sort_by_type = !self.sort_by_type;
+            let result = self.refresh_files();
+            log.result(result.is_ok());
+            self.remember(result, "");
+        }
         if let Some(input) = diagnostics::click_input(&ui.button("Choose folder…")) {
             let log = diagnostics::CommandLog::begin(ui.ctx(), PodxtAction::ChooseFileFolder)
                 .with_input(input.into());
