@@ -12409,3 +12409,147 @@ fn missing_models_and_records_use_source_sentinels_and_preserve_edits() {
         assert_eq!(PodTone::parse(tone.as_bytes().to_vec()).unwrap(), tone);
     }
 }
+
+#[test]
+fn bass_live_editor_import_translates_models_and_refuses_other_targets() {
+    let f = |id: u32, value: f32| {
+        let mut p = Vec::new();
+        p.extend_from_slice(&(0x3f00_0000 | id).to_be_bytes());
+        p.extend_from_slice(&1u32.to_be_bytes());
+        p.extend_from_slice(&value.to_bits().to_be_bytes());
+        p
+    };
+    let p2 = f(0x100002, 0.25);
+    let p3 = f(0x100003, 0.75);
+    let mix = f(0x100000, 0.25);
+    let tail = [0, 0, 0, 1];
+    let models = [
+        BuiltModel {
+            slot: 0x30000,
+            model_id: 0x30000,
+            tail: &tail,
+            parameters: &[],
+        },
+        BuiltModel {
+            slot: 0x30001,
+            model_id: 0x1030000,
+            tail: &tail,
+            parameters: &[],
+        },
+        BuiltModel {
+            slot: 0x20003,
+            model_id: 0x20a000a,
+            tail: &tail,
+            parameters: &[&p2, &p3],
+        },
+        BuiltModel {
+            slot: 0x50003,
+            model_id: 33751062,
+            tail: &tail,
+            parameters: &[],
+        },
+        BuiltModel {
+            slot: 0x50004,
+            model_id: 0x2040001,
+            tail: &tail,
+            parameters: &[&p2, &p3],
+        },
+        BuiltModel {
+            slot: 0x50006,
+            model_id: 0x20c0003,
+            tail: &tail,
+            parameters: &[],
+        },
+        BuiltModel {
+            slot: 0x50000,
+            model_id: 123,
+            tail: &tail,
+            parameters: &[&mix],
+        },
+    ];
+    let mut source = custom_tone(ContainerKind::L6pa, &models);
+    let target_offset = source.windows(4).position(|w| w == b"PINF").unwrap() + 12;
+    source[target_offset..target_offset + 4].copy_from_slice(&0x3000bu32.to_be_bytes());
+    let original = source.clone();
+    let (tone, translated) = PodTone::import_editor_tone(source.clone()).unwrap();
+    assert!(translated);
+    assert_eq!(source, original);
+    assert_eq!(tone.device_id(), PODXT_LIVE_TONE_ID);
+    let find = |slot| tone.models().iter().find(|m| m.slot == slot).unwrap();
+    assert_eq!(find(0x30000).model_id, 0x20000);
+    assert_eq!(find(0x30001).model_id, 0x1020000);
+    assert_eq!(find(0x50003).model_id, 33751044);
+    assert_eq!(find(0x50005).model_id, 0x2040001);
+    assert_eq!(find(0x50004).model_id, 0x2020002);
+    assert_eq!(find(0x30004).model_id, 0x20c0002);
+    assert!(!tone.models().iter().any(|m| m.slot == 0x50006));
+    let value = |slot, id| {
+        find(slot)
+            .parameters
+            .iter()
+            .find_map(|p| match p {
+                ModelParameter::Recorded {
+                    id: key,
+                    value: ParameterValue::Float { bits },
+                    ..
+                } if *key == id => Some(f32::from_bits(*bits)),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(value(0x20003, 0x100001), 0.25);
+    assert_eq!(value(0x20003, 0x100002), 0.75);
+    assert_eq!(value(0x50005, 0x100000), 0.25);
+    assert_eq!(value(0x50005, 0x100002), 0.75);
+    assert_eq!(value(0x50000, 0x100000), 0.75);
+    for wrong in [0x70000u32, 0xdeadbeef] {
+        let mut rejected = source.clone();
+        rejected[target_offset..target_offset + 4].copy_from_slice(&wrong.to_be_bytes());
+        assert!(matches!(
+            PodTone::import_editor_tone(rejected),
+            Err(ToneError::WrongTarget { .. })
+        ));
+    }
+}
+
+#[test]
+fn bass_live_delay_branch_keeps_delay_and_builds_default_reverb() {
+    let tail = [0, 0, 0, 1];
+    let models = [
+        BuiltModel {
+            slot: 0x20005,
+            model_id: 0x2020001,
+            tail: &tail,
+            parameters: &[],
+        },
+        BuiltModel {
+            slot: 0x20007,
+            model_id: 0x20c0003,
+            tail: &tail,
+            parameters: &[],
+        },
+    ];
+    let mut bytes = custom_tone(ContainerKind::L6pa, &models);
+    let target = bytes.windows(4).position(|w| w == b"PINF").unwrap() + 12;
+    bytes[target..target + 4].copy_from_slice(&0x3000bu32.to_be_bytes());
+    let (draft, _, translated) = parse_podxt_editor_draft(bytes).unwrap();
+    assert!(translated);
+    let tone = draft.tone(0).unwrap();
+    assert_eq!(
+        tone.models()
+            .iter()
+            .find(|m| m.slot == 0x20005)
+            .unwrap()
+            .model_id,
+        0x2020001
+    );
+    assert_eq!(
+        tone.models()
+            .iter()
+            .find(|m| m.slot == 0x50005)
+            .unwrap()
+            .model_id,
+        33816581
+    );
+    assert!(tone.models().iter().all(|m| m.slot != 0x20007));
+}

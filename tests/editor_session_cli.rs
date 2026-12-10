@@ -1431,3 +1431,37 @@ fn podxt_bundle_close_yes_saves_the_opened_bundle_file() {
     let file = pod_bank(&fixture.path("library.l6b"));
     assert_eq!(file.tone(0, 1).unwrap().name(), "Bundle Update");
 }
+
+#[test]
+fn bass_live_open_warns_and_keeps_original_until_save_as() {
+    let fixture = Fixture::new();
+    let mut bytes = PodTone::new_podxt_tone("Bass").unwrap().into_bytes();
+    let target = bytes.windows(4).position(|word| word == b"PINF").unwrap() + 12;
+    bytes[target..target + 4].copy_from_slice(&0x3000bu32.to_be_bytes());
+    fs::write(fixture.path("bass.l6t"), &bytes).unwrap();
+    let text = success(fixture.script("open podxt bass.l6t\nsave-as converted.l6t\nquit\n"));
+    assert!(
+        text.contains("models in this tone are not supported"),
+        "{text}"
+    );
+    assert_eq!(fs::read(fixture.path("bass.l6t")).unwrap(), bytes);
+    let converted = PodTone::parse(fs::read(fixture.path("converted.l6t")).unwrap()).unwrap();
+    assert_eq!(converted.device_id(), 0x3000a);
+}
+
+#[test]
+fn bass_translation_warning_preference_can_be_hidden_and_restored() {
+    let fixture = Fixture::new();
+    let mut bytes = PodTone::new_podxt_tone("Bass").unwrap().into_bytes();
+    let target = bytes.windows(4).position(|word| word == b"PINF").unwrap() + 12;
+    bytes[target..target + 4].copy_from_slice(&0x3000bu32.to_be_bytes());
+    fs::write(fixture.path("bass.l6t"), &bytes).unwrap();
+    let text = success(fixture.script("open podxt bass.l6t\npodxt translation-warning hide\npodxt open bass.l6t\npodxt translation-warning show\npodxt open bass.l6t\nquit\n"));
+    assert_eq!(
+        text.matches("models in this tone are not supported")
+            .count(),
+        2,
+        "{text}"
+    );
+    assert_eq!(fs::read(fixture.path("bass.l6t")).unwrap(), bytes);
+}

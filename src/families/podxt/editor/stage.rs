@@ -191,6 +191,7 @@ pub(super) struct StageDocument {
     source: StageSource,
     path: Option<PathBuf>,
     retagged: bool,
+    bass_translation: bool,
 }
 
 impl StageDocument {
@@ -199,6 +200,7 @@ impl StageDocument {
         source: StageSource,
         path: Option<PathBuf>,
     ) -> Result<Self, pod_preset::ToneError> {
+        let bass_translation = PodTone::needs_bass_live_translation(&bytes);
         let (library, bundle, retagged) = pod_preset::parse_podxt_editor_draft(bytes)?;
         Ok(Self {
             #[cfg(feature = "usb")]
@@ -208,6 +210,7 @@ impl StageDocument {
             source,
             path: if retagged { None } else { path },
             retagged,
+            bass_translation,
         })
     }
 }
@@ -234,6 +237,8 @@ pub(super) struct Stage {
     pub(super) backup: Option<LoadedPodxt>,
     source: StageSource,
     pub(super) path: Option<PathBuf>,
+    pending_warning: Option<(StageDocument, Option<diagnostics::CommandLog>)>,
+    hide_translation_warning: bool,
     pending_document: Option<StageDocument>,
     pending_document_log: Option<diagnostics::CommandLog>,
     pending_filename: Option<(StageSave, diagnostics::CommandLog)>,
@@ -601,6 +606,38 @@ impl PodxtEditor {
             }
             document
         };
+        if document.bass_translation && !self.translation_warning_hidden() {
+            if let Some(log) = &log {
+                log.record(Disposition::Queued);
+            }
+            self.stage.hide_translation_warning = false;
+            self.stage.pending_warning = Some((document, log));
+            return;
+        }
+        self.continue_translated_document(
+            document,
+            log,
+            #[cfg(feature = "usb")]
+            ctx,
+        );
+    }
+
+    fn translation_warning_hidden(&self) -> bool {
+        self.stage.preferences.as_deref().is_some_and(|path| {
+            variax_workbench::variax_preferences::optional_dialog_hidden(
+                path,
+                variax_workbench::variax_preferences::EditorFamily::Podxt,
+                "translation_warning",
+            )
+        })
+    }
+
+    fn continue_translated_document(
+        &mut self,
+        document: StageDocument,
+        log: Option<diagnostics::CommandLog>,
+        #[cfg(feature = "usb")] ctx: Option<&egui::Context>,
+    ) {
         if self.pod_dirty() || self.pod_has_staged_edit() {
             if let Some(previous) = self.stage.pending_document_log.take() {
                 previous.finish(Disposition::Cancelled);
@@ -722,16 +759,19 @@ impl PodxtEditor {
     }
 
     pub(super) fn stage_has_pending_document(&self) -> bool {
-        self.stage.pending_document.is_some() || self.stage.pending_filename.is_some() || {
-            #[cfg(feature = "usb")]
-            {
-                self.stage.pending_initial_refresh
+        self.stage.pending_warning.is_some()
+            || self.stage.pending_document.is_some()
+            || self.stage.pending_filename.is_some()
+            || {
+                #[cfg(feature = "usb")]
+                {
+                    self.stage.pending_initial_refresh
+                }
+                #[cfg(not(feature = "usb"))]
+                {
+                    false
+                }
             }
-            #[cfg(not(feature = "usb"))]
-            {
-                false
-            }
-        }
     }
 
     #[cfg(feature = "usb")]
@@ -1110,6 +1150,28 @@ impl PodxtEditor {
         ctx: &egui::Context,
         services: &mut EditorServices<'_>,
     ) {
+        if self.stage.pending_warning.is_some() {
+            egui::Window::new("Translation Warning")
+                .collapsible(false).resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.label("Warning:\nSome models in this tone are not supported by PODxt Live. They have been replaced with appropriate substitutes.");
+                    let response = ui.checkbox(&mut self.stage.hide_translation_warning, "Don't show this again");
+                    if let Some(input) = diagnostics::click_input(&response) {
+                        diagnostics::operation(ctx).podxt_command(PodxtAction::ToggleTranslationWarning, input.into(), Disposition::Applied);
+                    }
+                    if let Some(input) = diagnostics::click_input(&ui.button("OK")) {
+                        diagnostics::operation(ctx).podxt_command(PodxtAction::ConfirmTranslationWarning, input.into(), Disposition::Accepted);
+                        if self.stage.hide_translation_warning
+                            && let Some(path) = &self.stage.preferences
+                            && let Err(error) = variax_workbench::variax_preferences::set_optional_dialog_hidden(path, variax_workbench::variax_preferences::EditorFamily::Podxt, "translation_warning", true)
+                        { self.pod_message = error; }
+                        let (document, log) = self.stage.pending_warning.take().unwrap();
+                        self.continue_translated_document(document, log, #[cfg(feature = "usb")] Some(ctx));
+                    }
+                });
+            return;
+        }
         if self.stage.pending_filename.is_some() {
             egui::Window::new("Rename?")
                 .collapsible(false)
