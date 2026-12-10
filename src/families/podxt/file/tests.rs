@@ -12445,3 +12445,24 @@ fn editor_reads_source_zero_for_missing_records_in_existing_models_without_writi
         );
     }
 }
+
+#[test]
+fn editor_reads_source_models_and_zero_parameters_without_changing_the_file() {
+    let tone = table_test_tone();
+    let original = tone.as_bytes().to_vec();
+    let rows = tone.editor_read_controls(15);
+    for (key, expected) in [
+        ("AMP_MODEL", u32::MAX),
+        ("CAB_MODEL", u32::MAX),
+        ("DRIVE", 0),
+        ("COMP_GAIN", 0),
+        ("EQ_GAIN1", 0),
+        ("WAH_POSITION", 0),
+        ("VOL_PEDAL_LEVEL", 0),
+    ] {
+        let row = rows.iter().find(|row| row.parameter.key == key).unwrap();
+        assert_eq!(row.bits, Some(expected), "{key}");
+        assert!(row.source_initialized, "{key}");
+    }
+    assert_eq!(tone.as_bytes(), original);
+}
