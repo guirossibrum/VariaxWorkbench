@@ -10,6 +10,15 @@ use crate::recording::capture::{
 use crate::recording::{STREAM_CHUNK_BYTES_MAX, TAKE_BYTES_CEILING, WavPcm, parse_wav};
 use crate::rig::audio::SampleFormat;
 
+fn sample_bytes(format: SampleFormat) -> Result<usize, CaptureError> {
+    match format {
+        SampleFormat::S16Le => Ok(2),
+        SampleFormat::S24ThreeByteLe => Ok(3),
+        SampleFormat::S24In32Le => Ok(4),
+        SampleFormat::Float32 => Err(CaptureError::InvalidFormat),
+    }
+}
+
 mod sealed {
     pub trait Sealed {}
 }
@@ -18,9 +27,10 @@ mod sealed {
 /// A future platform adapter requires a separate reviewed admission boundary.
 pub trait HostAudioBackend: sealed::Sealed {
     fn identity(&self) -> InterfaceIdentity;
-    fn rate_hz(&self) -> u32;
+    fn clock(&self) -> (u32, u32);
+    fn format(&self) -> SampleFormat;
     fn channels(&self) -> u8;
-    /// Returns no more than `max_bytes` of aligned source-order S16LE PCM.
+    /// Returns no more than `max_bytes` of aligned source-order PCM.
     fn read(&mut self, max_bytes: usize) -> Result<Option<Vec<u8>>, i32>;
 }
 
@@ -41,12 +51,10 @@ impl PlannedStream {
         ) {
             return Err(CaptureError::ForgedOrChangedRoute);
         }
-        if contract.format != SampleFormat::S16Le || contract.clock.1 != 1 {
-            return Err(CaptureError::InvalidFormat);
-        }
+        let sample_bytes = sample_bytes(contract.format)?;
         let chunk_bytes = frames_per_chunk
             .checked_mul(usize::from(contract.channels))
-            .and_then(|samples| samples.checked_mul(2))
+            .and_then(|samples| samples.checked_mul(sample_bytes))
             .filter(|bytes| *bytes > 0 && *bytes <= STREAM_CHUNK_BYTES_MAX)
             .ok_or(CaptureError::MisalignedChunk)?;
         Ok(Self { plan, chunk_bytes })
@@ -66,8 +74,11 @@ impl PlannedStream {
         if backend.identity() != contract.identity {
             return Err(CaptureError::ForgedOrChangedRoute);
         }
-        if backend.rate_hz() != contract.clock.0 {
+        if backend.clock() != contract.clock {
             return Err(CaptureError::InvalidClock);
+        }
+        if backend.format() != contract.format {
+            return Err(CaptureError::InvalidFormat);
         }
         if backend.channels() != contract.channels {
             return Err(CaptureError::InvalidChannels);
@@ -144,10 +155,12 @@ impl<B: HostAudioBackend> SoftwareStream<B> {
                 return Err(error);
             }
         };
-        let frames = chunk.len() / (usize::from(self.session.plan().channels) * 2);
+        let frames = chunk.len()
+            / (usize::from(self.session.plan().channels)
+                * sample_bytes(self.session.plan().format)?);
         if let Err(error) = self
             .session
-            .callback_chunk(self.session.generation(), &chunk)
+            .callback_software_chunk(self.session.generation(), &chunk)
             .and_then(|()| self.session.drain().map(|_| ()))
         {
             self.ended = true;
@@ -175,7 +188,8 @@ impl<B: HostAudioBackend> SoftwareStream<B> {
 }
 
 struct PcmBytes {
-    rate_hz: u32,
+    clock: (u32, u32),
+    format: SampleFormat,
     channels: u8,
     bytes: Vec<u8>,
     cursor: usize,
@@ -184,18 +198,31 @@ struct PcmBytes {
 }
 
 impl PcmBytes {
-    fn new(rate_hz: u32, channels: u8, bytes: Vec<u8>) -> Result<Self, CaptureError> {
+    fn new(
+        clock: (u32, u32),
+        format: SampleFormat,
+        channels: u8,
+        bytes: Vec<u8>,
+    ) -> Result<Self, CaptureError> {
+        if clock.0 == 0 || clock.1 == 0 {
+            return Err(CaptureError::InvalidClock);
+        }
+        let sample_bytes = sample_bytes(format)?;
         if channels == 0 || channels > crate::recording::capture::MAX_CHANNELS {
             return Err(CaptureError::InvalidChannels);
         }
         if bytes.len() as u64 > TAKE_BYTES_CEILING {
             return Err(CaptureError::Take(crate::recording::TakeError::CapExceeded));
         }
-        if !bytes.len().is_multiple_of(usize::from(channels) * 2) {
+        if !bytes
+            .len()
+            .is_multiple_of(usize::from(channels) * sample_bytes)
+        {
             return Err(CaptureError::MisalignedChunk);
         }
         Ok(Self {
-            rate_hz,
+            clock,
+            format,
             channels,
             bytes,
             cursor: 0,
@@ -207,7 +234,9 @@ impl PcmBytes {
     fn read(&mut self, max_bytes: usize) -> Result<Option<Vec<u8>>, i32> {
         if max_bytes == 0
             || max_bytes > STREAM_CHUNK_BYTES_MAX
-            || !max_bytes.is_multiple_of(usize::from(self.channels) * 2)
+            || !max_bytes.is_multiple_of(
+                usize::from(self.channels) * sample_bytes(self.format).map_err(|_| -2)?,
+            )
         {
             return Err(-2);
         }
@@ -229,7 +258,15 @@ impl PcmBytes {
 pub struct FakeBackend(PcmBytes);
 impl FakeBackend {
     pub fn new(rate_hz: u32, channels: u8, pcm: Vec<u8>) -> Result<Self, CaptureError> {
-        PcmBytes::new(rate_hz, channels, pcm).map(Self)
+        Self::new_format((rate_hz, 1), SampleFormat::S16Le, channels, pcm)
+    }
+    pub fn new_format(
+        clock: (u32, u32),
+        format: SampleFormat,
+        channels: u8,
+        pcm: Vec<u8>,
+    ) -> Result<Self, CaptureError> {
+        PcmBytes::new(clock, format, channels, pcm).map(Self)
     }
     /// Inject an offline terminal source error after the specified chunks.
     pub fn fail_after(mut self, chunks: usize) -> Self {
@@ -242,8 +279,11 @@ impl HostAudioBackend for FakeBackend {
     fn identity(&self) -> InterfaceIdentity {
         InterfaceIdentity::SoftwareSynthetic
     }
-    fn rate_hz(&self) -> u32 {
-        self.0.rate_hz
+    fn clock(&self) -> (u32, u32) {
+        self.0.clock
+    }
+    fn format(&self) -> SampleFormat {
+        self.0.format
     }
     fn channels(&self) -> u8 {
         self.0.channels
@@ -261,7 +301,7 @@ impl FileBackend {
             sample_rate_hz,
             data,
         } = parse_wav(bytes)?;
-        PcmBytes::new(sample_rate_hz, 2, data).map(Self)
+        PcmBytes::new((sample_rate_hz, 1), SampleFormat::S16Le, 2, data).map(Self)
     }
 }
 impl sealed::Sealed for FileBackend {}
@@ -269,8 +309,11 @@ impl HostAudioBackend for FileBackend {
     fn identity(&self) -> InterfaceIdentity {
         InterfaceIdentity::SoftwareFile
     }
-    fn rate_hz(&self) -> u32 {
-        self.0.rate_hz
+    fn clock(&self) -> (u32, u32) {
+        self.0.clock
+    }
+    fn format(&self) -> SampleFormat {
+        self.0.format
     }
     fn channels(&self) -> u8 {
         self.0.channels
@@ -384,7 +427,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_native_and_exact_clock_plans_instead_of_rounding_or_opening() {
+    fn rejects_native_and_accepts_exact_software_clock() {
         use crate::rig::ProductProfile;
         use crate::rig::audio::{
             CONTRACT, EndpointUse, Platform, Registry, Request, RuntimeState, SourceRole,
@@ -419,9 +462,42 @@ mod tests {
         let exact =
             ValidatedPlan::software_synthetic_podxt_clock(RecordRoute::SendProcessedGuitar, 128)
                 .unwrap();
+        assert!(PlannedStream::new(exact, 1).is_ok());
+    }
+
+    #[test]
+    fn exact_pod_clock_s24_sources_run_through_capture() {
+        for (format, bytes) in [
+            (SampleFormat::S24ThreeByteLe, vec![1, 2, 3, 4, 5, 6]),
+            (SampleFormat::S24In32Le, vec![1, 2, 3, 0, 4, 5, 6, 0]),
+        ] {
+            let plan = ValidatedPlan::software_synthetic_podxt_format(
+                format,
+                RecordRoute::SendProcessedGuitar,
+                128,
+            )
+            .unwrap();
+            let source = FakeBackend::new_format((78_125, 2), format, 2, bytes.repeat(12)).unwrap();
+            let mut stream = PlannedStream::new(plan, 11)
+                .unwrap()
+                .prepare(source)
+                .unwrap()
+                .start(3)
+                .unwrap();
+            assert_eq!(stream.feed(), Ok(Feed::Frames(11)));
+            assert_eq!(stream.feed(), Ok(Feed::Frames(1)));
+            assert_eq!(stream.feed(), Ok(Feed::Stopped));
+            assert_eq!(stream.session().take().pcm(), [1, 2, 3, 4, 5, 6].repeat(12));
+            assert_eq!(stream.session().plan().clock, (78_125, 2));
+        }
+        let plan =
+            ValidatedPlan::software_synthetic_podxt_clock(RecordRoute::SendProcessedGuitar, 128)
+                .unwrap();
+        let wrong =
+            FakeBackend::new_format((39_062, 1), SampleFormat::S24ThreeByteLe, 2, vec![]).unwrap();
         assert!(matches!(
-            PlannedStream::new(exact, 1),
-            Err(CaptureError::InvalidFormat)
+            PlannedStream::new(plan, 1).unwrap().prepare(wrong),
+            Err(CaptureError::InvalidClock)
         ));
     }
 

@@ -406,6 +406,10 @@ impl Take {
         self.push_chunk(chunk, true)
     }
 
+    fn push_software_chunk(&mut self, frames: &[u8]) -> Result<Levels, TakeError> {
+        self.push_chunk(frames, false)
+    }
+
     /// The PCM period capacity was checked before reading. The returned
     /// prefix can be shorter than the minimum configured period.
     #[cfg(target_os = "linux")]
