@@ -291,6 +291,37 @@ fn create_edit_copy_and_report_a_tone_through_the_shared_editor() {
 }
 
 #[test]
+fn file_management_creates_and_renames_without_overwrite() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    let source = dir.path().join("source.l6c");
+    let occupied = dir.path().join("occupied.l6c");
+    fs::write(&source, b"synthetic source").unwrap();
+    fs::write(&occupied, b"keep").unwrap();
+    success(cli(["files", "mkdir", path, "New Folder"]));
+    assert!(dir.path().join("New Folder").is_dir());
+    assert!(!cli(["files", "mkdir", path, "New Folder"]).status.success());
+    assert!(
+        !cli(["files", "rename", path, "source.l6c", "occupied"])
+            .status
+            .success()
+    );
+    assert_eq!(fs::read(&source).unwrap(), b"synthetic source");
+    assert_eq!(fs::read(&occupied).unwrap(), b"keep");
+    success(cli(["files", "rename", path, "source.l6c", "renamed"]));
+    assert_eq!(
+        fs::read(dir.path().join("renamed.l6c")).unwrap(),
+        b"synthetic source"
+    );
+    assert!(
+        !cli(["files", "delete", path, "New Folder", "--confirm"])
+            .status
+            .success()
+    );
+    assert!(dir.path().join("New Folder").is_dir());
+}
+
+#[test]
 fn file_listing_sorts_names_or_types_without_changing_files() {
     let dir = tempfile::tempdir().unwrap();
     for name in ["z.l6c", "A.vwb", "b.L6C"] {
