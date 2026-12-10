@@ -573,7 +573,7 @@ pub(super) fn describe_controls(
     block: Option<&str>,
 ) -> Result<String, ToneError> {
     let controls: Vec<_> = tone
-        .table_controls(packs)
+        .editor_read_controls(packs)
         .into_iter()
         .filter(|row| block.is_none_or(|block| row.parameter.block.eq_ignore_ascii_case(block)))
         .collect();
@@ -679,6 +679,11 @@ pub(super) fn describe_controls(
                 format!("{bits:#x}")
             })
             .unwrap_or_else(|| "-".into());
+        let value = if control.source_initialized {
+            format!("{value} (initialized; not stored)")
+        } else {
+            value
+        };
         let domain = if control.choices.is_empty() {
             control
                 .display_range()

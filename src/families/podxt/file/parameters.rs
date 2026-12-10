@@ -265,6 +265,8 @@ pub struct PodControl<'a> {
     pub definition: Option<&'a Definition>,
     pub format: Option<&'a DisplayFormat>,
     pub bits: Option<u32>,
+    /// The original editor would create an integer-zero parameter on this read.
+    pub source_initialized: bool,
     pub choices: Vec<(u32, Cow<'a, str>)>,
     packs: u8,
 }
@@ -579,6 +581,20 @@ fn fixed_model_id(slot: u32) -> Option<u32> {
     }
 }
 
+fn source_new_model(slot: u32) -> Option<(u32, bool)> {
+    if let Some(id) = fixed_model_id(slot) {
+        return Some((id, false));
+    }
+    match slot {
+        0x0003_0000 | 0x0003_0001 => Some((u32::MAX, true)),
+        0x0001_0000 => Some((0x3e70_0000, true)),
+        0x0002_0001 => Some((0x0207_0000, true)),
+        0x0002_0002 => Some((0x0206_0000, false)),
+        0x0002_0003..=0x0002_0006 => Some((u32::MAX, false)),
+        _ => None,
+    }
+}
+
 impl PodTone {
     fn table_model(&self, slots: &[u32]) -> Result<Option<usize>, ToneError> {
         let mut found = self
@@ -611,11 +627,30 @@ impl PodTone {
             .collect()
     }
 
+    /// Present source-created models and missing parameter values without
+    /// changing the source file until an explicit edit.
+    pub fn editor_read_controls(&self, packs: u8) -> Vec<PodControl<'static>> {
+        pod_parameter_table()
+            .parameters
+            .iter()
+            .filter_map(|row| self.table_control_mode(row, packs, true))
+            .collect()
+    }
+
     pub fn editor_control(&self, key: &str, packs: u8) -> Option<PodControl<'static>> {
         self.table_control(pod_parameter_table().parameter(key)?, packs)
     }
 
     fn table_control(&self, row: &'static PodParameter, packs: u8) -> Option<PodControl<'static>> {
+        self.table_control_mode(row, packs, false)
+    }
+
+    fn table_control_mode(
+        &self,
+        row: &'static PodParameter,
+        packs: u8,
+        initialize: bool,
+    ) -> Option<PodControl<'static>> {
         let table = pod_parameter_table();
         // Line 6 Edit 3.06 SetupBottomPanel puts the linked controls and
         // the physical Amp/Comp footswitch assignment in the Live panel.
@@ -638,10 +673,15 @@ impl PodTone {
         {
             return None;
         }
-        let model = self
-            .table_model(&row.slots)
-            .ok()?
-            .map(|i| self.models[i].model_id);
+        let model_index = self.table_model(&row.slots).ok()?;
+        let source_model = (initialize
+            && self.device_id == PODXT_LIVE_TONE_ID
+            && self.device_version >= PODXT_LIVE_HOST_MIN_VERSION)
+            .then(|| source_new_model(*row.slots.first()?))
+            .flatten();
+        let model = model_index
+            .map(|i| self.models[i].model_id)
+            .or_else(|| source_model.map(|(id, _)| id));
         let selected = match row.definition.as_deref()? {
             "asset selector" => None,
             "model-specific" => {
@@ -662,7 +702,20 @@ impl PodTone {
                     .as_deref()
                     .map_or(format, |alias| &table.formats[alias])
             });
-        let bits = self.read_table_bits(row, definition).ok()?;
+        let mut bits = self.read_table_bits(row, definition).ok()?;
+        let mut source_initialized = false;
+        if initialize && bits.is_none() && source_model.is_some() {
+            bits = match row.file_field {
+                Some(FileField::Parameter) => Some(0),
+                Some(FileField::Model) if model_index.is_none() => model,
+                Some(FileField::Enable) if model_index.is_none() => {
+                    source_model.map(|(_, enabled)| u32::from(enabled))
+                }
+                Some(FileField::Slot) if model_index.is_none() => Some(0),
+                _ => None,
+            };
+            source_initialized = bits.is_some();
+        }
         let choices = if let Some(block) = &row.catalog {
             let mut choices: Vec<_> = table
                 .catalog
@@ -695,6 +748,7 @@ impl PodTone {
             definition,
             format,
             bits,
+            source_initialized,
             choices,
             packs,
         })
@@ -823,21 +877,8 @@ impl PodTone {
 
     fn create_table_model(&mut self, row: &PodParameter) -> Result<usize, ToneError> {
         let slot = row.slots[0];
-        let (id, enabled) = if let Some(id) = fixed_model_id(slot) {
-            (id, false)
-        } else {
-            match slot {
-                0x0003_0000 => (u32::MAX, true),     // GetAmpModel
-                0x0003_0001 => (u32::MAX, true),     // GetCabModel
-                0x0001_0000 => (0x3e70_0000, true),  // GetSystemModel
-                0x0002_0001 => (0x0207_0000, true),  // GetVolPedalModel
-                0x0002_0002 => (0x0206_0000, false), // GetWahPedalModel
-                0x0002_0003..=0x0002_0006 => {
-                    (u32::MAX, false) // GetStompModel / GetModModel / GetDelayModel / GetReverbModel
-                }
-                _ => return Err(ToneError::format("No model is selected for this block")),
-            }
-        };
+        let (id, enabled) = source_new_model(slot)
+            .ok_or_else(|| ToneError::format("No model is selected for this block"))?;
         let mut minf = Vec::from(id.to_be_bytes());
         minf.extend_from_slice(&slot.to_be_bytes());
         minf.extend_from_slice(&[0, 0, 0, u8::from(enabled)]);
