@@ -31,7 +31,7 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
-- The PODxt file browser and CLI can create folders, rename a selected local item without replacement, and request confirmed system Trash for a selected item; fake Trash checks cover the adapter without deleting user files ([#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573)).
+- The PODxt file browser and CLI can create folders, rename without replacement, and request confirmed system Trash for selected items; fake Trash checks cover ordered multi-selection and per-folder decisions without deleting user files ([#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573)).
 - Linux PODxt capture readiness: installed 7.3.6-11 module files retain the recorded POD rate and PCM capability bytes, while the current common module adds a packet-size-dependent buffer minimum. A G4 owner authorization form is prepared; the current source, loaded route, native negotiation and hardware signals remain unverified ([#118](https://github.com/guirossibrum/VariaxWorkbench/issues/118)).
 - Offline PODxt editor and CLI controls show source-initialized values for missing models and parameters, without modifying the source file. Synthetic file, GUI and CLI coverage applies; original read-time mutation on save and model companions remain pending ([#572](https://github.com/guirossibrum/VariaxWorkbench/issues/572)).
 - The PODxt file browser and CLI list tone files by name or extension, with offline synthetic ordering checks ([#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573)).

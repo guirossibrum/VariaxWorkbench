@@ -465,6 +465,11 @@ gui_inventory! {
         NewLockerFolder,
         RenameLockerPath,
         DeleteLockerPath,
+        ConfirmLockerFolder,
+        ConfirmAllLockerFolders,
+        SkipLockerFolder,
+        SkipAllLockerFolders,
+        CancelLockerDelete,
         SortLockerFiles,
       ];
       workbench(W::PodxtBackupList) => [

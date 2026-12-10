@@ -317,22 +317,8 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
                         .map(|_| ())
                         .map_err(Into::into);
                 }
-                [action, dir, item, confirm, flags @ ..]
-                    if action == "delete" && confirm == "--confirm" =>
-                {
-                    let path = Path::new(dir).join(item);
-                    if path.is_dir() && !matches!(flags, [flag] if flag == "--include-folders") {
-                        return Err(CommandError::refused(
-                            "Moving a folder and its contents to the Trash requires --include-folders.",
-                        ));
-                    }
-                    if !flags.is_empty() && !matches!(flags, [flag] if flag == "--include-folders")
-                    {
-                        return Err(usage());
-                    }
-                    return LibraryDirectory::podxt(Path::new(dir).to_path_buf())
-                        .delete(&[path])
-                        .map_err(Into::into);
+                [action, dir, items @ ..] if action == "delete" => {
+                    return delete_files(Path::new(dir), items);
                 }
                 [action, ..] if action == "mkdir" || action == "rename" || action == "delete" => {
                     return Err(usage());
@@ -406,6 +392,151 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
         }
         _ => Err(usage()),
     }
+}
+
+fn delete_files(directory: &Path, args: &[OsString]) -> Result<(), CommandError> {
+    use variax_workbench::session_log::{
+        self, Disposition, Endpoint, Operation, PodxtAction, PodxtCommandInput,
+    };
+    let _log = session_log::start(variax_workbench::output_paths::log());
+    let operation = Operation::begin(Endpoint::Podxt);
+    operation.podxt_command(
+        PodxtAction::DeleteLockerPath,
+        PodxtCommandInput::Cli,
+        Disposition::Accepted,
+    );
+    let result = delete_files_inner(directory, args, &operation);
+    operation.podxt_command(
+        PodxtAction::DeleteLockerPath,
+        PodxtCommandInput::Cli,
+        if result.is_ok() {
+            Disposition::Applied
+        } else {
+            Disposition::Failed
+        },
+    );
+    operation.finished(result.is_ok());
+    result
+}
+
+fn delete_files_inner(
+    directory: &Path,
+    args: &[OsString],
+    operation: &Operation,
+) -> Result<(), CommandError> {
+    use variax_workbench::{
+        document::LibraryDirectory,
+        pod_preset::{DeleteStep, FileDeleteQueue, FolderDecision},
+    };
+    let usage = || {
+        CommandError::usage(format!(
+            "Usage: variax-workbench {}",
+            WorkbenchCommand::PodxtFiles.spec().usage()
+        ))
+    };
+    let confirm = args
+        .iter()
+        .position(|arg| arg == "--confirm")
+        .ok_or_else(usage)?;
+    if confirm == 0 {
+        return Err(usage());
+    }
+    let paths: Vec<_> = args[..confirm]
+        .iter()
+        .map(|name| directory.join(name))
+        .collect();
+    if paths
+        .iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+        != paths.len()
+    {
+        return Err(CommandError::refused("Select each item only once."));
+    }
+    let view = LibraryDirectory::podxt(directory.to_path_buf());
+    let folders: std::collections::BTreeSet<_> = paths
+        .iter()
+        .filter_map(|path| match view.item_is_directory(path) {
+            Ok(true) => Some(Ok(path.clone())),
+            Ok(false) => None,
+            Err(error) => Some(Err(error)),
+        })
+        .collect::<Result<_, _>>()?;
+    let options = &args[confirm + 1..];
+    let all = matches!(options, [flag] if flag == "--include-folders");
+    let choices: Vec<FolderDecision> = match options {
+        [] | [_] if options.is_empty() || all => Vec::new(),
+        [flag, values] if flag == "--folder-decisions" => utf8(values)?
+            .split(',')
+            .map(|value| match value {
+                "yes" => Ok(FolderDecision::Yes),
+                "yes-all" => Ok(FolderDecision::YesToAll),
+                "no" => Ok(FolderDecision::No),
+                "no-all" => Ok(FolderDecision::NoToAll),
+                "cancel" => Ok(FolderDecision::Cancel),
+                _ => Err(format!("Unknown folder decision {value:?}.")),
+            })
+            .collect::<Result<_, _>>()?,
+        _ => return Err(usage()),
+    };
+    if !folders.is_empty() && !all && choices.is_empty() {
+        return Err(CommandError::refused(
+            "Moving folders and their contents to the Trash requires --include-folders or --folder-decisions.",
+        ));
+    }
+    let run = |mut trash: &mut dyn FnMut(&Path) -> Result<(), String>,
+               real: bool|
+     -> Result<(), CommandError> {
+        let mut queue = FileDeleteQueue::new(paths.clone());
+        let mut decisions = choices.iter().copied();
+        loop {
+            match queue.advance(|path| folders.contains(path), &mut trash) {
+                DeleteStep::Folder(_) => {
+                    let decision = if all {
+                        FolderDecision::YesToAll
+                    } else {
+                        decisions.next().ok_or_else(|| {
+                            CommandError::refused("Supply a decision for each folder prompt.")
+                        })?
+                    };
+                    if real {
+                        use variax_workbench::session_log::{PodxtAction, PodxtCommandInput};
+                        let action = match decision {
+                            FolderDecision::Yes => PodxtAction::ConfirmLockerFolder,
+                            FolderDecision::YesToAll => PodxtAction::ConfirmAllLockerFolders,
+                            FolderDecision::No => PodxtAction::SkipLockerFolder,
+                            FolderDecision::NoToAll => PodxtAction::SkipAllLockerFolders,
+                            FolderDecision::Cancel => PodxtAction::CancelLockerDelete,
+                        };
+                        operation.podxt_command(
+                            action,
+                            PodxtCommandInput::Cli,
+                            if decision == FolderDecision::Cancel {
+                                Disposition::Cancelled
+                            } else {
+                                Disposition::Applied
+                            },
+                        );
+                    }
+                    if queue.decide(decision, &mut trash) == DeleteStep::Cancelled {
+                        break;
+                    }
+                }
+                DeleteStep::Finished => break,
+                DeleteStep::Cancelled => unreachable!(),
+            }
+        }
+        if decisions.next().is_some() {
+            return Err(CommandError::refused("Unused folder decisions."));
+        }
+        if queue.errors().is_empty() {
+            Ok(())
+        } else {
+            Err(queue.errors().join("\n").into())
+        }
+    };
+    run(&mut |_| Ok(()), false)?;
+    run(&mut |path| view.delete(&[path.to_path_buf()]), true)
 }
 
 fn convert_to_live(input: &OsString, output: &OsString) -> Result<(), CommandError> {

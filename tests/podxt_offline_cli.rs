@@ -291,6 +291,59 @@ fn create_edit_copy_and_report_a_tone_through_the_shared_editor() {
 }
 
 #[test]
+fn multi_delete_decisions_preflight_before_any_trash_operation() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_str().unwrap();
+    std::fs::create_dir(dir.path().join("first")).unwrap();
+    std::fs::create_dir(dir.path().join("second")).unwrap();
+    std::fs::write(dir.path().join("tone.l6c"), b"synthetic").unwrap();
+    assert!(
+        !cli(["files", "delete", root, "tone.l6c", "first", "--confirm"])
+            .status
+            .success()
+    );
+    assert!(dir.path().join("tone.l6c").exists());
+    success(cli([
+        "files",
+        "delete",
+        root,
+        "first",
+        "second",
+        "--confirm",
+        "--folder-decisions",
+        "no-all",
+    ]));
+    assert!(dir.path().join("first").exists());
+    assert!(dir.path().join("second").exists());
+    success(cli([
+        "files",
+        "delete",
+        root,
+        "first",
+        "tone.l6c",
+        "--confirm",
+        "--folder-decisions",
+        "cancel",
+    ]));
+    assert!(dir.path().join("tone.l6c").exists());
+    assert!(
+        !cli([
+            "files",
+            "delete",
+            root,
+            "first",
+            "second",
+            "--confirm",
+            "--folder-decisions",
+            "no"
+        ])
+        .status
+        .success()
+    );
+    assert!(dir.path().join("first").exists());
+}
+
+#[test]
 fn file_management_creates_and_renames_without_overwrite() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().to_str().unwrap();
