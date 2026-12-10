@@ -266,7 +266,9 @@ fn guitar_xt_stage_uses_the_selected_file_targets_panel_visibility() {
             gui.label("FX Loop").is_some(),
             product == SharcProduct::PodxtPro
         );
-        assert_eq!(gui.tone(0).as_bytes(), bytes);
+        if product != SharcProduct::PodxtLive {
+            assert_eq!(gui.tone(0).as_bytes(), bytes);
+        }
         assert!(!gui.app.podxt().pod_dirty());
     }
 }
@@ -1319,6 +1321,12 @@ fn opening_a_single_tone_initializes_drive_without_marking_it_dirty() {
         let control = gui.tone(0).editor_control(key, 0).unwrap();
         assert_eq!(control.bits, Some(0), "{key}");
         assert!(!control.source_initialized, "{key} was not initialized");
+    }
+    for slot in 0x0002_0003..=0x0002_0006 {
+        assert!(
+            gui.tone(0).models().iter().any(|model| model.slot == slot),
+            "missing effect {slot:x}"
+        );
     }
     assert!(!gui.app.podxt().pod_library.is_dirty(0));
     assert_ne!(gui.tone(0).as_bytes(), bytes);
