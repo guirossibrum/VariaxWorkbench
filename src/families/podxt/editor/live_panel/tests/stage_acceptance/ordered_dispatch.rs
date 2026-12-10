@@ -144,7 +144,7 @@ impl Link for RetainedWire<'_> {
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
         if let Some((started, resume)) = self.hold_first_write.take() {
             started.send(()).unwrap();
-            resume.recv_timeout(WAIT).unwrap();
+            resume.recv().unwrap();
         }
         if self.fail_library_write {
             return Err("private scripted library failure".into());
@@ -285,7 +285,7 @@ fn edit_offline_preserves_paired_scripted_startup_in_both_orders() {
                 &ctx,
             );
         }
-        finish_split_shell_startup(&ctx, &mut app, &saved, &other);
+        finish_split_shell_startup(&ctx, &mut app, &saved, &other, false);
         if pod_finished {
             assert!(
                 !app.tabs
@@ -584,11 +584,47 @@ fn finish_split_shell_startup(
     app: &mut Workbench,
     a: &EditBuffer,
     b: &EditBuffer,
+    observe_progress: bool,
 ) {
     let mut first_script = startup_library(a, b);
     let second_request = first_script.pop().unwrap();
-    let mut first = RetainedReceiver::start(&app.podxt().live, first_script, None);
+    let expected_writes = first_script.len();
+    let (reached, waiting) = mpsc::channel();
+    let (resume, release) = mpsc::channel();
+    let hold = observe_progress.then_some((reached, release));
+    let mut first = RetainedReceiver::start_worker_controlled(
+        &app.podxt().live,
+        first_script,
+        None,
+        ReceiverFixture::Idle(Box::new(|| Ok(false))),
+        VecDeque::new(),
+        None,
+        hold,
+        false,
+    );
     let deadline = Instant::now() + WAIT;
+    if observe_progress {
+        while waiting.try_recv().is_err() {
+            assert!(
+                Instant::now() < deadline,
+                "first startup request did not start"
+            );
+            render_stage(ctx, app, vec![]);
+            std::thread::yield_now();
+        }
+        loop {
+            assert!(
+                Instant::now() < deadline,
+                "startup progress was not painted"
+            );
+            if stage_frame(ctx, app).contains("Model Sync") {
+                break;
+            }
+            std::thread::yield_now();
+        }
+        resume.send(()).unwrap();
+    }
+
     while first.closed.try_recv().is_err() {
         assert!(
             Instant::now() < deadline,
@@ -598,6 +634,7 @@ fn finish_split_shell_startup(
         std::thread::yield_now();
     }
     first.thread.take().unwrap().join().unwrap();
+    assert_eq!(first.wire_writes.load(Ordering::Acquire), expected_writes);
     let mut second = RetainedReceiver::start(&app.podxt().live, vec![second_request], None);
     while second.closed.try_recv().is_err() {
         assert!(
@@ -1614,7 +1651,7 @@ fn paired_linux_startup_and_due_guitar_watch_preserve_clean_normal_sidebar_round
         .unwrap()
         .linux_guitar_watch_for_test(&attachment);
     let (checked, outcome) = mpsc::channel();
-    finish_split_shell_startup(&ctx, &mut app, &saved_a, &saved_b);
+    finish_split_shell_startup(&ctx, &mut app, &saved_a, &saved_b, false);
     let mut script = startup_library(&saved_a, &saved_b);
     script.truncate(script.len() - 2);
     script.remove(0);
@@ -1834,7 +1871,7 @@ fn paired_late_guitar(test: &str, registry_id: Option<u64>) {
             .as_ref()
             .unwrap()
             .variax_companion_for_test(&parent);
-        finish_split_shell_startup(&ctx, &mut app, &saved_a, &saved_b);
+        finish_split_shell_startup(&ctx, &mut app, &saved_a, &saved_b, trace.is_some());
         let mut script = startup_library(&saved_a, &saved_b);
         script.truncate(script.len() - 2);
         script.remove(0);
