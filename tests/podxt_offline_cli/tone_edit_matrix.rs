@@ -241,6 +241,10 @@ fn source(name: &str, model: u32, opaque: bool) -> Vec<u8> {
     let mut tone = PodTone::new_podxt_tone(name).unwrap();
     tone.set_metadata(PodMetadata::Author, AUTHOR).unwrap();
     tone.set_metadata(PodMetadata::Notes, NOTES).unwrap();
+    // Keep this byte-exact edit matrix focused on edits after open-time reads.
+    for key in variax_workbench::pod_preset::SOURCE_INITIALIZED_CONTROLS {
+        tone.initialize_source_read(key).unwrap();
+    }
     let bytes = tone.into_bytes();
     let mut bytes = if opaque {
         add_opaque(bytes, OPAQUE)
