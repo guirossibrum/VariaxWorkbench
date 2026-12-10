@@ -265,6 +265,8 @@ pub struct PodControl<'a> {
     pub definition: Option<&'a Definition>,
     pub format: Option<&'a DisplayFormat>,
     pub bits: Option<u32>,
+    /// The original editor would create an integer-zero parameter on this read.
+    pub source_initialized: bool,
     pub choices: Vec<(u32, Cow<'a, str>)>,
     packs: u8,
 }
@@ -611,6 +613,30 @@ impl PodTone {
             .collect()
     }
 
+    /// Present source-created values for missing parameters in an existing model.
+    /// The source file remains byte-stable until an explicit edit.
+    pub fn editor_read_controls(&self, packs: u8) -> Vec<PodControl<'static>> {
+        self.table_controls(packs)
+            .into_iter()
+            .map(|mut control| {
+                if self.device_id == PODXT_LIVE_TONE_ID
+                    && self.device_version >= PODXT_LIVE_HOST_MIN_VERSION
+                    && control.parameter.file_field == Some(FileField::Parameter)
+                    && control.bits.is_none()
+                    && self
+                        .table_model(&control.parameter.slots)
+                        .ok()
+                        .flatten()
+                        .is_some()
+                {
+                    control.bits = Some(0);
+                    control.source_initialized = true;
+                }
+                control
+            })
+            .collect()
+    }
+
     pub fn editor_control(&self, key: &str, packs: u8) -> Option<PodControl<'static>> {
         self.table_control(pod_parameter_table().parameter(key)?, packs)
     }
@@ -695,6 +721,7 @@ impl PodTone {
             definition,
             format,
             bits,
+            source_initialized: false,
             choices,
             packs,
         })

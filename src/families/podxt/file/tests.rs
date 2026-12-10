@@ -12409,3 +12409,39 @@ fn missing_models_and_records_use_source_sentinels_and_preserve_edits() {
         assert_eq!(PodTone::parse(tone.as_bytes().to_vec()).unwrap(), tone);
     }
 }
+
+#[test]
+fn editor_reads_source_zero_for_missing_records_in_existing_models_without_writing() {
+    // PODxt GetModelParamForGroup requests creation, and L6Model.FindParam
+    // constructs an integer-zero L6ModelParam. The raw file stays unchanged.
+    for (present, missing) in [
+        ("BASS", "DRIVE"),
+        ("COMP_GAIN", "COMP_THRESH"),
+        ("EQ_GAIN1", "EQ_FREQ1"),
+        ("VOL_PEDAL_LEVEL", "VOL_PEDAL_MIN"),
+    ] {
+        let mut tone = table_test_tone();
+        tone.set_table_parameter(present, 0.5_f32.to_bits())
+            .unwrap();
+        let original = tone.as_bytes().to_vec();
+        assert_eq!(tone.editor_control(missing, 15).unwrap().bits, None);
+        let rows = tone.editor_read_controls(15);
+        let row = rows
+            .iter()
+            .find(|row| row.parameter.key == missing)
+            .unwrap();
+        assert_eq!(row.bits, Some(0), "{missing}");
+        assert!(row.source_initialized, "{missing}");
+        assert_eq!(tone.as_bytes(), original);
+        tone.set_table_parameter(missing, 0).unwrap();
+        assert_eq!(tone.editor_control(missing, 15).unwrap().bits, Some(0));
+        assert!(
+            !tone
+                .editor_read_controls(15)
+                .iter()
+                .find(|row| row.parameter.key == missing)
+                .unwrap()
+                .source_initialized
+        );
+    }
+}

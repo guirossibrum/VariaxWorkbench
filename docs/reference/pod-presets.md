@@ -78,11 +78,16 @@ For PODxt, `L6SharcToneParamMap.GetModelForGroup` and
 amp, cabinet or effect, and `L6Model.FindParam` creates a zero-valued record.
 The offline editor creates missing records on an explicit edit, preserving the
 unset model ID until model selection. Opaque or ambiguous records remain
-uneditable. Source initialization on read is not yet reproduced.
+uneditable. In an offline PODxt Live editor, a missing parameter in an existing
+model is displayed as the zero value created by `L6Model.FindParam` and marked
+“Not stored”; CLI `controls` reports the same value and its storage state.
+This view does not mutate the opened file. An explicit edit creates a typed
+record. The original mutates its in-memory patch on read, so reproducing the
+resulting save behavior and initialization of missing models remains open.
 
 | Domain | Line 6 Edit 3.06 source | Offline status and remaining scope |
 | --- | --- | --- |
-| Amp | `L6PODxtParamMap.GetAmpModelList`; `L6SharcToneParamMap.GetAmpParam` / `GetAmpParamDef`; `L6SharcTonePercentFormat.FromString`; `L6ValueRange.DeNormalize` | Partial: model selection and six existing percent records; finite typed percent inputs clip to 0–100 in GUI and CLI. Missing-slot and record edits are covered; nonfinite input, source initialization on read and companion defaults remain pending. |
+| Amp | `L6PODxtParamMap.GetAmpModelList`; `L6SharcToneParamMap.GetAmpParam` / `GetAmpParamDef`; `L6SharcTonePercentFormat.FromString`; `L6ValueRange.DeNormalize` | Partial: model selection and six existing percent records; finite typed percent inputs clip to 0–100 in GUI and CLI. Missing-record zero views and explicit edits are covered; source initialization persistence, missing models, nonfinite input and companion defaults remain pending. |
 | Cab | `L6PODxtParamMap.GetCabModelList`; `L6SharcToneParamMap.GetCabParam` / `GetCabParamDef` and `GetAIRParam` / `GetAIRParamDef`; `L6SharcTonePercentFormat.FromString`; `L6ValueRange.DeNormalize` | Partial: existing model selection and room level; finite typed room percentages clip to 0–100 in GUI and CLI. Missing-model and record edits are covered; nonfinite input, source initialization on read and companion defaults remain pending. |
 | Mic | `L6SharcToneParamMap.GetCabParamDef`; `L6SharcToneEditor.SetupMicPanel` | Partial: existing ordinal selection and cab-specific labels; missing or ambiguous record repair pending. |
 | Stomp | `L6PODxtParamMap.GetStompModelList`; `L6SharcToneParamMap.SetupStompLayouts` / `GetFXParamDef`; `L6SharcTonePercentFormat.FromString` | Partial: existing model, percent controls, SYNWAVE, Harmony and Whammy; finite typed percent inputs clip to 0–100; other records and model companions need evidence. |
