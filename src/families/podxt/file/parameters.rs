@@ -571,6 +571,14 @@ pub struct PodModelChange {
     pub preserved: Vec<(u32, u32)>,
 }
 
+/// The value and objects created by one original-style parameter read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PodSourceRead {
+    pub bits: u32,
+    pub created_model: bool,
+    pub created_parameter: bool,
+}
+
 fn fixed_model_id(slot: u32) -> Option<u32> {
     match slot {
         0x0002_0000 => Some(0x020b_0000), // GetGateModel
@@ -596,6 +604,77 @@ fn source_new_model(slot: u32) -> Option<(u32, bool)> {
 }
 
 impl PodTone {
+    /// Apply one `L6SharcToneParamMap.GetParam`-style read to an in-memory tone.
+    /// Missing parameters are stored as integer-zero, as in `L6Model.FindParam`.
+    pub fn initialize_source_read(&mut self, key: &str) -> Result<PodSourceRead, ToneError> {
+        self.require_live_target()?;
+        self.editable_table_tone()?;
+        let row = pod_parameter_table()
+            .parameter(key)
+            .filter(|row| row.selector.is_some() && row.file_field.is_some())
+            .ok_or_else(|| ToneError::format("Unknown source parameter"))?;
+        let slot = *row
+            .slots
+            .first()
+            .ok_or_else(|| ToneError::format("Source model is unavailable"))?;
+        source_new_model(slot).ok_or_else(|| ToneError::format("Source model is unavailable"))?;
+        let mut candidate = self.clone();
+        let previous = candidate.table_model(&row.slots)?;
+        let created_model = previous.is_none();
+        let index = match previous {
+            Some(index) => index,
+            None => candidate.create_table_model(row)?,
+        };
+        let model = &candidate.models[index];
+        if fixed_model_id(model.slot).is_some_and(|expected| expected != model.model_id) {
+            return Err(ToneError::format("Unexpected model in a fixed PODxt slot"));
+        }
+        let mut created_parameter = false;
+        let bits = match row.file_field.expect("checked field") {
+            FileField::Model => model.model_id,
+            FileField::Enable => {
+                let range = &candidate.model_minfo_ranges[index];
+                u32::from(
+                    *candidate
+                        .bytes
+                        .get(range.start + 11)
+                        .filter(|&&flag| range.len() >= 12 && flag <= 1)
+                        .ok_or_else(|| ToneError::format("Model flag is missing or opaque"))?,
+                )
+            }
+            FileField::Slot => u32::from(row.slots.get(1) == Some(&model.slot)),
+            FileField::Parameter => {
+                let id = row
+                    .parm
+                    .ok_or_else(|| ToneError::format("Parameter ID is unavailable"))?;
+                let position = candidate.find_table_parm(index, id)?;
+                if let Some(position) = position {
+                    match model.parameters[position] {
+                        ModelParameter::Recorded {
+                            value: ParameterValue::Int { bits } | ParameterValue::Float { bits },
+                            ..
+                        } => bits,
+                        _ => {
+                            return Err(ToneError::format(
+                                "Parameter record is ambiguous or opaque",
+                            ));
+                        }
+                    }
+                } else {
+                    candidate.write_table_bits_inner(row, None, 0, false)?;
+                    created_parameter = true;
+                    0
+                }
+            }
+        };
+        *self = candidate;
+        Ok(PodSourceRead {
+            bits,
+            created_model,
+            created_parameter,
+        })
+    }
+
     fn table_model(&self, slots: &[u32]) -> Result<Option<usize>, ToneError> {
         let mut found = self
             .models
@@ -824,6 +903,9 @@ impl PodTone {
                 match (host_type, value) {
                     (HostType::Float32, ParameterValue::Float { bits })
                     | (HostType::Int, ParameterValue::Int { bits }) => Some(bits),
+                    // FindParam creates an integer zero even for a float
+                    // definition; GetParam reads its raw bits unchanged.
+                    (HostType::Float32, ParameterValue::Int { bits: 0 }) => Some(0),
                     _ => {
                         return Err(ToneError::format(
                             "Parameter record has an unexpected value type",
@@ -941,14 +1023,18 @@ impl PodTone {
                     else {
                         unreachable!()
                     };
-                    if !retype && is_float != matches!(value, ParameterValue::Float { .. }) {
+                    let source_zero = is_float && matches!(value, ParameterValue::Int { bits: 0 });
+                    if !retype
+                        && !source_zero
+                        && is_float != matches!(value, ParameterValue::Float { .. })
+                    {
                         return Err(ToneError::format(
                             "Parameter record has an unexpected value type",
                         ));
                     }
                     let offset =
                         self.parameter_value_offsets[index][position].expect("recorded PARM");
-                    if retype {
+                    if retype || source_zero {
                         next[offset - 4..offset]
                             .copy_from_slice(&u32::from(is_float).to_be_bytes());
                     }
