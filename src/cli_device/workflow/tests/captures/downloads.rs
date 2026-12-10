@@ -458,6 +458,10 @@ fn variax_notice_mid_read_disarms_an_obsolete_sweep() {
     .err()
     .unwrap();
     assert!(error.contains("disconnected"), "{error}");
+    assert!(
+        error.contains(crate::editor_download::VARIAX_DOWNLOAD_INCOMPLETE),
+        "{error}"
+    );
     backend.assert_finished(2);
 }
 
