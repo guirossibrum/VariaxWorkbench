@@ -1,6 +1,6 @@
 # Rig Check test catalogue
 
-**Catalogue version: 1.6 (2026-11-25).** Every report quotes this version.
+**Catalogue version: 1.7 (2026-12-09).** Every report quotes this version.
 Epic [#243](https://github.com/guirossibrum/VariaxWorkbench/issues/243) ·
 catalogue [#244](https://github.com/guirossibrum/VariaxWorkbench/issues/244).
 
@@ -24,8 +24,12 @@ These are the owner's requirements from #243 (2026-11-25).
    detected (for example the selector was turned), that completes the
    current step. The next step still shows its own card and asks.
 3. **A failure closes later live edits and saves.** Every applicable earlier
-   step must pass before a save card is offered. The report names the step
-   that stopped a later save.
+   step must pass before a save card is offered. After a failure, cards that
+   switch presets or ask the person to move controls are also skipped. The
+   closing guard can read and release, but does not restore or switch a sound.
+   A failed read can be repeated, but a successful retry does not reopen live
+   or save steps in that run. A failed sound-changing step cannot be repeated;
+   start a new run for another attempt. The report names the blocking step.
 4. **The rig ends where it started.** Each device step that changes
    anything attempts a verified return. The final step (6.2) checks both
    devices. An unknown store outcome or the evidence branch ends with USB
@@ -139,50 +143,65 @@ require the same typed phrase. [CLI workflows](../cli-coverage.md#rig-check)
 labels on the card. The procedures also check gates for the operations they
 use. **Evidence** links the procedure, test card or scoped result. See
 [Evidence scope](#evidence-scope) for the historical macOS run and its limits.
+Community members with supported equipment can use the cards under the
+[disclaimer](../../README.md#safety); an owner-run test is not a prerequisite
+([#449](https://github.com/guirossibrum/VariaxWorkbench/issues/449)). The
+references are scoped evidence and do not imply a hardware pass for every build.
 
-| ID | Step | Needs | Gate | Risk | Evidence |
-| --- | --- | --- | --- | --- | --- |
-| 0.1 | Computer and operating system | – | – | None | [#250](https://github.com/guirossibrum/VariaxWorkbench/issues/250), [#251](https://github.com/guirossibrum/VariaxWorkbench/issues/251) host checks |
-| 0.2 | USB devices and drivers on this computer | – | G1 | None | [#239](https://github.com/guirossibrum/VariaxWorkbench/issues/239) Linux Build 504, [G1 scope](../hardware-gates/g1.md) |
-| 0.3 | Engine check (no device) | – | – | None | [#238](https://github.com/guirossibrum/VariaxWorkbench/issues/238) sweep, host fixtures |
-| 1.1 | See the PODxt Live on USB | 0.2 | G1 | None | [#213](https://github.com/guirossibrum/VariaxWorkbench/issues/213) Linux identity run |
-| 1.2 | Open and give back the guitar interface | 1.1, 2.1 | G1, G2 | Read | [#239](https://github.com/guirossibrum/VariaxWorkbench/issues/239), [rebind card](../test-cards/variax-driver-rebind-test-card.md) |
-| 2.1 | PODxt Live identity and firmware | 1.1 | G2 | Read | [#213](https://github.com/guirossibrum/VariaxWorkbench/issues/213), [identity card](../test-cards/automatic-identity-owner-test-card.md) |
-| 2.2 | PODxt Live current tone | 2.1 | G3 | Read | [#220](https://github.com/guirossibrum/VariaxWorkbench/issues/220), [reads card](../test-cards/podxt-live-reads-test-card.md) |
-| 2.3 | PODxt Live one stored channel | 2.2 | G5 | Read | [#220](https://github.com/guirossibrum/VariaxWorkbench/issues/220) |
-| 2.5 | PODxt Live full library backup | 2.2 | G5 | Read | [#220](https://github.com/guirossibrum/VariaxWorkbench/issues/220), [#222](https://github.com/guirossibrum/VariaxWorkbench/issues/222) |
-| 2.6 | PODxt Live editor Get, packs and globals | 2.2 | G3 | Read | [#246](https://github.com/guirossibrum/VariaxWorkbench/issues/246) shared PODxt procedures |
-| 2.7 | Compatibility check for other firmware versions (PODxt Live) | 2.1 | – | Read | [#277 card](../test-cards/rig-check-277-owner-test-card.md), offline comparison, skipped on tested firmware |
-| 3.1 | Variax identity, model and firmware | 1.2, 2.1 | G2 | Read | [#213](https://github.com/guirossibrum/VariaxWorkbench/issues/213) |
-| 3.2 | Variax current settings | 3.1, 2.1 | G3 | Read | Mac continuation, [#176](https://github.com/guirossibrum/VariaxWorkbench/issues/176) working-buffer context |
-| 3.3 | Variax full current program (35 reads) | 3.1, 2.1 | G3 | Read | [#234](https://github.com/guirossibrum/VariaxWorkbench/issues/234), [full-read card](../test-cards/reso5-full-read-test-card.md) |
-| 3.4 | Variax all 60 presets (backup), and back | 3.3, 2.1 | G5 | Read (switches preset and back) | [#236](https://github.com/guirossibrum/VariaxWorkbench/issues/236), [backup card](../test-cards/variax-backup-test-card.md) |
-| 3.5 | Variax stored-preset diagnostic comparison | 3.4, 2.1 | G5 | Read (switches preset and back) | [#238](https://github.com/guirossibrum/VariaxWorkbench/issues/238) selection and return, [selection card](../test-cards/variax-any-selection-test-card.md), Mac diagnostic pass |
-| 3.7 | Compatibility check for other firmware versions (Variax) | 2.1 | G1, G2, G3 | Read | [#271](https://github.com/guirossibrum/VariaxWorkbench/issues/271) offline evidence path, skipped on tested firmware |
-| 4.1 | PODxt Live: change one control, read back, undo | 2.2, 2.5, 2.6 | G6 | Live | [#221](https://github.com/guirossibrum/VariaxWorkbench/issues/221), [edit card](../test-cards/podxt-live-edit-test-card.md) |
-| 4.2 | Variax: send the current preset's own bytes to the working buffer | 3.3, 2.1 | G6 | Live (no audible change) | [#176](https://github.com/guirossibrum/VariaxWorkbench/issues/176), [Reso-5 card](../test-cards/reso5-test-card.md) |
-| 4.3 | Variax: listen to a test model, then return | 4.2, 3.4, 2.1 | G6 | Live | [#238](https://github.com/guirossibrum/VariaxWorkbench/issues/238) listen-list, [listen card](../test-cards/variax-listen-list-test-card.md) |
-| 4.4 | Variax: change output trim and return | 4.2, 3.4, 2.1 | G6 | Live | [#245](https://github.com/guirossibrum/VariaxWorkbench/issues/245) shared Variax procedure, [#176](https://github.com/guirossibrum/VariaxWorkbench/issues/176) Linux trim test |
-| 4.5 | Variax: change alternate tuning and return | 4.2, 3.4, 2.1 | G6 | Live | [#245](https://github.com/guirossibrum/VariaxWorkbench/issues/245) shared Variax procedure, Mac continuation |
-| 4.6 | PODxt Live: send the playing tone's own bytes | 2.5, 2.6 | G6 | Live | [#222](https://github.com/guirossibrum/VariaxWorkbench/issues/222) tone-send sequence, Mac continuation |
-| 4.7 | PODxt Live: recall another channel and return | 2.5, 2.6 | G6 | Live | [#246](https://github.com/guirossibrum/VariaxWorkbench/issues/246) shared recall procedure, Mac continuation |
-| 4.8 | PODxt Live: tuner on, read, then off | 2.6 | G3 | Live | [#246](https://github.com/guirossibrum/VariaxWorkbench/issues/246) shared tuner procedure, Mac continuation |
-| 5.1 | Variax: save a preset's own bytes back to its slot | 3.4, 4.2, 2.1 | G7 | Save | [#177](https://github.com/guirossibrum/VariaxWorkbench/issues/177), [#238](https://github.com/guirossibrum/VariaxWorkbench/issues/238) 4c, [store card](../test-cards/reso5-store-test-card.md) |
-| 5.2 | PODxt Live: save a channel's own bytes back to it | 2.5, 4.1 | G7 | Save | [#222](https://github.com/guirossibrum/VariaxWorkbench/issues/222) standalone stage B pending, [store card](../test-cards/podxt-store-test-card.md), Mac continuation passed |
-| 5.3 | Variax: save a temporary output trim and restore it | 5.1, 4.4, 2.1 | G7 | Save | [#238](https://github.com/guirossibrum/VariaxWorkbench/issues/238) 4b/4c |
-| 5.4 | Variax: Sync two presets' own bytes | 5.1, 3.4, 2.1 | G7 | Save | [#205](https://github.com/guirossibrum/VariaxWorkbench/issues/205) editor Sync, Mac diagnostic pass |
-| 6.1 | VDI cable unplug and replug noticed | 3.1, 2.1 | G2 | Read | [#235](https://github.com/guirossibrum/VariaxWorkbench/issues/235) Linux reattachment, Mac continuation for guided VDI |
-| 6.2 | Rig back to its starting state and connections released | – | G1, G3, G6 | Read (switches back if needed) | [#239](https://github.com/guirossibrum/VariaxWorkbench/issues/239) Linux driver release, [#238](https://github.com/guirossibrum/VariaxWorkbench/issues/238) return, Mac continuation |
-| 7.1 | Turn the Variax selector to a named preset | 3.4, 2.1 | G3 | Read | [#202](https://github.com/guirossibrum/VariaxWorkbench/issues/202) Follow, [#238](https://github.com/guirossibrum/VariaxWorkbench/issues/238) |
-| 7.2 | Sweep the Variax volume and tone knobs | 3.1, 2.1 | G3 | Read | [#275](https://github.com/guirossibrum/VariaxWorkbench/issues/275) Follow decoding, Mac continuation |
-| 7.3 | Switch the PODxt Live to a named channel | 2.5 | G3, G6 | Read | [#220](https://github.com/guirossibrum/VariaxWorkbench/issues/220) |
-| 7.4 | Move the PODxt Live pedal | 2.1 | G3 | Read | [#220](https://github.com/guirossibrum/VariaxWorkbench/issues/220) (CC 7 / CC 4) |
-| 7.5 | Sweep the six PODxt Live tone knobs | 2.5 | G3 | Read | [#275](https://github.com/guirossibrum/VariaxWorkbench/issues/275) Follow decoding, Mac continuation |
-| 8.1 | Audio device and formats (no sound) | 0.1 | – | None | [#264](https://github.com/guirossibrum/VariaxWorkbench/issues/264) passive inventory fixtures, Mac continuation |
-| 8.2 | Play a test tone (not in this version) | 8.1 | G4 | Live | [#265](https://github.com/guirossibrum/VariaxWorkbench/issues/265), design and offline refusal |
-| 8.3 | Record 10 seconds while you strum (not in this version) | 8.1 | G4 | None | [#265](https://github.com/guirossibrum/VariaxWorkbench/issues/265), design and offline refusal |
-| 8.4 | Measure latency (not in this version) | 8.2 | G4 | Live | [#265](https://github.com/guirossibrum/VariaxWorkbench/issues/265), design and offline refusal |
-| 8.5 | Record each test model (not in this version) | 4.3, 8.3 | G4 | Live | [#265](https://github.com/guirossibrum/VariaxWorkbench/issues/265), design and offline refusal |
+**Failure rule:** STOP marks a failed check; later live and save steps are
+blocked, while eligible reads can continue. REPORT records the named comparison
+without failing the step. STOP / REPORT means the card contains both: 2.5 reports
+starting unsaved edits but stops for backup or return mismatches; 3.4 reports
+unsaved starting edits but stops for checksum, backup or return failures.
+0.3 reports model differences and 2.7 reports a firmware mismatch. Operational
+errors still fail a step. An unavailable audio card collects no evidence.
+The closing guard and checked release retain their existing recovery rules.
+Record each build's actual results and skips in its report; do not treat a fake
+or historical run as a community hardware result.
+
+| ID | Step | Needs | Gate | Risk | Evidence source | Failure rule |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0.1 | Computer and operating system | – | – | None | [#250](https://github.com/guirossibrum/VariaxWorkbench/issues/250), [#251](https://github.com/guirossibrum/VariaxWorkbench/issues/251) host checks | STOP |
+| 0.2 | USB devices and drivers on this computer | – | G1 | None | [#239](https://github.com/guirossibrum/VariaxWorkbench/issues/239) Linux Build 504, [G1 scope](../hardware-gates/g1.md) | STOP |
+| 0.3 | Engine check (no device) | – | – | None | [#238](https://github.com/guirossibrum/VariaxWorkbench/issues/238) sweep, host fixtures | REPORT |
+| 1.1 | See the PODxt Live on USB | 0.2 | G1 | None | [#213](https://github.com/guirossibrum/VariaxWorkbench/issues/213) Linux identity run | STOP |
+| 1.2 | Open and give back the guitar interface | 1.1, 2.1 | G1, G2 | Read | [#239](https://github.com/guirossibrum/VariaxWorkbench/issues/239), [rebind card](../test-cards/variax-driver-rebind-test-card.md) | STOP |
+| 2.1 | PODxt Live identity and firmware | 1.1 | G2 | Read | [#213](https://github.com/guirossibrum/VariaxWorkbench/issues/213), [identity card](../test-cards/automatic-identity-owner-test-card.md) | STOP |
+| 2.2 | PODxt Live current tone | 2.1 | G3 | Read | [#220](https://github.com/guirossibrum/VariaxWorkbench/issues/220), [reads card](../test-cards/podxt-live-reads-test-card.md) | STOP |
+| 2.3 | PODxt Live one stored channel | 2.2 | G5 | Read | [#220](https://github.com/guirossibrum/VariaxWorkbench/issues/220) | STOP |
+| 2.5 | PODxt Live full library backup | 2.2 | G5 | Read | [#220](https://github.com/guirossibrum/VariaxWorkbench/issues/220), [#222](https://github.com/guirossibrum/VariaxWorkbench/issues/222) | STOP / REPORT |
+| 2.6 | PODxt Live editor Get, packs and globals | 2.2 | G3 | Read | [#246](https://github.com/guirossibrum/VariaxWorkbench/issues/246) shared PODxt procedures | STOP |
+| 2.7 | Compatibility check for other firmware versions (PODxt Live) | 2.1 | – | Read | [#277 card](../test-cards/rig-check-277-owner-test-card.md), offline comparison, skipped on tested firmware | REPORT |
+| 3.1 | Variax identity, model and firmware | 1.2, 2.1 | G2 | Read | [#213](https://github.com/guirossibrum/VariaxWorkbench/issues/213) | STOP |
+| 3.2 | Variax current settings | 3.1, 2.1 | G3 | Read | Mac continuation, [#176](https://github.com/guirossibrum/VariaxWorkbench/issues/176) working-buffer context | STOP |
+| 3.3 | Variax full current program (35 reads) | 3.1, 2.1 | G3 | Read | [#234](https://github.com/guirossibrum/VariaxWorkbench/issues/234), [full-read card](../test-cards/reso5-full-read-test-card.md) | STOP |
+| 3.4 | Variax all 60 presets (backup), and back | 3.3, 2.1 | G5 | Live | [#236](https://github.com/guirossibrum/VariaxWorkbench/issues/236), [backup card](../test-cards/variax-backup-test-card.md) | STOP / REPORT |
+| 3.5 | Variax stored-preset diagnostic comparison | 3.4, 2.1 | G5 | Live | [#238](https://github.com/guirossibrum/VariaxWorkbench/issues/238) selection and return, [selection card](../test-cards/variax-any-selection-test-card.md), Mac diagnostic pass | STOP |
+| 3.7 | Compatibility check for other firmware versions (Variax) | 2.1 | G1, G2, G3 | Read | [#271](https://github.com/guirossibrum/VariaxWorkbench/issues/271) offline evidence path, skipped on tested firmware | STOP |
+| 4.1 | PODxt Live: change one control, read back, undo | 2.2, 2.5, 2.6 | G6 | Live | [#221](https://github.com/guirossibrum/VariaxWorkbench/issues/221), [edit card](../test-cards/podxt-live-edit-test-card.md) | STOP |
+| 4.2 | Variax: send the current preset's own bytes to the working buffer | 3.3, 2.1 | G6 | Live (no audible change) | [#176](https://github.com/guirossibrum/VariaxWorkbench/issues/176), [Reso-5 card](../test-cards/reso5-test-card.md) | STOP |
+| 4.3 | Variax: listen to a test model, then return | 4.2, 3.4, 2.1 | G6 | Live | [#238](https://github.com/guirossibrum/VariaxWorkbench/issues/238) listen-list, [listen card](../test-cards/variax-listen-list-test-card.md) | STOP |
+| 4.4 | Variax: change output trim and return | 4.2, 3.4, 2.1 | G6 | Live | [#245](https://github.com/guirossibrum/VariaxWorkbench/issues/245) shared Variax procedure, [#176](https://github.com/guirossibrum/VariaxWorkbench/issues/176) Linux trim test | STOP |
+| 4.5 | Variax: change alternate tuning and return | 4.2, 3.4, 2.1 | G6 | Live | [#245](https://github.com/guirossibrum/VariaxWorkbench/issues/245) shared Variax procedure, Mac continuation | STOP |
+| 4.6 | PODxt Live: send the playing tone's own bytes | 2.5, 2.6 | G6 | Live | [#222](https://github.com/guirossibrum/VariaxWorkbench/issues/222) tone-send sequence, Mac continuation | STOP |
+| 4.7 | PODxt Live: recall another channel and return | 2.5, 2.6 | G6 | Live | [#246](https://github.com/guirossibrum/VariaxWorkbench/issues/246) shared recall procedure, Mac continuation | STOP |
+| 4.8 | PODxt Live: tuner on, read, then off | 2.6 | G3 | Live | [#246](https://github.com/guirossibrum/VariaxWorkbench/issues/246) shared tuner procedure, Mac continuation | STOP |
+| 5.1 | Variax: save a preset's own bytes back to its slot | 3.4, 4.2, 2.1 | G7 | Save | [#177](https://github.com/guirossibrum/VariaxWorkbench/issues/177), [#238](https://github.com/guirossibrum/VariaxWorkbench/issues/238) 4c, [store card](../test-cards/reso5-store-test-card.md) | STOP |
+| 5.2 | PODxt Live: save a channel's own bytes back to it | 2.5, 4.1 | G7 | Save | [#222](https://github.com/guirossibrum/VariaxWorkbench/issues/222) standalone stage B pending, [store card](../test-cards/podxt-store-test-card.md), Mac continuation passed | STOP |
+| 5.3 | Variax: save a temporary output trim and restore it | 5.1, 4.4, 2.1 | G7 | Save | [#238](https://github.com/guirossibrum/VariaxWorkbench/issues/238) 4b/4c | STOP |
+| 5.4 | Variax: Sync two presets' own bytes | 5.1, 3.4, 2.1 | G7 | Save | [#205](https://github.com/guirossibrum/VariaxWorkbench/issues/205) editor Sync, Mac diagnostic pass | STOP |
+| 6.1 | VDI cable unplug and replug noticed | 3.1, 2.1 | G2 | Live | [#235](https://github.com/guirossibrum/VariaxWorkbench/issues/235) Linux reattachment, Mac continuation for guided VDI | STOP |
+| 6.2 | Rig back to its starting state and connections released | – | G1, G3, G6 | Read (switches back if needed) | [#239](https://github.com/guirossibrum/VariaxWorkbench/issues/239) Linux driver release, [#238](https://github.com/guirossibrum/VariaxWorkbench/issues/238) return, Mac continuation | STOP |
+| 7.1 | Turn the Variax selector to a named preset | 3.4, 2.1 | G3 | Live | [#202](https://github.com/guirossibrum/VariaxWorkbench/issues/202) Follow, [#238](https://github.com/guirossibrum/VariaxWorkbench/issues/238) | STOP |
+| 7.2 | Sweep the Variax volume and tone knobs | 3.1, 2.1 | G3 | Live | [#275](https://github.com/guirossibrum/VariaxWorkbench/issues/275) Follow decoding, Mac continuation | STOP |
+| 7.3 | Switch the PODxt Live to a named channel | 2.5 | G3, G6 | Live | [#220](https://github.com/guirossibrum/VariaxWorkbench/issues/220) | STOP |
+| 7.4 | Move the PODxt Live pedal | 2.1 | G3 | Live | [#220](https://github.com/guirossibrum/VariaxWorkbench/issues/220) (CC 7 / CC 4) | STOP |
+| 7.5 | Sweep the six PODxt Live tone knobs | 2.5 | G3 | Live | [#275](https://github.com/guirossibrum/VariaxWorkbench/issues/275) Follow decoding, Mac continuation | STOP |
+| 8.1 | Audio device and formats (no sound) | 0.1 | – | None | [#264](https://github.com/guirossibrum/VariaxWorkbench/issues/264) passive inventory fixtures, Mac continuation | STOP |
+| 8.2 | Play a test tone (not in this version) | 8.1 | G4 | Live | [#265](https://github.com/guirossibrum/VariaxWorkbench/issues/265), design and offline refusal | Unavailable |
+| 8.3 | Record 10 seconds while you strum (not in this version) | 8.1 | G4 | None | [#265](https://github.com/guirossibrum/VariaxWorkbench/issues/265), design and offline refusal | Unavailable |
+| 8.4 | Measure latency (not in this version) | 8.2 | G4 | Live | [#265](https://github.com/guirossibrum/VariaxWorkbench/issues/265), design and offline refusal | Unavailable |
+| 8.5 | Record each test model (not in this version) | 4.3, 8.3 | G4 | Live | [#265](https://github.com/guirossibrum/VariaxWorkbench/issues/265), design and offline refusal | Unavailable |
 
 **Run order.** Computer, identity, reads and guided checks come first.
 Step 2.1 precedes the guitar interface check and every Variax step. These
@@ -533,6 +552,8 @@ authorization and implementation are tracked in #265.
 
 ## Changes
 
+- 1.7 (#267): lists evidence sources and failure rules, and prevents
+  preset-switching, guided actions and guard restorations after a failure.
 - 1.6 documentation correction (#244): aligns the step table with the
   runner and explains the temporary save and verified restore in 5.3.
 - 1.5 (2026-11-25): removed the standalone bank read (2.4). The full

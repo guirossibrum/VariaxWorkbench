@@ -819,7 +819,7 @@ fn stopped_before_legacy_guard(saved: &SavedReport) -> bool {
                     .and_then(catalogue::step)
                     .is_some_and(|definition| {
                         definition.not_in_this_version.is_none()
-                            && matches!(definition.risk, Risk::Live | Risk::Save)
+                            && (definition.automated_live() || definition.risk == Risk::Save)
                     })
             })
             .all(|step| {
@@ -863,7 +863,10 @@ pub(super) fn no_pending_store(path: &Path, state: &RigState) -> bool {
         return false;
     };
     if saved.report_format != super::report::REPORT_FORMAT
-        || !matches!(saved.catalogue_version.as_str(), "1.5" | CATALOGUE_VERSION)
+        || !matches!(
+            saved.catalogue_version.as_str(),
+            "1.5" | "1.6" | CATALOGUE_VERSION
+        )
         || saved.started != state.started
         || saved.finished != state.finished
         || state
@@ -903,7 +906,10 @@ pub(super) fn no_pending_store(path: &Path, state: &RigState) -> bool {
 }
 
 fn incomplete_live_edit(run: &RunRecord, current: Option<StepId>) -> bool {
-    let is_live = |id| catalogue::step(id).is_some_and(|step| step.risk == Risk::Live);
+    let is_live = |id| {
+        catalogue::step(id)
+            .is_some_and(|step| step.risk == Risk::Live && step.kind != catalogue::Kind::Guided)
+    };
     current.is_some_and(is_live)
         || run
             .steps
@@ -925,7 +931,8 @@ fn check_prior_actions(
     }
     let risk = |id| catalogue::step(id).expect("saved step definition").risk;
     if current.is_some_and(|id| {
-        (risk(id) == Risk::Save || legacy && risk(id) == Risk::Live)
+        (risk(id) == Risk::Save
+            || legacy && catalogue::step(id).is_some_and(|step| step.automated_live()))
             && !proven_pre_send(run.step(id), current, legacy)
     }) {
         return Err("The report was interrupted during a live edit or store. Verify the rig and any affected slots manually.".into());
@@ -961,7 +968,8 @@ fn check_prior_actions(
         return Err("A prior live edit could not be verified. Check the rig state before starting another run.".into());
     }
     if run.prior_attempts.iter().any(|step| {
-        matches!(risk(step.id), Risk::Live | Risk::Save)
+        (risk(step.id) == Risk::Save
+            || catalogue::step(step.id).is_some_and(|definition| definition.automated_live()))
             && step.outcome.passed()
             && !run.step(step.id).outcome.passed()
     }) {
@@ -1074,7 +1082,7 @@ pub fn open(path: &Path) -> Result<Plan, String> {
         && matches!(saved.git_commit.as_deref(), Some("f13eaf7" | LEGACY_BUILD));
     if saved.report_format != super::report::REPORT_FORMAT
         || saved.app_version != env!("CARGO_PKG_VERSION")
-        || (!legacy && saved.catalogue_version != CATALOGUE_VERSION)
+        || (!legacy && !matches!(saved.catalogue_version.as_str(), "1.6" | CATALOGUE_VERSION))
     {
         return Err("This report's build or step catalogue is incompatible.".into());
     }
@@ -1155,8 +1163,11 @@ pub fn open(path: &Path) -> Result<Plan, String> {
                 && !(pre_send_5_1
                     && catalogue::step(id).is_some_and(|step| step.risk == Risk::Save))
                 && !(saved.pre_write_recovery
-                    && catalogue::step(id)
-                        .is_some_and(|step| matches!(step.risk, Risk::Live | Risk::Save)))
+                    && catalogue::step(id).is_some_and(|step| {
+                        step.automated_live()
+                            || step.risk == Risk::Save
+                            || matches!(step.id, StepId(3, 4 | 5))
+                    }))
                 && (legacy && id == KNOBS
                     || applicable(run.step(id)) && !run.step(id).outcome.passed())
         })
@@ -1406,10 +1417,9 @@ pub fn open(path: &Path) -> Result<Plan, String> {
             step.outcome = Outcome::Stopped("The app closed before uploading a program.".into());
         }
         let done_write = step.outcome.passed()
-            && matches!(
-                catalogue::step(id).expect("saved step").risk,
-                Risk::Live | Risk::Save
-            );
+            && catalogue::step(id).is_some_and(|definition| {
+                definition.automated_live() || definition.risk == Risk::Save
+            });
         let retain = id != RIG_GUARD
             && !plan.rebuild.contains(&id)
             && (done_write

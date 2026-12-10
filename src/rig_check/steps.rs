@@ -980,7 +980,8 @@ fn guard_podxt(ctx: &mut Ctx<'_>, problems: &mut Vec<String>) -> Result<(), Stri
             } else {
                 "Rig: the PODxt Live starting channel and stable tone settings match. Live controller positions differ."
             });
-        } else if ctx.data.podxt_unsaved && ctx.data.start_channel.is_some() {
+        } else if !ctx.data.read_only && ctx.data.podxt_unsaved && ctx.data.start_channel.is_some()
+        {
             if let Err(error) = super::live::restore_podxt_playing(ctx) {
                 problems.push(error);
             }
@@ -1069,7 +1070,8 @@ fn rig_guard(ctx: &mut Ctx<'_>) -> Result<(), String> {
             );
             ctx.rec
                 .show("Rig: the Variax plays the starting program (1,092 words).");
-        } else if ctx.data.variax_unsaved && ctx.data.start_preset.is_some() {
+        } else if !ctx.data.read_only && ctx.data.variax_unsaved && ctx.data.start_preset.is_some()
+        {
             let stored = ctx
                 .data
                 .exercise_program()

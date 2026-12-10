@@ -114,7 +114,7 @@ impl Fixture {
             if definition.not_in_this_version.is_some() {
                 fixture.run.step_mut(id).outcome =
                     Outcome::NotAvailable("Synthetic audio refusal.".into());
-            } else if matches!(definition.risk, Risk::Live | Risk::Save) {
+            } else if definition.automated_live() || definition.risk == Risk::Save {
                 fixture.run.step_mut(id).outcome =
                     Outcome::SkippedNeeds("read-only from here: step 7.5 failed".into());
             }
@@ -790,6 +790,15 @@ fn incompatible_checkpoint_stopped_guard_and_uncertain_stores_are_refused_offlin
     )
     .unwrap();
     assert!(error(&fixture.sink.path).contains("checkpoint do not match"));
+}
+
+#[test]
+fn previous_catalogue_reports_remain_eligible_for_checked_continuation() {
+    let mut fixture = Fixture::new();
+    fixture.stop_after(StepId(3, 3), false);
+    fixture.run.catalogue_version = "1.6";
+    fixture.save(false);
+    assert!(open(&fixture.sink.path).is_ok());
 }
 
 #[test]
