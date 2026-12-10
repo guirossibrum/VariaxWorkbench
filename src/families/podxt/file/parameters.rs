@@ -603,6 +603,10 @@ fn source_new_model(slot: u32) -> Option<(u32, bool)> {
     }
 }
 
+/// Amp controls registered by the original Live editor, in registration order.
+pub const SOURCE_AMP_CONTROLS: [&str; 6] =
+    ["DRIVE", "BASS", "MID", "TREBLE", "PRESENCE", "CHANVOL"];
+
 impl PodTone {
     /// Apply one `L6SharcToneParamMap.GetParam`-style read to an in-memory tone.
     /// Missing parameters are stored as integer-zero, as in `L6Model.FindParam`.
