@@ -31,6 +31,11 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- Shared Close and Quit prompts identify the current tab and other unsaved
+  tabs; offline titles carry an offline marker and disabled shared Save buttons
+  explain their reason. Offline UI tests cover mixed Live/Offline steps and
+  retain the existing draft and device-traffic checks ([#342](https://github.com/guirossibrum/VariaxWorkbench/issues/342)).
+
 - A below-3.00 PODxt Live identity remains in checking while awaiting the next USB enumeration, with a bounded still-starting retry state; other unsupported identities remain unverified. Cold-start hardware retesting is pending ([#590](https://github.com/guirossibrum/VariaxWorkbench/issues/590)).
 - Same-host Variax reconnect identifies the current slot without a sweep and reconciles the four owner cases. Fake transports cover the read sequence, sends and preserved drafts; identity requires the same host attachment and verified model and firmware. Hardware verification remains pending ([#582](https://github.com/guirossibrum/VariaxWorkbench/issues/582)).
 - Variax tone follow retains observed tone with Save off and applies it while Save is on; enabling Save locally copies the last observation when available. Fake coverage verifies the model behavior; owner hardware verification remains pending ([#202](https://github.com/guirossibrum/VariaxWorkbench/issues/202)).

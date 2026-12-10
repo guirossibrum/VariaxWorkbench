@@ -257,20 +257,45 @@ pub struct CloseButtons {
 }
 
 pub fn close_buttons(ui: &mut egui::Ui, save_unavailable: Option<&str>) -> CloseButtons {
-    ui.horizontal(|ui| {
-        let save = match save_unavailable {
-            Some(reason) => ui
-                .add_enabled(false, egui::Button::new("Save"))
-                .on_disabled_hover_text(reason),
-            None => ui.button("Save"),
-        };
-        CloseButtons {
-            save,
-            keep_editing: ui.button("Keep editing"),
-            discard: ui.button("Discard"),
-        }
-    })
-    .inner
+    let buttons = ui
+        .horizontal(|ui| {
+            let keep_editing = ui.button("Keep editing");
+            let discard = ui.button("Discard");
+            let save = match save_unavailable {
+                Some(reason) => ui
+                    .add_enabled(false, egui::Button::new("Save"))
+                    .on_disabled_hover_text(reason),
+                None => ui.button("Save"),
+            };
+            CloseButtons {
+                save,
+                keep_editing,
+                discard,
+            }
+        })
+        .inner;
+    if let Some(reason) = save_unavailable {
+        ui.label(reason);
+    }
+    buttons
+}
+
+#[cfg(test)]
+mod close_button_tests {
+    use super::*;
+
+    #[test]
+    fn close_buttons_follow_cancel_discard_save_order_and_disable_unavailable_save() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let buttons = close_buttons(ui, Some("The draft cannot be saved here."));
+                assert!(buttons.keep_editing.rect.left() < buttons.discard.rect.left());
+                assert!(buttons.discard.rect.left() < buttons.save.rect.left());
+                assert!(!buttons.save.enabled());
+            });
+        });
+    }
 }
 
 /// A document tab. The active tab is a filled plate plus its family accent.

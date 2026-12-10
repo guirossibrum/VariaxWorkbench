@@ -4291,10 +4291,21 @@ fn close_after_stopping_read_preserves_the_unsaved_changes_prompt() {
     pod.borrow_mut().gain = 1;
     app.close_tab(pod_id, &ctx);
     frame(&ctx, &mut app, vec![]);
+    let read_prompt = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(
+        &read_prompt.shapes,
+        "Stop reading the library and close this tab?"
+    ));
     click_sync_label(&ctx, &mut app, "Stop and close");
     pod.borrow_mut().update = Some(tabs::SyncUpdate::Finished(Err("Read cancelled".into())));
     frame(&ctx, &mut app, vec![]);
     assert_eq!(app.closing_tab, Some(pod_id));
+    let title = app.tabs.entries[app.tabs.index(pod_id).unwrap()].title();
+    let unsaved_prompt = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(
+        &unsaved_prompt.shapes,
+        &format!("Now resolving (1 of 1): {title}")
+    ));
     click_sync_label(&ctx, &mut app, "Keep test edits");
     assert!(app.tabs.index(pod_id).is_some());
     assert_eq!(pod.borrow().gain, 1);

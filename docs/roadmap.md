@@ -4,6 +4,10 @@ GitHub issues and the [project board](https://github.com/users/guirossibrum/proj
 
 ## Pending implementation or validation
 
+- [ ] [#342](https://github.com/guirossibrum/VariaxWorkbench/issues/342) awaits
+  the owner's wording retest of the mixed Live/Offline Close and Quit flow,
+  including a confirmed file Save.
+
 - [ ] [#584](https://github.com/guirossibrum/VariaxWorkbench/issues/584) awaits
   the 60-second Hyprland Open and Save dialog check, including Quit Save, and
   native macOS and Windows dialog verification. [Picker guide](reference/non-blocking-pickers.md).
