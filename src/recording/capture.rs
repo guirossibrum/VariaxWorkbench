@@ -514,6 +514,7 @@ enum QueueEvent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ChunkKind {
     Whole,
+    Software,
     #[cfg(target_os = "linux")]
     CaptureRead,
 }
@@ -672,6 +673,20 @@ impl CaptureSession {
     /// no adapter invocation. Queue ownership is deliberately single-thread.
     pub fn callback_chunk(&mut self, generation: u64, bytes: &[u8]) -> Result<(), CaptureError> {
         self.queue_chunk(generation, bytes, ChunkKind::Whole)
+    }
+
+    pub(crate) fn callback_software_chunk(
+        &mut self,
+        generation: u64,
+        bytes: &[u8],
+    ) -> Result<(), CaptureError> {
+        if !matches!(
+            self.plan.contract.identity,
+            InterfaceIdentity::SoftwareSynthetic | InterfaceIdentity::SoftwareFile
+        ) {
+            return Err(CaptureError::ForgedOrChangedRoute);
+        }
+        self.queue_chunk(generation, bytes, ChunkKind::Software)
     }
 
     #[cfg(target_os = "linux")]
@@ -936,16 +951,8 @@ impl CaptureSession {
             match event {
                 QueueEvent::Audio(chunk, kind) => {
                     let recorded = match kind {
-                        ChunkKind::Whole
-                            if matches!(
-                                self.plan.contract.identity,
-                                InterfaceIdentity::SoftwareSynthetic
-                                    | InterfaceIdentity::SoftwareFile
-                            ) =>
-                        {
-                            self.take.push_software_chunk(&chunk)
-                        }
                         ChunkKind::Whole => self.take.push(&chunk),
+                        ChunkKind::Software => self.take.push_software_chunk(&chunk),
                         #[cfg(target_os = "linux")]
                         ChunkKind::CaptureRead => self.take.push_capture_read(&chunk),
                     };

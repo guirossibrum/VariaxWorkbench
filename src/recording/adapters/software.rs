@@ -160,7 +160,7 @@ impl<B: HostAudioBackend> SoftwareStream<B> {
                 * sample_bytes(self.session.plan().format)?);
         if let Err(error) = self
             .session
-            .callback_chunk(self.session.generation(), &chunk)
+            .callback_software_chunk(self.session.generation(), &chunk)
             .and_then(|()| self.session.drain().map(|_| ()))
         {
             self.ended = true;
