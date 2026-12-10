@@ -111,6 +111,8 @@ pub(in crate::editor) struct Dispatch {
     fixture_input: Mutex<VecDeque<Vec<u8>>>,
     #[cfg(test)]
     fixture_output: Mutex<Vec<Vec<u8>>>,
+    #[cfg(all(test, feature = "usb", target_os = "linux"))]
+    fixture_edit_pause: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
     #[cfg(test)]
     fixture_sweep_misses: Mutex<usize>,
     #[cfg(test)]
@@ -779,6 +781,22 @@ impl Dispatch {
     #[cfg(test)]
     pub(in crate::editor) fn fixture_write(&self, packet: &[u8]) {
         self.fixture_output.lock().unwrap().push(packet.to_vec());
+        #[cfg(all(feature = "usb", target_os = "linux"))]
+        if packet.starts_with(&[0xb0, 79])
+            && let Some((entered, release)) = self.fixture_edit_pause.lock().unwrap().take()
+        {
+            entered.send(()).unwrap();
+            release.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+    }
+
+    #[cfg(all(test, feature = "usb", target_os = "linux"))]
+    pub(in crate::editor) fn fixture_pause_edit(
+        &self,
+        entered: mpsc::Sender<()>,
+        release: mpsc::Receiver<()>,
+    ) {
+        *self.fixture_edit_pause.lock().unwrap() = Some((entered, release));
     }
 
     #[cfg(test)]

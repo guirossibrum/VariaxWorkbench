@@ -1237,3 +1237,136 @@ fn ordinary_open_auditions_on_the_held_route_before_adoption() {
         worker.join().unwrap();
     });
 }
+
+#[cfg(all(feature = "usb", target_os = "linux"))]
+#[test]
+fn ordered_receiver_observes_save_while_real_held_tone_edit_is_in_flight() {
+    use crate::editor::detection::{PodxtSaveIngress, ordered};
+    use line6_devices::{
+        device_lock::FollowDeviceLock,
+        family::podxt::{FollowNotice, Location},
+        session::{Link, Path},
+    };
+    use std::sync::mpsc;
+
+    let Some(_runtime) =
+        isolated_runtime("ordered_receiver_observes_save_while_real_held_tone_edit_is_in_flight")
+    else {
+        return;
+    };
+    struct PodWire(mpsc::Receiver<Vec<u8>>);
+    impl Link for PodWire {
+        fn path(&self) -> Path {
+            Path::PodxtMidi
+        }
+        fn write(&mut self, _: &[u8]) -> Result<(), String> {
+            panic!("no PODxt request expected")
+        }
+        fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+            match self.0.recv_timeout(wait) {
+                Ok(packet) => Ok(Some(packet)),
+                Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
+                Err(mpsc::RecvTimeoutError::Disconnected) => Ok(None),
+            }
+        }
+        fn elapsed(&self) -> Duration {
+            Duration::ZERO
+        }
+        fn pause(&mut self, _: Duration) {}
+    }
+    let (ctx, mut app) = app();
+    let mut detection = verified_rig();
+    let tab = verified_tab_for(&mut detection);
+    let parent = tab.device.key.attachment.clone();
+    let companion = detection.variax_companion_for_test(&parent);
+    let mut attachment = Attachment::verified(&tab).unwrap();
+    app.variax_mut().observe_device(Some(&tab));
+    app.variax_mut().follow.use_held_fixture(true);
+    let ingress = Arc::new(PodxtSaveIngress::default());
+    ingress.set_follow_repaint(Some(&ctx));
+    let stop = AtomicBool::new(false);
+    let pending = AtomicBool::new(false);
+    let (incoming, input) = mpsc::channel();
+    let (started, entered) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    companion.fixture_pause_edit(started, resume);
+    let lease = FollowDeviceLock::acquire_passive().unwrap();
+    thread::scope(|scope| {
+        let worker = scope.spawn(|| {
+            ordered::run_fixture_with_companion(
+                &parent,
+                &ingress,
+                &pending,
+                PodWire(input),
+                || stop.load(Ordering::Acquire),
+                |_| Ok(()),
+                ordered::Companion {
+                    serve: |cancelled: &dyn Fn() -> bool| {
+                        companion.serve(&parent, lease.rig(), cancelled)
+                    },
+                    stop: || companion.stop(),
+                    presence: |notice| companion.observe_presence(notice),
+                },
+            )
+            .unwrap();
+        });
+        let guard = scopeguard(&stop, &companion);
+        let deadline = Instant::now() + WAIT;
+        while !companion.owns(&parent) {
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+        app.variax_mut().advance_follow(&ctx);
+        loop {
+            if let Some(held) = app
+                .variax()
+                .follow
+                .held(&attachment)
+                .filter(|held| held.ready())
+            {
+                attachment.held = Some(held);
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+        let (done, finished) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let edit = scope.spawn(move || {
+            let result = EditorDevice::new(None).tone(&attachment, 0.5, &cancel);
+            done.send(result).unwrap();
+        });
+        entered.recv_timeout(WAIT).unwrap();
+        let baseline = ingress.revision();
+        let slot = Location::tone_from_label("2B").unwrap();
+        incoming
+            .send(vec![0xf0, 0, 1, 0x0c, 3, 0x24, 1, slot.index() as u8, 0xf7])
+            .unwrap();
+        while !ingress.saved_since(baseline) {
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+        assert!(
+            finished.try_recv().is_err(),
+            "edit must still be blocked when the save is decoded"
+        );
+        loop {
+            if ingress
+                .take_follow()
+                .into_iter()
+                .any(|(_, notice)| matches!(notice, FollowNotice::Save(found) if found == slot))
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+        release.send(()).unwrap();
+        finished.recv_timeout(WAIT).unwrap().unwrap();
+        edit.join().unwrap();
+        assert!(companion.fixture_writes().contains(&vec![0xb0, 79, 63]));
+        stop.store(true, Ordering::Release);
+        worker.join().unwrap();
+        drop(guard);
+    });
+}
