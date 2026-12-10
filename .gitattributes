@@ -9,3 +9,6 @@ research/device-inventory.tsv text eol=lf
 
 # The generated switch-state page is compared byte for byte.
 docs/switch-state.md text eol=lf
+
+# Independent single-line ledger additions from parallel lanes are retained.
+docs/status.md merge=union
