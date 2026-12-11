@@ -103,9 +103,8 @@ impl PodTone {
                 continue;
             }
 
-            let id = row.parm.expect("setup PARM");
             let source_index = source.table_model(&row.slots)?.expect("setup model");
-            let source_parameter = source.find_table_parm(source_index, id)?;
+            let source_parameter = source.find_table_parm(source_index, row)?;
             let bits = source_parameter.map_or(0, |position| {
                 match source.models[source_index].parameters[position] {
                     ModelParameter::Recorded {
@@ -158,8 +157,7 @@ mod tests {
         let applied = current.with_librarian_setup(&setup).unwrap();
         for (row, bits) in expected {
             let index = applied.table_model(&row.slots).unwrap().unwrap();
-            let id = row.parm.unwrap();
-            let parameter = applied.find_table_parm(index, id).unwrap().unwrap();
+            let parameter = applied.find_table_parm(index, row).unwrap().unwrap();
             assert!(matches!(
                 applied.models[index].parameters[parameter],
                 ModelParameter::Recorded { value: ParameterValue::Int { bits: value }, .. } if value == bits

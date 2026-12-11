@@ -1166,7 +1166,10 @@ fn parse_display_number(text: &str) -> Result<f64, String> {
     {
         return Err(format!("Invalid number {text:?}"));
     }
-    parse_number(trimmed)
+    let numeric = trimmed
+        .strip_suffix(['d', 'D', 'f', 'F'])
+        .unwrap_or(trimmed);
+    parse_number(numeric)
 }
 
 fn unsigned(text: &str) -> Result<u32, String> {

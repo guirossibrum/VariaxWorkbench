@@ -12778,6 +12778,133 @@ fn source_read_refuses_an_ambiguous_record_without_mutating_the_tone() {
 }
 
 #[test]
+fn mic_reads_and_edits_follow_last_matching_source_record() {
+    let first = drive_record(0x3f, 0, 0, 1);
+    let last = drive_record(0x3f, 0, 0, 2);
+    let bytes = custom_tone(
+        ContainerKind::L6pa,
+        &[BuiltModel {
+            slot: 0x0003_0001,
+            model_id: u32::MAX,
+            tail: &[0, 0, 0, 1],
+            parameters: &[&first, &last],
+        }],
+    );
+    let mut tone = PodTone::parse(bytes).unwrap();
+    let before = tone.as_bytes().to_vec();
+    assert_eq!(tone.initialize_source_read("MIC_MODEL").unwrap().bits, 2);
+    assert_eq!(tone.editor_control("MIC_MODEL", 0).unwrap().bits, Some(2));
+    assert_eq!(tone.as_bytes(), before);
+
+    tone.set_table_parameter("MIC_MODEL", 3).unwrap();
+    let edited = PodTone::parse(tone.as_bytes().to_vec()).unwrap();
+    let mic = edited
+        .models()
+        .iter()
+        .find(|model| model.slot == 0x0003_0001)
+        .unwrap();
+    assert!(matches!(
+        mic.parameters[0],
+        ModelParameter::Recorded {
+            id: 0,
+            value: ParameterValue::Int { bits: 1 },
+            ..
+        }
+    ));
+    assert!(matches!(
+        mic.parameters[1],
+        ModelParameter::Recorded {
+            id: 0,
+            value: ParameterValue::Int { bits: 3 },
+            ..
+        }
+    ));
+}
+
+#[test]
+fn mic_read_keeps_a_short_opaque_record_protected() {
+    let opaque = [0x3f, 0, 0, 0];
+    let bytes = custom_tone(
+        ContainerKind::L6pa,
+        &[BuiltModel {
+            slot: 0x0003_0001,
+            model_id: u32::MAX,
+            tail: &[0, 0, 0, 1],
+            parameters: &[&opaque],
+        }],
+    );
+    let mut tone = PodTone::parse(bytes.clone()).unwrap();
+    assert!(tone.initialize_source_read("MIC_MODEL").is_err());
+    assert_eq!(tone.as_bytes(), bytes);
+}
+
+#[test]
+fn missing_mic_and_reverb_records_read_as_source_integer_zero() {
+    let mut mic_tone = table_test_tone();
+    let read = mic_tone.initialize_source_read("MIC_MODEL").unwrap();
+    assert_eq!(read.bits, 0);
+    assert!(read.created_model && read.created_parameter);
+    let mic = mic_tone
+        .models()
+        .iter()
+        .find(|model| model.slot == 0x0003_0001)
+        .unwrap();
+    assert!(mic.parameters.iter().any(|parameter| matches!(
+        parameter,
+        ModelParameter::Recorded {
+            id: 0,
+            value: ParameterValue::Int { bits: 0 },
+            ..
+        }
+    )));
+
+    let reverb_model = 0x0204_0005;
+    let mut reverb_tone = PodTone::parse(custom_tone(
+        ContainerKind::L6pa,
+        &[BuiltModel {
+            slot: 0x0002_0006,
+            model_id: reverb_model,
+            tail: &[0, 0, 0, 0],
+            parameters: &[],
+        }],
+    ))
+    .unwrap();
+    for (key, parameter_id) in [
+        ("REVERB_PREDELAY", 0x0010_0001),
+        ("REVERB_DECAY", 0x0010_0000),
+        ("REVERB_TONE", 0x0010_0002),
+        ("REVERB_MIX", 0x0001_0002),
+    ] {
+        let read = reverb_tone.initialize_source_read(key).unwrap();
+        assert_eq!(read.bits, 0, "{key}");
+        assert!(!read.created_model && read.created_parameter, "{key}");
+        let model = reverb_tone
+            .models()
+            .iter()
+            .find(|model| model.slot == 0x0002_0006)
+            .unwrap();
+        assert!(
+            model.parameters.iter().any(|parameter| matches!(
+                parameter,
+                ModelParameter::Recorded {
+                    id: observed,
+                    value: ParameterValue::Int { bits: 0 },
+                    ..
+                } if *observed == parameter_id
+            )),
+            "{key}"
+        );
+        assert_eq!(
+            reverb_tone
+                .editor_control(key, 15)
+                .and_then(|control| control.bits),
+            Some(0),
+            "{key}"
+        );
+    }
+}
+
+#[test]
 fn source_read_preserves_an_existing_nonzero_parameter() {
     let mut tone = table_test_tone();
     tone.set_table_parameter("DRIVE", 0.5_f32.to_bits())
@@ -13103,6 +13230,7 @@ fn post_router_reads_leave_the_clean_initialized_patch_unchanged() {
         "DELAY_ENABLE",
         "REVERB_ENABLE",
         "CAB_MODEL",
+        "MIC_MODEL",
         "AMP_ENABLE",
         "EQ_FREQ1",
         "EQ_FREQ2",
@@ -13145,6 +13273,11 @@ fn post_router_reads_leave_the_clean_initialized_patch_unchanged() {
             .initialize_source_read(0, key)
             .unwrap_or_else(|error| panic!("{key}: {error:?}"));
         assert!(!read.created_model && !read.created_parameter, "{key}");
+    }
+    for key in ["MIC_MODEL", "REVERB_MIX"] {
+        let control = library.tone(0).unwrap().editor_control(key, 15).unwrap();
+        assert_eq!(control.bits, Some(0), "{key}");
+        assert!(!control.source_initialized, "{key} was not initialized");
     }
     assert_eq!(library.tone(0).unwrap().as_bytes(), clean);
     assert!(!library.is_dirty(0));
