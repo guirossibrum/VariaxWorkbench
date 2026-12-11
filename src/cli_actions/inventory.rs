@@ -272,7 +272,7 @@ gui_inventory! {
       ];
     }
     DeviceCheckAuxAction {
-      Coverage::Pending { issue: 536, split: Split::DeviceReads } => [WorkbenchHdBackup,];
+      workbench(W::Wb2Backup) => [WorkbenchHdBackup,];
       workbench(W::DeviceBackup) => [
         VariaxBackup,
         PodxtBackup,
