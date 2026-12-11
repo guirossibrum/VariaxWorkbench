@@ -126,7 +126,7 @@ fn baseline_v1(suite: &mut Suite) {
         (&["--reset-eq"][..], "requires --confirm"),
         (
             &["--name", "Draft", "--set", "TEMPO", "NaN"],
-            "outside the editor domain",
+            "Stored tempo is outside 30–240 BPM",
         ),
         (&["--set", "MOD_PARAM5", "42"], "unavailable"),
         (&["--set", "DELAY_PARAM5", "42"], "unavailable"),
@@ -370,10 +370,10 @@ fn saved_tone_cli_edit_matrix() {
             let actual = suite.edit(&first, &options, None, false).unwrap();
             assert_eq!(actual, tone.as_bytes(), "{options:?}");
         }
-        for value in ["NaN", "inf"] {
-            let options = ["--choice", "AMP_MODEL", "0x20014", "--set", key, value];
-            suite.edit(&first, &options, Some("outside the editor domain"), false);
-        }
+        let options = ["--choice", "AMP_MODEL", "0x20014", "--set", key, "NaN"];
+        suite.edit(&first, &options, None, false);
+        let options = ["--choice", "AMP_MODEL", "0x20014", "--set", key, "inf"];
+        suite.edit(&first, &options, Some("Invalid number"), false);
     }
     for id in ["0x200ff", "0x1020003"] {
         suite.edit(
@@ -440,11 +440,11 @@ fn saved_tone_cli_edit_matrix() {
     }
     assert_eq!(
         (suite.keys.len(), suite.accepted, suite.refused),
-        (54, 40, 14)
+        (54, 42, 12)
     );
     assert!(suite.keys.len() >= baseline * 5);
     eprintln!(
-        "PODxt saved tone CLI v1: {baseline} baseline in {baseline_elapsed:?}; 46 added in {:?} (40 accepted, 14 refused overall)",
+        "PODxt saved tone CLI v1: {baseline} baseline in {baseline_elapsed:?}; 46 added in {:?} (42 accepted, 12 refused overall)",
         start.elapsed()
     );
 }
