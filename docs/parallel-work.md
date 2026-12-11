@@ -231,12 +231,29 @@ to lane 2's `assets/ui/` only.
 
 ## Builds and scratch space
 
-Use one stable `CARGO_TARGET_DIR` per build lane under the main checkout's
-`target/shared-builds/`, for example `target/shared-builds/lane3`. Reuse it
-across that lane's issues. Research lanes can omit a cache until they need
-Cargo. Never copy a cache between worktrees or build into another issue
-worktree. Report legacy cache dependencies so they can be moved after their
-users have stopped.
+Reuse the lane's existing `CARGO_TARGET_DIR` under the main checkout's
+`target/shared-builds/` across issues. Do not create a cache for a probe,
+baseline, review or experiment. If a second cache is essential, explain why in
+the report and delete it afterward. Never copy a repository, worktree or cache,
+or build into another issue worktree. Research lanes can wait to create a cache
+until Cargo is needed. Report legacy cache dependencies so they can be moved
+after their users stop. Operations reviewers share one fixed cache each (for
+example, `target/shared-builds/operations-1`) and read code rather than rebuild
+when the lane's reported checks suffice.
+
+While working, use `cargo check` or `cargo clippy -p <crate>` for changed
+crates and focused tests (`cargo test -p <crate> <filter>`). Run the full
+`--all-features --all-targets` test and Clippy suite once at the end. Build
+Darwin/Windows targets and release profiles only when the issue requires them.
+Do not run `cargo clean` or delete a shared cache to fix a build without saying
+so first; do not rebuild just to reread output.
+
+Do not tee full build or test output into new logs on every run. Keep only
+needed evidence, such as a tail or failure grep, overwrite it rather than
+adding files, and never log under `target/shared-builds/`. Put small scratch
+files in `/tmp` and delete them when done. Never put full builds or repository
+copies there. Search with `rg` or `git grep` and read only what is needed; do
+not scan `target/`, `backups/` or `vendor/` unless the task requires it.
 
 Routine development and test builds use line-table debug information for
 source locations in backtraces. Use `cargo build --profile debugging` or
@@ -247,7 +264,6 @@ repeated local work. Keep hardware-test executables and required reports in an
 ignored release or evidence folder under `backups/`. Check for active Cargo
 jobs before clearing any cache.
 
-Do not build full copies of the project under `/tmp`. It is a
-30 GB RAM disk shared by every agent, and a full link there crashed `rust-lld`
-with SIGBUS on 2026-11-24 when it filled up. Delete your own scratch copies when
-you finish.
+Do not build full project copies under `/tmp`, a 30 GB RAM disk shared by all
+agents. A full link filled it and crashed `rust-lld` with SIGBUS on 2026-11-24.
+Delete your own scratch copies when you finish.
