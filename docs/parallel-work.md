@@ -231,15 +231,20 @@ to lane 2's `assets/ui/` only.
 
 ## Builds and scratch space
 
-Reuse the lane's existing `CARGO_TARGET_DIR` under the main checkout's
-`target/shared-builds/` across issues. Do not create a cache for a probe,
-baseline, review or experiment. If a second cache is essential, explain why in
-the report and delete it afterward. Never copy a repository, worktree or cache,
-or build into another issue worktree. Research lanes can wait to create a cache
-until Cargo is needed. Report legacy cache dependencies so they can be moved
-after their users stop. Operations reviewers share one fixed cache each (for
-example, `target/shared-builds/operations-1`) and read code rather than rebuild
-when the lane's reported checks suffice.
+`target/shared-builds/` is mounted from the Storage drive's btrfs subvolume at
+`/mnt/storage/Code/VariaxWorkbench/shared-builds` (`noatime,compress=zstd:1`).
+Paths and `CARGO_TARGET_DIR` values stay the same. If the drive is missing, the
+mount point is locked and empty: report it to the Gatekeeper and never build
+elsewhere, including in a worktree or `/tmp`.
+
+Use exactly one stable cache per lane: `lane1` through `lane6`. Gatekeeper
+checks use `gatekeeper` with `CARGO_INCREMENTAL=0`; Mac check upload bundles use
+`gatekeeper-mac`. Operations reviewers each use one cache, such as
+`operations-1`. Create `laneN-darwin` or `laneN-windows` only when an issue
+requires that target. Do not create probe, baseline, review or temporary caches.
+Reuse the lane cache across issues. Never copy a repository, worktree or cache,
+or build into another issue worktree. Operations reviewers read code rather
+than rebuild when the lane's reported checks suffice.
 
 While working, use `cargo check` or `cargo clippy -p <crate>` for changed
 crates and focused tests (`cargo test -p <crate> <filter>`). Run the full
@@ -259,8 +264,8 @@ Routine development and test builds use line-table debug information for
 source locations in backtraces. Use `cargo build --profile debugging` or
 `cargo test --profile debugging` for a debugger that needs full symbols.
 Gatekeeper merge checks use `target/shared-builds/gatekeeper` with
-`CARGO_INCREMENTAL=0`. Lane builds may keep incremental compilation for
-repeated local work. Keep hardware-test executables and required reports in an
+`CARGO_INCREMENTAL=0`. Machine-wide `~/.cargo/config.toml` disables incremental
+compilation and dependency debug info. Keep hardware-test executables and required reports in an
 ignored release or evidence folder under `backups/`. Check for active Cargo
 jobs before clearing any cache.
 

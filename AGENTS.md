@@ -273,6 +273,8 @@ Update it only when user-visible capability changes.
 
 ## Work tracking
 
+Follow the disk and build-cache rules in [Builds and scratch space](docs/parallel-work.md#builds-and-scratch-space).
+
 GitHub issues and the VariaxWorkbench project are the work-tracking source of
 truth. Do not recreate or use TODO.md. The README summarizes user-visible
 capabilities. The linked documentation records verification and pending work.
