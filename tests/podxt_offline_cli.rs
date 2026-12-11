@@ -506,7 +506,7 @@ fn validation_confirmation_collisions_and_cancellation_leave_inputs_unchanged() 
         cli([
             "edit", &tone, &output, "--name", "Draft", "--set", "TEMPO", "NaN",
         ]),
-        "outside the editor domain",
+        "Stored tempo is outside 30–240 BPM",
     );
     let unavailable = temp.path().join("unavailable.l6t");
     success(cli([
@@ -2552,19 +2552,29 @@ fn volume_pedal_minimum_cli_clips_finite_percentages_and_preserves_input() {
         );
         assert_eq!(fs::read(&input).unwrap(), before);
     }
-    let invalid = temp.path().join("invalid.l6t");
-    refusal(
-        cli([
+    for (value, expected) in [
+        ("NaN", f32::NAN.to_bits()),
+        ("Infinity", 1.0_f32.to_bits()),
+        ("-Infinity", 0.0_f32.to_bits()),
+    ] {
+        let output = temp.path().join(format!("nonfinite-{value}.l6t"));
+        success(cli([
             "edit",
             input.to_str().unwrap(),
-            invalid.to_str().unwrap(),
+            output.to_str().unwrap(),
             "--set",
             "VOL_PEDAL_MIN",
-            "NaN",
-        ]),
-        "outside the editor domain",
-    );
-    assert!(!invalid.exists());
+            value,
+        ]));
+        assert_eq!(
+            PodTone::parse(fs::read(output).unwrap())
+                .unwrap()
+                .editor_control("VOL_PEDAL_MIN", 0)
+                .unwrap()
+                .bits,
+            Some(expected)
+        );
+    }
 }
 
 #[test]
@@ -2629,11 +2639,48 @@ fn room_level_cli_clips_finite_percentages_and_keeps_source() {
             invalid.to_str().unwrap(),
             "--set",
             "ROOM_LEVEL",
-            "NaN",
+            "garbage",
         ]),
-        "outside the editor domain",
+        "Invalid number",
     );
     assert!(!invalid.exists());
+    for (value, expected) in [
+        ("NaN", f32::NAN.to_bits()),
+        ("Infinity", 1.0_f32.to_bits()),
+        ("-Infinity", 0.0_f32.to_bits()),
+    ] {
+        let output = temp.path().join(format!("room-{value}.l6t"));
+        success(cli([
+            "edit",
+            input.to_str().unwrap(),
+            output.to_str().unwrap(),
+            "--set",
+            "ROOM_LEVEL",
+            value,
+        ]));
+        assert_eq!(
+            PodTone::parse(fs::read(output).unwrap())
+                .unwrap()
+                .editor_control("ROOM_LEVEL", 0)
+                .unwrap()
+                .bits,
+            Some(expected)
+        );
+    }
+    for invalid in ["", "garbage", "inf"] {
+        let output = temp.path().join(format!("invalid-{invalid}.l6t"));
+        let result = cli([
+            "edit",
+            input.to_str().unwrap(),
+            output.to_str().unwrap(),
+            "--set",
+            "ROOM_LEVEL",
+            invalid,
+        ]);
+        assert!(!result.status.success(), "{invalid:?}: {result:?}");
+        refusal(result, "Invalid number");
+        assert!(!output.exists());
+    }
 }
 
 #[test]
