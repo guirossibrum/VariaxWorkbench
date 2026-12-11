@@ -12119,8 +12119,12 @@ fn volume_minimum_percent_text_matches_source_clipping_without_mutating_other_re
         );
     }
     let control = original.editor_control("VOL_PEDAL_MIN", 0).unwrap();
-    for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        assert!(control.bits_from_display(invalid).is_none());
+    for (input, expected) in [
+        (f64::NAN, f32::NAN.to_bits()),
+        (f64::INFINITY, 1.0_f32.to_bits()),
+        (f64::NEG_INFINITY, 0.0_f32.to_bits()),
+    ] {
+        assert_eq!(control.bits_from_display(input), Some(expected));
     }
     assert_eq!(
         original
@@ -12157,8 +12161,12 @@ fn amp_percent_text_clips_finite_inputs_and_preserves_other_records() {
             );
         }
         let control = original.editor_control(key, 0).unwrap();
-        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            assert!(control.bits_from_display(invalid).is_none());
+        for (input, expected) in [
+            (f64::NAN, f32::NAN.to_bits()),
+            (f64::INFINITY, 1.0_f32.to_bits()),
+            (f64::NEG_INFINITY, 0.0_f32.to_bits()),
+        ] {
+            assert_eq!(control.bits_from_display(input), Some(expected));
         }
     }
     assert_eq!(
@@ -12198,8 +12206,12 @@ fn room_level_percent_text_clips_finite_inputs_and_preserves_other_records() {
         );
     }
     let control = original.editor_control("ROOM_LEVEL", 0).unwrap();
-    for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        assert!(control.bits_from_display(invalid).is_none());
+    for (input, expected) in [
+        (f64::NAN, f32::NAN.to_bits()),
+        (f64::INFINITY, 1.0_f32.to_bits()),
+        (f64::NEG_INFINITY, 0.0_f32.to_bits()),
+    ] {
+        assert_eq!(control.bits_from_display(input), Some(expected));
     }
     assert_eq!(
         original
@@ -12264,8 +12276,12 @@ fn effect_percent_input_and_display_match_source_without_changing_other_records(
                 "{key} {n}"
             );
         }
-        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            assert!(control.bits_from_display(invalid).is_none());
+        for (input, expected) in [
+            (f64::NAN, f32::NAN.to_bits()),
+            (f64::INFINITY, 1.0_f32.to_bits()),
+            (f64::NEG_INFINITY, 0.0_f32.to_bits()),
+        ] {
+            assert_eq!(control.bits_from_display(input), Some(expected));
         }
     }
     let mut association = original.clone();
@@ -12357,7 +12373,10 @@ fn compressor_db_ranges_clip_and_map_like_original_editor() {
             edited.set_table_parameter(key, bits).unwrap();
             assert_eq!(edited.editor_control(key, 15).unwrap().bits, Some(bits));
         }
-        assert!(control.bits_from_display(f64::NAN).is_some());
+        assert_eq!(
+            control.bits_from_display(f64::NAN),
+            Some(f32::NAN.to_bits())
+        );
     }
 }
 
@@ -12392,7 +12411,15 @@ fn remaining_numeric_domains_clip_and_map_source_ranges() {
                 "{key} {displayed}"
             );
         }
-        assert!(control.bits_from_display(f64::NAN).is_some());
+        if key.starts_with("EQ_FREQ") {
+            assert!(control.bits_from_display(f64::NAN).is_none(), "{key}");
+        } else {
+            assert_eq!(
+                control.bits_from_display(f64::NAN),
+                Some(f32::NAN.to_bits()),
+                "{key}"
+            );
+        }
     }
     for key in ["MOD_SPEED", "DELAY_TIME", "EQ_GAIN1"] {
         let control = tone.editor_control(key, 15).unwrap();

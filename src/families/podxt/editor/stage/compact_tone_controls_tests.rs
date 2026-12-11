@@ -1171,6 +1171,32 @@ fn room_level_gui_clips_typed_percentages_to_original_endpoints() {
 }
 
 #[test]
+fn room_level_gui_keeps_source_nan_and_clips_infinities() {
+    for (input, expected) in [
+        ("NaN", f32::NAN.to_bits()),
+        ("Infinity", 1.0_f32.to_bits()),
+        ("-Infinity", 0.0_f32.to_bits()),
+    ] {
+        let mut tone = PodTone::new_podxt_tone("Room percent").unwrap();
+        tone.set_table_parameter("AMP_ENABLE", 1).unwrap();
+        tone.set_table_parameter("ROOM_LEVEL", 0.5_f32.to_bits())
+            .unwrap();
+        let mut gui = StageGui::new([1600.0, 1500.0], vec![tone]);
+        gui.ctx.style_mut(|style| style.animation_time = 0.0);
+        gui.click("A.I.R. settings");
+        for _ in 0..3 {
+            gui.frame(vec![]);
+        }
+        let dial = gui.app.podxt().pod_buttons["stage-room-level"].center();
+        gui.frame(vec![Event::PointerMoved(dial), pointer(dial, true)]);
+        gui.frame(vec![pointer(dial, false)]);
+        gui.frame(vec![Event::Text(input.into())]);
+        gui.key(Key::Enter);
+        assert_eq!(gui.bits(0, "ROOM_LEVEL"), Some(expected), "{input}");
+    }
+}
+
+#[test]
 fn effect_percent_gui_clips_typed_values_to_original_endpoints() {
     for (block, key, enabled) in [
         (Block::Stomp, "STOMP_PARAM2", "STOMP_ENABLE"),

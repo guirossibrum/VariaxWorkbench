@@ -456,6 +456,17 @@ impl PodControl<'_> {
     pub fn bits_from_display(&self, shown: f64) -> Option<u32> {
         let def = self.definition?;
         let fmt = self.format?;
+        if shown.is_nan() {
+            if fmt.nine_points_hz.is_some() {
+                return None;
+            }
+            if def.host_type == HostType::Int {
+                // Java's rounded NaN-to-int conversion yields raw zero in
+                // the original integer range and simple format translators.
+                return Some(0);
+            }
+            return Some(f32::NAN.to_bits());
+        }
         let [min, max] = self.display_range()?;
         // Percent fields use L6ValueRange.DeNormalize. Range and table
         // formats clip in their TranslateFromDisplayedValue methods.
@@ -1210,7 +1221,12 @@ impl PodTone {
         let definition = control
             .definition
             .ok_or_else(|| ToneError::format("Use model selection to edit an asset ID"))?;
-        if !definition.accepts(bits, &control.choices)
+        let source_float_nan = definition.host_type == HostType::Float32
+            && f32::from_bits(bits).is_nan()
+            && control
+                .format
+                .is_some_and(|format| format.nine_points_hz.is_none());
+        if !source_float_nan && !definition.accepts(bits, &control.choices)
             || key == "TWEAK_PARAM" && control.choices.is_empty()
         {
             return Err(ToneError::format("Value is outside the editor domain"));

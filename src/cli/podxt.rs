@@ -1000,7 +1000,7 @@ impl<'a> EditOptions<'a> {
                     let value = utf8(&values[1])?;
                     let edit = match utf8(flag)? {
                         "--metadata" => Edit::Metadata(metadata_field(key)?, value),
-                        "--set" => Edit::Set(key, parse_number(value)?),
+                        "--set" => Edit::Set(key, parse_display_number(value)?),
                         _ => Edit::Choice(key, unsigned(value)?),
                     };
                     options.edits.push(edit);
@@ -1152,6 +1152,21 @@ fn utf8(value: &OsString) -> Result<&str, String> {
 
 fn parse_number<T: FromStr>(text: &str) -> Result<T, String> {
     text.parse().map_err(|_| format!("Invalid number {text:?}"))
+}
+
+fn parse_display_number(text: &str) -> Result<f64, String> {
+    let trimmed = text.trim();
+    if trimmed.eq_ignore_ascii_case("nan") && trimmed != "NaN"
+        || matches!(
+            trimmed.to_ascii_lowercase().as_str(),
+            "inf" | "+inf" | "-inf"
+        )
+        || (trimmed.to_ascii_lowercase().contains("infinity")
+            && !matches!(trimmed, "Infinity" | "+Infinity" | "-Infinity"))
+    {
+        return Err(format!("Invalid number {text:?}"));
+    }
+    parse_number(trimmed)
 }
 
 fn unsigned(text: &str) -> Result<u32, String> {
