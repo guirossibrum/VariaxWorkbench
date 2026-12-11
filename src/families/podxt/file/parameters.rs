@@ -793,10 +793,7 @@ impl PodTone {
             }
             FileField::Slot => u32::from(row.slots.get(1) == Some(&model.slot)),
             FileField::Parameter => {
-                let id = row
-                    .parm
-                    .ok_or_else(|| ToneError::format("Parameter ID is unavailable"))?;
-                let position = candidate.find_table_parm(index, id)?;
+                let position = candidate.find_table_parm(index, row)?;
                 if let Some(position) = position {
                     match model.parameters[position] {
                         ModelParameter::Recorded {
@@ -1041,8 +1038,7 @@ impl PodTone {
                 Some(u32::from(flag))
             }
             Some(FileField::Parameter) => {
-                let Some(position) = self.find_table_parm(index, row.parm.expect("PARM id"))?
-                else {
+                let Some(position) = self.find_table_parm(index, row)? else {
                     return Ok(None);
                 };
                 let ModelParameter::Recorded { value, .. } = model.parameters[position] else {
@@ -1066,7 +1062,12 @@ impl PodTone {
         })
     }
 
-    fn find_table_parm(&self, index: usize, id: u32) -> Result<Option<usize>, ToneError> {
+    fn find_table_parm(
+        &self,
+        index: usize,
+        row: &PodParameter,
+    ) -> Result<Option<usize>, ToneError> {
+        let id = row.parm.expect("PARM id");
         let mut found = None;
         for (position, (param, hint)) in self.models[index]
             .parameters
@@ -1076,6 +1077,21 @@ impl PodTone {
         {
             if hint.is_some_and(|candidate| candidate != id) {
                 continue;
+            }
+            if row.key == "MIC_MODEL" {
+                match param {
+                    ModelParameter::Recorded {
+                        id: observed,
+                        value: ParameterValue::Int { .. } | ParameterValue::Float { .. },
+                        ..
+                    } if *observed == id => {
+                        // L6Model.FindParam scans backward and returns the last
+                        // matching record. Keep earlier duplicates byte intact.
+                        found = Some(position);
+                        continue;
+                    }
+                    _ => return Err(ToneError::format("Parameter record is ambiguous or opaque")),
+                }
             }
             match param {
                 ModelParameter::Recorded {
@@ -1166,7 +1182,7 @@ impl PodTone {
                 let id = row.parm.expect("PARM id");
                 let is_float =
                     definition.is_some_and(|definition| definition.host_type == HostType::Float32);
-                if let Some(position) = self.find_table_parm(index, id)? {
+                if let Some(position) = self.find_table_parm(index, row)? {
                     let ModelParameter::Recorded { value, .. } =
                         self.models[index].parameters[position]
                     else {

@@ -2556,6 +2556,10 @@ fn volume_pedal_minimum_cli_clips_finite_percentages_and_preserves_input() {
         ("NaN", f32::NAN.to_bits()),
         ("Infinity", 1.0_f32.to_bits()),
         ("-Infinity", 0.0_f32.to_bits()),
+        ("50d", 0.5_f32.to_bits()),
+        ("50f", 0.5_f32.to_bits()),
+        ("50D", 0.5_f32.to_bits()),
+        ("50F", 0.5_f32.to_bits()),
     ] {
         let output = temp.path().join(format!("nonfinite-{value}.l6t"));
         success(cli([
@@ -2896,5 +2900,34 @@ fn cli_edit_serializes_the_source_initialized_drive_without_touching_input() {
         assert_eq!(control.bits, Some(0), "{key}");
         assert!(!control.source_initialized, "{key} was not persisted");
     }
+    for key in ["MIC_MODEL", "REVERB_MIX"] {
+        assert_eq!(tone.editor_control(key, 0).unwrap().bits, Some(0), "{key}");
+    }
+    let mic = tone
+        .models()
+        .iter()
+        .find(|model| model.slot == 0x0003_0001)
+        .unwrap();
+    assert!(mic.parameters.iter().any(|parameter| matches!(
+        parameter,
+        variax_workbench::pod_preset::ModelParameter::Recorded {
+            id: 0,
+            value: variax_workbench::pod_preset::ParameterValue::Int { bits: 0 },
+            ..
+        }
+    )));
+    let reverb = tone
+        .models()
+        .iter()
+        .find(|model| model.slot == 0x0002_0006)
+        .unwrap();
+    assert!(reverb.parameters.iter().any(|parameter| matches!(
+        parameter,
+        variax_workbench::pod_preset::ModelParameter::Recorded {
+            id: 0x0001_0002,
+            value: variax_workbench::pod_preset::ParameterValue::Int { bits: 0 },
+            ..
+        }
+    )));
     assert_eq!(fs::read(source).unwrap(), bytes);
 }
