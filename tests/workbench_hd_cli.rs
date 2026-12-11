@@ -956,3 +956,34 @@ fn upload_commands_require_confirmation_and_refuse_native_route() {
     assert!(!edit.status.success());
     assert!(String::from_utf8_lossy(&edit.stderr).contains("unavailable on native routes"));
 }
+
+#[test]
+fn backup_command_is_listed_and_records_blocked_native_admission() {
+    let temp = tempfile::tempdir().unwrap();
+    let help = cli(temp.path(), &["--help"]);
+    assert!(help.status.success(), "{help:?}");
+    assert!(String::from_utf8_lossy(&help.stdout).contains("backup"));
+
+    let output = cli(temp.path(), &["backup"]);
+    assert!(!output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("unavailable until a verified native download route exists (#560)")
+    );
+
+    let logs = session_logs(temp.path());
+    let rows: Vec<Value> = logs
+        .iter()
+        .flat_map(|log| log.lines())
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert!(
+        rows.iter().any(|row| {
+            row["category"] == "device_check_aux"
+                && row["action"] == "workbench_hd_backup"
+                && row["phase"] == "worker_admission"
+                && row["disposition"] == "blocked"
+        }),
+        "{rows:#?}"
+    );
+}

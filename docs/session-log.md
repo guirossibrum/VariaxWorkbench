@@ -7,8 +7,9 @@ contain no product names, serial numbers or attachment paths and do not mean
 a device was opened or identified.
 
 The first-launch backup offer uses the typed `workbench_hd_backup` auxiliary
-action for Workbench HD selections and results. Its native backup route is
-not admitted; the current coverage is synthetic ([#536](https://github.com/guirossibrum/VariaxWorkbench/issues/536)).
+action for Workbench HD selections and results. The `workbench-hd backup` CLI
+records blocked worker admission until the verified native download route is
+available ([#560](https://github.com/guirossibrum/VariaxWorkbench/issues/560)).
 
 Workbench writes a local JSON Lines log for each desktop session under `Documents/Rig Check/log/`. Each line carries the schema version, Unix timestamp in milliseconds, application version, build, revision, severity, platform, endpoint and event category. Every line also carries an opaque session ID. Related events share a process-local operation ID. A distinct child phase names its immediate parent operation. When a connection outcome has typed causal evidence from a different operation, it names that operation separately. A Variax reuse outcome can reference a completed live fetch only within the same log session. Package builds use the pinned source revision. Local builds record the Git checkout's commit when available.
 

@@ -160,6 +160,20 @@ pub(super) fn download_all() -> Result<(), CommandError> {
     run_download(None, operation, || false)
 }
 
+pub(super) fn backup() -> Result<(), CommandError> {
+    use session_log::{DeviceCheckAuxAction, DeviceCheckAuxEvent};
+    let _log = session_log::start(variax_workbench::output_paths::log());
+    let operation = Operation::begin(Endpoint::WorkbenchHd);
+    operation.device_check_aux(
+        DeviceCheckAuxAction::WorkbenchHdBackup,
+        DeviceCheckAuxEvent::WorkerAdmission,
+        Disposition::Blocked,
+    );
+    Err(CommandError::refused(
+        "Workbench HD backup is unavailable until a verified native download route exists (#560).",
+    ))
+}
+
 fn run_download(
     worker: Option<line6_devices::family::workbench_hd::worker::DownloadWorker>,
     operation: Operation,
