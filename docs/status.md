@@ -440,6 +440,8 @@ Other:
 
 ## Documentation
 
+- [#619](https://github.com/guirossibrum/VariaxWorkbench/issues/619): offline lane checks use the SSD-safe check script; local owner builds stage compilation on Storage or tmpfs.
+
 - [#589](https://github.com/guirossibrum/VariaxWorkbench/issues/589) indexes top-level scripts and checks inventory completeness offline.
 
 - [#466](https://github.com/guirossibrum/VariaxWorkbench/issues/466) consolidates

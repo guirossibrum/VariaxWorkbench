@@ -224,9 +224,11 @@ against original Java/native behavior where practical; label inference, emulated
 behavior, real captures, and unverified behavior distinctly. Report partial
 captures as partial; current-preset metadata is not a full backup.
 
-Run `cargo test --all-features`, `cargo clippy --all-features --all-targets -- -D
-warnings`, and appropriate offline compatibility/reference tests. Tests must not
-open USB/MIDI devices or require the guitar to be connected.
+**SSD rule.** Run builds and checks through `scripts/check.sh` and the unified
+release command. Keep lane caches only in `target/shared-builds/<lane>` on the
+Storage SSD. Run the full suite once per delivery; do not run `cargo clean` or
+create new target folders. Check logs go to tmpfs. Run appropriate offline
+compatibility/reference tests; tests must not open devices or require a guitar.
 
 ## CLI parity
 
