@@ -21,7 +21,7 @@ fields and all **34 parameter type/value pairs** agree exactly. The Rust setting
 files are also byte-identical. The earlier original-Java capture validation and
 the independent Java decoding of all 60 firmware slots support that comparison.
 
-The private subject is `backups/current-variax-600.vwm`, SHA-256
+The private subject is `backups/evidence/general/current-variax-600.vwm`, SHA-256
 `13f8a99828851153eebff71b2fa644bf390cf144f9da6b73b9ee6c66f502aaf7`.
 It came from the earlier two-block metadata capture in
 `analysis/captures/variax-usb-20261114-235059/`. It is historical saved evidence,

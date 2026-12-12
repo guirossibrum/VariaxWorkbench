@@ -84,7 +84,7 @@ an exhaustive automated click-through of every dialog or control.
 Launch the offline editor with:
 
 ```sh
-cargo run --features gui --bin variax-workbench-gui -- --preset backups/current-variax-600.vwm
+cargo run --features gui --bin variax-workbench-gui -- --preset backups/evidence/general/current-variax-600.vwm
 ```
 
 Release binaries: `target/release/variax-workbench` and
@@ -165,7 +165,7 @@ that input. It is not a replay of this capture.
 
 The captured current preset is **“Reso-5”**. Raw replies are in
 `analysis/captures/variax-usb-20261114-235059/`; the Rust settings file is
-`backups/current-variax-600.vwm`. The original Java metadata decoder and Rust
+`backups/evidence/general/current-variax-600.vwm`. The original Java metadata decoder and Rust
 produce matching model/parameter summaries from that capture.
 
 **This is one current preset's model/settings metadata, not a complete stored-bank,

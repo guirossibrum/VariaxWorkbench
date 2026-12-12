@@ -118,7 +118,7 @@ owner is traveling, and record the ruling with `ac answer owner`. Keep GitHub
 open until its applicable acceptance criteria are verified. Keep one active
 Gatekeeper. To replace the Gatekeeper, the outgoing one runs
 `ac prepare handoff --notes TEXT` and refreshes the handoff snapshot under
-`backups/`; the incoming one runs `ac accept handoff TOKEN` from the
+`backups/gatekeeper/`; the incoming one runs `ac accept handoff TOKEN` from the
 Gatekeeper pane and reconciles the snapshot and pending deliveries before
 acting. The [archived watcher runbook](guides/herdr-handoff.md) only
 reconciles deliveries from before AC was reinstated.
@@ -200,7 +200,7 @@ keep active, genuinely unfinished and protected hardware-test checkouts. Before
 removing any other checkout, including the disposable worktree of a reviewed,
 merged and verified implementation, sort a dirty tree. Move required private
 evidence and owner-requested outputs to a stable, ignored directory under
-`backups/` in the main checkout. Verify the files and report their new paths.
+`backups/evidence/issue-NNN/<topic>/` in the main checkout. Verify the files and report their new paths.
 Discard rebuildable output, obsolete test binaries and checkout-only scratch
 files. Shared build caches belong under the main checkout's ignored
 `target/shared-builds/` directory.
@@ -266,7 +266,8 @@ source locations in backtraces. Use `cargo build --profile debugging` or
 Gatekeeper merge checks use `target/shared-builds/gatekeeper` with
 `CARGO_INCREMENTAL=0`. Machine-wide `~/.cargo/config.toml` disables incremental
 compilation and dependency debug info. Keep hardware-test executables and required reports in an
-ignored release or evidence folder under `backups/`. Check for active Cargo
+`target/packages/` (latest build only); keep non-rebuildable private records under
+`backups/evidence/issue-NNN/<topic>/`. Check for active Cargo
 jobs before clearing any cache.
 
 Do not build full project copies under `/tmp`, a 30 GB RAM disk shared by all

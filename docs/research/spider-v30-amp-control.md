@@ -107,7 +107,7 @@ physical gain unit.
 
 ## Reproduce offline
 
-Use the existing extraction under `backups/spider-v30-audit-311.OIUQg5qW/` in the main checkout. Resource roots are `6/Spider V Remote/res/` and `7.payload/Spider V Remote.app/Contents/Resources/`.
+Recreate the extraction outside `backups/` from the originals in `backups/originals/spider-v30-inputs/`; inventory evidence is in `backups/evidence/general/spider-v30-audit-311/`. Resource roots are `6/Spider V Remote/res/` and `7.payload/Spider V Remote.app/Contents/Resources/`.
 
 | Resource | Windows SHA-256 | macOS SHA-256 |
 | --- | --- | --- |

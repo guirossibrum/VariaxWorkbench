@@ -97,7 +97,7 @@ const USAGE: &str = "Usage: variax-probe variax identity|read|listen [SECONDS]|l
        variax-probe podxt variax-notices [SECONDS] --out DIR
        variax-probe compare FIRST_BACKUP SECOND_BACKUP
 Device commands are owner-run. Live tests change the edit buffer and attempt undo.
---out is required for device commands (library backups: the repo's backups/,
+--out is required for device commands (library backups: the repo's backups/device-data/,
 everything else: analysis/captures/), so captures never land in the current folder.";
 
 #[derive(Debug, PartialEq)]

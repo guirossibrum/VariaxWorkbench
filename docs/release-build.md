@@ -62,8 +62,9 @@ The command pins freshly fetched `origin/master` by default. Use
 `--revision COMMIT` for an existing local revision without a fetch.
 It builds Linux and universal macOS with the private USB worker and
 cross-builds both Windows applications for `x86_64-pc-windows-gnu` on Linux.
-The complete set appears in a new directory under `backups/packages` after
-all three packages pass the metadata and checksum checks. Use `--output DIR`
+The complete set appears in a new directory under `target/packages` after
+all three packages pass the metadata and checksum checks. Keep only the latest
+build; older versions can be rebuilt from their commit. Use `--output DIR`
 to choose a different destination and `--mac-host HOST` to select the Mac
 build and delivery host. Once the complete set is saved, the command copies
 its verified DMG to that Mac's Downloads folder and prints the destination
@@ -121,7 +122,7 @@ the same profile for both packages. The Windows offline package uses
 [Coefficient math profiles and evidence](reference/math-profiles.md#owner-package-and-editor-profile-policy)
 
 The private pair command checks each package's revision and hashes, puts the Linux executables and
-local DMG under `backups/packages`, and copies the verified DMG to the Mac's
+local DMG under `target/packages`, and copies the verified DMG to the Mac's
 Downloads folder. Both packages record one source SHA and build number and
 use the local Linux and Mac build hosts. Windows USB is pending. `--revision COMMIT`,
 `--mac-host HOST`, and `--output DIR` select the revision, SSH host and
@@ -169,7 +170,7 @@ Linux with the following inputs already installed.
   The SDK Rust extension is unnecessary.
 
 ```sh
-bash packaging/build-release.sh --flatpak --revision COMMIT --output ./backups/packages
+bash packaging/build-release.sh --flatpak --revision COMMIT --output ./target/packages
 bash packaging/build-release.sh --flatpak --flatpak-profile owner --revision COMMIT
 ```
 

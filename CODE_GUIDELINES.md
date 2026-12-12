@@ -155,7 +155,7 @@ If you study the originals yourself, keep that material in folders that
 | `vendor/` | Original packages and downloads |
 | `.tools/` | Local tools such as Ghidra and decompilers |
 | `assets/original-ui/` | Your local working copy of extracted artwork, before choosing what the app uses |
-| `backups/` | Local backups, logs and test evidence |
+| `backups/` | Server backup: non-rebuildable, non-publishable originals, analysis, device data and evidence only |
 
 If you need another local folder, add it to `.gitignore` first, in its own
 commit, before anything goes into it. Run `git status` before every commit

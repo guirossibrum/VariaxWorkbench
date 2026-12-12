@@ -140,7 +140,7 @@ printf 'Release source: %s\n' "$revision"
 
 if [[ "$mode" != hosted ]]; then
     number=$(build_number "$revision")
-    output=${output:-$repo/backups/packages}
+    output=${output:-$repo/target/packages}
     [[ "$output" == /* ]] || output="$PWD/$output"
     if [[ "$mode" == flatpak ]]; then
         exec python3 "$scripts/flatpak/build.py" "$repo" "$revision" "$number" "$flatpak_profile" "$output"
