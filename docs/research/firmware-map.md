@@ -191,7 +191,7 @@ They provide no hardware, update safety or recovery verification.
 The tracked archive checks below can be rerun against an authorized local
 copy of the firmware. The additional component verifiers, result logs and
 checksum index are retained locally under the ignored
-`backups/podxt-301-audit/` area. See its `SHA256SUMS` entries for the Room
+`backups/evidence/general/podxt-301-audit/` area. See its `SHA256SUMS` entries for the Room
 graph, panel data and flash geometry checkpoints. The Room sample-path,
 second-child, third-child and routing checkpoints each have a private checksum index
 in the same area.

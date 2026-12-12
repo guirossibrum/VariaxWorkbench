@@ -122,7 +122,7 @@ delivery conditions or the meaning of the unused status bytes.
 
 **Confirmed** as the owner's comment on #225, 2026-11-24 15:10 UTC. This pass
 did not open the local log
-`backups/reso5-tests/reso5-slot-read-20261124T150807Z-bEfNKN`.
+`backups/evidence/general/reso5-tests/reso5-slot-read-20261124T150807Z-bEfNKN`.
 
 PODxt Live 3.01 and Variax 3.10 identities were verified on the live route.
 `03 23 01` and `2A 01` were sent. `F0 00 01 0C 07 00 44 7F F7` was sent at

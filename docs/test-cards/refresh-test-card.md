@@ -95,7 +95,7 @@ disconnect or cancellation. Record any open/claim refusal or busy message,
 missing bank name, switch-back or read-back result, and USB release warning.
 Note whether the open file, unsaved edit and last complete download were
 still available. Keep screenshots and any existing logs or test files
-private under the ignored `backups/` area.
+private under the ignored `backups/evidence/issue-NNN/<topic>/` area.
 
 The steps above apply to the explicit-download build identified in that
 section. For the automatic startup check, use the build described below.
@@ -143,4 +143,4 @@ A sync failure or disconnect should surface **Device connections** even
 when progress was hidden. Check that the app withholds an incomplete or
 stale guitar result and preserves the open file and edit. Stop on a return
 or release warning and record the actual final guitar model. Keep evidence
-private under `backups/`.
+private under `backups/evidence/issue-NNN/<topic>/`.

@@ -118,13 +118,13 @@ above. The assignment's ignored evidence directory holds the local replay
 script, exact inputs, outputs and hash report.
 
 The width trace is retained locally in
-`backups/5-acoustic-trim-widths-assignment59/`. From the lane checkout, use
+`backups/evidence/issue-005/acoustic-trim-widths-assignment59/`. From the lane checkout, use
 the main checkout as `main` and run:
 
 ```sh
 PYTHONPATH=scripts PYTHONDONTWRITEBYTECODE=1 "$main/.tools/python/bin/python" \
-  "$main/backups/5-acoustic-trim-widths-assignment59/trace.py" \
-  "$main/backups/5-quantization-threshold-assignment54/delivery-e7badf6/replay" \
+  "$main/backups/evidence/issue-005/acoustic-trim-widths-assignment59/trace.py" \
+  "$main/backups/evidence/issue-005/quantization-threshold-assignment54/delivery-e7badf6/replay" \
   "$main"
 ```
 

@@ -23,15 +23,15 @@ cargo run --bin variax-check -- plan
 Try the prompts and save a report locally:
 
 ```sh
-mkdir -p backups
-cargo run --bin variax-check -- rehearse backups/check-rehearsal.txt
+mkdir -p target
+cargo run --bin variax-check -- rehearse target/check-rehearsal.txt
 ```
 
 Enter `ok`, `problem`, `skip` or `quit`. EOF also ends the session. Every step after
 cancellation remains NOT RUN. Reports include version/time and explicitly mark
 hardware recognition and audio behavior UNVERIFIED. Reports are created atomically
 and never overwrite existing files. Choose a new filename for another rehearsal.
-`backups/` is ignored by Git. No live mode or runtime unlock exists.
+`target/` is ignored by Git; rehearsal reports are disposable. No live mode or runtime unlock exists.
 
 ## Control evidence reconciliation
 

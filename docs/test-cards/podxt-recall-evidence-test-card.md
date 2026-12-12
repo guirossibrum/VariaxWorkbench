@@ -27,8 +27,8 @@ recorded by the probe are incoming observations.
    in the terminal. Replace the Linux example with the current coordinates.
 
    ```bash
-   mkdir -p backups
-   capture=$(mktemp -d backups/242-native-evidence.XXXXXXXX)
+   mkdir -p backups/evidence/issue-242
+   capture=$(mktemp -d backups/evidence/issue-242/native-evidence.XXXXXXXX)
    set -o pipefail
    git rev-parse HEAD > "$capture/revision"
    cargo run --offline --manifest-path tools/variax-probe/Cargo.toml \

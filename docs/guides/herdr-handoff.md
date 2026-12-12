@@ -21,7 +21,7 @@ For a setup and operating overview to share with other repositories, see
 
 Use Python 3.10 or newer on a Unix host with Git and Herdr. Store the JSON
 configuration and its state in a private local directory. For this project,
-`backups/herdr-handoff/` is ignored.
+`backups/evidence/general/herdr-handoff/` is ignored.
 
 Use `herdr agent list` to obtain each exact pane ID and its complete
 `agent_session` object. Keep the Gatekeeper in the repository's main checkout.

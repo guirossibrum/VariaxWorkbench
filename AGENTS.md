@@ -19,7 +19,7 @@ rules.
   worker that moves to a different job with `ac new_chat ROLE` and verifies
   the new session first. It transfers authority with `ac prepare handoff` and
   `ac accept handoff`, and keeps the Gatekeeper handoff snapshot under
-  `backups/` in step.
+  `backups/gatekeeper/` in step.
 - Lanes claim with `ac claim issue`, work in the AC-managed issue worktree,
   and submit the exact tested commit with `ac report work_result ISSUE --head
   SHA --comment URL`. They send blockers with `ac ask issue`.
@@ -58,7 +58,8 @@ GitHub issue.
    still equals the pinned base before pushing, then verify the integrated
    commit on `origin/master`.
 2. Preserve durable evidence and owner-requested outputs under the main
-   checkout's ignored `backups/`, and verify and report their new paths before
+   checkout's ignored `backups/evidence/issue-NNN/<topic>/`, and verify and report
+   their new paths before
    any cleanup. Follow the
    [worktree cleanup procedure](docs/parallel-work.md#worktree-cleanup-after-merge)
    for private evidence.
@@ -82,6 +83,13 @@ GitHub issue closure follows verified acceptance. Keep pending hardware tests,
 package acceptance, and later feedback on the issue while the completed lane
 moves on. All offline checks, hardware boundaries and publication rules
 below apply.
+
+The server-backed `backups/` holds only non-rebuildable, non-publishable
+originals, analysis, device data and evidence. Never store builds, packages,
+source copies, extracted output, downloadable tools or disposable logs there.
+Release packages belong in `target/packages/`; keep only the latest build.
+Do not use `git stash` or leave uncommitted work at the end of a cycle; commit
+work in progress to its issue branch.
 
 ## Release builds
 
@@ -348,6 +356,11 @@ or relax any hardware-access boundary.
 
 ## Review and merge (owner decision 2026-11-26)
 
+Follow the server backup and work hygiene rules in the merge checklist:
+keep only non-rebuildable private material in `backups/`, put the latest release
+packages in `target/packages/`, and commit WIP rather than stashing or leaving
+uncommitted changes at cycle end.
+
 Claude Code and Codex are the Gatekeepers and coordinate through AC as
 described in [AC coordination](#ac-coordination-owner-decision-2026-12-06).
 The older Agent Coordinator stays retired: do not use its receipts, CI
@@ -383,7 +396,8 @@ on `origin/master`, and the lane has left and no process is using the
 worktree, the Gatekeeper preserves its evidence and removes the managed
 worktree with `ac finish issue`. Remove any worktree outside AC with
 `git worktree remove` without force. Continue tracking pending acceptance on the issue. Move evidence and other durable local files into the
-main checkout's ignored `backups/` area and report their new paths. Discard
+main checkout's ignored `backups/evidence/issue-NNN/<topic>/` and report their
+new paths. Discard
 verified disposable build output and checkout-only scratch work. Shared build
 caches belong under the main checkout's ignored `target/shared-builds/`
 directory. Move an older borrowed cache only after its users have stopped and

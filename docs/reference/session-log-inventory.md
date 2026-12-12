@@ -644,8 +644,9 @@ and the release/profile requirements have their own status.
   queue drops records and the file has room. Spot-check that paths,
   device names or serials, tone names, free-form errors and raw payloads are
   absent from the log. Export is a snapshot, so its completion appears in
-  the live source after the copy. Preserve owner logs and package evidence
-  locally under ignored `backups/`. Record the accepted revision, result for
+  the live source after the copy. Record log findings and preserve non-rebuildable private evidence locally under
+  `backups/evidence/issue-NNN/<topic>/`; do not retain raw logs there once their
+  findings are recorded. Record the accepted revision, result for
   each OS/profile and any remaining criteria on #320 before closure.
 
 ### Lane 5 audit (#333)
