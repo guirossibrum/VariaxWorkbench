@@ -22,6 +22,16 @@ short=${revision:0:8}
 toolchain=1.99.1
 
 work_root=${VARIAX_RELEASE_WORK_DIR:?Use packaging/build-release.sh with --work-dir.}
+common_dir=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)
+export CARGO_TARGET_DIR="$(dirname -- "$common_dir")/target/shared-builds/release"
+cache_parent=$CARGO_TARGET_DIR
+while [[ ! -e "$cache_parent" && "$cache_parent" != / ]]; do cache_parent=$(dirname -- "$cache_parent"); done
+cache_source=$(findmnt -no SOURCE -T "$cache_parent")
+cache_fs=$(findmnt -no FSTYPE -T "$cache_parent")
+case "$cache_source/$cache_fs" in
+    *nvme1n1*|*/tmpfs) ;;
+    *) die "Release cache is on $cache_source (main SSD): $CARGO_TARGET_DIR" ;;
+esac
 mkdir -p "$output" "$work_root"
 output=$(cd "$output" && pwd -P)
 stage=$(mktemp -d "$output/.owner-pair-$short.XXXXXXXX")
@@ -74,7 +84,6 @@ REMOTE
 printf 'Building Linux Workbench and Rig Check from %s…\n' "$revision"
 (
     cd "$worktree"
-    export CARGO_TARGET_DIR="$work_root/linux-target"
     /bin/bash "$worker" "$revision" owner-usb "$linux"
 ) > "$work_root/linux-build.log" 2>&1 || {
     tail -60 "$work_root/linux-build.log" >&2
@@ -84,7 +93,7 @@ printf 'Building Linux Workbench and Rig Check from %s…\n' "$revision"
 printf 'Preparing exact source and locked Cargo dependencies for the Mac…\n'
 (
     cd "$worktree"
-    export RUSTUP_TOOLCHAIN="$toolchain" CARGO_TARGET_DIR="$work_root/linux-target"
+    export RUSTUP_TOOLCHAIN="$toolchain"
     cargo vendor --offline --locked "$work_root/vendor" > /dev/null 2>"$work_root/vendor.log"
 ) || { tail -40 "$work_root/vendor.log" >&2; die 'Cargo cache is missing locked dependencies.'; }
 (

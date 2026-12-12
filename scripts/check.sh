@@ -28,10 +28,10 @@ step() {
     local name=$1; shift
     if "$@" >"$log" 2>&1; then
         printf '%s: pass\n' "$name"
-        rg '^test result:' "$log" || true
+        grep -E '^test result:' "$log" || true
     else
         printf '%s: FAIL\n' "$name" >&2
-        rg '^    [^ ]|^test .* \.\.\. FAILED|^failures:' "$log" >&2 || true
+        grep -E '^    [^ ]|^test .* \.\.\. FAILED|^failures:' "$log" >&2 || true
         tail -40 "$log" >&2
         exit 1
     fi

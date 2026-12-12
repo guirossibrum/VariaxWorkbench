@@ -260,7 +260,8 @@ the direct USB route. Raw MIDI requires the wider `--device=all` override
 for a separate hardware test, or the native Linux package. Host
 inventory and other sandboxed routes remain untested on hardware.
 
-Local owner builds use `target/shared-builds/release-stage` for compile scratch;
+Local owner builds reuse `target/shared-builds/release` for Linux compilation
+and use `target/shared-builds/release-stage` for disposable inputs;
 pass `--work-dir DIR` to choose another Storage SSD or tmpfs location. The
 work directory must not exist and is removed when the build ends.
 The output directory receives the verified packages.
