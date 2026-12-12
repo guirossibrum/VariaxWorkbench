@@ -11,7 +11,7 @@ import compare_variax_handbook_custom as cmp
 ROOT = Path(__file__).resolve().parents[1]
 HANDBOOK = ROOT / "research" / "variax-300-handbook-custom.tsv"
 
-# Workbench program pairs from tests/variax_handbook_reference.rs, then the
+# Workbench program pairs from tests/integration/variax_handbook_reference.rs, then the
 # expanded-region slot indexes those programs use.
 PROGRAMS = (
     (4, 100),

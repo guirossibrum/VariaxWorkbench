@@ -80,7 +80,7 @@ temporary-file publication for saves.
 
 ## Offline reference checks
 
-`tests/editor_file_original.rs` contains opt-in tests. The Workbench check
+`tests/integration/editor_file_original.rs` contains opt-in tests. The Workbench check
 takes the extracted default model in `VARIAX_ORIGINAL_DEFAULT_MODEL` and the
 output from `InspectPreset` in `VARIAX_DEFAULT_JAVA_SUMMARY`. To verify that
 Java can open the Rust-generated default, supply a fresh
@@ -104,7 +104,7 @@ stored in-memory PARMs in place. The connected editor's pack substitution and
 merge are separate paths.
 
 The v1 inventory is pinned to `3ce92027699d8ac2c03815a6e43f28414d370739`
-(`tests/podxt_offline_cli.rs` blob `1982702209700c5329b55685c4a64c14b4ec6884`).
+(`tests/integration/podxt_offline_cli.rs` blob `1982702209700c5329b55685c4a64c14b4ec6884`).
 Eight distinct individual-tone edits cover one combined AMP, tempo, name and
 author edit, EQ reset with and without confirmation, a volume pedal edit,
 non-finite tempo, one pack-gated AMP choice and two unavailable parameter
@@ -136,7 +136,7 @@ absent output absent or an occupied output unchanged. These properties
 describe the Rust file-edit contract.
 
 ```sh
-cargo test --offline --locked --all-features --test podxt_offline_cli saved_tone_cli_edit_matrix -- --nocapture
+cargo test --offline --locked --all-features --test integration podxt_offline_cli::saved_tone_cli_edit_matrix -- --nocapture
 ```
 
 ### Original file-only comparison

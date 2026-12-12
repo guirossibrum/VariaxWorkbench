@@ -97,7 +97,7 @@ session-log coverage is tracked in
 
 ## GUI source guard
 
-`cargo test --offline --no-default-features --test gui_cli_parity` parses the
+`cargo test --offline --no-default-features --test integration gui_cli_parity::` parses the
 Rust source in `src/app`, `src/families/*/editor`, `src/rig_check/gui` and
 `src/tools`. It checks constructors and use sites for common actionable
 widgets, response activation, keyboard input, drag-and-drop and window

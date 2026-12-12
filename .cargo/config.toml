@@ -1,8 +1,8 @@
-# Routine development and test builds retain source locations for backtraces.
+# Routine development and test builds omit debug info to reduce build writes.
 [profile.dev]
-debug = "line-tables-only"
+debug = false
 
-# Opt in when a debugger needs types and local variables.
+# Use the debugging profile when a debugger needs symbols and local variables.
 [profile.debugging]
 inherits = "dev"
 debug = "full"
