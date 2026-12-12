@@ -55,13 +55,9 @@ Coordination runs through the host AC dispatcher (see
   `.worktrees/ac-managed/issue-<number>` on branch `ac/issue-<number>`,
   created from `origin/master`. Leave other agents' worktrees alone.
 - Rebase onto `origin/master` before delivering.
-- Run `cargo fmt --all -- --check`, `cargo clippy --offline --all-features
-  --all-targets -- -D warnings` and `cargo test --offline --all-features`, plus
-  the same Clippy and tests in `crates/line6-devices` and for
-  `tools/variax-probe` when they are touched. Report the test counts before and
-  after.
-- Check the GUI-only binary and test targets with
-  `RUSTFLAGS='-D warnings' cargo check --offline --no-default-features --features gui --all-targets`.
+- Run `scripts/check.sh full` once for delivery and report its test counts;
+  use `scripts/check.sh quick TEST_FILTER...` for focused checks while working.
+  Set `CARGO_TARGET_DIR` to the lane cache before invoking the script.
 - Commit locally with focused commits. **No push and no PR.** Post the
   completed report on the issue and submit the exact tested commit with
   `ac report work_result ISSUE --head SHA --comment URL`. A Gatekeeper
@@ -246,10 +242,9 @@ Reuse the lane cache across issues. Never copy a repository, worktree or cache,
 or build into another issue worktree. Operations reviewers read code rather
 than rebuild when the lane's reported checks suffice.
 
-While working, use `cargo check` or `cargo clippy -p <crate>` for changed
-crates and focused tests (`cargo test -p <crate> <filter>`). Run the full
-`--all-features --all-targets` test and Clippy suite once at the end. Build
-Darwin/Windows targets and release profiles only when the issue requires them.
+Use `scripts/check.sh quick TEST_FILTER...` while working and
+`scripts/check.sh full` once per delivery. Build Darwin/Windows targets and
+release profiles only when the issue requires them.
 Do not run `cargo clean` or delete a shared cache to fix a build without saying
 so first; do not rebuild just to reread output.
 
@@ -260,12 +255,9 @@ files in `/tmp` and delete them when done. Never put full builds or repository
 copies there. Search with `rg` or `git grep` and read only what is needed; do
 not scan `target/`, `backups/` or `vendor/` unless the task requires it.
 
-Routine development and test builds use line-table debug information for
-source locations in backtraces. Use `cargo build --profile debugging` or
-`cargo test --profile debugging` for a debugger that needs full symbols.
-Gatekeeper merge checks use `target/shared-builds/gatekeeper` with
-`CARGO_INCREMENTAL=0`. Machine-wide `~/.cargo/config.toml` disables incremental
-compilation and dependency debug info. Keep hardware-test executables and required reports in an
+Routine development and test builds omit debug information; the debugging
+profile provides full symbols. Gatekeeper checks use the `gatekeeper` cache.
+Keep hardware-test executables and required reports in an
 `target/packages/` (latest build only); keep non-rebuildable private records under
 `backups/evidence/issue-NNN/<topic>/`. Check for active Cargo
 jobs before clearing any cache.

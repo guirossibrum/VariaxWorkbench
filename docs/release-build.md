@@ -259,3 +259,8 @@ The Linux PODxt ALSA raw-MIDI path also needs `/dev/snd`. The USB grant covers
 the direct USB route. Raw MIDI requires the wider `--device=all` override
 for a separate hardware test, or the native Linux package. Host
 inventory and other sandboxed routes remain untested on hardware.
+
+Local owner builds use `target/shared-builds/release-stage` for compile scratch;
+pass `--work-dir DIR` to choose another Storage SSD or tmpfs location. The
+work directory must not exist and is removed when the build ends.
+The output directory receives the verified packages.

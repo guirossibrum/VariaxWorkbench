@@ -6,10 +6,10 @@ die() { printf '%s\n' "$*" >&2; exit 1; }
 usage() {
     cat <<'USAGE'
 Usage: packaging/build-release.sh [--revision COMMIT] [--alpha-number N]
-       packaging/build-release.sh --owner-delivery [--revision COMMIT] [--mac-host HOST] [--output DIR]
-       packaging/build-release.sh --owner-delivery-hosted [--revision COMMIT] [--mac-host HOST] [--output DIR]
+       packaging/build-release.sh --owner-delivery [--revision COMMIT] [--mac-host HOST] [--output DIR] [--work-dir DIR]
+       packaging/build-release.sh --owner-delivery-hosted [--revision COMMIT] [--mac-host HOST] [--output DIR] [--work-dir DIR]
        packaging/build-release.sh --retry-owner-dmg DIR [--mac-host HOST]
-       packaging/build-release.sh --owner-usb [--revision COMMIT] [--mac-host HOST] [--output DIR]
+       packaging/build-release.sh --owner-usb [--revision COMMIT] [--mac-host HOST] [--output DIR] [--work-dir DIR]
        packaging/build-release.sh --flatpak [--flatpak-profile public|owner] [--revision COMMIT] [--output DIR]
 
 The default builds one offline Linux, macOS and Windows release set on native
@@ -70,6 +70,7 @@ mode=hosted
 alpha_number=
 mac_host=
 output=
+work_dir=
 retry_directory=
 flatpak_profile=
 while (( $# )); do
@@ -85,13 +86,14 @@ while (( $# )); do
             mode=retry-owner-dmg
             retry_directory=$2
             shift 2 ;;
-        --revision|--alpha-number|--mac-host|--output|--flatpak-profile)
+        --revision|--alpha-number|--mac-host|--output|--work-dir|--flatpak-profile)
             (( $# >= 2 )) && [[ -n "$2" && "$2" != --* ]] || die "Missing value for $1"
             case "$1" in
                 --revision) revision_ref=$2 ;;
                 --alpha-number) alpha_number=$2 ;;
                 --mac-host) mac_host=$2 ;;
                 --output) output=$2 ;;
+                --work-dir) work_dir=$2 ;;
                 --flatpak-profile) flatpak_profile=$2 ;;
             esac
             shift 2 ;;
@@ -110,7 +112,7 @@ else
 fi
 
 if [[ "$mode" == retry-owner-dmg ]]; then
-    [[ -z "$revision_ref" && -z "$alpha_number" && -z "$output" ]] ||
+    [[ -z "$revision_ref" && -z "$alpha_number" && -z "$output" && -z "$work_dir" ]] ||
         die '--retry-owner-dmg accepts only the saved local set and an optional --mac-host.'
     retry_directory=$(cd -- "$retry_directory" && pwd -P)
     revision=$(<"$retry_directory/REVISION")
@@ -126,7 +128,7 @@ fi
 if [[ "$mode" != hosted ]]; then
     [[ -z "$alpha_number" ]] || die 'Private USB packages cannot be published by this command.'
 else
-    [[ -z "$mac_host" && -z "$output" ]] || die '--mac-host and --output apply to the owner modes.'
+    [[ -z "$mac_host" && -z "$output" && -z "$work_dir" ]] || die '--mac-host and --output apply to the owner modes.'
     [[ -z "$alpha_number" || "$alpha_number" =~ ^[1-9][0-9]*$ ]] || die 'Supply a positive alpha number.'
 fi
 
@@ -143,11 +145,26 @@ if [[ "$mode" != hosted ]]; then
     output=${output:-$repo/target/packages}
     [[ "$output" == /* ]] || output="$PWD/$output"
     if [[ "$mode" == flatpak ]]; then
+        [[ -z "$work_dir" ]] || die "--work-dir does not apply to --flatpak."
         exec python3 "$scripts/flatpak/build.py" "$repo" "$revision" "$number" "$flatpak_profile" "$output"
     fi
+    common_dir=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)
+    work_dir=${work_dir:-$(dirname -- "$common_dir")/target/shared-builds/release-stage}
+    [[ "$work_dir" == /* ]] || work_dir="$PWD/$work_dir"
+    parent=$work_dir
+    while [[ ! -e "$parent" && "$parent" != / ]]; do parent=$(dirname -- "$parent"); done
+    src=$(findmnt -no SOURCE -T "$parent")
+    fs=$(findmnt -no FSTYPE -T "$parent")
+    case "$src/$fs" in *nvme1n1*|*/tmpfs) ;; *) die "Release work directory is on $src (main SSD): $work_dir" ;; esac
+    [[ ! -e "$work_dir" && ! -L "$work_dir" ]] || die "Release work directory already exists: $work_dir"
+    mkdir -p "$(dirname -- "$work_dir")"
+    mkdir "$work_dir"
+    trap 'rm -rf -- "$work_dir"' EXIT
+    export VARIAX_RELEASE_WORK_DIR="$work_dir"
     mac_host=${mac_host:-guilhermes-macbook-pro-1}
     if [[ "$mode" == owner-usb ]]; then
-        exec /bin/bash "$scripts/build-private-owner-usb.sh" "$revision" "$mac_host" "$output" "$number"
+        /bin/bash "$scripts/build-private-owner-usb.sh" "$revision" "$mac_host" "$output" "$number"
+        exit
     fi
     [[ "$(uname -s)" == Linux ]] || die 'Start the combined owner delivery from Linux.'
 fi
@@ -184,13 +201,13 @@ fi
 umask 077
 mkdir -p "$output"
 stage=$(mktemp -d "$output/.owner-delivery.XXXXXXXX")
-trap 'rm -rf -- "$stage"' EXIT
+trap 'rm -rf -- "$stage" "$work_dir"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 export VARIAX_BUILD_NUMBER=$number
 if [[ "$mode" == owner-delivery ]]; then
     cd "$repo"
-    python3 "$scripts/build-windows-gnu.py" "$revision" "$stage/windows"
+    CARGO_TARGET_DIR="$work_dir/windows-target" python3 "$scripts/build-windows-gnu.py" "$revision" "$stage/windows"
     manifest_mode=(--local-owner-delivery --print-owner-dmg-digest)
 else
     gh run download "$run_id" --name "release-set-$revision" --dir "$stage/hosted"

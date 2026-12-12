@@ -21,11 +21,12 @@ ssh_options=(-o BatchMode=yes -o ConnectTimeout=10)
 short=${revision:0:8}
 toolchain=1.99.1
 
-mkdir -p "$output" "$repo/.worktrees" "$repo/target/shared-builds/owner-pair"
+work_root=${VARIAX_RELEASE_WORK_DIR:?Use packaging/build-release.sh with --work-dir.}
+mkdir -p "$output" "$work_root"
 output=$(cd "$output" && pwd -P)
 stage=$(mktemp -d "$output/.owner-pair-$short.XXXXXXXX")
 build_id=${stage##*.}
-worktree="$repo/.worktrees/owner-pair-$short-$build_id"
+worktree="$work_root/source"
 remote=
 cleanup() {
     local status=$?
@@ -54,7 +55,7 @@ pair_name="variax-workbench-$version-linux-macos-$short-$build_id"
 release="$output/$pair_name"
 linux="$stage/pair/linux"
 macos="$stage/pair/macos"
-mkdir -p "$linux" "$macos" "$stage/inputs"
+mkdir -p "$linux" "$macos" "$work_root/inputs"
 
 remote=$(ssh "${ssh_options[@]}" "$mac_host" /bin/bash -s -- "${stage_only:-deliver}" <<'REMOTE'
 set -euo pipefail
@@ -73,33 +74,33 @@ REMOTE
 printf 'Building Linux Workbench and Rig Check from %s…\n' "$revision"
 (
     cd "$worktree"
-    export CARGO_TARGET_DIR="$repo/target/shared-builds/owner-pair"
+    export CARGO_TARGET_DIR="$work_root/linux-target"
     /bin/bash "$worker" "$revision" owner-usb "$linux"
-) > "$stage/pair/linux-build.log" 2>&1 || {
-    tail -60 "$stage/pair/linux-build.log" >&2
+) > "$work_root/linux-build.log" 2>&1 || {
+    tail -60 "$work_root/linux-build.log" >&2
     die 'Linux build failed.'
 }
 
 printf 'Preparing exact source and locked Cargo dependencies for the Mac…\n'
 (
     cd "$worktree"
-    export RUSTUP_TOOLCHAIN="$toolchain"
-    cargo vendor --offline --locked "$stage/inputs/vendor" > /dev/null 2>"$stage/vendor.log"
-) || { tail -40 "$stage/vendor.log" >&2; die 'Cargo cache is missing locked dependencies.'; }
+    export RUSTUP_TOOLCHAIN="$toolchain" CARGO_TARGET_DIR="$work_root/linux-target"
+    cargo vendor --offline --locked "$work_root/vendor" > /dev/null 2>"$work_root/vendor.log"
+) || { tail -40 "$work_root/vendor.log" >&2; die 'Cargo cache is missing locked dependencies.'; }
 (
-    cd "$stage/inputs"
+    cd "$work_root/inputs"
     git -C "$worktree" rev-list --objects --no-object-names --no-walk "$revision" |
         git -C "$worktree" pack-objects --stdout > source.pack
     git -C "$worktree" rev-parse 'HEAD^{tree}' > TREE
-    tar -czf vendor.tar.gz vendor
+    tar -czf vendor.tar.gz -C "$work_root" vendor
     printf '%s\n' "$revision" > REVISION
     sha256sum source.pack vendor.tar.gz TREE REVISION > INPUT-SHA256SUMS
 )
-scp "${ssh_options[@]}" "$stage/inputs/"{source.pack,vendor.tar.gz,TREE,REVISION,INPUT-SHA256SUMS} "$mac_host:$remote/"
+scp "${ssh_options[@]}" "$work_root/inputs/"{source.pack,vendor.tar.gz,TREE,REVISION,INPUT-SHA256SUMS} "$mac_host:$remote/"
 
 printf 'Building and verifying the universal macOS DMG on %s…\n' "$mac_host"
 ssh "${ssh_options[@]}" "$mac_host" /bin/bash -s -- "$remote" "$toolchain" "$revision" "$version" "$VARIAX_BUILD_NUMBER" \
-    > "$stage/pair/macos-build.log" 2>&1 <<'REMOTE' || {
+    > "$work_root/macos-build.log" 2>&1 <<'REMOTE' || {
 set -euo pipefail
 umask 077
 cd "$1"
@@ -153,7 +154,7 @@ cp "${packages[0]}/Variax Workbench - Owner USB.dmg" owner.dmg
 hdiutil verify owner.dmg
 shasum -a 256 owner.dmg > DMG.sha256
 REMOTE
-    tail -60 "$stage/pair/macos-build.log" >&2
+    tail -60 "$work_root/macos-build.log" >&2
     die 'macOS build or package verification failed.'
 }
 scp "${ssh_options[@]}" "$mac_host:$remote/owner.dmg" "$mac_host:$remote/verification.txt" \

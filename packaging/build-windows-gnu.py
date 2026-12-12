@@ -5,6 +5,7 @@ import fcntl
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -54,7 +55,7 @@ def build(revision, build_number, output):
     )
     env.pop("CARGO_ENCODED_RUSTFLAGS", None)
 
-    with TemporaryDirectory(prefix=".windows-gnu-", dir=output.parent) as work:
+    with TemporaryDirectory(prefix=".windows-gnu-", dir=os.environ.get("VARIAX_RELEASE_WORK_DIR", output.parent)) as work:
         scratch = Path(work)
         source = scratch / "source"
         source.mkdir()
@@ -98,7 +99,7 @@ def build(revision, build_number, output):
             stage, "windows", revision, build_number, local_windows=True,
         ))
         # The release driver supplies a fresh destination in its private staging directory.
-        stage.rename(output)
+        shutil.move(str(stage), str(output))
 
 
 def main():

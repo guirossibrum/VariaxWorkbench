@@ -1,3 +1,6 @@
+[build]
+incremental = false
+
 # Routine development and test builds omit debug info to reduce build writes.
 [profile.dev]
 debug = false
