@@ -111,8 +111,8 @@ failed edits and non-overwriting saves check the selected bank and model,
 dirty state, history, and the applicable source and destination bytes.
 
 ```sh
-cargo test --offline --locked --test bank_document \
-  bank_and_collection_matrices_each_expand_fivefold -- --nocapture
+cargo test --offline --locked --test integration \
+  bank_document::bank_and_collection_matrices_each_expand_fivefold -- --nocapture
 ```
 
 The bounded reference uses Workbench 1.75's `L6PatchUtils.LoadPatchObject`.
@@ -127,8 +127,8 @@ path. Rust Save Copy has its own atomic non-overwriting contract.
 With the local Workbench JDK and JAR variables from the VWM check below, run:
 
 ```sh
-cargo test --offline --locked --test bank_document \
-  bank_and_collection_match_bounded_original_workbench_read_and_save \
+cargo test --offline --locked --test integration \
+  bank_document::bank_and_collection_match_bounded_original_workbench_read_and_save \
   -- --ignored --nocapture
 ```
 
@@ -144,7 +144,7 @@ the preservation, rejected edit and Save Copy expectations.
 The #33 matrix applies to individual legacy Variax `FORM/L6PA`, `L6FS` and
 `L6AS` synthetic files. Its version 1 baseline has 4,432 distinct parser
 inputs: the 333 historical structural truncation and oversized-field cases,
-the 4,096 inputs from `tests/malformed.rs` using xorshift64 seed `0x600`, and
+the 4,096 inputs from `tests/integration/malformed.rs` using xorshift64 seed `0x600`, and
 three complete synthetic controls. The historical smoke test expects the
 parser to return without panicking. The manifest records its current accepted
 and rejected counts separately from expected results for the new inputs.
@@ -160,8 +160,8 @@ notes read) and exact bytes. The manifest hashes the sorted identities as an
 operation byte, big-endian 64-bit input length and input bytes per case.
 
 ```sh
-cargo test --offline --locked --test vwm_file_coverage \
-  vwm_file_matrix_reaches_fivefold_distinct_inputs -- --nocapture
+cargo test --offline --locked --test integration \
+  vwm_file_coverage::vwm_file_matrix_reaches_fivefold_distinct_inputs -- --nocapture
 ```
 
 The version 1 baseline digest is
@@ -175,8 +175,8 @@ and its reader only. Set `VARIAX_WORKBENCH_JDK` to the local JDK's `bin`
 directory and `VARIAX_WORKBENCH_JAR` to the extracted original JAR.
 
 ```sh
-cargo test --offline --locked --test vwm_file_coverage \
-  vwm_file_matrix_matches_original_read_scope -- --ignored --nocapture
+cargo test --offline --locked --test integration \
+  vwm_file_coverage::vwm_file_matrix_matches_original_read_scope -- --ignored --nocapture
 ```
 
 Of 24 bounded synthetic files, nine matched exactly on the reported name,

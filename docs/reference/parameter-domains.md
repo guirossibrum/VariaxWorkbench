@@ -84,7 +84,7 @@ by the body rules above.
 
 ## Offline verification
 
-`tests/edit_domains.rs` covers all 34 known scalar parameters: accepted endpoints
+`tests/integration/edit_domains.rs` covers all 34 known scalar parameters: accepted endpoints
 and all electrical choices, adjacent out-of-range floats, NaN/infinities, invalid
 integers and type mismatches. It checks rejected edits preserve bytes and undo/
 redo state, dormant-data restoration across body changes, invalid model choices,

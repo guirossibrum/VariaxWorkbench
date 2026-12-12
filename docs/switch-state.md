@@ -3,7 +3,7 @@
 Generated from Rust source. Regenerate from the repository root with
 
 ```sh
-VARIAX_REGENERATE_SWITCH_STATE=1 cargo test --offline --all-features --test switch_state
+VARIAX_REGENERATE_SWITCH_STATE=1 cargo test --offline --all-features --test integration switch_state::
 ```
 
 Each row gives the state of one switch. An open switch leaves any other

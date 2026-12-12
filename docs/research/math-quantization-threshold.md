@@ -110,8 +110,8 @@ See [native startup](native-runtime.md) and [PE32 controls](factory-program-wind
 
 The vendor-free regression reopens the edited synthetic preset and checks the
 four target words plus the complete packed-word difference between neighbors.
-Run `cargo test --offline --no-default-features --test host_render` and
-`cargo test --offline --no-default-features --features portable-math --test host_render`.
+Run `cargo test --offline --no-default-features --test integration host_render::` and
+`cargo test --offline --no-default-features --features portable-math --test integration host_render::`.
 The original-instruction replay uses the existing `CoefficientOracle`,
 `WindowsCoefficientOracle` and `VerifyHostPipeline` with the four fields
 above. The assignment's ignored evidence directory holds the local replay

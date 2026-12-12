@@ -275,7 +275,7 @@ Rust renderer matches the original Workbench 1.75 engine byte for byte on all
 60 factory programs ([factory program parity](docs/research/factory-program-parity.md)), and
 that match is the bar for every change to bodies, pickups, tuning or the
 math. Run the factory parity and host render tests
-([`tests/host_render.rs`](tests/host_render.rs)) for any renderer or model
+([`tests/integration/host_render.rs`](tests/integration/host_render.rs)) for any renderer or model
 change. A change that moves one byte of output is a sound change and needs
 the project owner's decision, however small.
 
@@ -313,11 +313,11 @@ them and never weakens them.
   asserts the same writes, or today's documented difference.
 - **Sound is compared to the byte.** Renderer, model or math changes keep the
   factory parity and host render tests exact, and the randomised math profile
-  test ([`tests/randomized_math_profiles.rs`](tests/randomized_math_profiles.rs))
+  test ([`tests/integration/randomized_math_profiles.rs`](tests/integration/randomized_math_profiles.rs))
   green.
 - **Screens are measured.** Layout changes assert widget positions at the
   supported window sizes, in every tab they appear in. New controls update
-  the GUI and CLI parity list ([`tests/gui_cli_parity.rs`](tests/gui_cli_parity.rs)).
+  the GUI and CLI parity list ([`tests/integration/gui_cli_parity.rs`](tests/integration/gui_cli_parity.rs)).
 - **Files round-trip.** Format changes read and write test files and compare
   them byte for byte. Fixtures are generated or self-made; vendor files are
   never committed (rule 10).

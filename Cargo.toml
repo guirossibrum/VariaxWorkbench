@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "variax-workbench"
 version = "0.9.0"
 edition = "2024"
@@ -115,3 +116,7 @@ proc-macro2 = { version = "=1.0.107", features = ["span-locations"] }
 # `x11` only gives winit a Linux backend in core-only test builds (X11 is loaded
 # at run time, so no system library is needed to build); it is a no-op elsewhere.
 eframe = { version = "=0.33.3", default-features = false, features = ["x11", "__screenshot"] }
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"

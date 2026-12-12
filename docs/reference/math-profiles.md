@@ -240,9 +240,9 @@ file requires about 328 MB.
 comparison_dir=$(mktemp -d)
 export VARIAX_RANDOM_MATH_REFERENCE="$comparison_dir/host-programs.bin"
 cargo test --offline --locked --release --no-default-features \
-  --test randomized_math_profiles -- --ignored --nocapture
+  --test integration randomized_math_profiles:: -- --ignored --nocapture
 cargo test --offline --locked --release --no-default-features --features pinned-math \
-  --test randomized_math_profiles -- --ignored --nocapture
+  --test integration randomized_math_profiles:: -- --ignored --nocapture
 rm -f "$VARIAX_RANDOM_MATH_REFERENCE"
 rmdir "$comparison_dir"
 ```

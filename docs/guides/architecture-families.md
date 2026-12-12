@@ -106,7 +106,7 @@ Current Device Check shell code lives in
 | `rig.rs`, `rig/{backend,capability,model,registry,session,tests}.rs` | Existing offline `rig/` compatibility API. Family file calls delegate to family-owned implementations without changing the static capability matrix as part of this work. |
 | `hardware_gates.rs`, `simulation/*` | Existing gate definitions and offline receiver simulator, including the test-only `simulation/write_transcript.rs` Workbench replay. The discovery simulator is a separate source for the shell. |
 
-The `tests/*.rs` integration contracts and `tests/fixtures/**` stay at their
+The `tests/integration/*.rs` integration contracts and `tests/fixtures/**` stay at their
 existing paths. Unit tests follow their owning code. Cross-panel regressions
 stay with the shell integration tests. Standalone `tools/**`, build/packaging
 files, documentation and local ignored research inputs retain their current
