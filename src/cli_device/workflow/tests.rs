@@ -444,6 +444,44 @@ fn passive_list_distinguishes_usb_observation_from_a_possible_guitar() {
     assert_eq!(json["units"][1]["operations"], serde_json::json!([]));
 }
 
+fn expected_bridge_route(profile: ProductProfile) -> &'static str {
+    route_label(declared_route(profile, false))
+}
+
+fn route_fixture(fixture: &str) -> String {
+    fixture
+        .replace(
+            route_label(RouteClass::LinuxPodxtRawMidi),
+            expected_bridge_route(ProductProfile::PodxtLive),
+        )
+        .replace(
+            route_label(RouteClass::LinuxVariaxViaPodxtUsb),
+            expected_bridge_route(ProductProfile::Variax600),
+        )
+}
+
+#[test]
+fn windows_variax_usb_interface_has_its_own_name_and_scoped_capabilities() {
+    use line6_devices::session::{LibraryRefreshMode, LibrarySyncMode, VariaxFollowMode};
+
+    let route = RouteClass::WindowsVariaxUsbInterface;
+    assert_eq!(
+        route_label(route),
+        "Windows Variax USB Interface through WinUSB (hardware untested)"
+    );
+    let caps = route.capabilities();
+    assert!(caps.working_buffer_read);
+    assert_eq!(caps.library_sync, Some(LibrarySyncMode::Scoped));
+    assert_eq!(
+        caps.variax_library_refresh,
+        Some(LibraryRefreshMode::VerifiedAttachment)
+    );
+    assert_eq!(caps.variax_follow, VariaxFollowMode::Open);
+    assert!(caps.workbench_hd.is_some());
+    assert_eq!(caps.podxt_midi, None);
+    assert!(!caps.kernel_driver_recovery);
+}
+
 #[test]
 fn verified_status_reports_both_routes_and_checked_releases() {
     let fake = Fake::default();
@@ -459,7 +497,14 @@ fn verified_status_reports_both_routes_and_checked_releases() {
             .iter()
             .all(|unit| unit.state == State::Verified)
     );
-    assert_ne!(result.units[0].route, result.units[1].route);
+    assert_eq!(
+        result.units[0].route,
+        expected_bridge_route(ProductProfile::PodxtLive)
+    );
+    assert_eq!(
+        result.units[1].route,
+        expected_bridge_route(ProductProfile::Variax600)
+    );
     assert!(result.units[1].operations.contains(&"device status"));
 }
 
@@ -853,20 +898,10 @@ fn device_json_payloads_match_schema_one() {
         })
         .collect::<std::collections::BTreeMap<_, _>>();
     let fixture = include_str!("../../../tests/fixtures/cli-json/devices-v1.json");
-    let expected = if cfg!(target_os = "macos") {
-        fixture
-            .replace(
-                "Linux ALSA raw MIDI via PODxt Live USB",
-                "macOS USB interface 0",
-            )
-            .replace(
-                "Linux USB interface 1 via PODxt Live",
-                "macOS USB interface 1 via PODxt Live",
-            )
-    } else {
-        fixture.to_owned()
-    };
-    assert_eq!(actual, serde_json::from_str(&expected).unwrap());
+    assert_eq!(
+        actual,
+        serde_json::from_str(&route_fixture(fixture)).unwrap()
+    );
 }
 
 #[test]

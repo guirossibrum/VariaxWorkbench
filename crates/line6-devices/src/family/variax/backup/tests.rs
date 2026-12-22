@@ -674,5 +674,8 @@ fn closed_variax_500_profile_refuses_full_backup_after_identity_only() {
         panic!("the closed profile must refuse the full backup");
     };
     session.link.assert_finished();
-    assert!(error.contains("requires Variax 300/600 firmware 3.10"), "{error}");
+    assert!(
+        error.contains("requires Variax 300/600 firmware 3.10"),
+        "{error}"
+    );
 }

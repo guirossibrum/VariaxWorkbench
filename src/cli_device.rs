@@ -920,14 +920,13 @@ const DECLARED_ROUTES: [RouteClass; 3] = [
     RouteClass::MacPodxtInterrupt,
     RouteClass::MacVariaxViaPodxtUsb,
 ];
-// Tests keep the shared route table: their fixtures name the Linux routes.
-#[cfg(all(target_os = "windows", not(test)))]
+#[cfg(target_os = "windows")]
 const DECLARED_ROUTES: [RouteClass; 3] = [
     RouteClass::WindowsVariaxUsbInterface,
     RouteClass::Unspecified,
     RouteClass::Unspecified,
 ];
-#[cfg(not(any(target_os = "macos", all(target_os = "windows", not(test)))))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const DECLARED_ROUTES: [RouteClass; 3] = [
     RouteClass::LinuxVariaxUsbInterface,
     RouteClass::LinuxPodxtRawMidi,
@@ -945,6 +944,21 @@ fn declared_route(profile: ProductProfile, standalone: bool) -> RouteClass {
     }
 }
 
+fn route_label(route: RouteClass) -> &'static str {
+    match route {
+        RouteClass::MacVariaxUsbInterface => "macOS Variax USB Interface (hardware untested)",
+        RouteClass::LinuxVariaxUsbInterface => "Linux Variax USB Interface (hardware untested)",
+        RouteClass::WindowsVariaxUsbInterface => {
+            "Windows Variax USB Interface through WinUSB (hardware untested)"
+        }
+        RouteClass::Unspecified => "no route on this system",
+        RouteClass::MacPodxtInterrupt => "macOS USB interface 0",
+        RouteClass::MacVariaxViaPodxtUsb => "macOS USB interface 1 via PODxt Live",
+        RouteClass::LinuxPodxtRawMidi => "Linux ALSA raw MIDI via PODxt Live USB",
+        _ => "Linux USB interface 1 via PODxt Live",
+    }
+}
+
 impl Bridge {
     fn report(&self, profile: ProductProfile) -> UnitReport {
         let family = family_id(profile.family());
@@ -958,22 +972,7 @@ impl Bridge {
                 "Variax 300/600"
             },
             firmware: None,
-            route: match declared_route(profile, self.standalone_variax) {
-                RouteClass::MacVariaxUsbInterface => {
-                    "macOS Variax USB Interface (hardware untested)"
-                }
-                RouteClass::LinuxVariaxUsbInterface => {
-                    "Linux Variax USB Interface (hardware untested)"
-                }
-                RouteClass::WindowsVariaxUsbInterface => {
-                    "Windows Variax USB Interface through WinUSB (hardware untested)"
-                }
-                RouteClass::Unspecified => "no route on this system",
-                RouteClass::MacPodxtInterrupt => "macOS USB interface 0",
-                RouteClass::MacVariaxViaPodxtUsb => "macOS USB interface 1 via PODxt Live",
-                RouteClass::LinuxPodxtRawMidi => "Linux ALSA raw MIDI via PODxt Live USB",
-                _ => "Linux USB interface 1 via PODxt Live",
-            },
+            route: route_label(declared_route(profile, self.standalone_variax)),
             state: if pod {
                 State::Observed
             } else {

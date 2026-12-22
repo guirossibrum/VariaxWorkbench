@@ -75,7 +75,11 @@ fn check_platform() -> Result<(), String> {
     if cfg!(test) {
         return Err("Test builds do not enumerate or open USB devices.".into());
     }
-    if !cfg!(any(target_os = "linux", target_os = "macos", target_os = "windows")) {
+    if !cfg!(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "windows"
+    )) {
         return Err("The Variax USB Interface route requires Linux, macOS or Windows.".into());
     }
     Ok(())

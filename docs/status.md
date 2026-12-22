@@ -31,6 +31,7 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- Windows standalone Variax USB Interface through WinUSB and the Variax 500 read-only profile are implemented behind compile-time controls. Offline coverage pins the Windows route label and scoped capabilities and tests read-only profile admission with synthetic identities. Native Windows 11 verification with the interface and a Variax 500 remains pending. [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262) · [#639](https://github.com/guirossibrum/VariaxWorkbench/pull/639) · [Switch state](switch-state.md)
 - Editor Save As, New Variax file and Variax Save model as support confirmed atomic replacement of eligible models and presets. Libraries require a new destination. Offline fixtures cover cancellation, custom-named backup refusal, failed writes and the CLI `--replace` flag. Native macOS and Windows dialog checks are pending ([#633](https://github.com/guirossibrum/VariaxWorkbench/issues/633)).
 - Startup waits for all connection cards to finish before opening an editor. Fake Linux and macOS route profiles verify that the Variax card publishes progress and completion after the PODxt finishes. Timed identity checks defer during a companion library sweep. The owner's macOS retest is pending ([#635](https://github.com/guirossibrum/VariaxWorkbench/issues/635)).
 
