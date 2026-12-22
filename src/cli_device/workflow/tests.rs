@@ -912,3 +912,64 @@ fn standalone_variax_is_listed_once_and_explicit_selection_never_checks_a_podxt(
     assert_eq!(crate::cli_device::bridge_for(&mixed, 1).id, "8-3");
     assert!(select_units(Some(DeviceFamily::VariaxWorkbench), None, &units).is_err());
 }
+
+#[test]
+fn variax_500_read_only_profile_admits_reads_but_not_other_actions() {
+    use line6_devices::{family::Family, identity::Identity};
+    let variax_500 = Identity {
+        manufacturer: [0x00, 0x01, 0x0c],
+        family: 7,
+        member: 0,
+        version: *b"0310",
+    };
+    let closed = Evidence::from_identity_with(&variax_500, Family::Variax, false);
+    assert!(!closed.read_only);
+    assert!(admitted_for_read(closed).notice.is_some());
+
+    let open = Evidence::from_identity_with(&variax_500, Family::Variax, true);
+    assert!(open.read_only && open.notice.is_some());
+    let admitted = admitted_for_read(open);
+    assert!(admitted.notice.is_none());
+    assert_eq!(
+        admitted.firmware.as_deref(),
+        Some("3.10 (read-only test profile)")
+    );
+
+    let other = Identity {
+        member: 1,
+        ..variax_500.clone()
+    };
+    let other = Evidence::from_identity_with(&other, Family::Variax, true);
+    assert!(!other.read_only);
+    assert!(admitted_for_read(other).notice.is_some());
+
+    let podxt = Identity {
+        family: 3,
+        member: 0,
+        ..variax_500
+    };
+    assert!(!Evidence::from_identity_with(&podxt, Family::Podxt, true).read_only);
+}
+
+#[test]
+fn variax_500_backup_report_publishes_the_read_only_identity() {
+    use line6_devices::{family::Family, identity::Identity};
+    // The #262 Windows run on 2026-12-22 read all 60 programs, then the
+    // backup report refused the profile: it must publish as a read.
+    let variax_500 = Identity {
+        manufacturer: [0x00, 0x01, 0x0c],
+        family: 7,
+        member: 0,
+        version: *b"0310",
+    };
+    let mut row = fixture().remove(0).report(ProductProfile::Variax600);
+    let open = Evidence::from_identity_with(&variax_500, Family::Variax, true);
+    assert!(publish_read_identity(&mut row, open, None).is_ok());
+    assert_eq!(
+        row.firmware.as_deref(),
+        Some("3.10 (read-only test profile)")
+    );
+    let closed = Evidence::from_identity_with(&variax_500, Family::Variax, false);
+    let refused = publish_read_identity(&mut row, closed, None).unwrap_err();
+    assert_eq!(refused.state, State::Unverified);
+}

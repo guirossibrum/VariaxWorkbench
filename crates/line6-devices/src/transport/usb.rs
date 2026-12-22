@@ -281,7 +281,20 @@ impl<Rig> UsbInterfaceLink<Rig> {
                 macos::check_interfaces(|number| self.handle.kernel_driver_active(number))
             }
         })?;
-        #[cfg(not(target_os = "macos"))]
+        // WinUSB has no kernel driver to detach: libusb can only open the
+        // device when WinUSB is its function driver. Only the standalone
+        // Variax USB Interface is offered on this route.
+        #[cfg(target_os = "windows")]
+        observe_usb(self.route, Boundary::UsbDriverCheck, || {
+            if self.route.is_variax_usb_interface() {
+                Ok(())
+            } else {
+                Err(String::from(
+                    "Only the Variax USB Interface is supported through WinUSB on Windows.",
+                ))
+            }
+        })?;
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             let interface = self.spec.interface;
             let driver_active = observe_usb(self.route, Boundary::UsbDriverCheck, || {
@@ -348,7 +361,21 @@ impl<Rig> UsbInterfaceLink<Rig> {
             },
         )?;
         settle_macos_claim(self.route, std::thread::sleep);
+        #[cfg(target_os = "windows")]
+        self.reset_winusb_pipes();
         Ok(())
+    }
+
+    /// WinUSB keeps each pipe's data toggle across a release and a later
+    /// claim, while the interface returns to its first state: the second
+    /// session then reads nothing until the cable is replugged (#262 Windows
+    /// run, 2026-12-22). Resetting both pipes clears the toggle and any stale
+    /// transfer. A failure is reported by the next exchange, so it is ignored.
+    #[cfg(target_os = "windows")]
+    fn reset_winusb_pipes(&self) {
+        for endpoint in [self.spec.endpoint_in, self.spec.endpoint_out] {
+            let _ = self.handle.clear_halt(endpoint);
+        }
     }
 
     /// Bus and port path of the USB handle used for this capture.

@@ -8,30 +8,41 @@
 use crate::PresetMetadata;
 use crate::firmware_notice::FirmwareNotice;
 use crate::hardware_gates::{self, Gate};
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(
+    not(test),
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
 use crate::session_log::Endpoint;
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
 use crate::session_log::Operation as LogOperation;
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
 use line6_devices::family::podxt;
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(
+    not(test),
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+#[cfg_attr(target_os = "windows", allow(unused_imports))]
 use line6_devices::family::variax::transport::VARIAX_VIA_PODXT_LIVE;
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
 use line6_devices::family::{self, variax};
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
 use line6_devices::gate::{GatePolicy, Operation};
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
 use line6_devices::session::Quiet;
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
 use line6_devices::session::{Link, Session};
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(
+    not(test),
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+#[cfg_attr(target_os = "windows", allow(unused_imports))]
 use line6_devices::transport::usb::UsbInterfaceLink;
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
 struct DeviceCheckPolicy;
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl GatePolicy for DeviceCheckPolicy {
     fn allows(&self, operation: Operation) -> bool {
         match operation {
@@ -112,7 +123,8 @@ fn read_variax() -> Result<(PresetMetadata, String), String> {
     })
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 pub(crate) fn read_variax_checked<L: Link>(
     link: &mut L,
     finish: impl FnOnce(&mut L) -> Result<(), String>,
@@ -127,7 +139,8 @@ pub(crate) fn read_variax_checked<L: Link>(
     after_release(result, release)
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn read_variax_on(
     link: &mut dyn Link,
     log: &mut LogOperation,
@@ -145,14 +158,14 @@ fn read_variax_on(
     Ok((metadata, text))
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) struct CheckedRead<'a> {
     pub stopping: &'a dyn Fn() -> bool,
     pub reported: &'a mut Option<line6_devices::identity::Identity>,
     pub cleanup_failed: &'a std::cell::Cell<bool>,
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) fn read_variax_metadata(
     link: &mut dyn Link,
     log: &mut dyn line6_devices::session::Log,
@@ -170,7 +183,7 @@ pub(crate) fn read_variax_metadata(
             || cleanup_failed.set(true),
             |identity| {
                 *reported = Some(identity.clone());
-                variax::procedures::check_identity(identity)
+                variax::procedures::check_read_identity(identity)
             },
         ),
         None => variax::read_current(&mut session),
@@ -179,7 +192,8 @@ pub(crate) fn read_variax_metadata(
     Ok((preset.identified.identity, metadata))
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn integer(metadata: &PresetMetadata, key: &str) -> Result<i32, String> {
     match metadata.parameters.get(key) {
         Some(crate::ParameterValue::Integer(value)) => Ok(*value),
@@ -200,12 +214,20 @@ fn read_podxt() -> Result<(String, Option<FirmwareNotice>), String> {
     })
 }
 
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(
+    not(test),
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn settings_operation(endpoint: Endpoint) -> LogOperation {
     LogOperation::device_check_child(endpoint).unwrap_or_else(|| LogOperation::begin(endpoint))
 }
 
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(
+    not(test),
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn read_podxt_on(link: &mut dyn Link) -> Result<(String, Option<FirmwareNotice>), String> {
     let tone = read_podxt_current(link, || Ok(()), |_| Ok(()))?;
     if let Some(notice) = FirmwareNotice::podxt(&tone.identity) {
@@ -221,7 +243,7 @@ fn read_podxt_on(link: &mut dyn Link) -> Result<(String, Option<FirmwareNotice>)
     Ok((lines.join(" "), None))
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) fn read_podxt_current(
     link: &mut dyn Link,
     check_stop: impl Fn() -> Result<(), String>,
@@ -232,7 +254,8 @@ pub(crate) fn read_podxt_current(
     podxt::read_current_checked(&mut session, check_stop, check_identity)
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn read_both_live(
     stopping: impl Fn() -> bool,
     read_variax: impl FnOnce() -> Result<(PresetMetadata, String), String>,
@@ -381,7 +404,8 @@ pub(crate) fn read_both_on(
     })
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows", test))]
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 pub(crate) fn after_release<T>(
     result: Result<T, String>,
     release: Result<(), String>,
