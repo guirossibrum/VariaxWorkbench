@@ -2,7 +2,7 @@ use super::*;
 use crate::{attachment_key::AttachmentKey, cli_device::workflow::podxt_live};
 use line6_devices::{
     family::podxt::{Control, PodxtRequest, Value},
-    session::Request,
+    session::{Request, RouteClass},
 };
 use std::sync::{
     Arc, Mutex,
@@ -26,6 +26,9 @@ struct Wire {
 impl Link for Wire {
     fn path(&self) -> Path {
         Path::PodxtMidi
+    }
+    fn route_class(&self) -> RouteClass {
+        RouteClass::WindowsPodxtUsb
     }
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
         if (bytes.first() == Some(&0xb0) || bytes.get(5) == Some(&0x73))
@@ -114,16 +117,21 @@ impl Backend for RetainedFake {
         };
         let closes = Arc::clone(&self.closes);
         let allow_unconsumed = self.allow_unconsumed;
-        podxt_live::with_owned_link(
+        let route = wire.route_class();
+        podxt_live::with_link_factory(
             AttachmentKey {
                 path: location.path.clone(),
                 address: Some(location.address),
                 generation: 1,
-                registry_id: None,
+                registry_id: Some((1 << 63) | 1),
                 standalone_variax: false,
-                routes: Default::default(),
+                routes: line6_devices::attachment_key::AttachmentRoutes {
+                    podxt_identity: route,
+                    podxt_listener: route,
+                    ..Default::default()
+                },
             },
-            wire,
+            move || Ok(wire),
             trace,
             || false,
             || Ok(()),
