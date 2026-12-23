@@ -235,7 +235,7 @@ def verify_binary(bundle, binary, scratch, profile):
 
 
 def verify(mount, scratch, dmg, profile="offline"):
-    if (mount / "Rig Check.app").exists():
+    if Path(mount, "Rig Check.app").exists():
         raise ValueError("The retired Rig Check app is in the disk image.")
     for title, binaries in APPS.items():
         bundle = Path(mount, f"{title}.app")
