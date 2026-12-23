@@ -187,8 +187,14 @@ printf '%s\n' "$revision" > "$stage/pair/REVISION"
 printf '%s\n' "$VARIAX_BUILD_NUMBER" > "$stage/pair/BUILD_NUMBER"
 (
     cd "$stage/pair"
+    guide_files=()
+    # Older source revisions predate the owner runner.
+    if git -C "$repo" cat-file -e "$revision:scripts/owner-checks.sh" 2>/dev/null; then
+        guide_files=(linux/owner-checks.sh linux/switch-state.md)
+        test -x linux/owner-checks.sh
+    fi
     sha256sum REVISION BUILD_NUMBER linux/{variax-workbench-gui,variax-workbench,verification.txt} \
-        linux/assets/ui/{shell/*.png,pod-farm/*.png,SOURCES.md} \
+        linux/assets/ui/{shell/*.png,pod-farm/*.png,SOURCES.md} "${guide_files[@]}" \
         'macos/Variax Workbench - Owner USB.dmg' macos/verification.txt > SHA256SUMS
     sha256sum -c SHA256SUMS
 )

@@ -684,3 +684,34 @@ this card.
 Record the platform, build and revision, result of each step, any skipped
 route, final selections and checked release. Preserve the private console
 output, JSONL and capture manifests.
+
+## Guided parked-issue checks (#713)
+
+The owner USB package includes `owner-checks.sh` and its matching switch
+inventory. Phase 1 covers the Variax 600 linked to a single PODxt Live.
+The report cites the [#697 coverage table](https://github.com/guirossibrum/VariaxWorkbench/issues/697#issuecomment-7997383357).
+
+On Linux, run the script beside the package CLI. On macOS, the script is in
+`Variax Workbench.app/Contents/Resources/`. Pass a fresh writable destination
+outside the app or mounted disk image.
+
+```sh
+bash ./owner-checks.sh --dry-run
+bash ./owner-checks.sh --run "$HOME/Documents/variax-owner-results"
+```
+
+Dry-run prints the plan without launching Workbench or writing files. In a
+guided run, each CLI read starts only after a `yes`. Close the editor before
+those reads so it releases the link. The full backup read steps through saved
+sounds on Linux. The script leaves any working-buffer edits and persistent
+writes to the owner in the editor. Each such prompt defaults to Skip and
+requires the issue's starting state, approvals and restoration procedure.
+Use the editor's per-action confirmations. If a switch is closed or missing,
+the script marks the check skipped and identifies the switch.
+
+A CLI observation records command completion. Answer `yes` to an owner
+observation only when you verified every named behavior. Use `no` for a
+mismatch and `skip` when evidence or prerequisites are missing. A grouped
+result covers the behavior named in that row and may leave other issue
+criteria open. The report is `report.txt` in the new directory. Review it,
+add mismatch details, and keep captured presets and backup files local.
