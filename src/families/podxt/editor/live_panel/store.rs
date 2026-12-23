@@ -183,7 +183,7 @@ fn platform_store(
                 {
                     let _ = rig;
                     with_owned_store_link(
-                        open_platform(device)?,
+                        open_platform(device, || control.cancelled())?,
                         reply_pending,
                         run,
                         log,

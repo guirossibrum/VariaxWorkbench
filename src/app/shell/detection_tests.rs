@@ -3428,6 +3428,61 @@ fn silent_podxt_publishes_with_retry_on_linux_and_macos_in_every_launch_view() {
     }
 }
 
+#[cfg(all(feature = "usb", target_os = "linux"))]
+#[test]
+fn podxt_power_on_permanent_permission_denial_keeps_visible_retry() {
+    use super::super::detection::{SimulatedJobKind, identify_and_release};
+    use line6_devices::transport::rawmidi::open_podxt_with;
+    use std::{cell::Cell, io, sync::Arc, sync::atomic::Ordering};
+
+    let (ctx, mut app, source) = fixture();
+    app.startup_connection = true;
+    app.detection = Some(
+        DetectionService::new(Box::new(source.clone())).with_fixture_worker(Arc::new(
+            move |job, cancel, trace, publish| {
+                assert_eq!(job.kind, SimulatedJobKind::Initial);
+                let attempts = Cell::new(0);
+                let waits = Cell::new(0);
+                let result = identify_and_release(
+                    cancel,
+                    trace,
+                    publish,
+                    (),
+                    || {
+                        open_podxt_with::<SilentStartupMidi>(
+                            Path::new("/dev/snd/midiC3D0"),
+                            || {
+                                attempts.set(attempts.get() + 1);
+                                Err(io::Error::from_raw_os_error(libc::EACCES))
+                            },
+                            || cancel.load(Ordering::Relaxed),
+                            |_| waits.set(waits.get() + 1),
+                        )
+                    },
+                    |_| -> Result<(), String> { panic!("a denied open has no link to release") },
+                    Duration::from_secs(2),
+                );
+                assert_eq!((attempts.get(), waits.get()), (21, 20));
+                result.unwrap_err()
+            },
+        )),
+    );
+
+    // The USB cable is already connected while the unit is off. Linux sees
+    // its USB attachment and ALSA endpoint only after the unit powers on.
+    tick(&ctx, &mut app);
+    source.usb(true, false);
+    let output = wait_for_connection_frame(&ctx, &mut app, true, "USB identity unverified");
+    assert!(has_label(&output.shapes, "Retry"));
+    assert!(has_label(
+        &output.shapes,
+        &format!(
+            "PODxt Live identity: /dev/snd/midiC3D0: {}",
+            io::Error::from_raw_os_error(libc::EACCES)
+        )
+    ));
+}
+
 #[cfg(feature = "usb")]
 #[test]
 fn mac_startup_publishes_pod_while_late_guitar_identity_remains_in_flight() {

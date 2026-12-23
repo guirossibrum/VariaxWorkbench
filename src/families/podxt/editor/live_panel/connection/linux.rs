@@ -8,6 +8,8 @@ use crate::editor::detection;
 #[cfg(not(test))]
 use line6_devices::session::RouteClass;
 use std::sync::atomic::AtomicBool;
+#[cfg(not(test))]
+use std::sync::atomic::Ordering;
 
 #[cfg(not(test))]
 pub(in super::super) const SCOPED_ROUTE: RouteClass = RouteClass::LinuxPodxtRawMidi;
@@ -15,6 +17,7 @@ pub(in super::super) const SCOPED_ROUTE: RouteClass = RouteClass::LinuxPodxtRawM
 #[cfg(not(test))]
 pub(in super::super) fn open_platform(
     device: &detection::DeviceKey,
+    cancelled: impl FnMut() -> bool,
 ) -> Result<line6_devices::transport::rawmidi::RawMidiLink, String> {
     use line6_devices::{
         family::podxt::transport::PODXT_LIVE_MIDI, transport::rawmidi::RawMidiLink,
@@ -37,9 +40,10 @@ pub(in super::super) fn open_platform(
     let (Some(card), None) = (cards.next(), cards.next()) else {
         return Err("The verified PODxt Live has no unique ALSA MIDI card.".into());
     };
-    RawMidiLink::open_device(
+    RawMidiLink::open_device_cancellable(
         PODXT_LIVE_MIDI.device_node(card.index),
         PODXT_LIVE_MIDI.path,
+        cancelled,
     )
 }
 
@@ -52,7 +56,7 @@ pub(in super::super) fn with_platform_link<T>(
     run: RunOnLink<'_, T>,
 ) -> Result<T, String> {
     with_owned_linux_link(
-        open_platform(device)?,
+        open_platform(device, || reply_pending.load(Ordering::Acquire))?,
         reply_pending,
         run,
         line6_devices::transport::rawmidi::RawMidiLink::finish,
@@ -91,9 +95,12 @@ pub(in super::super) fn with_verified_platform_link_for_download<T>(
     if LinuxSysfs::new().usb_device_address(path) != Some(address) {
         return Err("The PODxt Live USB attachment changed.".into());
     }
-    let (result, release) = run_owned_link(open_platform(device)?, reply_pending, run, |link| {
-        checked_release(release_log, || link.finish())
-    });
+    let (result, release) = run_owned_link(
+        open_platform(device, || reply_pending.load(Ordering::Acquire))?,
+        reply_pending,
+        run,
+        |link| checked_release(release_log, || link.finish()),
+    );
     *cleanup_failed = release.is_err();
     match (result, release) {
         (result, Ok(())) => result,

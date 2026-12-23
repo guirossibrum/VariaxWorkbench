@@ -79,18 +79,48 @@ impl RawMidiLink {
     }
 
     pub fn open_device(device: PathBuf, path: Path) -> Result<Self, String> {
+        Self::open_device_cancellable(device, path, || false)
+    }
+
+    /// Open the selected node, allowing PODxt ALSA permissions time to settle.
+    pub fn open_device_cancellable(
+        device: PathBuf,
+        path: Path,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<Self, String> {
         use crate::session::{RouteClass, Stage, observe_boundary};
 
-        observe_boundary(RouteClass::raw_midi(path), Stage::Open, || {
-            let port = open_port(&device, 0).map_err(|e| format!("{}: {e}", device.display()))?;
-            Ok(Self {
-                port,
-                opened: Instant::now(),
-                path,
-                device,
-            })
+        let open = || open_port(&device, 0);
+        let port = if path == Path::PodxtMidi {
+            open_podxt_with(&device, open, cancelled, std::thread::sleep)?
+        } else {
+            observe_boundary(RouteClass::raw_midi(path), Stage::Open, || {
+                open().map_err(|e| format!("{}: {e}", device.display()))
+            })?
+        };
+        Ok(Self {
+            port,
+            opened: Instant::now(),
+            path,
+            device,
         })
     }
+}
+
+/// Open a PODxt ALSA node with the shared permission retry and boundary record.
+/// The opener and wait can be supplied by offline transport fixtures.
+pub fn open_podxt_with<T>(
+    device: &std::path::Path,
+    open: impl FnMut() -> std::io::Result<T>,
+    cancelled: impl FnMut() -> bool,
+    sleep: impl FnMut(Duration),
+) -> Result<T, String> {
+    use crate::session::{RouteClass, Stage, observe_boundary};
+
+    observe_boundary(RouteClass::LinuxPodxtRawMidi, Stage::Open, || {
+        attachment::permission_retry(open, cancelled, sleep)
+            .map_err(|e| format!("{}: {e}", device.display()))
+    })
 }
 
 #[cfg(not(any(test, feature = "test-support")))]

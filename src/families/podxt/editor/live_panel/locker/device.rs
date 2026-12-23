@@ -133,9 +133,12 @@ fn run(
                 if source.usb_device_address(path) != Some(address) {
                     return Err("The PODxt Live USB attachment changed.".into());
                 }
-                with_owned_linux_link(open_platform(device)?, reply_pending, run, |link| {
-                    checked_release(Some(log), || link.finish())
-                })
+                with_owned_linux_link(
+                    open_platform(device, stopping)?,
+                    reply_pending,
+                    run,
+                    |link| checked_release(Some(log), || link.finish()),
+                )
             }
             #[cfg(any(target_os = "macos", all(windows, feature = "usb")))]
             with_verified_platform_link(device, rig, reply_pending, Some(log), run)

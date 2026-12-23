@@ -444,7 +444,7 @@ fn open_read_only(_: &std::path::Path) -> io::Result<File> {
     ))
 }
 
-fn permission_retry<T>(
+pub(super) fn permission_retry<T>(
     mut open: impl FnMut() -> io::Result<T>,
     mut cancelled: impl FnMut() -> bool,
     mut sleep: impl FnMut(Duration),
