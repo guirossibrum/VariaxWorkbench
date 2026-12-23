@@ -859,38 +859,44 @@ pub(in crate::cli_device) fn run_with_offer<B: Backend>(
                                 Outcome::Started,
                             );
                             let mut choice = Ok(None);
-                            let result = backend.with_link(
-                                &lease,
-                                location,
-                                stream.profile(),
-                                &trace,
-                                |link| {
-                                    stream.on_link(
-                                        link,
-                                        &trace,
-                                        &mut drafts,
-                                        stopping,
-                                        |event| {
-                                            if !stopping()
-                                                && let Err(error) = emit(unit, event)
-                                            {
-                                                output_error = Some(error);
-                                                output_failed.set(true);
+                            let run = |link: &mut dyn Link| {
+                                stream.on_link(
+                                    link,
+                                    &trace,
+                                    &mut drafts,
+                                    stopping,
+                                    |event| {
+                                        if !stopping()
+                                            && let Err(error) = emit(unit, event)
+                                        {
+                                            output_error = Some(error);
+                                            output_failed.set(true);
+                                        }
+                                    },
+                                    FollowDecisions {
+                                        proceed: || {
+                                            if let Some(resolve) = resolve.take() {
+                                                choice = resolve(&selected);
                                             }
+                                            matches!(choice, Ok(None))
                                         },
-                                        FollowDecisions {
-                                            proceed: || {
-                                                if let Some(resolve) = resolve.take() {
-                                                    choice = resolve(&selected);
-                                                }
-                                                matches!(choice, Ok(None))
-                                            },
-                                            choose_unsaved: || choose_unsaved(request, stopping),
-                                            podxt_drafts: &podxt_drafts,
-                                        },
-                                    )
-                                },
-                            );
+                                        choose_unsaved: || choose_unsaved(request, stopping),
+                                        podxt_drafts: &podxt_drafts,
+                                    },
+                                )
+                            };
+                            let result = match stream {
+                                Stream::Podxt(_) => {
+                                    backend.with_podxt_workbench_link(&lease, location, &trace, run)
+                                }
+                                Stream::Variax => backend.with_link(
+                                    &lease,
+                                    location,
+                                    stream.profile(),
+                                    &trace,
+                                    run,
+                                ),
+                            };
                             let stopped = stopping();
                             if stopped {
                                 stream.record(&trace, Disposition::Cancelled, false);

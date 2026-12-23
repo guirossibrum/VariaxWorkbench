@@ -2,25 +2,52 @@ use super::*;
 use detection::SaveListener;
 use line6_devices::session::{PodxtFollowMode, RouteClass};
 use podxt::EditorBuffer;
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 use variax_workbench::podxt_live_actions::{NOTIFICATION_READS_APPROVED, notification_request};
 
-#[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
+#[cfg(any(
+    test,
+    not(any(
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, feature = "usb")
+    ))
+))]
 const SCOPED_ROUTE: RouteClass = RouteClass::Unspecified;
 
 fn uses_scoped_usb_follow(route: RouteClass) -> bool {
     route.capabilities().podxt_follow == Some(PodxtFollowMode::UsbListen)
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 const RETRY: Duration = Duration::from_millis(200);
 #[cfg(test)]
 pub(super) const CHANNEL_SETTLE: Duration = Duration::from_millis(100);
 
 enum Outcome {
-    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    #[cfg(any(
+        test,
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, feature = "usb")
+    ))]
     Changed(Update),
-    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    #[cfg(any(
+        test,
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, feature = "usb")
+    ))]
     Yielded,
     Stopped,
 }
@@ -68,7 +95,12 @@ impl Follow {
         }
     }
 
-    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    #[cfg(any(
+        test,
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, feature = "usb")
+    ))]
     pub(super) fn pause_for_notification(&mut self, ctx: &egui::Context) -> bool {
         self.pause();
         self.reconcile = false;
@@ -145,7 +177,12 @@ impl Follow {
                 return Ok(None);
             }
             match result {
-                #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+                #[cfg(any(
+                    test,
+                    target_os = "linux",
+                    target_os = "macos",
+                    all(windows, feature = "usb")
+                ))]
                 Ok(Outcome::Changed(mut update)) => {
                     if let Some(log) = &worker.log {
                         log.result(true);
@@ -156,7 +193,12 @@ impl Follow {
                     ctx.request_repaint();
                     return Ok(Some(update));
                 }
-                #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+                #[cfg(any(
+                    test,
+                    target_os = "linux",
+                    target_os = "macos",
+                    all(windows, feature = "usb")
+                ))]
                 Ok(Outcome::Yielded) => {
                     if let Some(log) = &worker.log {
                         log.record(Disposition::Queued);
@@ -183,7 +225,7 @@ impl Follow {
         }
 
         if let Some(device) = device.filter(|_| {
-            !self.failed && uses_scoped_usb_follow(SCOPED_ROUTE) && platform_available()
+            !self.failed && uses_scoped_usb_follow(SCOPED_ROUTE) && editor_transport_available()
         }) {
             if let Some(at) = self.retry_at {
                 let wait = at.saturating_duration_since(Instant::now());
@@ -238,7 +280,12 @@ impl Follow {
     }
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 fn listen(
     session: &mut MidiSession<'_, &mut dyn Link>,
     stop: impl Fn() -> bool,
@@ -281,7 +328,12 @@ fn listen(
     Ok(Outcome::Stopped)
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 fn follow_on_link(
     stop: impl Fn() -> bool,
     reply_pending: &AtomicBool,
@@ -311,7 +363,14 @@ fn follow_on_link(
     result?
 }
 
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(
+    not(test),
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, feature = "usb")
+    )
+))]
 fn platform_follow(
     device: &detection::DeviceKey,
     stop: &AtomicBool,
@@ -371,7 +430,14 @@ fn platform_follow(
     })
 }
 
-#[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
+#[cfg(any(
+    test,
+    not(any(
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, feature = "usb")
+    ))
+))]
 fn platform_follow(
     _device: &detection::DeviceKey,
     _stop: &AtomicBool,
@@ -383,12 +449,22 @@ fn platform_follow(
     Ok(Outcome::Stopped)
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 pub(super) fn notification_reads_approved() -> bool {
     NOTIFICATION_READS_APPROVED
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 pub(super) enum NotificationUpdate {
     #[cfg(any(not(test), target_os = "linux", target_os = "macos"))]
     Read(ReadUpdate),
@@ -396,7 +472,12 @@ pub(super) enum NotificationUpdate {
     OrderedSave(Option<detection::FreshSavedSlot>),
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 impl NotificationUpdate {
     pub(super) fn into_read(self, _ingress: &detection::PodxtSaveIngress) -> Option<ReadUpdate> {
         match self {
@@ -408,7 +489,12 @@ impl NotificationUpdate {
     }
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 fn notification_cancelled(error: &str) -> bool {
     // Release errors are appended by the transport and must still surface.
     matches!(
@@ -417,19 +503,34 @@ fn notification_cancelled(error: &str) -> bool {
     )
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 type ReadResult = (
     Result<NotificationUpdate, String>,
     VecDeque<(Instant, podxt::FollowNotice)>,
 );
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 pub(super) struct NotificationRead {
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<ReadResult>>,
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 impl Drop for NotificationRead {
     fn drop(&mut self) {
         self.cancel();
@@ -439,7 +540,12 @@ impl Drop for NotificationRead {
     }
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 impl NotificationRead {
     pub(super) fn start(
         device: detection::DeviceKey,
@@ -602,7 +708,14 @@ fn ordered_notification_read(
     (result, notices)
 }
 
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(
+    not(test),
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, feature = "usb")
+    )
+))]
 fn notification_read_on_route(
     device: &detection::DeviceKey,
     ordered: Option<Arc<detection::PodxtSaveIngress>>,
@@ -614,6 +727,7 @@ fn notification_read_on_route(
     use line6_devices::device_lock::DeviceLock;
     use variax_workbench::device_stream::PodxtEditorReadPolicy;
 
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if let Some(ingress) = ordered {
         return ordered_notification_read(
             &device.attachment,
@@ -625,6 +739,8 @@ fn notification_read_on_route(
         );
     }
 
+    #[cfg(windows)]
+    let _ = ordered;
     let mut notices = VecDeque::new();
     let result = with_session(
         || stop.load(Ordering::Acquire),

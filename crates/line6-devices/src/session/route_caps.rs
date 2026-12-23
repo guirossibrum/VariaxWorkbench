@@ -110,6 +110,7 @@ impl RouteClass {
                 ..RouteCaps::UNSUPPORTED
             },
             Self::WindowsPodxtUsb => RouteCaps {
+                podxt_follow: Some(PodxtFollowMode::UsbListen),
                 podxt_midi: Some(PodxtMidi::UsbInterface0),
                 podxt_read_visible_after_close: true,
                 ..RouteCaps::UNSUPPORTED

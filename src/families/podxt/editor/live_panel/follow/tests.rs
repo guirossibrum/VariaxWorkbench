@@ -14,6 +14,7 @@ fn buffer(name: &str, slot: u16) -> EditorBuffer {
 #[test]
 fn only_the_scoped_usb_route_can_start_a_passive_follow_worker() {
     assert!(uses_scoped_usb_follow(RouteClass::MacUsbInterrupt));
+    assert!(uses_scoped_usb_follow(RouteClass::WindowsPodxtUsb));
     for route in [
         RouteClass::LinuxPodxtRawMidi,
         RouteClass::LinuxUsbInterrupt,
@@ -24,8 +25,36 @@ fn only_the_scoped_usb_route_can_start_a_passive_follow_worker() {
     }
 }
 
+struct WindowsFollowFixture<'a>(FakeLink<'a>);
+
+impl Link for WindowsFollowFixture<'_> {
+    fn path(&self) -> line6_devices::session::Path {
+        self.0.path()
+    }
+
+    fn route_class(&self) -> RouteClass {
+        RouteClass::WindowsPodxtUsb
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.0.write(bytes)
+    }
+
+    fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+        self.0.read(wait)
+    }
+
+    fn elapsed(&self) -> Duration {
+        self.0.elapsed()
+    }
+
+    fn pause(&mut self, wait: Duration) {
+        self.0.pause(wait);
+    }
+}
+
 #[test]
-fn mac_follow_delivers_rapid_programs_and_saves_in_order_without_sending() {
+fn scoped_follow_delivers_rapid_programs_and_saves_in_order_without_sending() {
     for checked_release_fails in [false, true] {
         let held = Cell::new(true);
         let rig = FakeLock(&held);
@@ -47,19 +76,19 @@ fn mac_follow_delivers_rapid_programs_and_saves_in_order_without_sending() {
                 for (bank, slot) in [(1, 127), (2, 106), (3, 63), (1, 127)] {
                     packet.extend([0xf0, 0, 1, 12, 3, 0x24, bank, slot, 0xf7]);
                 }
-                let mut link = FakeLink {
+                let mut link = WindowsFollowFixture(FakeLink {
                     held: &held,
                     writes: &writes,
                     time: &clock,
                     script: VecDeque::new(),
                     reply: Some(packet),
-                };
+                });
                 let outcome = run(&mut link)?;
                 assert!(held.get());
                 assert!(ingress.saved_since(baseline));
                 assert_eq!(ingress.revision(), baseline + 5);
                 if checked_release_fails {
-                    Err("macOS interface release failed".into())
+                    Err("WinUSB interface release failed".into())
                 } else {
                     Ok(outcome)
                 }
@@ -76,7 +105,7 @@ fn mac_follow_delivers_rapid_programs_and_saves_in_order_without_sending() {
         if checked_release_fails {
             assert_eq!(
                 result.err().as_deref(),
-                Some("macOS interface release failed")
+                Some("WinUSB interface release failed")
             );
         } else {
             assert!(matches!(result, Ok(Outcome::Stopped)));
@@ -1283,4 +1312,49 @@ fn dropping_notification_read_defers_the_join_until_after_the_event_loop() {
     release.send(()).unwrap();
     crate::editor::worker_release::wait_after_event_loop();
     completion.try_recv().unwrap();
+}
+
+#[test]
+fn windows_reconnect_reads_the_verified_replacement_at_the_same_coordinates() {
+    let ctx = egui::Context::default();
+    let (mut app, _) = connected_fixture(&ctx);
+    let tab = app.tabs.entries[0].device.as_mut().unwrap();
+    tab.device.key.attachment.routes.podxt_identity = RouteClass::WindowsPodxtUsb;
+    tab.device.key.attachment.registry_id = Some(0x8000_0001_0000_0001);
+    assert!(!tab.device.key.attachment.is_macos_attachment());
+    let mut panel = LivePanel::default();
+    panel.editor.use_fake_get();
+    assert!(panel.set_device(Some(tab)));
+    assert_eq!(panel.attachment_read, Some(PodxtAction::ReadStartupTone));
+    assert!(!panel.initial_refresh);
+    panel.attachment_read = None;
+    let old = panel.device.clone().unwrap();
+    panel.set_device(None);
+    assert!(panel.attachment_read.is_none());
+
+    tab.device.key.attachment.registry_id = Some(0x8000_0002_0000_0001);
+    tab.device.key.attachment.generation += 1;
+    tab.device.podxt_identity_in_progress = true;
+    assert!(panel.set_device(Some(tab)));
+    let new = panel.device.as_ref().unwrap();
+    assert_ne!(new, &old);
+    assert!(new.same_session_route(&old));
+    assert_eq!(panel.attachment_read, Some(PodxtAction::ReadReconnectTone));
+    let requests = panel.device_requests;
+    panel.poll(&ctx);
+    assert_eq!(panel.device_requests, requests);
+
+    tab.device.podxt_identity_in_progress = false;
+    assert!(!panel.set_device(Some(tab)));
+    panel.poll(&ctx);
+    assert_eq!(panel.device_requests, requests + 1);
+    assert!(panel.attachment_read.is_none());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while panel.editor.busy() {
+        assert!(Instant::now() < deadline);
+        panel.poll(&ctx);
+        std::thread::yield_now();
+    }
+    assert_eq!(panel.device_requests, requests + 1);
+    assert!(panel.snapshot.tone.is_some());
 }
