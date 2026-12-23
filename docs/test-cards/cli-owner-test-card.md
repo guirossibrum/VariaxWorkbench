@@ -688,7 +688,8 @@ output, JSONL and capture manifests.
 ## Guided parked-issue checks (#713)
 
 The owner USB package includes `owner-checks.sh` and its matching switch
-inventory. Phase 1 covers the Variax 600 linked to a single PODxt Live.
+inventory. The guide covers the Variax 600 linked to one PODxt Live, plus
+shared desktop, file, session-log and first-backup checks.
 The report cites the [#697 coverage table](https://github.com/guirossibrum/VariaxWorkbench/issues/697#issuecomment-7997383357).
 
 On Linux, run the script beside the package CLI. On macOS, the script is in
@@ -715,3 +716,9 @@ mismatch and `skip` when evidence or prerequisites are missing. A grouped
 result covers the behavior named in that row and may leave other issue
 criteria open. The report is `report.txt` in the new directory. Review it,
 add mismatch details, and keep captured presets and backup files local.
+
+The PODxt Live reads capture current settings or save the library to a new
+file. Editor Follow, hardware save notifications, first-backup progress and
+log usefulness are owner observations in the same report. The Linux Hyprland
+and USB permission checks are platform-specific. Skip any check whose
+approved starting state, platform or required evidence is unavailable.
