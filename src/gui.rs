@@ -239,6 +239,18 @@ impl BackupChoice {
         }
     }
 
+    fn needs_verified_target(self) -> bool {
+        self == Self::VariaxFull || cfg!(windows) && matches!(self, Self::Variax | Self::Podxt)
+    }
+
+    fn verified_target_name(self) -> &'static str {
+        if self == Self::VariaxFull {
+            Self::Variax.name()
+        } else {
+            self.name()
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::Variax => "Variax",
@@ -915,15 +927,16 @@ impl Workbench {
             invocation.record(DeviceCheckAuxEvent::WorkerAdmission, Disposition::Blocked);
             return;
         }
-        let target = if choice == BackupChoice::VariaxFull
-            || (cfg!(windows) && choice == BackupChoice::Variax)
-        {
-            let Some(guitar) = self.verified_backup_guitar() else {
-                self.device_check_notice = "Wait for a verified Variax connection.".into();
+        let target = if choice.needs_verified_target() {
+            let Some(device) = self.verified_backup_device(choice) else {
+                self.device_check_notice = format!(
+                    "Wait for a verified {} connection.",
+                    choice.verified_target_name()
+                );
                 invocation.record(DeviceCheckAuxEvent::WorkerAdmission, Disposition::Blocked);
                 return;
             };
-            Some(guitar.clone())
+            Some(device.clone())
         } else {
             None
         };
@@ -1252,11 +1265,13 @@ impl Workbench {
             self.device_check_notice = "No folder chosen. Nothing was sent.".into();
             return;
         };
-        if (choice == BackupChoice::VariaxFull || (cfg!(windows) && choice == BackupChoice::Variax))
-            && (target.is_none() || self.verified_backup_guitar() != target.as_ref())
+        if choice.needs_verified_target()
+            && (target.is_none() || self.verified_backup_device(choice) != target.as_ref())
         {
-            self.device_check_notice =
-                "The verified Variax connection changed. Nothing was sent.".into();
+            self.device_check_notice = format!(
+                "The verified {} connection changed. Nothing was sent.",
+                choice.verified_target_name()
+            );
             invocation.record(DeviceCheckAuxEvent::WorkerAdmission, Disposition::Blocked);
             return;
         }
@@ -1302,7 +1317,12 @@ impl Workbench {
                         library_backup::run(Which::Variax, &root, standalone, progress, saved)
                     }
                     BackupChoice::Podxt => {
-                        library_backup::run(Which::Podxt, &root, None, progress, saved)
+                        let attachment = target.as_ref().and_then(|key| {
+                            key.attachment.usb_location().map(|(path, address)| {
+                                (path, address, key.attachment.usb_attachment_token())
+                            })
+                        });
+                        library_backup::run(Which::Podxt, &root, attachment, progress, saved)
                     }
                     BackupChoice::VariaxFull => target
                         .as_ref()

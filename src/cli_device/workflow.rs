@@ -187,7 +187,7 @@ pub(super) trait Backend {
         false
     }
 
-    fn with_podxt_edit_store_link<T>(
+    fn with_podxt_workbench_link<T>(
         &self,
         lease: &Self::Lease,
         location: &Location,

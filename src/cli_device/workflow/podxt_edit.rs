@@ -33,7 +33,7 @@ pub(in crate::cli_device) fn run<B: Backend>(
                 if stopping() {
                     return Err(Failure::cancelled());
                 }
-                let edited = backend.with_podxt_edit_store_link(
+                let edited = backend.with_podxt_workbench_link(
                     &lease,
                     location,
                     trace,

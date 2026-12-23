@@ -75,7 +75,7 @@ pub(super) fn run<B: Backend>(
         Which::Podxt => "Starting the PODxt Live backup. The current tone stays put.",
     });
     let mut read = |folder: &mut files::BackupFolder| {
-        backend.with_link(lease, location, profile, trace, |link| {
+        let capture = |link: &mut dyn Link| {
             let result = match which {
                 Which::Variax if full => {
                     library_backup::read_full_variax_on(link, folder, stopping, progress)
@@ -108,7 +108,11 @@ pub(super) fn run<B: Backend>(
                         .unwrap_or_else(|| incomplete(detail))
                 }),
             }
-        })
+        };
+        match which {
+            Which::Podxt => backend.with_podxt_workbench_link(lease, location, trace, capture),
+            Which::Variax => backend.with_link(lease, location, profile, trace, capture),
+        }
     };
     let mut outcome = read(&mut folder);
     if which == Which::Variax

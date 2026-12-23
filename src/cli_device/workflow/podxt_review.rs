@@ -78,7 +78,7 @@ pub(super) fn run_admitted<B: Backend>(
         let review = |link: &mut dyn Link| on_link(link, action, &stopping, trace);
         let result = match action {
             PodxtReview::CurrentStore | PodxtReview::Store(..) => {
-                backend.with_podxt_edit_store_link(&lease, location, trace, review)
+                backend.with_podxt_workbench_link(&lease, location, trace, review)
             }
             _ => backend.with_link(&lease, location, ProductProfile::PodxtLive, trace, review),
         }?;

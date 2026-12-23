@@ -78,7 +78,7 @@ pub(super) fn run_admitted<B: Backend>(
         if stopping() {
             return Err(Failure::cancelled());
         }
-        backend.with_podxt_edit_store_link(&lease, location, trace, |link| {
+        backend.with_podxt_workbench_link(&lease, location, trace, |link| {
             store_on(link, confirmation, &control, stopping, trace)
         })
     });
