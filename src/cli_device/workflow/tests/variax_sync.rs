@@ -1037,3 +1037,76 @@ fn variax_500_sync_stores_the_bank_name_before_its_presets_on_each_route() {
         }
     }
 }
+
+#[cfg(feature = "usb")]
+#[test]
+fn variax_500_bank_names_use_the_shared_messages_and_timing_on_each_route() {
+    use crate::variax_device_sync::{BankTarget, Batch, sync_with_playback};
+
+    let target = BankTarget {
+        bank: 2,
+        name: "123456789012345678".into(),
+    };
+    let position = Preset::new(target.bank, 0).unwrap();
+    for route in VARIAX_500_ROUTES {
+        for action in [Action::ReadUnmodified, Action::WriteSelected] {
+            let mut script = Vec::new();
+            enter_block(&mut script);
+            script.push((vec![0xc0, position.program_number()], None));
+            if action.writes() {
+                let frame = [&[0x6c], target.name.as_bytes()].concat();
+                wrapped(&mut script, &frame);
+            } else {
+                wrapped(&mut script, &[0x6d]);
+                let reply = [&[0x6d], target.name.as_bytes()].concat();
+                script.last_mut().unwrap().1 = Some(command(&reply));
+            }
+            leave_block(&mut script);
+            let fake = Fake {
+                guitar_500_route: Some(route),
+                guitar_script: RefCell::new(Some(route_script(script, route))),
+                ..Fake::default()
+            };
+            let inventory = variax_route_fixture(route);
+            let location = inventory[0].location.as_ref().unwrap();
+            let report = fake
+                .with_link(&(), location, ProductProfile::Variax600, &trace(), |link| {
+                    let identity = verify_on(link, ProductProfile::Variax600, &|| false)?;
+                    assert!(procedures::is_variax_500_read_only_identity(&identity));
+                    assert_eq!(
+                        action.check_identity(&identity, None, true).is_ok(),
+                        action.permits_500_bank_names()
+                    );
+                    let mut log = Quiet;
+                    let mut session = Session::new(link, &action, &mut log);
+                    Ok(sync_with_playback(
+                        &mut session,
+                        Batch {
+                            models: &[],
+                            banks: std::slice::from_ref(&target),
+                            stores: action.writes().then_some(&[]),
+                        },
+                        None,
+                        || false,
+                        |_| {},
+                    ))
+                })
+                .unwrap();
+            assert!(report.error.is_none(), "{route:?}: {:?}", report.error);
+            let pauses = fake.pauses.borrow();
+            if action.writes() {
+                assert_eq!(report.sent_banks, [target.bank]);
+                assert!(
+                    pauses.ends_with(&[Duration::from_millis(200), Duration::from_millis(700)])
+                );
+            } else {
+                assert_eq!(
+                    report.bank_names,
+                    [(usize::from(target.bank), target.name.clone())]
+                );
+                assert!(pauses.ends_with(&[Duration::from_millis(200)]));
+            }
+            assert_eq!(fake.closed.get(), 1);
+        }
+    }
+}

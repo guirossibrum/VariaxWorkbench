@@ -261,8 +261,13 @@ pub(super) fn run_prepared<B: Backend>(
                 && prepared.targets.len() == 1
                 && prepared.banks.is_empty();
             let mut evidence = Evidence::from_identity(&identified.identity, Family::Variax);
-            let check = if single_preset || request.action == sync::Action::Sync {
-                let result = request.action.check_identity(&identified.identity, None);
+            let bank_names_only = prepared.targets.is_empty() && !prepared.banks.is_empty();
+            let check = if single_preset || bank_names_only || request.action == sync::Action::Sync
+            {
+                let result =
+                    request
+                        .action
+                        .check_identity(&identified.identity, None, bank_names_only);
                 if result.is_ok() {
                     evidence.notice = None;
                 }

@@ -39,6 +39,11 @@ impl Action {
         }
     }
 
+    pub fn permits_500_bank_names(self) -> bool {
+        !crate::hardware_gates::VARIAX_500_BANK_NAMES_LOCKED
+            && matches!(self, Self::WriteSelected | Self::ReadUnmodified)
+    }
+
     pub fn permits_500(self) -> bool {
         use crate::hardware_gates::{VARIAX_500_SYNC_LOCKED, VARIAX_500_WRITE_SELECTED_LOCKED};
         match self {
@@ -52,8 +57,14 @@ impl Action {
         self,
         identity: &line6_devices::identity::Identity,
         expected_500: Option<bool>,
+        bank_names_only: bool,
     ) -> Result<(), String> {
-        check_editor_identity(identity, expected_500, self.permits_500())
+        let admits_500 = if bank_names_only && self != Self::Sync {
+            self.permits_500_bank_names()
+        } else {
+            self.permits_500()
+        };
+        check_editor_identity(identity, expected_500, admits_500)
     }
 
     pub fn writes(self) -> bool {
@@ -69,7 +80,9 @@ pub fn check_library_identity(
     check_editor_identity(
         identity,
         Some(expected_500),
-        Action::WriteSelected.permits_500() || Action::Sync.permits_500(),
+        Action::WriteSelected.permits_500()
+            || Action::Sync.permits_500()
+            || Action::ReadUnmodified.permits_500_bank_names(),
     )
 }
 
