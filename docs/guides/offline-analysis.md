@@ -176,7 +176,7 @@ python3 scripts/map_jtv_factory_crosscheck.py "$jtv" "$hd_win/res/FactoryPresets
   --assets "$hd_win/res/WB2Base.ast" --check research/jtv-223-host-assets.json
 ```
 
-### Additional inputs for emulation and native math
+### Historical emulation and host-math references
 
 - **Handler emulation.** Export the CPU load image with
   `python3 scripts/export_jtv_handler_image.py "$jtv"`. Start with no existing
@@ -186,21 +186,23 @@ python3 scripts/map_jtv_factory_crosscheck.py "$jtv" "$hd_win/res/FactoryPresets
   That recipe gives the tool directory, build and run commands, and the
   checked-in memory-switch patch required by the later fixture. New effects
   go to `analysis/jtv-506/runs/`. Old effects in `iter2/` and `iter4/` are
-  records of past runs. The optional `host-render-43-program0` case needs
-  the historical private 1,092-word file named by `JTV_HOST_PROGRAM`. There
-  is no documented public regeneration path for that seed. Leave the variable
-  unset to run the remaining transcript cases.
+  records of past runs. The optional `host-render-43-program0` replay requires
+  a pinned reference with no public regeneration recipe. It takes the exact
+  private 1,092-word little-endian host-render seed via `JTV_HOST_PROGRAM`.
+  Leave that variable unset to run the remaining transcript cases. [#506](https://github.com/guirossibrum/VariaxWorkbench/issues/506)
 - **Program math.** The [program-math replay](../research/jtv-program-math.md#reproduction)
-  takes the verified Line 6 inputs, Unicorn 2.1.4 and the exact `__TEXT` bytes
+  requires a pinned reference with no public regeneration recipe. It takes the verified Line 6 inputs, Unicorn 2.1.4 and the exact `__TEXT` bytes
   of `/usr/lib/system/libsystem_m.dylib` from the macOS 27.2.1 build 26B131
   Rosetta cache subfile `dyld_shared_cache_x86_64.06`, at unslid address
   `0x7ffe1e566000`. The extracted bytes must hash to
   `782b42c65919bc3b3de7878ad50ba5ea4a718378ade8efabe93f3b19c2ed2b72`.
-  No verified public acquisition and extraction recipe for that exact slice
-  is recorded. If you have a lawfully obtained matching slice, keep it under
+  If you have a lawfully obtained matching slice, keep it under
   `analysis/extracted/reference-data/`, pass it as `--apple-libm` in that
-  recipe and keep the private words under `analysis/reports/504-jtv-math/`.
-  The static checks above are available without this input.
+  recipe and keep the private words under `analysis/reports/504-jtv-math/`. [#504](https://github.com/guirossibrum/VariaxWorkbench/issues/504)
+
+These two pinned private host-math references are inputs to the specific
+historical runs above. The JTV firmware and Workbench HD editor walkthrough,
+including the archive-only static checks, runs without them.
 
 Use the resulting offline observations alongside the
 [JTV capabilities](../reference/jtv-capabilities.md) and
