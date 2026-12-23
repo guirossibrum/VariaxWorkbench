@@ -50,6 +50,8 @@ pub struct RunData {
     pub variax_unsaved: bool,
     pub variax_library: Vec<(Preset, Program)>,
     pub variax_backup_folder: Option<String>,
+    /// Raw bank-name replies from the verified library backup.
+    pub variax_bank_names: Vec<(u8, Vec<u8>)>,
     pub touched_podxt: bool,
     pub touched_variax: bool,
     pub store_state_unknown: bool,
@@ -191,10 +193,12 @@ pub fn execute(ctx: &mut Ctx<'_>) -> Result<(), String> {
         (4, 6) => super::live::podxt_whole_tone(ctx),
         (4, 7) => super::live::podxt_recall(ctx),
         (4, 8) => super::live::podxt_tune(ctx),
+        (4, 9) => super::variax_globals::preview_levels(ctx),
         (5, 1) => super::variax_save::save_own_bytes(ctx),
         (5, 2) => super::podxt_save::save_own_bytes(ctx),
         (5, 3) => super::variax_save::edit_and_restore(ctx),
         (5, 4) => super::variax_save::sync_own_bytes(ctx),
+        (5, 5) => super::variax_globals::store_bank_name(ctx),
         (6, 1) => super::recover::vdi_replug(ctx),
         (6, 2) => rig_guard(ctx),
         (7, 1) => super::guided::selector(ctx),
@@ -859,7 +863,7 @@ fn variax_all_presets(ctx: &mut Ctx<'_>) -> Result<(), String> {
         ));
     }
     if let Some(root) = ctx.data.evidence_dir.clone() {
-        let files: Vec<(String, Vec<u8>)> = library
+        let mut files: Vec<(String, Vec<u8>)> = library
             .iter()
             .map(|(preset, words)| {
                 (
@@ -872,6 +876,12 @@ fn variax_all_presets(ctx: &mut Ctx<'_>) -> Result<(), String> {
                 )
             })
             .collect();
+        files.extend(read.settings.bank_names.iter().map(|(bank, name)| {
+            (
+                super::variax_globals::bank_backup_name(*bank),
+                name.reply.clone(),
+            )
+        }));
         let folder = ctx.rec.evidence_folder("variax-library");
         let manifest = evidence::save_folder(&root, &folder, &files)?;
         ctx.data.variax_backup_folder = Some(folder.clone());
@@ -879,8 +889,9 @@ fn variax_all_presets(ctx: &mut Ctx<'_>) -> Result<(), String> {
             .checksums
             .push(("Variax library manifest".into(), manifest.clone()));
         ctx.rec.note(format!(
-            "Saved {} programs to the evidence folder {folder} (manifest SHA-256 {manifest}).",
-            files.len()
+            "Saved {} programs and {} bank names to the evidence folder {folder} (manifest SHA-256 {manifest}).",
+            library.len(),
+            read.settings.bank_names.len()
         ));
     }
     let matches: Vec<Preset> = library
@@ -921,6 +932,12 @@ fn variax_all_presets(ctx: &mut Ctx<'_>) -> Result<(), String> {
     ctx.data.start_preset = Some(picked);
     ctx.rec
         .show(format!("Starting preset: {}", preset_label(picked)));
+    ctx.data.variax_bank_names = read
+        .settings
+        .bank_names
+        .into_iter()
+        .map(|(bank, name)| (bank, name.reply))
+        .collect();
     let read = with_variax_progress(ctx, VARIAX_SELECT, |session, stopping, progress| {
         variax_read_preset(
             session,

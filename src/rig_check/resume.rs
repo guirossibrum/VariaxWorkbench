@@ -755,15 +755,22 @@ fn check_guitar_start(ctx: &mut Ctx<'_>) -> Result<(), String> {
     Ok(())
 }
 
-fn order(legacy: bool) -> Vec<StepId> {
-    if !legacy {
-        return RUN_ORDER.to_vec();
-    }
+fn order(legacy: bool, previous_catalogue: bool) -> Vec<StepId> {
     let mut order: Vec<_> = RUN_ORDER
         .iter()
         .copied()
-        .filter(|&id| id != KNOBS)
+        .filter(|&id| {
+            !previous_catalogue
+                || !matches!(
+                    id,
+                    catalogue::STRING_VOLUME_PREVIEW | catalogue::BANK_NAME_STORE
+                )
+        })
+        .filter(|&id| !legacy || id != KNOBS)
         .collect();
+    if !legacy {
+        return order;
+    }
     let pedal = order
         .iter()
         .position(|&id| id == PEDAL)
@@ -865,7 +872,7 @@ pub(super) fn no_pending_store(path: &Path, state: &RigState) -> bool {
     if saved.report_format != super::report::REPORT_FORMAT
         || !matches!(
             saved.catalogue_version.as_str(),
-            "1.5" | "1.6" | CATALOGUE_VERSION
+            "1.5" | "1.6" | "1.7" | CATALOGUE_VERSION
         )
         || saved.started != state.started
         || saved.finished != state.finished
@@ -890,6 +897,9 @@ pub(super) fn no_pending_store(path: &Path, state: &RigState) -> bool {
     RUN_ORDER
         .iter()
         .filter(|&&id| catalogue::step(id).is_some_and(|step| step.risk == Risk::Save))
+        .filter(|&&id| {
+            saved.catalogue_version == CATALOGUE_VERSION || id != catalogue::BANK_NAME_STORE
+        })
         .all(|&id| {
             let mut records = saved
                 .steps
@@ -930,6 +940,20 @@ fn check_prior_actions(
         return Err("The earlier run could not release the rig. Follow the original report's cleanup instructions and verify the rig before starting a new run.".into());
     }
     let risk = |id| catalogue::step(id).expect("saved step definition").risk;
+    let unverified_string_restore = run.steps.iter().chain(&run.prior_attempts).any(|step| {
+        step.id == catalogue::STRING_VOLUME_PREVIEW
+            && step
+                .evidence
+                .iter()
+                .any(|line| line == "String-level RAM edit attempted.")
+            && !step
+                .evidence
+                .iter()
+                .any(|line| line == "Verified restoration of all six original RAM words.")
+    });
+    if current == Some(catalogue::STRING_VOLUME_PREVIEW) || unverified_string_restore {
+        return Err("String Volume restoration was not verified. Verify and restore the six RAM words from its evidence backup before another run.".into());
+    }
     if current.is_some_and(|id| {
         (risk(id) == Risk::Save
             || legacy && catalogue::step(id).is_some_and(|step| step.automated_live()))
@@ -1082,7 +1106,11 @@ pub fn open(path: &Path) -> Result<Plan, String> {
         && matches!(saved.git_commit.as_deref(), Some("f13eaf7" | LEGACY_BUILD));
     if saved.report_format != super::report::REPORT_FORMAT
         || saved.app_version != env!("CARGO_PKG_VERSION")
-        || (!legacy && !matches!(saved.catalogue_version.as_str(), "1.6" | CATALOGUE_VERSION))
+        || (!legacy
+            && !matches!(
+                saved.catalogue_version.as_str(),
+                "1.6" | "1.7" | CATALOGUE_VERSION
+            ))
     {
         return Err("This report's build or step catalogue is incompatible.".into());
     }
@@ -1134,7 +1162,11 @@ pub fn open(path: &Path) -> Result<Plan, String> {
         .into_iter()
         .map(SavedStep::record)
         .collect::<Result<Vec<_>, _>>()?;
-    if records.iter().map(|step| step.id).ne(order(legacy)) {
+    if records
+        .iter()
+        .map(|step| step.id)
+        .ne(order(legacy, saved.catalogue_version != CATALOGUE_VERSION))
+    {
         return Err("Report step IDs or their order do not match its catalogue.".into());
     }
     for record in records {
@@ -1164,7 +1196,8 @@ pub fn open(path: &Path) -> Result<Plan, String> {
         .find(|&id| {
             id != RIG_GUARD
                 && !(pre_send_5_1
-                    && catalogue::step(id).is_some_and(|step| step.risk == Risk::Save))
+                    && (id == catalogue::STRING_VOLUME_PREVIEW
+                        || catalogue::step(id).is_some_and(|step| step.risk == Risk::Save)))
                 && !(saved.pre_write_recovery
                     && catalogue::step(id).is_some_and(|step| {
                         step.automated_live()

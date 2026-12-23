@@ -46,6 +46,7 @@ pub mod steps;
 #[cfg(test)]
 pub(crate) mod testing;
 mod variax_evidence;
+mod variax_globals;
 pub mod variax_live;
 pub mod variax_reads;
 pub mod variax_save;

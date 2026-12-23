@@ -171,7 +171,7 @@ fn the_step_card_shows_its_sections_and_enter_skips() {
     let (mut wizard, rx) = wired(Prompt::Card(StepId(2, 1), Mode::Practice, None));
     let texts = frame(&ctx, &mut wizard, Vec::new());
     for expected in [
-        "Step 5 of 37",
+        "Step 5 of 39",
         "Catalogue ID 2.1",
         "What it does",
         "What you'll see and hear",
@@ -210,10 +210,10 @@ fn cards_follow_run_order_after_firmware_checks_are_skipped() {
     to_ui.send(Prompt::Reused(Box::new(variax))).unwrap();
 
     for (id, ordinal, catalogue_id) in [
-        (StepId(7, 5), "Step 19 of 35", "Catalogue ID 7.5"),
-        (StepId(7, 3), "Step 20 of 35", "Catalogue ID 7.3"),
-        (StepId(7, 4), "Step 21 of 35", "Catalogue ID 7.4"),
-        (StepId(4, 7), "Step 29 of 35", "Catalogue ID 4.7"),
+        (StepId(7, 5), "Step 19 of 37", "Catalogue ID 7.5"),
+        (StepId(7, 3), "Step 20 of 37", "Catalogue ID 7.3"),
+        (StepId(7, 4), "Step 21 of 37", "Catalogue ID 7.4"),
+        (StepId(4, 7), "Step 29 of 37", "Catalogue ID 4.7"),
     ] {
         to_ui.send(Prompt::Card(id, Mode::Practice, None)).unwrap();
         let texts = frame(&ctx, &mut wizard, Vec::new());
@@ -237,14 +237,14 @@ fn running_and_result_keep_the_card_position_across_an_attempt() {
     skipped.outcome = Outcome::SkippedByPerson;
     to_ui.send(Prompt::Finished(Box::new(skipped))).unwrap();
     let texts = frame(&ctx, &mut wizard, Vec::new());
-    assert!(texts.iter().any(|line| line == "Step 31 of 37"));
+    assert!(texts.iter().any(|line| line == "Step 31 of 39"));
     frame(&ctx, &mut wizard, vec![key(Key::R)]);
     assert!(matches!(
         replies.try_recv(),
         Ok(Reply::Decision(Decision::Run))
     ));
     let texts = frame(&ctx, &mut wizard, Vec::new());
-    for expected in ["Step 31 of 37", "Running", "Catalogue ID 4.7"] {
+    for expected in ["Step 31 of 39", "Running", "Catalogue ID 4.7"] {
         assert!(texts.iter().any(|line| line == expected), "{texts:?}");
     }
 
@@ -254,7 +254,7 @@ fn running_and_result_keep_the_card_position_across_an_attempt() {
     record.outcome = Outcome::SkippedNotApplicable("Discovered after Run".into());
     to_ui.send(Prompt::Finished(Box::new(record))).unwrap();
     let texts = frame(&ctx, &mut wizard, Vec::new());
-    for expected in ["Step 31 of 37", "Result · attempt 2", "Catalogue ID 4.7"] {
+    for expected in ["Step 31 of 39", "Result · attempt 2", "Catalogue ID 4.7"] {
         assert!(texts.iter().any(|line| line == expected), "{texts:?}");
     }
     assert!(replies.try_recv().is_err());
@@ -413,6 +413,7 @@ fn the_channel_operator_runs_practice_mode_from_another_thread() {
                     StepId(4, 6) => &["whole tone read back as sent"],
                     StepId(4, 7) => &["verified the return to 5B"],
                     StepId(4, 8) => &["The tuner is off"],
+                    StepId(4, 9) => &["verified all six original RAM words"],
                     StepId(5, 1) => &["Saved and verified Spank 1"],
                     StepId(5, 2) => &["Saved and verified channel 5B"],
                     StepId(5, 3) => &[
@@ -424,6 +425,7 @@ fn the_channel_operator_runs_practice_mode_from_another_thread() {
                         "Synced and verified Spank 2",
                         "Back on Spank 1",
                     ],
+                    StepId(5, 5) => &["matched its original bytes on read-back"],
                     StepId(6, 1) => &[
                         "Disconnect detected",
                         "reported that the guitar reconnected",
@@ -478,7 +480,7 @@ fn the_channel_operator_runs_practice_mode_from_another_thread() {
     drop(to_runner);
     let (passed, elapsed) = worker.join().unwrap();
     assert!(elapsed >= guided_delay);
-    assert_eq!((passed, cards, results), (35, 35, 35));
+    assert_eq!((passed, cards, results), (37, 37, 37));
 }
 
 #[test]
@@ -804,16 +806,16 @@ fn laptop_mockups_show_run_position_and_catalogue_id_at_both_scales() {
     for (_, scale) in LAPTOP_MOCKUP_SCALES {
         for ((name, mut wizard), (ordinal, id, control)) in
             laptop_mockup_states().into_iter().zip([
-                ("Step 16 of 35", "Catalogue ID 6.1", "Start  (R)"),
-                ("Step 16 of 35", "Catalogue ID 6.1", "OK"),
-                ("Step 21 of 35", "Catalogue ID 7.4", "Start  (R)"),
-                ("Step 29 of 35", "Catalogue ID 4.7", "Run  (R)"),
-                ("Step 2 of 37", "Catalogue ID 0.2", "Run  (R)"),
-                ("Step 2 of 37", "Catalogue ID 0.2", "Continue"),
-                ("Step 6 of 36", "Catalogue ID 1.2", "Run  (R)"),
-                ("Step 6 of 36", "Catalogue ID 1.2", "Continue"),
-                ("Step 35 of 35", "Catalogue ID 6.2", "Run  (R)"),
-                ("Step 35 of 35", "Catalogue ID 6.2", "Continue"),
+                ("Step 16 of 37", "Catalogue ID 6.1", "Start  (R)"),
+                ("Step 16 of 37", "Catalogue ID 6.1", "OK"),
+                ("Step 21 of 37", "Catalogue ID 7.4", "Start  (R)"),
+                ("Step 29 of 37", "Catalogue ID 4.7", "Run  (R)"),
+                ("Step 2 of 39", "Catalogue ID 0.2", "Run  (R)"),
+                ("Step 2 of 39", "Catalogue ID 0.2", "Continue"),
+                ("Step 6 of 38", "Catalogue ID 1.2", "Run  (R)"),
+                ("Step 6 of 38", "Catalogue ID 1.2", "Continue"),
+                ("Step 37 of 37", "Catalogue ID 6.2", "Run  (R)"),
+                ("Step 37 of 37", "Catalogue ID 6.2", "Continue"),
             ])
         {
             let ctx = egui::Context::default();
@@ -1327,20 +1329,20 @@ fn backspace_reviews_previous_results_and_c_resumes_the_same_card() {
     }
     frame(&ctx, &mut wizard, Vec::new());
     let lines = frame(&ctx, &mut wizard, vec![key(Key::Backspace)]);
-    assert!(lines.iter().any(|line| line == "Step 7 of 37"));
+    assert!(lines.iter().any(|line| line == "Step 7 of 39"));
     assert!(lines.iter().any(|line| line == "Catalogue ID 1.2"));
     assert!(lines.iter().any(|line| line == "Result"));
     assert!(lines.iter().any(|line| line == "Return to current step"));
     assert!(!lines.iter().any(|line| line == "Run  (R)"));
     frame(&ctx, &mut wizard, Vec::new());
     let lines = frame(&ctx, &mut wizard, vec![key(Key::Backspace)]);
-    assert!(lines.iter().any(|line| line == "Step 5 of 37"));
+    assert!(lines.iter().any(|line| line == "Step 5 of 39"));
     assert!(lines.iter().any(|line| line == "Catalogue ID 2.1"));
     frame(&ctx, &mut wizard, vec![key(Key::R)]);
     assert!(replies.try_recv().is_err());
     frame(&ctx, &mut wizard, vec![key(Key::C)]);
     let lines = frame(&ctx, &mut wizard, Vec::new());
-    assert!(lines.iter().any(|line| line == "Step 8 of 37"));
+    assert!(lines.iter().any(|line| line == "Step 8 of 39"));
     assert!(lines.iter().any(|line| line == "Catalogue ID 2.2"));
     assert!(matches!(wizard.prompt, Some(Prompt::Card(id, ..)) if id == pending));
     assert_eq!(wizard.progress.len(), 2);

@@ -7,7 +7,7 @@
 use crate::hardware_gates::Gate;
 use std::fmt;
 
-pub const CATALOGUE_VERSION: &str = "1.7";
+pub const CATALOGUE_VERSION: &str = "1.8";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct StepId(pub u8, pub u8);
@@ -127,7 +127,7 @@ impl Step {
     /// Steps historically classified as automatic live edits. Recovery uses
     /// this distinction separately from the card's sound-changing risk label.
     pub(super) fn automated_live(&self) -> bool {
-        matches!(self.id, StepId(4, 1..=8) | StepId(8, 2 | 4 | 5))
+        matches!(self.id, StepId(4, 1..=9) | StepId(8, 2 | 4 | 5))
     }
 
     pub fn allowed_after_failure(&self) -> bool {
@@ -388,6 +388,10 @@ pub static STEPS: &[Step] = &[
         does: "Opens the POD tuner briefly, polls note and tuning deviation, then switches the tuner off.",
         you_do: "Pluck one open string when asked.", see: "Whether tuner values arrived and the tuner was switched off.", hear: "The tuner may mute the sound briefly, then your current tone returns.",
         evidence: "Tuner mode and note/deviation messages.", proof: "#246", failure: Stop, verified_only: true),
+    step!((4, 9), "Variax: preview and restore String Volume", Device, [(3, 1), (2, 1)], [G1, G2, G3, G5, G6], Live,
+        does: "Backs up the six string levels in RAM, briefly changes the low E string level, then restores the original six words and verifies them.",
+        you_do: "Leave the guitar controls alone.", see: "The RAM backup and verified restoration.", hear: "The low E string level changes briefly if you play it.",
+        evidence: "Verified RAM backup, preview and restore read-backs.", proof: "#206, #684, string-volume-test-card.md", failure: Stop, verified_only: true),
     step!((5, 1), "Variax: save a preset's own bytes back to its slot", Device, [(3, 4), (4, 2), (2, 1)], [G7], Save,
         does: "Checks the slot still matches the backup, sends its own program, waits 100 ms, sends one save command, waits up to 15 s for one confirmation, then reads the slot back and compares it with the backup. Never repeats the save.",
         you_do: "Read the save notice and type the confirmation.", see: "Saved and verified.", hear: "A short drop-out, then the same sound.",
@@ -406,6 +410,10 @@ pub static STEPS: &[Step] = &[
         does: "Checks two saved presets against the backup, saves each one's own program once, then reloads and verifies your starting preset.",
         you_do: "Read the save notice for both slots and type the confirmation.", see: "Each slot verified, then the verified return.", hear: "The two saved sounds as they are checked, then your original sound.",
         evidence: "Both stored-image checks and the return.", proof: "#205", failure: Stop, verified_only: true),
+    step!((5, 5), "Variax: save the bank's own name", Device, [(3, 4), (2, 1)], [G1, G2, G3, G5, G7], Save,
+        does: "Compares your starting bank's name with the backup, sends the same name once, verifies the read-back and returns to your starting preset.",
+        you_do: "Read the save notice and type the confirmation.", see: "The original bank name verified after the save.", hear: "The sound changes briefly while the bank is selected.",
+        evidence: "Original name bytes, store and read-back, verified preset return.", proof: "#461, #684", failure: Stop, verified_only: true),
     step!((6, 1), "VDI cable unplug and replug noticed", Guided, [(3, 1), (2, 1)], [G2], Live,
         does: "Listens for the VDI disconnect and reconnect through the PODxt Live. Between listening windows, Rig Check can ask the guitar to identify itself. The returning identity must match step 3.1.",
         you_do: "Wait for each cable instruction. Leave the PODxt Live USB cable connected and leave the VDI cable still while Rig Check reads.", see: "The observed disconnect and reconnect, and the guitar firmware after reconnecting.", hear: "The guitar goes silent while unplugged.",
@@ -494,6 +502,8 @@ pub const RUN_ORDER: &[StepId] = &[
     StepId(5, 2),
     StepId(5, 3),
     StepId(5, 4),
+    STRING_VOLUME_PREVIEW,
+    BANK_NAME_STORE,
     StepId(8, 2),
     StepId(8, 3),
     StepId(8, 4),
@@ -505,11 +515,13 @@ pub const RUN_ORDER: &[StepId] = &[
 pub const fn is_variax_step(id: StepId) -> bool {
     matches!(
         (id.0, id.1),
-        (1, 2) | (3, _) | (4, 2..=5) | (5, 1 | 3 | 4) | (6, 1) | (7, 1 | 2)
+        (1, 2) | (3, _) | (4, 2..=5 | 9) | (5, 1 | 3..=5) | (6, 1) | (7, 1 | 2)
     )
 }
 
 pub const PODXT_COMPATIBILITY: StepId = StepId(2, 7);
+pub(super) const STRING_VOLUME_PREVIEW: StepId = StepId(4, 9);
+pub(super) const BANK_NAME_STORE: StepId = StepId(5, 5);
 
 /// Evidence branch for an unverified Variax 300/600 or PODxt Live relay.
 pub const VARIAX_EVIDENCE: StepId = StepId(3, 7);
@@ -541,6 +553,7 @@ pub fn accepted_start_notice(notice: &str) -> Option<&'static str> {
 #[derive(Clone, Copy)]
 pub enum SaveEffect {
     OwnBytes,
+    OwnBankName,
     TemporaryTrimThenRestore,
 }
 
@@ -559,6 +572,15 @@ impl SaveNotice {
     pub fn text(&self) -> String {
         let slot = &self.slot;
         let effect = match self.effect {
+            SaveEffect::OwnBankName => {
+                return format!(
+                    "This step saves bank {slot}'s current name back to the same bank on your Variax and checks the saved name. The backup from step {step} contains the original name: {file} (SHA-256 {sha}).\n\nKeep the guitar powered and connected. If the name cannot be verified after the save, Rig Check stops device writes and keeps the backup.\n\nType {confirmation} to save, or choose Skip.",
+                    step = self.backup_step,
+                    file = self.backup_file,
+                    sha = self.backup_sha256.chars().take(12).collect::<String>(),
+                    confirmation = self.confirmation,
+                );
+            }
             SaveEffect::OwnBytes => format!(
                 "It writes slot {slot} with the bytes it already holds, so the sound should not change."
             ),

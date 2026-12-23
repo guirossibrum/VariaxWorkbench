@@ -55,6 +55,9 @@ pub const APPROVED_STEP_4_6: bool = true;
 pub const APPROVED_STEP_4_7: bool = true;
 // Switch path: Rig Check 4.8 — PODxt Live: tuner on, read, then off
 pub const APPROVED_STEP_4_8: bool = true;
+// Switch path: Rig Check 4.9 — Variax: preview and restore String Volume
+// Switch reason: the new String Volume check awaits owner approval (#684).
+pub const APPROVED_STEP_4_9: bool = false;
 // Switch path: Rig Check 5.1 — Variax: save a preset's own bytes back to its slot
 pub const APPROVED_STEP_5_1: bool = true;
 // Switch path: Rig Check 5.2 — PODxt Live: save a channel's own bytes back to it
@@ -63,6 +66,9 @@ pub const APPROVED_STEP_5_2: bool = true;
 pub const APPROVED_STEP_5_3: bool = true;
 // Switch path: Rig Check 5.4 — Variax: Sync two presets' own bytes
 pub const APPROVED_STEP_5_4: bool = true;
+// Switch path: Rig Check 5.5 — Variax: save the bank's own name
+// Switch reason: the new bank-name store check awaits owner approval (#684).
+pub const APPROVED_STEP_5_5: bool = false;
 // Switch path: Rig Check 6.1 — VDI cable unplug and replug noticed
 pub const APPROVED_STEP_6_1: bool = true;
 // Switch path: Rig Check 6.2 — Rig back to its starting state and connections released
@@ -124,10 +130,12 @@ pub const fn approved(id: StepId) -> bool {
         (4, 6) => APPROVED_STEP_4_6,
         (4, 7) => APPROVED_STEP_4_7,
         (4, 8) => APPROVED_STEP_4_8,
+        (4, 9) => APPROVED_STEP_4_9,
         (5, 1) => APPROVED_STEP_5_1,
         (5, 2) => APPROVED_STEP_5_2,
         (5, 3) => APPROVED_STEP_5_3,
         (5, 4) => APPROVED_STEP_5_4,
+        (5, 5) => APPROVED_STEP_5_5,
         (6, 1) => APPROVED_STEP_6_1,
         (6, 2) => APPROVED_STEP_6_2,
         (7, 1) => APPROVED_STEP_7_1,
@@ -198,10 +206,16 @@ mod tests {
             .iter()
             .filter(|step| matches!(step.kind, Kind::Device | Kind::Guided))
         {
-            assert!(approved(step.id), "{}", step.id);
+            let new_closed = matches!(
+                step.id,
+                catalogue::STRING_VOLUME_PREVIEW | catalogue::BANK_NAME_STORE
+            );
+            assert_eq!(approved(step.id), !new_closed, "{}", step.id);
             let result = real_device_check(step.id);
             if let Some(notice) = crate::offline_device_notice() {
                 assert_eq!(result, Err(notice.into()));
+            } else if new_closed {
+                assert!(result.unwrap_err().contains(NOT_AUTHORIZED), "{}", step.id);
             } else {
                 assert!(result.is_ok(), "{}", step.id);
             }

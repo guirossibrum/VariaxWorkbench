@@ -429,7 +429,7 @@ pub fn sync_own_bytes(ctx: &mut Ctx<'_>) -> Result<(), String> {
     }
 }
 
-fn require_evidence(ctx: &Ctx<'_>) -> Result<(), String> {
+pub(super) fn require_evidence(ctx: &Ctx<'_>) -> Result<(), String> {
     if ctx.mode == super::record::Mode::Real {
         let root = ctx
             .data
@@ -441,7 +441,7 @@ fn require_evidence(ctx: &Ctx<'_>) -> Result<(), String> {
     Ok(())
 }
 
-fn backup_folder<'ctx>(ctx: &'ctx Ctx<'_>) -> &'ctx str {
+pub(super) fn backup_folder<'ctx>(ctx: &'ctx Ctx<'_>) -> &'ctx str {
     ctx.data
         .variax_backup_folder
         .as_deref()
@@ -492,7 +492,7 @@ fn preflight(ctx: &mut Ctx<'_>, preset: Preset, expected: &Program) -> Result<()
     }
 }
 
-fn log_save_confirmation(ctx: &mut Ctx<'_>, notice: &SaveNotice) -> Option<String> {
+pub(super) fn log_save_confirmation(ctx: &mut Ctx<'_>, notice: &SaveNotice) -> Option<String> {
     let answer = ctx.op.confirm_save(notice);
     let choice = match &answer {
         Some(text) if text == &notice.confirmation => Choice::Accept,

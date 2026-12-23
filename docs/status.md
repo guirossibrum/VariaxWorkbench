@@ -478,6 +478,7 @@ Connections and startup:
   ([#585](https://github.com/guirossibrum/VariaxWorkbench/issues/585)).
 
 Other:
+- Rig Check adds a verified bank-name rewrite and a String Volume preview with exact RAM recovery. Practice tests cover the relay and standalone routes, bank-name read-back, and restoration after a failed preview. See the [switch inventory](switch-state.md) for real-step availability. DSP bypass and persistent String Volume storage are tracked in [#688](https://github.com/guirossibrum/VariaxWorkbench/issues/688). [#684](https://github.com/guirossibrum/VariaxWorkbench/issues/684)
 - Rig Check on Windows uses WinUSB for the standalone Variax 300/600 checks. The fake Windows transport covers identity, current and stored-preset reads, a 60-preset backup, preset stores and checked release. The Windows route is untested on hardware. [#667](https://github.com/guirossibrum/VariaxWorkbench/issues/667)
 - Rig Check on Linux and macOS offers standalone Variax USB Interface identity, current and stored-preset reads, backup verification, and the existing preset store checks. A fake transport covers the steps and save prerequisites. The route is untested on hardware. Interrupted standalone runs require manual verification of the starting state. [#647](https://github.com/guirossibrum/VariaxWorkbench/issues/647)
 - Rig Check uses its compiled device routes to select the real-mode start notice and title. Offline tests exercise the Linux raw MIDI, macOS USB, relayed USB and computer-only cases ([#654](https://github.com/guirossibrum/VariaxWorkbench/issues/654)).
