@@ -213,6 +213,7 @@ const ORPHAN_QUIET: Duration = Duration::from_millis(300);
 
 pub struct Session<'a, L: Link> {
     pub link: L,
+    pub(crate) variax_500_identified: bool,
     policy: &'a dyn GatePolicy,
     log: &'a mut dyn Log,
     pub assembler: Assembler,
@@ -244,6 +245,7 @@ impl<'a, L: Link> Session<'a, L> {
     pub fn new(link: L, policy: &'a dyn GatePolicy, log: &'a mut dyn Log) -> Self {
         Self {
             link,
+            variax_500_identified: false,
             policy,
             log,
             assembler: Assembler::default(),
@@ -282,8 +284,10 @@ impl<'a, L: Link> Session<'a, L> {
         scoped.receive_observer = self.receive_observer;
         scoped.log_packets = self.log_packets;
         scoped.monitor_input = self.monitor_input;
+        scoped.variax_500_identified = self.variax_500_identified;
         let result = run(&mut scoped);
         self.assembler = scoped.assembler;
+        self.variax_500_identified = scoped.variax_500_identified;
         if scoped.receive_observer.is_none() {
             self.receive_observer = None;
         }
@@ -921,6 +925,8 @@ pub(crate) mod testing {
         script: VecDeque<(Vec<u8>, Vec<Vec<u8>>)>,
         inbox: VecDeque<Vec<u8>>,
         pub writes: Vec<Vec<u8>>,
+        pub write_times: Vec<Duration>,
+        pub on_pause: Option<Box<dyn FnMut(Duration)>>,
         pub fail_at: Vec<usize>,
     }
 
@@ -943,6 +949,8 @@ pub(crate) mod testing {
                 script: script.into(),
                 inbox: VecDeque::new(),
                 writes: Vec::new(),
+                write_times: Vec::new(),
+                on_pause: None,
                 fail_at: Vec::new(),
             }
         }
@@ -962,6 +970,7 @@ pub(crate) mod testing {
         }
         fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
             self.writes.push(bytes.to_vec());
+            self.write_times.push(self.clock);
             let (expected, replies) = self.script.pop_front().expect("unexpected write");
             assert_eq!(bytes, expected, "write out of script order");
             if self.fail_at.contains(&(self.writes.len() - 1)) {
@@ -986,6 +995,9 @@ pub(crate) mod testing {
             self.clock
         }
         fn pause(&mut self, duration: Duration) {
+            if let Some(on_pause) = &mut self.on_pause {
+                on_pause(duration);
+            }
             self.clock += duration;
         }
     }

@@ -21,6 +21,7 @@ const HOST_SUM_WORDS: usize = 1089;
 const WORD_MASK: u64 = 0xff_ffff;
 const NAME_OFFSET: usize = 2553;
 const STORE_SETTLE: Duration = Duration::from_millis(100);
+const VARIAX_500_UPLOAD_QUIET: Duration = Duration::from_millis(500);
 const DIFFERENCE_ACK: Duration = Duration::from_secs(1);
 pub(super) const STORE_ACK: Duration = Duration::from_secs(15);
 const BANK_SELECT_SETTLE: Duration = Duration::from_millis(200);
@@ -226,6 +227,7 @@ impl WriteRequest<'_> {
             _ => Reason::SendFailed,
         };
         event.record(session, Outcome::Started);
+        let full = matches!(self.1, Message::Full(_));
         let result = match self.1 {
             Message::Bridge(_) | Message::Tone(_) | Message::SelectBank(_) => session.send(self),
             Message::Full(_) => session.stream_sysex(self, BRIDGE_CHUNK, None, check_stop, write),
@@ -237,7 +239,13 @@ impl WriteRequest<'_> {
                 write,
             ),
         };
-        event.sent(session, result, failure)
+        let result = event.sent(session, result, failure);
+        // Wait on the open link before any caller can send or release it,
+        // including cleanup after cancellation during the quiet interval.
+        if full && result.is_ok() && session.variax_500_identified {
+            session.link.pause(VARIAX_500_UPLOAD_QUIET);
+        }
+        result
     }
 }
 
@@ -597,7 +605,9 @@ fn send_store<L: Link>(
     committing: impl FnOnce(&mut Session<L>) -> Result<(), String>,
 ) -> Result<(), StoreError> {
     WriteRequest(G7, Message::Full(&full(program))).send_until(session, &mut stopping)?;
-    session.link.pause(STORE_SETTLE);
+    if !session.variax_500_identified {
+        session.link.pause(STORE_SETTLE);
+    }
     if stopping() {
         return Err("Variax transfer stopped before the slot store."
             .to_owned()
