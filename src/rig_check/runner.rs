@@ -538,9 +538,15 @@ impl<'a> Runner<'a> {
         } else {
             // The usual guard is offered last, also after Stop.
             self.step(RIG_GUARD);
-            if self.port.direct_usb() && self.run.step(RIG_GUARD).started.is_none() {
+            if (self.port.direct_usb() || self.data.standalone_variax)
+                && self.run.step(RIG_GUARD).started.is_none()
+            {
                 let _cleanup = diagnostic::stage(Phase::Cleanup, Some(RIG_GUARD));
-                let result = super::port::checked_direct_release(self.port);
+                let result = if self.data.standalone_variax {
+                    super::port::checked_variax_release(self.port)
+                } else {
+                    super::port::checked_direct_release(self.port)
+                };
                 diagnostic::complete(if result.is_ok() {
                     Status::Passed
                 } else {
@@ -645,7 +651,7 @@ impl<'a> Runner<'a> {
 
     fn variax_evidence_applicable(&self) -> bool {
         self.unverified_podxt_relay()
-            || (self.data.podxt_verified == Some(true)
+            || (self.data.variax_route_verified()
                 && self.run.step(StepId(3, 1)).outcome.passed()
                 && super::variax_evidence::applicable(self.data.variax_identity.as_ref()))
     }
@@ -663,7 +669,7 @@ impl<'a> Runner<'a> {
         let _cleanup = diagnostic::stage(Phase::Cleanup, Some(RIG_GUARD));
         let result = if self.port.direct_usb() {
             super::port::checked_direct_release(self.port)
-        } else if self.port.variax_claimed() {
+        } else if self.data.standalone_variax || self.port.variax_claimed() {
             super::port::checked_variax_release(self.port)
         } else {
             Ok(vec!["The guitar interface was already released.".into()])
@@ -858,7 +864,14 @@ impl<'a> Runner<'a> {
             };
             ctx.op.progress(Progress::action(step.title));
             let result = steps::execute(&mut ctx);
-            if id == RIG_GUARD && ctx.port.direct_usb() {
+            if id == RIG_GUARD && ctx.data.standalone_variax {
+                super::port::finish_usb(
+                    ctx.port,
+                    ctx.rec,
+                    result,
+                    super::port::checked_variax_release,
+                )
+            } else if id == RIG_GUARD && ctx.port.direct_usb() {
                 super::port::finish_direct_usb(ctx.port, ctx.rec, result)
             } else {
                 result
@@ -949,6 +962,11 @@ impl<'a> Runner<'a> {
                 ));
             }
         }
+        if step.id == StepId(8, 1) && self.data.standalone_variax {
+            return Some(Outcome::SkippedNotApplicable(
+                "The Variax USB Interface has no PODxt Live audio device".into(),
+            ));
+        }
         if step.id == PODXT_COMPATIBILITY {
             if self.data.no_podxt {
                 return Some(Outcome::SkippedNotApplicable("No PODxt Live found".into()));
@@ -958,8 +976,16 @@ impl<'a> Runner<'a> {
             }
         }
         if step.needs_device_approval() {
-            if self.data.no_podxt {
-                return Some(Outcome::SkippedNotApplicable("No PODxt Live found".into()));
+            let standalone_step = self.data.standalone_variax
+                && (catalogue::is_variax_step(step.id) || step.id == RIG_GUARD)
+                && step.id != StepId(6, 1);
+            if self.data.no_podxt && !standalone_step {
+                let reason = if step.id == StepId(6, 1) && self.data.standalone_variax {
+                    "This cable check uses the PODxt Live relay"
+                } else {
+                    "No PODxt Live found"
+                };
+                return Some(Outcome::SkippedNotApplicable(reason.into()));
             }
             if self.unverified_podxt_relay() && step.id != VARIAX_EVIDENCE {
                 return Some(Outcome::SkippedNotApplicable(
@@ -1050,7 +1076,10 @@ impl<'a> Runner<'a> {
         let missing: Vec<String> = step
             .needs
             .iter()
-            .filter(|need| !self.run.step(**need).outcome.passed())
+            .filter(|&&need| {
+                !(self.run.step(need).outcome.passed()
+                    || (self.data.standalone_variax && need == StepId(2, 1)))
+            })
             .map(|need| format!("{need} ({})", self.run.step(*need).outcome.label()))
             .collect();
         if !missing.is_empty() {
@@ -1060,7 +1089,7 @@ impl<'a> Runner<'a> {
             )));
         }
         if step.id == VARIAX_EVIDENCE {
-            if self.data.podxt_verified == Some(true) && self.data.variax_verified == Some(true) {
+            if self.data.variax_route_verified() && self.data.variax_verified == Some(true) {
                 return Some(Outcome::verified_firmware_skip("Variax", "3.10"));
             }
             if !self.variax_evidence_applicable() {
@@ -1068,7 +1097,7 @@ impl<'a> Runner<'a> {
                     "Available for unverified Variax 300/600 firmware or an unverified PODxt Live relay.".into(),
                 ));
             }
-        } else if catalogue::is_variax_step(step.id) && self.data.podxt_verified != Some(true) {
+        } else if catalogue::is_variax_step(step.id) && !self.data.variax_route_verified() {
             return Some(Outcome::UnverifiedDevice(
                 super::variax_evidence::RELAY_REASON.into(),
             ));

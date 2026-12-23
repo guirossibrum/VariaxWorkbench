@@ -9,6 +9,12 @@ Audio streams and steps 8.2–8.5 remain unavailable. Practice uses simulated
 devices. Community members can test Real mode on supported hardware under
 the [existing disclaimer](../../README.md#safety).
 
+On Linux and macOS, step 1.1 looks for a single standalone Variax USB
+Interface when no PODxt Live is connected. The Variax steps use that
+connection without the PODxt prerequisites. The standalone route is
+untested on hardware. After an interruption, verify the guitar's starting
+state by hand before starting a new run. [#647](https://github.com/guirossibrum/VariaxWorkbench/issues/647)
+
 The code keeps the same list in `src/rig_check/catalogue.rs`. A test checks
 that the step IDs, dependencies, gates and version match the code.
 
@@ -164,7 +170,7 @@ or historical run as a community hardware result.
 | 0.1 | Computer and operating system | – | – | None | [#250](https://github.com/guirossibrum/VariaxWorkbench/issues/250), [#251](https://github.com/guirossibrum/VariaxWorkbench/issues/251) host checks | STOP |
 | 0.2 | USB devices and drivers on this computer | – | G1 | None | [#239](https://github.com/guirossibrum/VariaxWorkbench/issues/239) Linux Build 504, [G1 scope](../hardware-gates/g1.md) | STOP |
 | 0.3 | Engine check (no device) | – | – | None | [#238](https://github.com/guirossibrum/VariaxWorkbench/issues/238) sweep, host fixtures | REPORT |
-| 1.1 | See the PODxt Live on USB | 0.2 | G1 | None | [#213](https://github.com/guirossibrum/VariaxWorkbench/issues/213) Linux identity run | STOP |
+| 1.1 | Find the rig on USB | 0.2 | G1 | None | [#213](https://github.com/guirossibrum/VariaxWorkbench/issues/213) Linux identity run | STOP |
 | 1.2 | Open and give back the guitar interface | 1.1, 2.1 | G1, G2 | Read | [#239](https://github.com/guirossibrum/VariaxWorkbench/issues/239), [rebind card](../test-cards/variax-driver-rebind-test-card.md) | STOP |
 | 2.1 | PODxt Live identity and firmware | 1.1 | G2 | Read | [#213](https://github.com/guirossibrum/VariaxWorkbench/issues/213), [identity card](../test-cards/automatic-identity-owner-test-card.md) | STOP |
 | 2.2 | PODxt Live current tone | 2.1 | G3 | Read | [#220](https://github.com/guirossibrum/VariaxWorkbench/issues/220), [reads card](../test-cards/podxt-live-reads-test-card.md) | STOP |
@@ -289,11 +295,12 @@ so they can be read from where the guitar is.
   how the owner's Stratocaster and test models A-D are checked without
   putting them in the repository.
 
-### 1.1 See the PODxt Live on USB
+### 1.1 Find the rig on USB
 - **What it does:** Looks for one PODxt Live in the USB list from 0.2 and
-  notes its port and speed.
-- **You do:** Make sure the PODxt Live is on and connected. **SEE:** "PODxt
-  Live found on port …".
+  notes its port and speed. If no PODxt Live is connected, it checks for
+  one standalone Variax USB Interface on Linux and macOS.
+- **You do:** Turn on and connect the equipment you want to check.
+  **SEE:** Which connection Rig Check found.
 - **Risk:** None. Failure texts: device absent, more than one PODxt Live,
   permission denied.
 - **Evidence:** vendor/product ID, port path, speed, address.
@@ -305,7 +312,8 @@ firmware, and step 3.1 checks the Variax firmware.
 - **What it does:** Opens the PODxt Live's guitar interface (interface 1),
   closes it again, and checks that Linux gave it back to its driver
   (`snd-usb-variax`). If it was not given back it waits and retries once
-  (#239).
+  (#239). For the standalone USB Interface, it opens and releases the
+  interface using the native adapter.
 - **You do:** Nothing. **HEAR:** nothing.
 - **Risk:** Read. No message is sent to the guitar.
 - **Failure texts:** device absent, permission denied, interface busy,

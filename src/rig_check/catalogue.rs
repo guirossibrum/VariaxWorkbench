@@ -287,13 +287,13 @@ pub static STEPS: &[Step] = &[
         you_do: "Nothing, or choose a folder with your own reference models.", see: "Results for the reference models and a count of the synthetic cases.", hear: "Nothing.",
         evidence: "Per model: words compared, differences with position, expected/actual hex, XOR mask and sound part.",
         proof: "#238 sweep, synthetic host fixtures", failure: Report),
-    step!((1, 1), "See the PODxt Live on USB", Device, [(0, 2)], [G1], None,
-        does: "Looks for exactly one PODxt Live in the USB list and notes its port and speed. USB discovery cannot show the firmware. Step 2.1 checks the PODxt Live firmware and step 3.1 checks the Variax firmware.",
-        you_do: "Make sure the PODxt Live is on and connected by USB.", see: "PODxt Live found on port ...", hear: "Nothing.",
+    step!((1, 1), "Find the rig on USB", Device, [(0, 2)], [G1], None,
+        does: "Looks for one PODxt Live. If none is connected, looks for one standalone Variax USB Interface on supported systems.",
+        you_do: "Connect your PODxt Live or Variax USB Interface by USB.", see: "Which connection Rig Check found.", hear: "Nothing.",
         evidence: "Vendor/product ID, port path, speed, address, interface drivers.",
         proof: "#213", failure: Stop),
     step!((1, 2), "Open and give back the guitar interface", Device, [(1, 1), (2, 1)], [G1, G2], Read,
-        does: "Opens and releases the PODxt Live guitar interface (interface 1). On Linux it also verifies that snd-usb-variax reattached.",
+        does: "Opens and releases the guitar interface. On Linux with a PODxt Live, it also verifies that snd-usb-variax reattached.",
         you_do: "Nothing.", see: "Guitar interface opened and given back.", hear: "Nothing.",
         evidence: "Open/release result, driver binding before and after.",
         proof: "#239, variax-driver-rebind-test-card.md", failure: Stop),
@@ -325,7 +325,7 @@ pub static STEPS: &[Step] = &[
         you_do: "Nothing.", see: "The reported version and the tested version.", hear: "Nothing changes.",
         evidence: "Identity version field, expected and actual bytes, XOR and bit counts.", proof: "#277", failure: Report),
     step!((3, 1), "Variax identity, model and firmware", Device, [(1, 2), (2, 1)], [G2], Read,
-        does: "Asks the guitar who it is, through the PODxt Live. A lost first packet or a silent first try is retried once.",
+        does: "Asks the guitar who it is through the selected connection. A lost first packet or a silent first try is retried once.",
         you_do: "Nothing.", see: "The reported Variax model family and firmware, with verification status.", hear: "Nothing.",
         evidence: "Identity reply, model (300/500/600/700), firmware, VDI link answering, verified or unverified.",
         proof: "#213, G2 owner run (build 12)", failure: Stop),
@@ -411,7 +411,7 @@ pub static STEPS: &[Step] = &[
         you_do: "Wait for each cable instruction. Leave the PODxt Live USB cable connected and leave the VDI cable still while Rig Check reads.", see: "The observed disconnect and reconnect, and the guitar firmware after reconnecting.", hear: "The guitar goes silent while unplugged.",
         evidence: "Times of loss and return, identity after.", proof: "#235", failure: Stop, verified_only: true),
     step!((6, 2), "Rig back to its starting state and connections released", Device, [], [G1, G3, G6], Read,
-        does: "Reads the PODxt Live tone and the Variax program again and compares them with the start. If the channel or preset differs it switches back and checks again. It restores captured unsaved edits to the working buffers, then releases the USB interface. On Linux it also checks the guitar driver.",
+        does: "Reads the starting sounds again on the devices tested and compares them with the start. If the channel or preset differs it switches back and checks again. It restores captured unsaved edits to the working buffers, then releases the USB interface. On Linux it also checks the guitar driver.",
         you_do: "Nothing.", see: "What matched the starting state and whether the USB interface was released.", hear: "Your starting sound.",
         evidence: "Start and end SHA-256, any switch-back, driver binding.", proof: "#239, #238", failure: Stop),
     step!((7, 1), "Turn the Variax selector to a named preset", Guided, [(3, 4), (2, 1)], [G3], Live,
@@ -523,7 +523,7 @@ pub fn step(id: StepId) -> Option<&'static Step> {
 
 pub const COMPUTER_START_NOTICE: &str = "Before you start. Rig Check can check this computer and run the offline engine comparison. A device connection isn't available in this build. The audio check lists devices and opens no stream. Each check waits for you to choose Run.\n\nRig Check writes a text report on this computer. It does not use the internet. Your user name, computer name and serial numbers are removed from the report.";
 
-pub const START_NOTICE: &str = "Before you start. Rig Check tests your PODxt Live and Variax with the same code the editor uses. Each step tells you what it will do and waits for you. Nothing runs until you choose Run.\n\nMost steps only ask the devices questions. Some steps briefly change the sound you hear and put it back. Saving steps come later and have their own warning.\n\nYour PODxt Live and Variax are old and cannot be replaced. Keep both powered and connected until Rig Check says it has finished. Do not touch the selector, knobs or footswitches unless a step asks you to.\n\nRig Check writes a text report on this computer. It does not use the internet. Your user name, computer name and serial numbers are removed from the report.";
+pub const START_NOTICE: &str = "Before you start. Rig Check tests your PODxt Live and Variax with the same code the editor uses. It can also check a Variax connected through a standalone Variax USB Interface on supported systems. Each step tells you what it will do and waits for you. Nothing runs until you choose Run.\n\nMost steps only ask the devices questions. Some steps briefly change the sound you hear and put it back. Saving steps come later and have their own warning.\n\nYour PODxt Live and Variax are old and cannot be replaced. Keep both powered and connected until Rig Check says it has finished. Do not touch the selector, knobs or footswitches unless a step asks you to.\n\nRig Check writes a text report on this computer. It does not use the internet. Your user name, computer name and serial numbers are removed from the report.";
 
 pub const PODXT_START_NOTICE: &str = "Before you start. Rig Check tests your PODxt Live with the same code the editor uses. Each step waits for you to choose Run. Some steps briefly change the sound and put it back. Save steps have a separate warning.
 

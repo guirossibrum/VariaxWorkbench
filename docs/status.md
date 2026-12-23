@@ -455,6 +455,7 @@ Connections and startup:
   ([#585](https://github.com/guirossibrum/VariaxWorkbench/issues/585)).
 
 Other:
+- Rig Check on Linux and macOS offers standalone Variax USB Interface identity, current and stored-preset reads, backup verification, and the existing preset store checks. A fake transport covers the steps and save prerequisites. The route is untested on hardware. Interrupted standalone runs require manual verification of the starting state. [#647](https://github.com/guirossibrum/VariaxWorkbench/issues/647)
 - Rig Check uses its compiled device routes to select the real-mode start notice and title. Offline tests exercise the Linux raw MIDI, macOS USB, relayed USB and computer-only cases ([#654](https://github.com/guirossibrum/VariaxWorkbench/issues/654)).
 - A finished Rig Check reports whether any device steps ran if the final rig check was skipped. **Start new** on the finished screen returns to mode choice and starts a separate report after mode selection. Offline Practice report and headless GUI tests cover these paths ([#634](https://github.com/guirossibrum/VariaxWorkbench/issues/634)).
 

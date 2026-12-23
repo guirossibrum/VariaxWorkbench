@@ -32,7 +32,14 @@ pub trait RigPort {
     fn mode(&self) -> Mode;
     /// The PODxt Live MIDI link, opened on first use by an approved step.
     fn podxt(&mut self, step: StepId) -> Result<&mut dyn Link, String>;
-    /// The guitar interface (PODxt Live interface 1), claimed on first use.
+    /// Select a single standalone interface when there is no PODxt Live.
+    fn select_standalone_variax(&mut self, _step: StepId) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn standalone_variax_selected(&self) -> bool {
+        false
+    }
+    /// The guitar interface, claimed on first use.
     fn variax(&mut self, step: StepId) -> Result<&mut dyn Link, String>;
     /// Whether the guitar interface is currently claimed by Rig Check.
     fn variax_claimed(&self) -> bool;
@@ -98,7 +105,9 @@ fn compare_recovery_attachment(expected: &UsbView, current: &UsbView) -> Result<
 }
 
 pub(super) fn variax_route(port: &dyn RigPort) -> Route {
-    if port.direct_usb() {
+    if port.standalone_variax_selected() {
+        Route::StandaloneUsb
+    } else if port.direct_usb() {
         Route::DirectUsb
     } else if port.mode() == Mode::Practice || cfg!(feature = "usb") {
         Route::RelayedUsb
@@ -147,7 +156,16 @@ pub(super) fn finish_direct_usb(
     rec: &mut super::record::StepRecord,
     result: Result<(), String>,
 ) -> Result<(), String> {
-    match checked_direct_release(port) {
+    finish_usb(port, rec, result, checked_direct_release)
+}
+
+pub(super) fn finish_usb(
+    port: &mut dyn RigPort,
+    rec: &mut super::record::StepRecord,
+    result: Result<(), String>,
+    release: fn(&mut dyn RigPort) -> Result<Vec<String>, String>,
+) -> Result<(), String> {
+    match release(port) {
         Ok(lines) => {
             for line in lines {
                 rec.show(format!("Rig: {line}"));
@@ -168,6 +186,7 @@ pub struct PracticePort {
     rig: Rc<RefCell<SimRig>>,
     podxt: Option<SimLink>,
     variax: Option<SimLink>,
+    standalone: bool,
 }
 
 impl PracticePort {
@@ -176,11 +195,27 @@ impl PracticePort {
             rig,
             podxt: None,
             variax: None,
+            standalone: false,
         }
     }
 }
 
+#[cfg(test)]
+impl PracticePort {
+    pub(super) fn use_standalone_interface(&mut self) {
+        self.standalone = true;
+    }
+}
+
 impl RigPort for PracticePort {
+    fn select_standalone_variax(&mut self, _step: StepId) -> Result<bool, String> {
+        Ok(self.standalone)
+    }
+
+    fn standalone_variax_selected(&self) -> bool {
+        self.standalone
+    }
+
     fn mode(&self) -> Mode {
         Mode::Practice
     }
@@ -196,7 +231,7 @@ impl RigPort for PracticePort {
     fn variax(&mut self, _step: StepId) -> Result<&mut dyn Link, String> {
         {
             let faults = &self.rig.borrow().faults;
-            if faults.podxt_absent {
+            if faults.podxt_absent && !self.standalone {
                 return Err("Expected one USB device 0e41:4650, found 0.".into());
             }
             if faults.interface_busy {

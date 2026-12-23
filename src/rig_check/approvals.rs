@@ -10,7 +10,7 @@
 use super::catalogue::{self, StepId};
 use crate::hardware_gates::{self, Gate};
 
-// Switch path: Rig Check 1.1 — See the PODxt Live on USB
+// Switch path: Rig Check 1.1 — Find the rig on USB
 pub const APPROVED_STEP_1_1: bool = true;
 // Switch path: Rig Check 1.2 — Open and give back the guitar interface
 pub const APPROVED_STEP_1_2: bool = true;

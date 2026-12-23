@@ -22,7 +22,17 @@ mod relayed;
 #[cfg(not(all(any(target_os = "macos", windows), feature = "usb")))]
 use relayed as adapter;
 
-pub use adapter::RigScope;
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+mod standalone;
+#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+use standalone::Standalone;
+
+#[derive(Default)]
+pub struct RigScope {
+    relay: adapter::RigScope,
+    #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+    standalone_lock: std::cell::OnceCell<line6_devices::device_lock::DeviceLock>,
+}
 
 pub(super) const DEVICE_ROUTE_COMPILED: bool =
     device_route_compiled(adapter::PODXT_ROUTE, adapter::VARIAX_ROUTE);
@@ -37,6 +47,8 @@ const fn device_route_compiled(podxt_route: RouteClass, variax_route: RouteClass
 pub struct RealPort<'rig> {
     system: Box<dyn FileSource>,
     connection: adapter::Connection<'rig>,
+    #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+    standalone: Standalone<'rig>,
 }
 
 impl<'rig> RealPort<'rig> {
@@ -55,7 +67,9 @@ impl<'rig> RealPort<'rig> {
     pub fn with_system(scope: &'rig RigScope, system: Box<dyn FileSource>) -> Self {
         Self {
             system,
-            connection: adapter::Connection::new(scope),
+            connection: adapter::Connection::new(&scope.relay),
+            #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+            standalone: Standalone::new(&scope.standalone_lock),
         }
     }
 }
@@ -78,14 +92,32 @@ impl RigPort for RealPort<'_> {
         self.connection.podxt()
     }
 
+    fn select_standalone_variax(&mut self, step: StepId) -> Result<bool, String> {
+        approvals::real_device_check(step)?;
+        if cfg!(any(test, feature = "test-support")) {
+            return Ok(false);
+        }
+        #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+        {
+            self.standalone.select()
+        }
+        #[cfg(not(all(feature = "usb", any(target_os = "linux", target_os = "macos"))))]
+        Ok(false)
+    }
+
     fn variax(&mut self, step: StepId) -> Result<&mut dyn Link, String> {
         approvals::real_device_check(step)?;
         refuse_in_tests()?;
+        #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+        if self.standalone.selected() {
+            return self.standalone.link(step);
+        }
         self.connection.variax()
     }
 
     fn direct_usb(&self) -> bool {
         !cfg!(any(test, feature = "test-support"))
+            && !self.standalone_variax_selected()
             && adapter::PODXT_ROUTE.capabilities().podxt_midi == Some(PodxtMidi::UsbInterface0)
     }
 
@@ -98,7 +130,20 @@ impl RigPort for RealPort<'_> {
         adapter::direct_usb_host_devices()
     }
 
+    fn standalone_variax_selected(&self) -> bool {
+        #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+        {
+            self.standalone.selected()
+        }
+        #[cfg(not(all(feature = "usb", any(target_os = "linux", target_os = "macos"))))]
+        false
+    }
+
     fn direct_usb_release_failed(&self) -> bool {
+        #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+        if self.standalone.selected() {
+            return self.standalone.release_failed();
+        }
         self.connection.direct_usb_release_failed()
     }
 
@@ -121,10 +166,18 @@ impl RigPort for RealPort<'_> {
     }
 
     fn variax_claimed(&self) -> bool {
+        #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+        if self.standalone.selected() {
+            return self.standalone.claimed();
+        }
         self.connection.variax_claimed()
     }
 
     fn release_variax(&mut self) -> Result<Vec<String>, String> {
+        #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+        if self.standalone.selected() {
+            return self.standalone.release();
+        }
         self.connection.release_variax()
     }
 }
