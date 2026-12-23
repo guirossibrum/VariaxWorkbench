@@ -163,6 +163,11 @@ and check that none of this material is staged.
 
 ## Where new code goes
 
+- Keep modules small and give each one a single responsibility.
+- Remove dead or unreachable code.
+- Reuse existing helpers before adding one.
+- Use clear names and reserve comments for why the code works that way.
+
 | You are adding | Put it in | Not in |
 | --- | --- | --- |
 | Behaviour two families share (undo, slot sync, file save, header command) | `src/shared` or the crate's shared modules, behind a trait | A copy in each family |
@@ -241,6 +246,8 @@ Most contributions plug into one of these steps.
    timed checks confirm the device is still there.
 
 ## Contribution paths
+
+Keep each pull request small and tied to one issue. Agree on how to deliver larger changes on the issue.
 
 Every path ends the same way: a pull request against `master`, linked to its
 issue, carrying the proof listed for that path.
@@ -416,4 +423,4 @@ Diagnostic test cards and explicit recovery actions still specify their inputs.
 | Packaging tests (Linux, macOS, Windows) | Maintainers |
 | Native macOS aarch64 check of binaries and tests | Maintainers |
 
-Tests never open USB or MIDI and never need the guitar.
+Run the full test suite offline. Tests never open USB or MIDI and never need the guitar.

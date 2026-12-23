@@ -9,10 +9,9 @@ for diagnostics. Command details are in the
 
 ## If you change the code
 
-Read [status](status.md), then the [roadmap](roadmap.md), the
-[product vision](product-vision.md), and the [hardware gates](hardware-gates.md).
-The switch list is [switch-state.md](switch-state.md). Do not copy a switch
-into another page.
+[Start here](../CONTRIBUTING.md#start-here) for the reading order and
+contributor workflow. See [status](status.md) for verified work and the
+[roadmap](roadmap.md) for pending work.
 
 ## If you are an agent
 
