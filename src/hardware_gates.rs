@@ -31,16 +31,16 @@ pub enum Gate {
 }
 
 // Switch path: Spider V30 diagnostic passive MIDI listening
-// Switch reason: awaiting owner authorization for #700.
-pub const SPIDER_V30_DIAGNOSTIC_PASSIVE_LOCKED: bool = true;
+// Switch reason: Owner authorized this read-only step on 2026-12-23 (#700, comment 8006015903).
+pub const SPIDER_V30_DIAGNOSTIC_PASSIVE_LOCKED: bool = false;
 
 // Switch path: Spider V30 diagnostic identity capture
-// Switch reason: awaiting owner authorization for #700.
-pub const SPIDER_V30_DIAGNOSTIC_IDENTITY_LOCKED: bool = true;
+// Switch reason: Owner authorized this read-only step on 2026-12-23 (#700, comment 8006015903).
+pub const SPIDER_V30_DIAGNOSTIC_IDENTITY_LOCKED: bool = false;
 
 // Switch path: Spider V30 diagnostic current-buffer read
-// Switch reason: awaiting owner authorization for #700 phase 2.
-pub const SPIDER_V30_DIAGNOSTIC_CURRENT_READ_LOCKED: bool = true;
+// Switch reason: Owner authorized this read-only step on 2026-12-23 (#700, comment 8006015903).
+pub const SPIDER_V30_DIAGNOSTIC_CURRENT_READ_LOCKED: bool = false;
 
 // Switch path: G1 OS discovery
 /// Open: owner's direct permission for G1 (g1.md section 5, #125).
