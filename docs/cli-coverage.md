@@ -688,7 +688,7 @@ variax-workbench diagnostics export-log --log SESSION.jsonl --output NEW-COPY.js
 variax-workbench diagnostics export-log --cancel
 ```
 
-`log-folder` prints the path to `Documents/Rig Check/log/`. The default
+`log-folder` prints the path to `Documents/Variax Workbench/log/`. The default
 `logs` command also lists Workbench sessions in the old app-data folder.
 Use `--data-dir` to select only that folder's `logs/` subfolder. Add `--open`
 to use the same file-manager

@@ -240,9 +240,10 @@ The sandbox's `XDG_DATA_HOME` is normally
 `~/.var/app/io.github.guirossibrum.VariaxWorkbench/data` on the host.
 Workbench stores preferences, library selections and managed caches under
 its `variax-workbench` subdirectory. The Flatpak grants write access to
-`Documents/Rig Check/` for new backups, logs and reports. Use the desktop
-file chooser to grant access to other destinations. Older logs remain under
-the sandbox's data directory.
+`Documents/Variax Workbench/` for new logs, reports, copies and exports, and
+`Documents/Rig Check/` for backups and access to older logs. Use the desktop
+file chooser to grant access to other destinations. Diagnostics also lists
+older logs in the sandbox's data directory.
 
 ### Sandbox access and hardware testing
 

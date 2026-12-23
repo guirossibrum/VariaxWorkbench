@@ -450,7 +450,7 @@ quit --discard --confirm
     assert_eq!(fs::read(fixture.path("library.l6c")).unwrap(), COLLECTION);
     assert_eq!(fixture.path("recovery").read_dir().unwrap().count(), 0);
 
-    let log_dir = fixture.path("app-data/test-home/Documents/Rig Check/log");
+    let log_dir = fixture.path("app-data/test-home/Documents/Variax Workbench/log");
     let entries: Vec<_> = log_dir.read_dir().unwrap().map(Result::unwrap).collect();
     let log = entries
         .iter()
@@ -725,7 +725,7 @@ fn podxt_pro_fx_loop_has_an_offline_cli_choice_and_typed_log() {
         let pro = product == SharcProduct::PodxtPro;
         let read_dispositions = || {
             let mut dispositions = Vec::new();
-            let dir = fixture.path("app-data/test-home/Documents/Rig Check/log");
+            let dir = fixture.path("app-data/test-home/Documents/Variax Workbench/log");
             for entry in dir.read_dir().unwrap().map(Result::unwrap) {
                 let path = entry.path();
                 if path.extension().is_some_and(|ext| ext == "jsonl") {
@@ -845,7 +845,7 @@ fn podxt_file_session_linked_panel_requires_the_live_tone_target() {
 
         if DEFAULT_LEVEL == Severity::Trace {
             let path = fixture
-                .path("app-data/test-home/Documents/Rig Check/log")
+                .path("app-data/test-home/Documents/Variax Workbench/log")
                 .read_dir()
                 .unwrap()
                 .map(Result::unwrap)
@@ -923,7 +923,7 @@ quit
     );
 
     let log = fixture
-        .path("app-data/test-home/Documents/Rig Check/log")
+        .path("app-data/test-home/Documents/Variax Workbench/log")
         .read_dir()
         .unwrap()
         .map(Result::unwrap)
@@ -1585,7 +1585,7 @@ fn session_save_as_replacement_requires_the_flag_and_logs_without_paths() {
         b"keep"
     );
     if DEFAULT_LEVEL == Severity::Trace {
-        let dir = fixture.path("app-data/test-home/Documents/Rig Check/log");
+        let dir = fixture.path("app-data/test-home/Documents/Variax Workbench/log");
         let log = dir
             .read_dir()
             .unwrap()

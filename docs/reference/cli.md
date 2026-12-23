@@ -134,7 +134,7 @@ both outcomes are printed. Missing sources are skipped.
 
 With one eligible rig, the backups go into dated folders under
 `Documents/Rig Check/backup/`. Pass `--output DIRECTORY` to choose another
-parent folder. Diagnostics uses `Documents/Rig Check/log/`. Commands that
+parent folder. Diagnostics uses `Documents/Variax Workbench/log/`. Commands that
 take an explicit file still use the path you give them.
 
 ```sh

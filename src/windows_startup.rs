@@ -50,14 +50,14 @@ mod tests {
 
     #[test]
     fn startup_failure_names_the_app_reason_and_log_folder() {
-        let path = Path::new(r"C:\Users\A B\Documents\Rig Check\log");
+        let path = Path::new(r"C:\Users\A B\Documents\Variax Workbench\log");
         assert_eq!(
             failure_message(
                 "Variax Workbench",
                 "No Direct3D 12 adapter found.",
                 Some(path)
             ),
-            "Variax Workbench could not start.\r\n\r\nNo Direct3D 12 adapter found.\r\n\r\nSession log folder: C:\\Users\\A B\\Documents\\Rig Check\\log"
+            "Variax Workbench could not start.\r\n\r\nNo Direct3D 12 adapter found.\r\n\r\nSession log folder: C:\\Users\\A B\\Documents\\Variax Workbench\\log"
         );
     }
 

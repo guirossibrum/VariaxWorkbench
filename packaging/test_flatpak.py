@@ -28,6 +28,7 @@ class RecipeTests(unittest.TestCase):
             "--require-version=1.16.0", "--share=ipc", "--socket=wayland",
             "--socket=fallback-x11", "--device=usb", "--device=dri",
             "--filesystem=xdg-documents/Rig Check:create",
+            "--filesystem=xdg-documents/Variax Workbench:create",
             "--filesystem=xdg-run/variax-workbench-podxt-live.lock:ro",
             "--filesystem=xdg-run/variax-workbench-podxt-live.active.lock:ro",
         })

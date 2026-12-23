@@ -456,8 +456,8 @@ Connections and startup:
 - macOS startup publishes PODxt readiness after checked interface release while
   guitar discovery continues; transient guitar framing loss retains the editor
   as unverified in offline fixtures. Native acceptance remains open (#310).
-- [#538](https://github.com/guirossibrum/VariaxWorkbench/issues/538) puts user output under `Documents/Rig Check/`.
-  New backups, logs and reports use `backup/`, `log/` and `report/`.
+- New logs, reports, copies and exports use `Documents/Variax Workbench/`. Diagnostics also lists sessions in the previous log folders. Backups use `Documents/Rig Check/backup/` ([#707](https://github.com/guirossibrum/VariaxWorkbench/issues/707)).
+- [#538](https://github.com/guirossibrum/VariaxWorkbench/issues/538) retains the default backup folder.
   The startup offer repeats when no verified library backup remains,
   unless the user skipped that family. Offline tests cover both families,
   missing or damaged backups, and recorded custom backup folders.

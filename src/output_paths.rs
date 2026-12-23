@@ -2,26 +2,43 @@
 
 use std::path::PathBuf;
 
+const OUTPUT_ROOT: &str = "Variax Workbench";
+const BACKUP_ROOT: &str = "Rig Check";
+
 pub fn documents_output_root() -> Option<PathBuf> {
-    let root = root_for_platform(cfg!(windows), crate::variax_preferences::absolute_env);
+    let root = root_for_platform(cfg!(windows), crate::variax_preferences::absolute_env)?;
     #[cfg(debug_assertions)]
-    if let Some(root) = &root {
-        crate::test_path_guard::check(&root.join("log"));
-    }
-    root
+    crate::test_path_guard::check(&root.join("log"));
+    Some(root)
 }
 
 fn root_for_platform(windows: bool, absolute: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+    documents(windows, absolute).map(|documents| documents.join(OUTPUT_ROOT))
+}
+
+fn documents(windows: bool, absolute: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
     let home = if windows { "USERPROFILE" } else { "HOME" };
-    let documents = (!windows)
+    (!windows)
         .then(|| absolute("XDG_DOCUMENTS_DIR"))
         .flatten()
-        .or_else(|| absolute(home).map(|home| home.join("Documents")))?;
-    Some(documents.join("Rig Check"))
+        .or_else(|| absolute(home).map(|home| home.join("Documents")))
+}
+
+fn rig_check_folder(name: &str) -> Option<PathBuf> {
+    let folder = documents(cfg!(windows), crate::variax_preferences::absolute_env)?
+        .join(BACKUP_ROOT)
+        .join(name);
+    #[cfg(debug_assertions)]
+    crate::test_path_guard::check(&folder);
+    Some(folder)
 }
 
 pub fn backup() -> Option<PathBuf> {
-    documents_output_root().map(|root| root.join("backup"))
+    rig_check_folder("backup")
+}
+
+pub fn previous_documents_log() -> Option<PathBuf> {
+    rig_check_folder("log")
 }
 
 pub fn log() -> Option<PathBuf> {
@@ -65,11 +82,11 @@ mod tests {
         };
         assert_eq!(
             root_for_platform(false, read),
-            Some(unix.path().join("Documents/Rig Check"))
+            Some(unix.path().join("Documents/Variax Workbench"))
         );
         assert_eq!(
             root_for_platform(true, read),
-            Some(windows.path().join("Documents/Rig Check"))
+            Some(windows.path().join("Documents/Variax Workbench"))
         );
     }
 
@@ -77,9 +94,16 @@ mod tests {
     fn default_export_folders_accept_new_copies_inside_temporary_documents() {
         const FIXTURE: &str = "VARIAX_TEST_OUTPUT_HOME";
         if let Some(home) = std::env::var_os(FIXTURE).map(PathBuf::from) {
-            let root = home.join("Documents/Rig Check");
+            let documents = home.join("Documents");
+            let root = documents.join("Variax Workbench");
+            assert_eq!(backup(), Some(documents.join("Rig Check/backup")));
+            assert_eq!(log(), Some(root.join("log")));
+            assert_eq!(report(), Some(root.join("report")));
+            assert_eq!(
+                previous_documents_log(),
+                Some(documents.join("Rig Check/log"))
+            );
             for (directory, relative) in [
-                (backup(), "backup"),
                 (log_exports(), "log/export"),
                 (device_check_reports(), "report/device-check"),
                 (file_copies(), "copy"),
