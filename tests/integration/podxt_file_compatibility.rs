@@ -122,6 +122,138 @@ fn wrong_target(mut bytes: Vec<u8>, target: u32) -> Vec<u8> {
     bytes
 }
 
+// Compare full member spans as well as the opaque sibling of the bank list.
+fn check_librarian_row(
+    bundle: &PodBundleLibrary,
+    path: &Path,
+    row: &str,
+    folders: &[(&str, &[&PodTone])],
+) {
+    let output = path.with_file_name(format!(
+        "{row}.{}",
+        path.extension().unwrap().to_str().unwrap()
+    ));
+    bundle.save_copy(&output).unwrap();
+    let bytes = fs::read(output).unwrap();
+    let reopened = PodBundleLibrary::parse(bytes).unwrap();
+    let opaque_members = folders.iter().map(|(_, tones)| tones.len()).sum::<usize>();
+    assert_eq!(
+        reopened
+            .as_bytes()
+            .windows(OPAQUE.len())
+            .filter(|bytes| *bytes == OPAQUE)
+            .count(),
+        1 + opaque_members,
+        "{row}"
+    );
+    assert_eq!(reopened.bank_count(), folders.len(), "{row}");
+    for (bank, (name, tones)) in folders.iter().enumerate() {
+        assert_eq!(reopened.bank_name(bank), Some(*name), "{row}");
+        assert_eq!(reopened.preset_count(bank), Some(tones.len()), "{row}");
+        for (slot, tone) in tones.iter().enumerate() {
+            assert_eq!(
+                reopened.tone(bank, slot).unwrap().as_bytes(),
+                tone.as_bytes(),
+                "{row}"
+            );
+        }
+    }
+}
+
+#[test]
+fn librarian_splice_matrix_round_trips_opaque_chunks() {
+    let first = PodTone::new_podxt_tone("First").unwrap();
+    let second = PodTone::new_podxt_tone("Second").unwrap();
+    let first = PodTone::parse(with_unknown(first.as_bytes().to_vec())).unwrap();
+    let second = PodTone::parse(with_unknown(second.as_bytes().to_vec())).unwrap();
+
+    for (extension, fixed) in [("l6c", false), ("vwb", false), ("vwb", true)] {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join(format!("library.{extension}"));
+        let bundle =
+            pod_bundle_from_tones(false, &[("Set", vec![first.clone(), second.clone()])]).unwrap();
+        let mut original = with_unknown(bundle.as_bytes().to_vec());
+        if fixed {
+            // The reader accepts a minimal fixed BANK; the full device bundle
+            // constructor requires all 299 slots.
+            original[8..12].copy_from_slice(b"L6BA");
+            let folder = original.windows(4).position(|tag| tag == b"FLDR").unwrap();
+            original[folder..folder + 4].copy_from_slice(b"BANK");
+        }
+        fs::write(&source, &original).unwrap();
+        let mut bundle = PodBundleLibrary::parse(fs::read(&source).unwrap()).unwrap();
+        if fixed {
+            let mut locked = bundle.clone();
+            assert!(locked.duplicate_entry(0, 0).is_err());
+            assert!(locked.remove_entry(0, 0).is_err());
+            assert!(locked.add_folder("New").is_err());
+            assert_eq!(locked.as_bytes(), original);
+            locked.move_entry(0, 1, 0).unwrap();
+            check_librarian_row(
+                &locked,
+                &source,
+                "fixed-reorder",
+                &[("Set", &[&second, &first])],
+            );
+            bundle.unlock().unwrap();
+            check_librarian_row(&bundle, &source, "unlock", &[("Set", &[&first, &second])]);
+        }
+
+        bundle.duplicate_entry(0, 0).unwrap();
+        check_librarian_row(
+            &bundle,
+            &source,
+            "duplicate",
+            &[("Set", &[&first, &first, &second])],
+        );
+
+        bundle.remove_entry(0, 0).unwrap();
+        check_librarian_row(&bundle, &source, "remove", &[("Set", &[&first, &second])]);
+
+        bundle.move_entry(0, 1, 0).unwrap();
+        check_librarian_row(&bundle, &source, "reorder", &[("Set", &[&second, &first])]);
+
+        bundle.add_folder("New").unwrap();
+        check_librarian_row(
+            &bundle,
+            &source,
+            "add-folder",
+            &[("Set", &[&second, &first]), ("New", &[])],
+        );
+
+        bundle.rename_folder(1, "Renamed").unwrap();
+        check_librarian_row(
+            &bundle,
+            &source,
+            "rename-folder",
+            &[("Set", &[&second, &first]), ("Renamed", &[])],
+        );
+
+        bundle.move_folder(1, 0).unwrap();
+        check_librarian_row(
+            &bundle,
+            &source,
+            "move-folder",
+            &[("Renamed", &[]), ("Set", &[&second, &first])],
+        );
+
+        bundle.delete_folder(0).unwrap();
+        check_librarian_row(
+            &bundle,
+            &source,
+            "delete-folder",
+            &[("Set", &[&second, &first])],
+        );
+        assert_eq!(fs::read(source).unwrap(), original);
+
+        for target in [0x0007_0004, 0xdead_beef, 0x0003_000b] {
+            // The bundle also contains a valid guitar tone. Refuse the entire
+            // editable bundle even when just one member targets another device.
+            assert!(PodBundleLibrary::parse(wrong_target(original.clone(), target)).is_err());
+        }
+    }
+}
+
 #[test]
 fn wrong_target_cannot_be_imported_or_produce_a_saved_or_exported_file() {
     for (extension, original) in fixtures() {

@@ -7,7 +7,7 @@ firmware. This document separates historical findings from the later,
 source-backed Line6Edit host-scale control subset. Neither those source scales
 nor these offline edits establish device-accepted ranges or physical behavior.
 
-## File compatibility matrix (#574, first slice)
+## File compatibility matrix (#574)
 
 Nine offline tests cover four synthetic cases: `.l6t`, `.l6c`, a collection
 `.vwb`, and a fixed-bank `.vwb`. Each covers editor open/import, Save, Save As,
@@ -55,7 +55,13 @@ An original X3 file fixture has not been established.
 The bundle-browser Save, Save As, close and focus rows are covered by the
 GUI and session CLI tests in [#611](https://github.com/guirossibrum/VariaxWorkbench/issues/611),
 including failed-save retention and unchanged external data.
-Other librarian actions and their prompts/order remain outside this slice and
+The librarian splice test adds 23 save-and-reopen cells across `.l6c` and
+`.vwb` collections and a synthetic fixed-bank `.vwb`. It checks full member
+bytes and the opaque bundle chunk after duplicate, remove, reorder, and folder
+add, rename, move and delete, including fixed-bank reorder and unlock. It also
+checks three locked membership refusals and nine mixed-target bundle refusals.
+The Rust splice checks follow the whole-span behavior described below. The Java
+oracle above covers editor file operations. Librarian prompts and action order
 are tracked by [#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573).
 
 ## Bundle browser save and close (#611)
