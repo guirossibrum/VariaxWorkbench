@@ -9,6 +9,7 @@ use line6_devices::{
 };
 
 pub(super) const PODXT_ROUTE: RouteClass = RouteClass::MacUsbInterrupt;
+pub(super) const VARIAX_ROUTE: RouteClass = RouteClass::MacVariaxViaPodxtUsb;
 
 /// Owns the lease across the run and any restore offered first.
 #[derive(Default)]

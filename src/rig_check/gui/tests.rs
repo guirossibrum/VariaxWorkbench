@@ -1392,12 +1392,6 @@ fn first_card_back_shows_the_already_accepted_start_notice() {
 }
 
 #[test]
-fn rig_check_real_mode_title_follows_compiled_route_availability() {
-    assert_eq!(real_mode_title(true), "Real rig");
-    assert_eq!(real_mode_title(false), "This computer");
-}
-
-#[test]
 fn review_shows_the_accepted_computer_start_notice() {
     let ctx = egui::Context::default();
     let (mut wizard, _) = wired(Prompt::Start(catalogue::COMPUTER_START_NOTICE.into()));

@@ -486,7 +486,7 @@ fn button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
     )
 }
 
-const fn real_mode_title(device_route_compiled: bool) -> &'static str {
+pub(super) const fn real_mode_title(device_route_compiled: bool) -> &'static str {
     if device_route_compiled {
         "Real rig"
     } else {
