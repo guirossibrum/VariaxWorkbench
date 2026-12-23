@@ -16,9 +16,19 @@ use variax_workbench::{
     podxt_live_actions::direct::{Intent, Transaction},
 };
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 mod connection;
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 use connection::{Operation, *};
 
 mod edit;
@@ -302,6 +312,13 @@ fn platform_available() -> bool {
     !cfg!(test) && variax_workbench::podxt_live::workbench_link_available()
 }
 
+fn editor_transport_available() -> bool {
+    #[cfg(all(not(test), windows, feature = "usb"))]
+    return !line6_devices::transport::usb::WINDOWS_PODXT_LIVE_USB_LOCKED;
+    #[cfg(not(all(not(test), windows, feature = "usb")))]
+    platform_available()
+}
+
 #[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
 fn platform_read(
     _device: &detection::DeviceKey,
@@ -315,9 +332,14 @@ fn platform_read(
     Err(variax_workbench::PODXT_LIVE_READS_UNAVAILABLE.into())
 }
 
-// PODxt direct editing has no Windows route; the Windows USB route only
-// serves the standalone Variax USB Interface.
-#[cfg(all(not(test), not(any(target_os = "linux", target_os = "macos"))))]
+#[cfg(all(
+    not(test),
+    not(any(
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, feature = "usb")
+    ))
+))]
 impl LivePanel {
     fn direct_transaction(
         &self,
@@ -2280,7 +2302,7 @@ impl LivePanel {
             return false;
         }
         #[cfg(not(test))]
-        let transport_available = platform_available();
+        let transport_available = editor_transport_available();
         #[cfg(test)]
         let transport_available = self.test_direct_transport.is_some();
         self.live_editing

@@ -228,13 +228,7 @@ impl Backend for Native {
         #[cfg(windows)]
         if lease.startup_tone && profile == ProductProfile::PodxtLive && !location.standalone_variax
         {
-            return adapter::open_startup_tone(
-                &lease.rig,
-                location,
-                trace,
-                || self.stopping(),
-                read,
-            );
+            return adapter::open_podxt_link(&lease.rig, location, trace, || self.stopping(), read);
         }
         self.open_link(
             &lease.rig,
@@ -244,6 +238,23 @@ impl Backend for Native {
             || self.stopping(),
             read,
         )
+    }
+
+    #[cfg(windows)]
+    fn with_podxt_edit_store_link<T>(
+        &self,
+        lease: &Self::Lease,
+        location: &Location,
+        trace: &Trace,
+        run: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        if location.standalone_variax {
+            return Err(Failure::refused("This action requires a PODxt Live."));
+        }
+        if self.stopping() {
+            return Err(Failure::cancelled());
+        }
+        adapter::open_podxt_link(&lease.rig, location, trace, || self.stopping(), run)
     }
 
     fn with_return_link<T>(

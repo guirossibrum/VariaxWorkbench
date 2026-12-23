@@ -1,7 +1,12 @@
 use super::*;
 use diagnostics::{PodxtCommandInput, PodxtSelection};
 use podxt::{ConfirmedStore, EditorStoreResult, PreparedStore, StoreControl, StoreSource};
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 use variax_workbench::session_log::PodxtStoreOutcome;
 
 // Switch path: PODxt Live standalone original-slot setup restore
@@ -113,7 +118,12 @@ impl Drop for StoreWorker {
     }
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 fn store_transaction<'a, G>(
     confirmation: ConfirmedStore,
     control: &'a StoreControl,
@@ -143,7 +153,14 @@ fn store_transaction<'a, G>(
     })
 }
 
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(
+    not(test),
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, feature = "usb")
+    )
+))]
 fn platform_store(
     device: &detection::DeviceKey,
     stage: StoreStage,
@@ -173,6 +190,16 @@ fn platform_store(
                         line6_devices::transport::rawmidi::RawMidiLink::finish,
                     )
                 }
+                #[cfg(all(windows, feature = "usb"))]
+                {
+                    with_owned_store_link(
+                        open_platform(device, rig, || control.cancelled())?,
+                        reply_pending,
+                        run,
+                        log,
+                        |mut link| link.finish(),
+                    )
+                }
                 #[cfg(target_os = "macos")]
                 {
                     with_platform_link(device, rig, reply_pending, Some(log), run)
@@ -184,7 +211,7 @@ fn platform_store(
     })
 }
 
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, target_os = "linux", all(windows, feature = "usb")))]
 fn with_owned_store_link<L: Link, E: std::fmt::Display>(
     link: L,
     reply_pending: &AtomicBool,
@@ -192,7 +219,7 @@ fn with_owned_store_link<L: Link, E: std::fmt::Display>(
     log: &TraceOperation,
     finish: impl FnOnce(L) -> Result<(), E>,
 ) -> Result<StoreCompletion, String> {
-    let (outcome, release) = run_owned_linux_link(link, reply_pending, run, |link| {
+    let (outcome, release) = run_owned_link(link, reply_pending, run, |link| {
         checked_release(Some(log), || finish(link))
     });
     let release_failure = release.err().map(|error| {
@@ -212,7 +239,14 @@ fn with_owned_store_link<L: Link, E: std::fmt::Display>(
     }
 }
 
-#[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
+#[cfg(any(
+    test,
+    not(any(
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, feature = "usb")
+    ))
+))]
 fn platform_store(
     _device: &detection::DeviceKey,
     _stage: StoreStage,
@@ -225,7 +259,9 @@ fn platform_store(
 }
 
 fn admitted(stage: StoreStage) -> bool {
-    stage.approved() && platform_available() && hardware_gates::run_podxt_store(|| Ok(())).is_ok()
+    stage.approved()
+        && editor_transport_available()
+        && hardware_gates::run_podxt_store(|| Ok(())).is_ok()
 }
 
 impl StorePanel {

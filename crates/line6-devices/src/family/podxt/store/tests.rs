@@ -359,39 +359,44 @@ fn single_slot_editor_store_uses_only_original_store_and_commit_frames() {
         let slot = slot(index);
         let mut script = replay(case, slot, None);
         script.remove(1); // Editor preserves identity but has no addressed read.
-        let mut log = Quiet;
-        let mut session = Session::new(
-            Fake::from_bytes(Path::PodxtMidi, script),
-            &AllowAll,
-            &mut log,
-        );
-        let control = StoreControl::default();
-        let result = store_editor_tone(&mut session, plan(slot), &control).unwrap();
-        match (result, failure) {
-            (
-                EditorStoreResult::Acknowledged {
-                    slot: actual,
-                    tone: sent,
-                },
-                None,
-            ) => {
-                assert_eq!(actual, slot);
-                assert_eq!(sent, tone().edit_dump());
+        for route in [
+            crate::session::RouteClass::Unspecified,
+            crate::session::RouteClass::WindowsPodxtUsb,
+        ] {
+            let mut log = Quiet;
+            let mut link = Fake::from_bytes(Path::PodxtMidi, script.clone());
+            link.route = route;
+            let mut session = Session::new(link, &AllowAll, &mut log);
+            let control = StoreControl::default();
+            let result = store_editor_tone(&mut session, plan(slot), &control).unwrap();
+            match (result, failure) {
+                (
+                    EditorStoreResult::Acknowledged {
+                        slot: actual,
+                        tone: sent,
+                    },
+                    None,
+                ) => {
+                    assert_eq!(actual, slot);
+                    assert_eq!(sent, tone().edit_dump());
+                }
+                (
+                    EditorStoreResult::SlotStateUnknown {
+                        slot: actual,
+                        reason,
+                    },
+                    Some(expected),
+                ) => {
+                    assert_eq!(actual, slot);
+                    assert!(reason.contains(expected), "{reason}");
+                }
+                (actual, expected) => {
+                    panic!("unexpected outcome {actual:?}, expected {expected:?}")
+                }
             }
-            (
-                EditorStoreResult::SlotStateUnknown {
-                    slot: actual,
-                    reason,
-                },
-                Some(expected),
-            ) => {
-                assert_eq!(actual, slot);
-                assert!(reason.contains(expected), "{reason}");
-            }
-            (actual, expected) => panic!("unexpected outcome {actual:?}, expected {expected:?}"),
+            assert!(control.started());
+            session.link.assert_finished();
         }
-        assert!(control.started());
-        session.link.assert_finished();
     }
 }
 

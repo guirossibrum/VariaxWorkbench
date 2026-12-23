@@ -33,10 +33,9 @@ pub(in crate::cli_device) fn run<B: Backend>(
                 if stopping() {
                     return Err(Failure::cancelled());
                 }
-                let edited = backend.with_link(
+                let edited = backend.with_podxt_edit_store_link(
                     &lease,
                     location,
-                    ProductProfile::PodxtLive,
                     trace,
                     |link| {
                         let policy: &dyn GatePolicy = if staged { &PodxtEditorRead } else { &PodxtEditorWrite };

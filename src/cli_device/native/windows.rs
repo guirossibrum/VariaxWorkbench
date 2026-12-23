@@ -13,7 +13,7 @@ pub(super) fn attachment_present(location: &Location) -> Result<bool, String> {
     }))
 }
 
-pub(super) fn open_startup_tone<T>(
+pub(super) fn open_podxt_link<T>(
     rig: &DeviceLock,
     location: &Location,
     trace: &Trace,
