@@ -7,7 +7,10 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from log_default import REPORT_PREFIX, verify_executable, verify_report
-from release_manifest import PINNED_MATH_PROFILE, PROFILES, TARGET_MARKERS, record, sha256, verify
+from release_manifest import (
+    OWNER_DMG, PINNED_MATH_PROFILE, PROFILES, TARGET_MARKERS, record, sha256, verify,
+    verify_owner_delivery,
+)
 
 REVISION = "a" * 40
 OTHER = "b" * 40
@@ -45,6 +48,62 @@ class ReleaseManifestTests(unittest.TestCase):
         linux = result["platforms"]["linux"]
         self.assertEqual(linux["features"], ["gui", "pinned-math"])
         self.assertEqual(linux["math_profile"], "pinned-glibc-corpus-v1")
+
+    def test_owner_delivery_verifies_both_linux_guide_files(self):
+        guides = ("owner-checks.sh", "switch-state.md")
+        files = {
+            "REVISION": (REVISION + "\n").encode(),
+            "BUILD_NUMBER": (BUILD_NUMBER + "\n").encode(),
+            "linux/variax-workbench-gui": b"Variax Workbench log default v1: TRACE\n",
+            f"macos/{OWNER_DMG}": b"owner DMG fixture",
+        }
+        for name in ("variax-workbench", "assets/ui/SOURCES.md",
+                     "assets/ui/shell/test.png", "assets/ui/pod-farm/test.png", *guides):
+            files[f"linux/{name}"] = b"owner package fixture"
+        for name, payload in files.items():
+            path = self.directory / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(payload)
+        (self.directory / "linux/variax-workbench").chmod(0o755)
+
+        for platform in ("linux", "macos"):
+            lines = [
+                f"Commit {REVISION}", f"Build number {BUILD_NUMBER}",
+                "Profile owner-usb (gui,pinned-math,usb)", f"Math profile {PINNED_MATH_PROFILE}",
+                *TARGET_MARKERS[platform], REPORT_PREFIX + "TRACE",
+            ]
+            if platform == "macos":
+                lines.append(f"Package SHA-256 {sha256(self.directory / platform / OWNER_DMG)}")
+            name = f"{platform}/verification.txt"
+            files[name] = ("\n".join(lines) + "\n").encode()
+            (self.directory / name).write_bytes(files[name])
+        (self.directory / "SHA256SUMS").write_text("".join(
+            f"{sha256(self.directory / name)}  {name}\n" for name in files
+        ), encoding="utf-8")
+
+        result = verify_owner_delivery(self.directory, REVISION, BUILD_NUMBER, run_id="1", require_guides=True)
+        linux = result["platforms"]["linux"]["files"]
+        for name in guides:
+            self.assertEqual(linux[name], sha256(self.directory / "linux" / name))
+
+        guide = self.directory / "linux/switch-state.md"
+        guide.write_bytes(b"changed after checksums")
+        with self.assertRaisesRegex(ValueError, "SHA256SUMS does not match"):
+            verify_owner_delivery(self.directory, REVISION, BUILD_NUMBER, run_id="1", require_guides=True)
+        guide.unlink()
+        with self.assertRaisesRegex(ValueError, "missing or invalid switch-state.md"):
+            verify_owner_delivery(self.directory, REVISION, BUILD_NUMBER, run_id="1", require_guides=True)
+
+        (self.directory / "linux/owner-checks.sh").unlink()
+        checksums = self.directory / "SHA256SUMS"
+        checksums.write_text("".join(
+            line for line in checksums.read_text(encoding="utf-8").splitlines(keepends=True)
+            if not any(line.endswith(f"  linux/{name}\n") for name in guides)
+        ), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "missing or invalid owner-checks.sh"):
+            verify_owner_delivery(self.directory, REVISION, BUILD_NUMBER, run_id="1", require_guides=True)
+        legacy = verify_owner_delivery(self.directory, REVISION, BUILD_NUMBER, run_id="1", require_guides=False)
+        self.assertTrue(set(guides).isdisjoint(legacy["platforms"]["linux"]["files"]))
 
     def test_public_linux_requires_pinned_compiled_math(self):
         report = self.directory / "linux/linux-verification.txt"
