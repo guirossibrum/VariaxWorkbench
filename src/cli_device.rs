@@ -31,6 +31,7 @@ mod native;
 mod workflow;
 
 mod check;
+mod connect_test;
 mod download;
 mod startup_backup;
 mod string_volume;
@@ -1449,6 +1450,9 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
             | W::DeviceVariaxSync
     ) {
         return variax_sync::run(command, args);
+    }
+    if command == W::DeviceVariaxConnectTest {
+        return connect_test::run(args);
     }
     if command == W::DeviceStringVolume {
         return string_volume::run(args);

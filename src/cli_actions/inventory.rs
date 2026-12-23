@@ -56,6 +56,10 @@ const DESKTOP_METADATA: &[(&str, Coverage)] = &[
         "PodxtAction::ReplaySessionDraft · physical channel selection",
         workbench(W::DeviceFollow),
     ),
+    (
+        "Variax contributor connection test · read-only identity timing",
+        workbench(W::DeviceVariaxConnectTest),
+    ),
     ("Atomic file copy", workbench(W::FileCopy)),
     (
         "ShellAction::OpenFile · Workbench HD preview",
