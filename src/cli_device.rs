@@ -30,6 +30,7 @@ mod native;
 ))]
 mod workflow;
 
+pub mod bass;
 mod check;
 mod connect_test;
 mod download;
@@ -1450,6 +1451,12 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
             | W::DeviceVariaxSync
     ) {
         return variax_sync::run(command, args);
+    }
+    if matches!(
+        command,
+        W::DeviceBassReadCurrent | W::DeviceBassReadSlot | W::DeviceBassReadAll
+    ) {
+        return bass::run(command, args);
     }
     if command == W::DeviceVariaxConnectTest {
         return connect_test::run(args);

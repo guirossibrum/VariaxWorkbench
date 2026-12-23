@@ -129,6 +129,9 @@ command_specs! { WorkbenchCommand {
     DeviceSelectVariax => ["device", "select", "variax"], "BANK SLOT [--unit ID] [--json] [--yes] [--confirm]", "Select a Variax preset with one Program Change", Device;
     DeviceRecallVariax => ["device", "recall", "variax"], "BANK SLOT [--unit ID] [--json] [--yes] [--confirm]", "Recall a verified stored Variax preset", Device;
     DeviceRecallLinked => ["device", "recall", "variax-linked"], "CHANNEL [--unit ID] [--json] [--yes] [--confirm]", "Recall a stored PODxt Live channel and verify its linked Variax model", Device;
+    DeviceBassReadCurrent => ["device", "bass-read-current"], "NEW_FILE --yes [--unit ID]", "Read the active Variax Bass model", Device;
+    DeviceBassReadSlot => ["device", "bass-read-slot"], "HEX_SLOT NEW_FILE --yes [--unit ID]", "Read one stored Variax Bass model (40–6F)", Device;
+    DeviceBassReadAll => ["device", "bass-read-all"], "NEW_FILE --yes [--unit ID]", "Read all 48 stored Variax Bass models", Device;
     DeviceReadCurrent => ["device", "read-current"], "variax|podxt [--unit ID] [--json] [--yes] [--startup-backup [DIRECTORY] | --skip-startup-backup]", "Read verified Variax settings or the PODxt Live current tone", Device;
     DevicePodxtDiagnostic => ["device", "podxt-diagnostic"], "globals|packs|tone [--unit ID] [--json] [--yes] [--startup-backup [DIRECTORY] | --skip-startup-backup] | --cancel [--json]", "Read a verified PODxt Live diagnostic snapshot", Device;
     DeviceStringVolume => ["device", "string-volume"], "preview|store (--current | LOW_E A D G B HIGH_E) [--unit ID] [--yes] [--confirm] | test preview|store BACKUP_DIR LOW_E A D G B HIGH_E [--unit ID] [--yes] [--confirm] | --cancel", "Preview or request storage of Variax global string levels", Device;

@@ -6,6 +6,8 @@ use variax_workbench::{
     workbench_hd_quit::{Decision as Wb2QuitDecision, FileOutcome as Wb2QuitOutcome, SessionFiles},
 };
 
+mod bass_reads;
+pub(super) use bass_reads::BassReadJob;
 mod connection_inventory;
 mod detect;
 mod device_check_stage;
@@ -133,6 +135,7 @@ impl Workbench {
             dialogs: Box::new(FakeDialogs::default()),
             picker: Picker::default(),
             shell_picker: None,
+            bass_read_job: None,
             help: false,
             editor_chrome: EditorChrome::default(),
             session_log_panel: SessionLogPanel::new(),
@@ -408,6 +411,14 @@ impl Workbench {
                     draft.home_changed = true;
                     disposition = Disposition::Applied;
                 }
+            }
+            PickerAction::BassRead { read, attachment } => {
+                if let Some(path) = path {
+                    self.start_bass_read(ctx, read, attachment, path, invocation);
+                } else {
+                    self.record_bass_picker_cancel(invocation);
+                }
+                return;
             }
             PickerAction::ExportSessionLog => {
                 if let Some(invocation) = &invocation {
@@ -1760,6 +1771,7 @@ impl Workbench {
         self.startup_backup_dialog(ctx);
         // Window closes discard their actions before any late picker result runs.
         self.poll_picker(ctx);
+        self.poll_bass_read(ctx);
     }
 
     fn operation_controls(&mut self, ui: &mut egui::Ui, sync_active: bool) {
@@ -2185,6 +2197,7 @@ impl Workbench {
                         connection_artwork,
                     );
                     self.apply_connection_action(action, ui.ctx());
+                    self.show_bass_reads(ui);
                 });
             });
     }

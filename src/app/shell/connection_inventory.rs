@@ -1051,6 +1051,10 @@ impl ConnectionInventory {
         })
     }
 
+    pub(super) fn devices(&self) -> impl Iterator<Item = &DetectedDevice> {
+        self.devices.values()
+    }
+
     pub(super) fn verified_devices(&self) -> impl Iterator<Item = &DetectedDevice> {
         self.devices
             .values()
@@ -1235,6 +1239,15 @@ impl ConnectionInventory {
 }
 
 pub(super) fn device_name(device: &DetectedDevice) -> &'static str {
+    if let DeviceSupport::UnverifiedGuitarFirmware(notice) = device.support {
+        let (family, member, _) = notice.identity_details();
+        if device.key.family_id == "variax"
+            && family == 7
+            && line6_devices::family::variax::bass::block_words(member).is_some()
+        {
+            return line6_devices::family::variax::member_name(member);
+        }
+    }
     if matches!(device.support, DeviceSupport::UnverifiedGuitarFirmware(notice) if notice.read_only_profile())
     {
         return "Variax 500";

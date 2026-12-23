@@ -68,7 +68,13 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 - Editor Save As, New Variax file and Variax Save model as support confirmed atomic replacement of eligible models and presets. Libraries require a new destination. Offline fixtures cover cancellation, custom-named backup refusal, failed writes and the CLI `--replace` flag. Native macOS and Windows dialog checks are pending ([#633](https://github.com/guirossibrum/VariaxWorkbench/issues/633)).
 - Startup waits for all connection cards to finish before opening an editor. Fake Linux and macOS route profiles verify that the Variax card publishes progress and completion after the PODxt finishes. Timed identity checks defer during a companion library sweep. The owner's macOS retest is pending ([#635](https://github.com/guirossibrum/VariaxWorkbench/issues/635)).
 
-- Variax identity names members 2 and 6 "Variax Bass" and "Variax Bass 705" in the CLI device workflow, and the live read summary. Synthetic identity tests cover members 0–6; bass reads stay refused and no bass operation exists. A contributor observed member 6 on a Bass 705 with firmware 2.01; the named build is untested on hardware ([#620](https://github.com/guirossibrum/VariaxWorkbench/issues/620), [#621](https://github.com/guirossibrum/VariaxWorkbench/pull/621)).
+- Variax Bass 700/705 active buffer, single slot and 48-slot captures use the
+  same read-only exchange for both connection routes on Linux, macOS and
+  Windows. Fake transcripts cover both members, wrong identity, short reply,
+  checksum failure, timeout and cancellation. The [switch inventory](switch-state.md)
+  lists path availability. Hardware validation awaits contributor results
+  ([#694](https://github.com/guirossibrum/VariaxWorkbench/issues/694)).
+- Variax identity names members 2 and 6 "Variax Bass" and "Variax Bass 705" in the CLI device workflow, and the live read summary. Synthetic identity tests cover members 0–6. A contributor observed member 6 on a Bass 705 with firmware 2.01; the named build is untested on hardware ([#620](https://github.com/guirossibrum/VariaxWorkbench/issues/620), [#621](https://github.com/guirossibrum/VariaxWorkbench/pull/621)).
 - PODxt in-tree grouped drag swap, insertion and copy preserve selection order; identical valid swaps and file drops mark slots unsynchronized. Offline fake-snapshot GUI and CLI coverage performs no device sends ([#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573)).
 - PODxt OS file drops open a single tone or library by type without choosing a device row; fixed device-bank self-drops are no-ops and different patch types are rejected. Synthetic GUI and CLI tests cover the offline paths ([#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573), [#612](https://github.com/guirossibrum/VariaxWorkbench/issues/612)).
 

@@ -8,6 +8,12 @@ pub(super) mod podxt_session;
 
 use super::*;
 
+#[cfg(all(
+    not(any(test, feature = "test-support")),
+    feature = "usb",
+    any(target_os = "linux", target_os = "macos", windows)
+))]
+pub(super) mod bass;
 pub(super) mod connect_test;
 #[cfg(feature = "usb")]
 pub(super) mod downloads;

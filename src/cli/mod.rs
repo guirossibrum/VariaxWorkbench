@@ -227,6 +227,9 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
             (
                 W::DeviceList
                 | W::DeviceStatus
+                | W::DeviceBassReadCurrent
+                | W::DeviceBassReadSlot
+                | W::DeviceBassReadAll
                 | W::DeviceReadCurrent
                 | W::DevicePodxtDiagnostic
                 | W::DeviceStringVolume

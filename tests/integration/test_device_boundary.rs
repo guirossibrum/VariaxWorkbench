@@ -75,6 +75,8 @@ fn every_registered_device_command_refuses_native_access_with_full_consent() {
             W::DeviceStatus | W::DeviceReadCurrent | W::DeviceFollow | W::DeviceTuner => {
                 &["podxt", "--yes"]
             }
+            W::DeviceBassReadCurrent | W::DeviceBassReadAll => &["bass.json", "--yes"],
+            W::DeviceBassReadSlot => &["40", "bass.json", "--yes"],
             W::DevicePodxtDiagnostic => &["tone", "--yes"],
             W::DeviceRecall | W::DeviceReviewLockerChannel => {
                 &["podxt", "1A", "--yes", "--confirm"]

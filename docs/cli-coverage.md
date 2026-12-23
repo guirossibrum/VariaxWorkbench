@@ -829,6 +829,23 @@ the take, or explicitly discard it with `cancel --confirm-discard` or
 causes a nonzero exit status. EOF with an unsaved take also fails and reports
 that the in-memory take was not saved.
 
+### Variax Bass reads
+
+The Home device view and the CLI share the active-buffer, single-slot and
+48-slot capture actions. Each CLI action takes a fresh JSON output path and
+`--yes`. The single-slot action also takes a hexadecimal index from `40`
+through `6F`. Use `--unit ID` to resolve several attachments.
+
+| Home action | CLI command |
+| --- | --- |
+| Read active buffer | `device bass-read-current NEW_FILE --yes` |
+| Read one slot | `device bass-read-slot HEX_SLOT NEW_FILE --yes` |
+| Read all slots | `device bass-read-all NEW_FILE --yes` |
+
+The [test procedure](research/variax-bass.md#workbench-read-only-testing)
+describes the capture and the [switch inventory](switch-state.md) lists
+availability. [#694](https://github.com/guirossibrum/VariaxWorkbench/issues/694)
+
 ### Device reads
 
 PODxt Live Device CLI commands use WinUSB interface 0 on Windows for

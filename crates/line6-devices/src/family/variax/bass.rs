@@ -1,10 +1,13 @@
 //! Variax Bass 700/705 model blocks and the opcode 0x44 slot-read messages
-//! (#620). Offline codec only: no session, route or gate is added here.
+//! (#620), with the shared read-only device exchange (#694).
 //!
 //! Recorded on a Bass 705 with firmware 2.01 through the Variax USB
 //! Interface; see `docs/research/variax-bass.md`. The bass answers with its
 //! member number in byte 5 (6 on the 705), where the guitars use 0 or 4, so
 //! the guitar reply check does not accept bass replies.
+
+mod device;
+pub use device::{Read, read_blocks};
 
 use super::HEADER;
 use std::fmt;
