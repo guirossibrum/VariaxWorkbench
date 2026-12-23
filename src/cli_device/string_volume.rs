@@ -196,7 +196,11 @@ fn dispatch(
         store,
         unit,
     } = setup;
-    #[cfg(all(not(test), feature = "usb", target_os = "linux"))]
+    #[cfg(all(
+        not(test),
+        feature = "usb",
+        any(target_os = "linux", target_os = "macos")
+    ))]
     {
         super::workflow::string_volume::run_native(
             evidence.as_deref(),
@@ -206,7 +210,11 @@ fn dispatch(
             trace,
         )
     }
-    #[cfg(not(all(not(test), feature = "usb", target_os = "linux")))]
+    #[cfg(not(all(
+        not(test),
+        feature = "usb",
+        any(target_os = "linux", target_os = "macos")
+    )))]
     {
         let _ = (evidence, values, store, unit);
         Err(CommandError::refused(
