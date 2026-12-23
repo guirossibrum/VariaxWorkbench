@@ -555,7 +555,7 @@ fn incomplete_and_cancelled_podxt_backups_keep_partial_entries() {
 }
 
 #[test]
-fn device_check_variax_backup_matches_linux_and_macos_capture_files() {
+fn device_check_variax_backup_matches_capture_files_on_all_vdi_routes() {
     use crate::{
         library_backup,
         variax_library::{BackupResult, BackupSource},
@@ -563,6 +563,7 @@ fn device_check_variax_backup_matches_linux_and_macos_capture_files() {
 
     let linux = tempfile::tempdir().unwrap();
     let mac = tempfile::tempdir().unwrap();
+    let windows = tempfile::tempdir().unwrap();
     let capture = |route, root: &FilePath, release: Result<(), String>| {
         let fake = Fake::default();
         let mut script = Some(guitar_sweep(false));
@@ -594,9 +595,10 @@ fn device_check_variax_backup_matches_linux_and_macos_capture_files() {
         assert!(finished.get());
         result
     };
-    let [linux_backup, mac_backup] = [
+    let [linux_backup, mac_backup, windows_backup] = [
         (RouteClass::LinuxVariaxViaPodxtUsb, linux.path()),
         (RouteClass::MacVariaxViaPodxtUsb, mac.path()),
+        (RouteClass::WindowsVariaxViaPodxtUsb, windows.path()),
     ]
     .map(|(route, root)| {
         let BackupResult::Variax { backup, notice } = capture(route, root, Ok(())).unwrap() else {
@@ -610,6 +612,8 @@ fn device_check_variax_backup_matches_linux_and_macos_capture_files() {
     assert_eq!(linux_backup.identity, mac_backup.identity);
     let entries = linux_backup.verified_entries().unwrap();
     assert_eq!(entries, mac_backup.verified_entries().unwrap());
+    assert_eq!(entries, windows_backup.verified_entries().unwrap());
+    assert_eq!(linux_backup.identity, windows_backup.identity);
     assert_eq!(
         entries
             .iter()
@@ -630,11 +634,32 @@ fn device_check_variax_backup_matches_linux_and_macos_capture_files() {
             std::fs::read(mac_backup.folder().join(name)).unwrap(),
             "{name}"
         );
+        assert_eq!(
+            std::fs::read(linux_backup.folder().join(name)).unwrap(),
+            std::fs::read(windows_backup.folder().join(name)).unwrap(),
+            "{name}"
+        );
     }
+
+    let preferences = tempfile::tempdir().unwrap();
+    let root = preferences.path();
+    let default_backup = root.join("default-backup");
+    let decided = || crate::startup_backup_decided_in(root, Some(&default_backup), "variax");
+    assert!(!decided());
+    crate::variax_library::LibraryPreferences::new(&root.join("editor-preferences.txt"))
+        .remember_backup(&windows_backup)
+        .unwrap();
+    assert!(decided());
+    std::fs::write(
+        windows_backup.folder().join("bank-names/00.syx"),
+        b"incomplete",
+    )
+    .unwrap();
+    assert!(!decided());
 
     let failed = tempfile::tempdir().unwrap();
     let error = capture(
-        RouteClass::MacVariaxViaPodxtUsb,
+        RouteClass::WindowsVariaxViaPodxtUsb,
         failed.path(),
         Err("simulated release failure".into()),
     )
@@ -652,7 +677,10 @@ fn device_check_variax_backup_matches_linux_and_macos_capture_files() {
 
 #[test]
 fn variax_500_library_backup_publishes_after_checked_release_on_every_route() {
-    for route in VARIAX_500_ROUTES {
+    for route in VARIAX_500_ROUTES
+        .into_iter()
+        .chain([RouteClass::WindowsVariaxViaPodxtUsb])
+    {
         let mut script = guitar_sweep(false);
         script[0].1.as_mut().unwrap()[10] = 0;
         if route.is_variax_usb_interface() {
@@ -878,7 +906,6 @@ fn backup_log_records_a_typed_outcome_without_tone_path_or_unit_values() {
 fn full_variax_backup_keeps_verified_program_bytes_when_a_later_checksum_fails() {
     use variax::span_read::{BUFFER_WORDS, PresetSpan};
 
-    let root = tempfile::tempdir().unwrap();
     let original = variax::Preset::new(0, 0).unwrap();
     let next = variax::Preset::new(0, 1).unwrap();
     let mut sweep = vec![
@@ -909,56 +936,63 @@ fn full_variax_backup_keeps_verified_program_bytes_when_a_later_checksum_fails()
         (vec![0xf0, 0, 1, 0x0c, 3, 0x23, 0, 0xf7], None),
     ]);
 
-    let backend = CaptureBackend::new(vec![
-        pod(vec![pod_identity()]),
-        guitar(vec![variax_identity()]),
-        guitar(sweep),
-    ]);
-    let report = run_command(
-        W::DeviceBackup,
-        &[
-            "variax",
-            "--full",
-            "--yes",
-            "--output",
-            root.path().to_str().unwrap(),
-        ],
-        &backend,
-        fixture,
-    );
-    backend.assert_finished(3);
-    assert!(report.error.is_some());
-    let row = &report.units[0];
-    assert_eq!(row.state, State::Incomplete);
-    assert!(
-        row.detail
-            .as_ref()
-            .unwrap()
-            .contains("Firmware checksum mismatch")
-    );
-    assert!(
-        row.detail
-            .as_ref()
-            .unwrap()
-            .contains("A read afterwards matched the original.")
-    );
-    let capture = row.backup.as_ref().unwrap();
-    assert!(!capture.complete);
-    assert_eq!(capture.captured_entries, 1);
-    let name = capture.path.file_name().unwrap().to_str().unwrap();
-    assert!(name.starts_with("variax-full-library-") && name.ends_with("-INCOMPLETE"));
-    let program = "programs/04-Custom_1-1.bin";
-    assert_eq!(
-        std::fs::read(capture.path.join(program)).unwrap(),
-        vec![0; 3276]
-    );
-    assert!(
-        verified_manifest_entries(&capture.path)
-            .unwrap()
-            .contains(&program.to_owned())
-    );
-    assert!(!capture.path.join("programs/03-Custom_1-2.bin").exists());
-    assert!(report.render(false).unwrap().contains("Partial backup"));
+    for route in [
+        RouteClass::LinuxVariaxViaPodxtUsb,
+        RouteClass::WindowsVariaxViaPodxtUsb,
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let mut backend = CaptureBackend::new(vec![
+            pod(vec![pod_identity()]),
+            guitar(vec![variax_identity()]),
+            guitar(sweep.clone()),
+        ]);
+        backend.variax_route = Some(route);
+        let report = run_command(
+            W::DeviceBackup,
+            &[
+                "variax",
+                "--full",
+                "--yes",
+                "--output",
+                root.path().to_str().unwrap(),
+            ],
+            &backend,
+            fixture,
+        );
+        backend.assert_finished(3);
+        assert!(report.error.is_some());
+        let row = &report.units[0];
+        assert_eq!(row.state, State::Incomplete);
+        assert!(
+            row.detail
+                .as_ref()
+                .unwrap()
+                .contains("Firmware checksum mismatch")
+        );
+        assert!(
+            row.detail
+                .as_ref()
+                .unwrap()
+                .contains("A read afterwards matched the original.")
+        );
+        let capture = row.backup.as_ref().unwrap();
+        assert!(!capture.complete);
+        assert_eq!(capture.captured_entries, 1);
+        let name = capture.path.file_name().unwrap().to_str().unwrap();
+        assert!(name.starts_with("variax-full-library-") && name.ends_with("-INCOMPLETE"));
+        let program = "programs/04-Custom_1-1.bin";
+        assert_eq!(
+            std::fs::read(capture.path.join(program)).unwrap(),
+            vec![0; 3276]
+        );
+        assert!(
+            verified_manifest_entries(&capture.path)
+                .unwrap()
+                .contains(&program.to_owned())
+        );
+        assert!(!capture.path.join("programs/03-Custom_1-2.bin").exists());
+        assert!(report.render(false).unwrap().contains("Partial backup"));
+    }
 }
 
 #[test]

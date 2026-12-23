@@ -183,7 +183,21 @@ pub(super) trait Backend {
     }
 
     #[cfg(feature = "usb")]
-    fn variax_status_only(&self, _location: &Location) -> bool {
+    fn with_variax_backup_link<T>(
+        &self,
+        lease: &Self::Lease,
+        location: &Location,
+        trace: &Trace,
+        read: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        self.with_link(lease, location, ProductProfile::Variax600, trace, read)
+    }
+
+    #[cfg(all(
+        feature = "usb",
+        any(target_os = "linux", target_os = "macos", target_os = "windows")
+    ))]
+    fn variax_library_writes_unavailable(&self, _location: &Location) -> bool {
         false
     }
 
@@ -695,11 +709,14 @@ pub(super) fn run<B: Backend>(
             });
             let outcome = match result {
                 Ok(()) => {
-                    #[cfg(feature = "usb")]
-                    let variax_status_only = bridge
-                        .location
-                        .as_ref()
-                        .is_some_and(|location| backend.variax_status_only(location));
+                    #[cfg(all(
+                        feature = "usb",
+                        any(target_os = "linux", target_os = "macos", target_os = "windows")
+                    ))]
+                    let variax_library_writes_unavailable =
+                        bridge.location.as_ref().is_some_and(|location| {
+                            backend.variax_library_writes_unavailable(location)
+                        });
                     row.state = State::Verified;
                     row.operations.push("device status");
                     if cfg!(feature = "usb") && !is_locked(Gate::CurrentSettingsRead) {
@@ -724,7 +741,7 @@ pub(super) fn run<B: Backend>(
                         feature = "usb",
                         any(target_os = "linux", target_os = "macos", target_os = "windows")
                     ))]
-                    if !is_pod && !read_only_profile.get() && !variax_status_only {
+                    if !is_pod && !read_only_profile.get() && !variax_library_writes_unavailable {
                         use crate::variax_device_sync::Action as SyncAction;
                         for (action, commands) in [
                             (
@@ -744,9 +761,7 @@ pub(super) fn run<B: Backend>(
                         }
                     }
                     #[cfg(feature = "usb")]
-                    if (is_pod || !variax_status_only)
-                        && backup::offered(Some(selection_family(is_pod)), false)
-                    {
+                    if backup::offered(Some(selection_family(is_pod)), false) {
                         row.operations.push(if is_pod {
                             "device backup podxt"
                         } else {
@@ -755,7 +770,6 @@ pub(super) fn run<B: Backend>(
                     }
                     #[cfg(feature = "usb")]
                     if !is_pod
-                        && !variax_status_only
                         && backup::offered(Some(DeviceFamily::VariaxWorkbench), true)
                         && !is_locked(Gate::CurrentSettingsRead)
                     {

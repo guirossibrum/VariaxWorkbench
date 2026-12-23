@@ -12,7 +12,7 @@ use std::path::Path;
 
 use crate::hardware_gates::{self, Gate};
 use crate::variax_library::BackupResult;
-use line6_devices::session::RouteClass;
+use line6_devices::{attachment_key::AttachmentKey, session::RouteClass};
 
 #[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
 use crate::variax_library::BackupIdentity;
@@ -51,6 +51,8 @@ fn variax_backup_route() -> RouteClass {
         RouteClass::LinuxVariaxViaPodxtUsb
     } else if cfg!(target_os = "macos") {
         RouteClass::MacVariaxViaPodxtUsb
+    } else if windows_vdi_available() {
+        RouteClass::WindowsVariaxViaPodxtUsb
     } else if crate::windows_usb_available() {
         RouteClass::WindowsVariaxUsbInterface
     } else {
@@ -58,9 +60,18 @@ fn variax_backup_route() -> RouteClass {
     }
 }
 
+fn windows_vdi_available() -> bool {
+    use line6_devices::transport::usb::{WINDOWS_PODXT_LIVE_USB_LOCKED, WINDOWS_VARIAX_VDI_LOCKED};
+
+    cfg!(all(windows, not(test))) && !WINDOWS_PODXT_LIVE_USB_LOCKED && !WINDOWS_VARIAX_VDI_LOCKED
+}
+
 /// The full-program Device Check backup requires a supported Variax route.
 pub fn full_variax_offered() -> bool {
-    (cfg!(target_os = "linux") || crate::macos_usb_available() || crate::windows_usb_available())
+    (cfg!(target_os = "linux")
+        || crate::macos_usb_available()
+        || crate::windows_usb_available()
+        || windows_vdi_available())
         && offered_for(Which::Variax)
 }
 
@@ -70,13 +81,13 @@ type UsbAttachment<'a> = (&'a str, u8, Option<u64>);
 pub fn run(
     which: Which,
     root: &Path,
-    attachment: Option<UsbAttachment<'_>>,
+    target: Option<&AttachmentKey>,
     progress: impl FnMut(&str),
     saved: impl FnMut(&Path),
 ) -> Result<BackupResult, String> {
     hardware_gates::run_if_unlocked(Gate::DeviceCheckBackup, || {
         hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
-            run_if_supported(which, root, attachment, progress, saved)
+            run_if_supported(which, root, target, progress, saved)
         })
     })
 }
@@ -150,7 +161,7 @@ fn backup_full_variax(
         }
         #[cfg(target_os = "windows")]
         {
-            Err("Windows requires the standalone Variax USB Interface.".into())
+            open_windows_vdi(&rig, attachment, stopping)
         }
     } {
         Ok(link) => link,
@@ -251,7 +262,7 @@ pub(crate) fn full_variax_summary(
 fn run_if_supported(
     which: Which,
     root: &Path,
-    attachment: Option<UsbAttachment<'_>>,
+    target: Option<&AttachmentKey>,
     progress: impl FnMut(&str),
     saved: impl FnMut(&Path),
 ) -> Result<BackupResult, String> {
@@ -260,7 +271,7 @@ fn run_if_supported(
         not(any(target_os = "linux", target_os = "macos", target_os = "windows"))
     ))]
     {
-        let _ = (which, root, attachment, progress, saved);
+        let _ = (which, root, target, progress, saved);
         Err(crate::LIBRARY_BACKUP_UNAVAILABLE.into())
     }
     #[cfg(all(
@@ -273,11 +284,64 @@ fn run_if_supported(
         }
         let rig =
             line6_devices::device_lock::DeviceLock::acquire().map_err(|error| error.to_string())?;
+        let attachment = target.and_then(|key| {
+            key.usb_location()
+                .map(|(path, address)| (path, address, key.usb_attachment_token()))
+        });
         match which {
-            Which::Variax => backup_variax(&rig, root, attachment, progress, saved),
+            #[cfg(windows)]
+            Which::Variax if target.is_some_and(|key| !key.standalone_variax) => {
+                let attachment =
+                    attachment.ok_or("The verified Windows VDI attachment is unavailable.")?;
+                backup_variax_with(
+                    root,
+                    |folder| {
+                        let link = open_windows_vdi(&rig, attachment, || false)?;
+                        folder.line("PODxt Live WinUSB interface 1 alternate 1 claimed".to_owned());
+                        Ok((link, Some(attachment.0.to_owned())))
+                    },
+                    line6_devices::transport::usb::UsbInterfaceLink::finish,
+                    progress,
+                    saved,
+                )
+            }
+            Which::Variax => {
+                let standalone =
+                    attachment.filter(|_| target.is_some_and(|key| key.standalone_variax));
+                backup_variax(&rig, root, standalone, progress, saved)
+            }
             Which::Podxt => backup_podxt(&rig, root, attachment, progress, saved),
         }
     }
+}
+
+#[cfg(all(windows, not(test)))]
+fn open_windows_vdi<'rig>(
+    rig: &'rig line6_devices::device_lock::DeviceLock,
+    (path, address, epoch): UsbAttachment<'_>,
+    stopping: impl Fn() -> bool,
+) -> Result<
+    line6_devices::transport::usb::UsbInterfaceLink<&'rig line6_devices::device_lock::DeviceLock>,
+    String,
+> {
+    hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
+        hardware_gates::run_if_unlocked(Gate::IdentityRequest, || {
+            line6_devices::transport::usb::variax_editor::open_checked(
+                rig,
+                path,
+                address,
+                epoch,
+                || {
+                    if stopping() {
+                        Err("Variax backup cancelled before interface claim.".into())
+                    } else {
+                        Ok(())
+                    }
+                },
+            )
+            .map_err(|error| error.message)
+        })
+    })
 }
 
 #[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -484,7 +548,7 @@ fn backup_variax(
         #[cfg(target_os = "macos")]
         let podxt_present =
             !line6_devices::transport::usb::macos_inventory::inventory()?.is_empty();
-        // Windows offers only the standalone Variax USB Interface.
+        // The unselected Windows backup below is for the standalone interface.
         #[cfg(target_os = "windows")]
         let podxt_present = false;
         if podxt_present {
@@ -540,7 +604,7 @@ fn backup_variax(
     #[cfg(target_os = "windows")]
     let open = || -> Result<UsbInterfaceLink<&line6_devices::device_lock::DeviceLock>, String> {
         let _ = (rig, VARIAX_VIA_PODXT_LIVE);
-        Err("No Variax USB Interface is available. Windows has no PODxt Live route.".into())
+        Err("No Variax USB Interface or verified VDI attachment is available.".into())
     };
 
     backup_variax_with(

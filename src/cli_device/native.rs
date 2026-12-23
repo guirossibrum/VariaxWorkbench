@@ -264,7 +264,18 @@ impl Backend for Native {
     }
 
     #[cfg(windows)]
-    fn variax_status_only(&self, location: &Location) -> bool {
+    fn with_variax_backup_link<T>(
+        &self,
+        lease: &Self::Lease,
+        location: &Location,
+        trace: &Trace,
+        read: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        self.with_status_link(lease, location, ProductProfile::Variax600, trace, read)
+    }
+
+    #[cfg(windows)]
+    fn variax_library_writes_unavailable(&self, location: &Location) -> bool {
         !location.standalone_variax
     }
 

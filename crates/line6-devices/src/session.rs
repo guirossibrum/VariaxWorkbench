@@ -28,6 +28,7 @@ impl RouteClass {
             self,
             Self::LinuxVariaxViaPodxtUsb
                 | Self::MacVariaxViaPodxtUsb
+                | Self::WindowsVariaxViaPodxtUsb
                 | Self::LinuxVariaxUsbInterface
                 | Self::MacVariaxUsbInterface
                 | Self::WindowsVariaxUsbInterface
