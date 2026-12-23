@@ -293,6 +293,132 @@ mod tests {
     }
 
     #[test]
+    fn variax_500_700_rig_check_transcripts_match_across_routes() {
+        use crate::rig_check::{catalogue::is_variax_step, port::PracticePort};
+        use line6_devices::session::{Link, RouteClass};
+        use std::time::Duration;
+
+        const CABLE: StepId = StepId(6, 1);
+        const BRIDGE: &[u8] = &[0xf0, 0, 1, 0x0c, 3, 0x23];
+
+        let run_route = |route: RouteClass, common_only: bool| {
+            let standalone = route.is_variax_usb_interface();
+            let rig = SimRig::shared(Faults {
+                podxt_absent: standalone,
+                ..Faults::default()
+            });
+            rig.borrow_mut().variax.member = 0;
+            let (bank_names, levels) = {
+                let rig = rig.borrow();
+                (rig.variax.bank_names, rig.variax.string_levels)
+            };
+            let mut port = PracticePort::new(rig.clone());
+            port.set_variax_route(route);
+            let mut person = Script::run_all();
+            let card_starts = Rc::new(RefCell::new(Vec::new()));
+            person.on_card = Some(Box::new({
+                let rig = rig.clone();
+                let card_starts = card_starts.clone();
+                move |step| {
+                    card_starts
+                        .borrow_mut()
+                        .push((step, rig.borrow().written.len()));
+                    if step == StepId(4, 2) {
+                        // Practice schedules the rest of the last knob sweep
+                        // even after the range test passes. Finish that input
+                        // before comparing clean SysEx exchanges.
+                        let mut link = crate::rig_check::practice::SimLink::variax(&rig);
+                        while link.read(Duration::from_secs(1)).unwrap().is_some() {}
+                    }
+                }
+            }));
+            let (run, data) = run_on(&mut port, &mut person, &mut NoReport, RunData::default());
+            assert_eq!(data.standalone_variax, standalone, "{route:?}");
+            assert_eq!(data.variax_verified, Some(true), "{route:?}");
+            for step in STEPS.iter().filter(|step| {
+                (is_variax_step(step.id) || step.id == RIG_GUARD)
+                    && !matches!(step.id, VARIAX_EVIDENCE | StepId(6, 1))
+            }) {
+                let result = run.step(step.id);
+                assert_eq!(result.outcome, Outcome::Passed, "{route:?} {result:?}");
+            }
+            if standalone {
+                assert!(matches!(
+                    run.step(CABLE).outcome,
+                    Outcome::SkippedNotApplicable(_)
+                ));
+            } else {
+                assert_eq!(run.step(CABLE).outcome, Outcome::Passed, "{route:?}");
+            }
+            assert!(at_start(&rig), "{route:?}");
+            let rig = rig.borrow();
+            assert_eq!(rig.variax.bank_names, bank_names, "{route:?}");
+            assert_eq!(rig.variax.bank_name_stores, 1, "{route:?}");
+            assert_eq!(rig.variax.string_levels, levels, "{route:?}");
+            assert_eq!(rig.variax.string_level_writes, 2, "{route:?}");
+
+            // The standalone comparison omits the relay-only cable card
+            // and the relay's bridge enable and disable messages.
+            let card_starts = card_starts.borrow();
+            let cable_writes = card_starts
+                .windows(2)
+                .find(|cards| cards[0].0 == CABLE)
+                .map(|cards| cards[0].1..cards[1].1);
+            let transcript: Vec<_> = rig
+                .written
+                .iter()
+                .enumerate()
+                .filter(|(_, (path, _))| *path == "VariaxViaPodxt")
+                .filter(|(index, (_, message))| {
+                    !common_only
+                        || (!message.starts_with(BRIDGE)
+                            && cable_writes
+                                .as_ref()
+                                .is_none_or(|writes| !writes.contains(index)))
+                })
+                .map(|(index, (_, message))| {
+                    let step = card_starts
+                        .iter()
+                        .rev()
+                        .find(|(_, start)| *start <= index)
+                        .unwrap()
+                        .0;
+                    (step, message.clone())
+                })
+                .collect();
+            assert!(transcript.iter().all(|(step, message)| {
+                !message.starts_with(&[0xf0, 0, 1, 0x0c, 7, 0, 0x56])
+                    && (!matches!(*step, StepId(1, 2) | StepId(3, _))
+                        || !message.starts_with(&[0xf0, 0, 1, 0x0c, 7, 0, 0x43]))
+            }));
+            assert!(
+                run.step(super::super::catalogue::STRING_VOLUME_PREVIEW)
+                    .messages
+                    .iter()
+                    .all(|line| !line.contains("OUT f0 00 01 0c 07 00 4c"))
+            );
+            transcript
+        };
+        let compare = |actual: Vec<_>, expected: &[_], route| {
+            for (index, (actual, expected)) in actual.iter().zip(expected).enumerate() {
+                assert_eq!(actual, expected, "{route:?} message {index}");
+            }
+            assert_eq!(actual.len(), expected.len(), "{route:?} transcript length");
+        };
+        let linux = RouteClass::LinuxVariaxViaPodxtUsb;
+        let windows = RouteClass::WindowsVariaxViaPodxtUsb;
+        compare(run_route(windows, false), &run_route(linux, false), windows);
+        let standalone = run_route(linux, true);
+        for route in [
+            RouteClass::LinuxVariaxUsbInterface,
+            RouteClass::MacVariaxUsbInterface,
+            RouteClass::WindowsVariaxUsbInterface,
+        ] {
+            compare(run_route(route, false), &standalone, route);
+        }
+    }
+
+    #[test]
     fn practice_mode_runs_the_whole_catalogue() {
         let mut person = Script::run_all();
         let (run, _, rig) = run_practice(
