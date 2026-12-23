@@ -73,14 +73,17 @@ jobs:
           bash -n scripts/owner-checks.sh
           bash scripts/owner-checks.sh --help
           bash scripts/owner-checks.sh --dry-run > "$RUNNER_TEMP/owner-check-plan.txt"
-          grep -F 'planned | #399 #435' "$RUNNER_TEMP/owner-check-plan.txt"
-          grep -F 'planned | #421 |' "$RUNNER_TEMP/owner-check-plan.txt"
-          grep -F 'planned | #280 |' "$RUNNER_TEMP/owner-check-plan.txt"
-          grep -F 'planned | #306 | Read the current PODxt Live tone' "$RUNNER_TEMP/owner-check-plan.txt"
-          grep -F '| #438 | Save an FX setup' "$RUNNER_TEMP/owner-check-plan.txt"
-          grep -F 'planned | #320 #387 #598 | List local Workbench session logs' "$RUNNER_TEMP/owner-check-plan.txt"
-          grep -F 'Help → Help → Diagnostics…' "$RUNNER_TEMP/owner-check-plan.txt"
-          grep -F 'planned | #512 |' "$RUNNER_TEMP/owner-check-plan.txt"
+          plan="$RUNNER_TEMP/owner-check-plan.txt"
+          test "$(grep -E '^\[(Variax 600|PODxt Live|Shared desktop, files and logs|End of session)\]$' "$plan")" = "$(printf '%s\n' '[Variax 600]' '[PODxt Live]' '[Shared desktop, files and logs]' '[End of session]')"
+          grep -F 'planned | #399 #435 | Read and save a copy' "$plan"
+          grep -F 'planned | #421 #454 #571 #635 |' "$plan"
+          grep -F '| #280 | Variax editor fits' "$plan"
+          grep -F 'planned | #306 | Read the playing PODxt tone' "$plan"
+          grep -F '| #438 | Save one approved PODxt FX setup' "$plan"
+          grep -F 'planned | #320 #387 #598 | List local Workbench session logs' "$plan"
+          grep -F 'Help → Help → Diagnostics…' "$plan"
+          grep -F 'planned | #512 |' "$plan"
+          grep -F 'planned | #342 #433 | Final Quit' "$plan"
       - name: Coefficient math boundary
         run: python scripts/check_coefficient_math.py
       - name: Synthetic research setup guards

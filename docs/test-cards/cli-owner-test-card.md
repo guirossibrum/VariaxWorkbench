@@ -701,24 +701,23 @@ bash ./owner-checks.sh --dry-run
 bash ./owner-checks.sh --run "$HOME/Documents/variax-owner-results"
 ```
 
-Dry-run prints the plan without launching Workbench or writing files. In a
-guided run, each CLI read starts only after a `yes`. Close the editor before
-those reads so it releases the link. The full backup read steps through saved
-sounds on Linux. The script leaves any working-buffer edits and persistent
-writes to the owner in the editor. Each such prompt defaults to Skip and
-requires the issue's starting state, approvals and restoration procedure.
-Use the editor's per-action confirmations. If a switch is closed or missing,
-the script marks the check skipped and identifies the switch.
+Dry-run prints the ordered plan without launching Workbench or writing files.
+Before a guided run, close any existing Workbench window and connect only
+the Variax 600 and PODxt Live rig. The script launches the packaged app
+once after your confirmation. Keep that instance open for the guitar,
+PODxt Live, and shared desktop checks. The final prompt guides you through
+Quit. The optional terminal log listing leaves the app and devices alone.
 
-A CLI observation records command completion. Answer `yes` to an owner
-observation only when you verified every named behavior. Use `no` for a
-mismatch and `skip` when evidence or prerequisites are missing. A grouped
-result covers the behavior named in that row and may leave other issue
-criteria open. The report is `report.txt` in the new directory. Review it,
-add mismatch details, and keep captured presets and backup files local.
+Use fresh paths for files, backups and log exports. Before an approved
+edit, audition or store, the script asks for go-ahead. Use the app's
+per-action confirmations and the linked issue's restoration instructions.
+Closed or missing switches result in a skipped check.
 
-The PODxt Live reads capture current settings or save the library to a new
-file. Editor Follow, hardware save notifications, first-backup progress and
-log usefulness are owner observations in the same report. The Linux Hyprland
-and USB permission checks are platform-specific. Skip any check whose
-approved starting state, platform or required evidence is unavailable.
+Each step names the controls to use and describes what you should see or
+hear. Enter `yes` if it matches, `no` for a mismatch, or `skip` when you
+cannot run the check. Some observations need a specific platform or a
+different starting state. For the first-backup dialog, record the choice
+you tested and leave the other choice or a later-launch check pending.
+
+The report is `report.txt` in the new directory. Review it and add mismatch
+details before sharing. Keep preset copies, backups and log exports local.
