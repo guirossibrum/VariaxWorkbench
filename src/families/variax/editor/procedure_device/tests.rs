@@ -310,7 +310,7 @@ impl Link for Outgoing {
 }
 
 #[test]
-fn raw_recalled_difference_encodes_tuning_metadata_and_enable_uploads_the_new_pitch() {
+fn recalled_tuning_shifts_and_both_toggle_directions_use_the_held_editor_transcript() {
     use crate::editor::variax_panel::TUNING;
     use line6_devices::midi::{Assembler, Event};
     use variax_workbench::{
@@ -399,9 +399,31 @@ fn raw_recalled_difference_encodes_tuning_metadata_and_enable_uploads_the_new_pi
     // First string maps to the sixth DSP pitch-ratio word. Compare against
     // the same enabled model at zero shift to exercise the rendered pitch.
     let pitch = (0xaa0 / 4 + 5) * 3;
-    enabled.set_parameter(TUNING, PITCH, 0, 0).unwrap();
-    let unshifted = render(&enabled, models, false).unwrap();
+    let mut zero_shift = enabled.clone();
+    zero_shift.set_parameter(TUNING, PITCH, 0, 0).unwrap();
+    let unshifted = render(&zero_shift, models, false).unwrap();
     assert_ne!(&sent[pitch..][..3], &unshifted[pitch..][..3]);
+
+    // Disable on the same held connection and keep the shift in the model.
+    let previous = Previous::new(Box::new(sent), &enabled, &shifted);
+    let prepared = prepare_send(Some(&preferences), &shifted, Some(&previous)).unwrap();
+    session.link.0.clear();
+    let sent = prepared
+        .send_connected(&mut session, Some(&previous), None, || false)
+        .unwrap();
+    let mut assembler = Assembler::default();
+    let frames: Vec<_> = session
+        .link
+        .0
+        .iter()
+        .flat_map(|chunk| assembler.feed(chunk).unwrap())
+        .collect();
+    let [Event::Sysex(muted), Event::Sysex(full)] = frames.as_slice() else {
+        panic!("expected muted difference and one full upload on disable");
+    };
+    assert_eq!((muted[6], full[6]), (0x3b, 0x43));
+    assert_eq!(&full[13..full.len() - 1], nibbles(&sent));
+    assert_eq!(sent, render(&shifted, models, false).unwrap());
 }
 
 // Use the real renderer and encoder behind the editor's fake attachment.
