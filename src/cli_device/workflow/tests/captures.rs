@@ -364,6 +364,42 @@ fn electric_500_700_identity_is_shared_and_does_not_admit_current_settings() {
 
 #[cfg(feature = "usb")]
 #[test]
+fn variax_bass_cli_status_names_both_members_on_linux_and_windows_routes() {
+    for route in [
+        RouteClass::LinuxVariaxViaPodxtUsb,
+        RouteClass::WindowsVariaxViaPodxtUsb,
+        RouteClass::LinuxVariaxUsbInterface,
+        RouteClass::WindowsVariaxUsbInterface,
+    ] {
+        for (member, model) in [(2, "Variax Bass"), (6, "Variax Bass 705")] {
+            let (request, reply) = variax_identity();
+            let mut reply = reply.unwrap();
+            reply[10] = member;
+            reply[12..16].copy_from_slice(b"0201");
+            let mut scripts = Vec::new();
+            if !route.is_variax_usb_interface() {
+                scripts.push(pod(vec![pod_identity()]));
+            }
+            scripts.push(guitar(vec![(request, Some(reply))]));
+            let releases = scripts.len();
+            let mut backend = CaptureBackend::new(scripts);
+            backend.variax_route = Some(route);
+            let report = run_command(W::DeviceStatus, &["variax", "--yes"], &backend, || {
+                variax_route_fixture(route)
+            });
+            backend.assert_finished(releases);
+            let row = &report.units[0];
+            assert_eq!(row.model, model, "{route:?}");
+            assert_eq!(row.firmware.as_deref(), Some("2.01"), "{route:?}");
+            assert_eq!(row.state, State::Unverified, "{route:?}");
+            assert!(row.settings.is_none());
+            assert!(row.operations.is_empty());
+        }
+    }
+}
+
+#[cfg(feature = "usb")]
+#[test]
 fn variax_current_read_rechecks_identity_and_withholds_failed_snapshots() {
     use VariaxRequest::{Identity, SessionOff, SessionOn};
 

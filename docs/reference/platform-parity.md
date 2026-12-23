@@ -63,7 +63,7 @@ The Variax 500/700 working-buffer edit path uses the shared editor procedure. Se
 
 | Function | Linux | macOS | Windows |
 | --- | --- | --- | --- |
-| Connect and identify | **offline only** identity naming, [#620](https://github.com/guirossibrum/VariaxWorkbench/issues/620) | **offline only** identity naming, [#620](https://github.com/guirossibrum/VariaxWorkbench/issues/620) | **missing** [#643](https://github.com/guirossibrum/VariaxWorkbench/issues/643), [#620](https://github.com/guirossibrum/VariaxWorkbench/issues/620) |
+| Connect and identify | **offline only** identity naming, [#620](https://github.com/guirossibrum/VariaxWorkbench/issues/620) | **offline only** identity naming, [#620](https://github.com/guirossibrum/VariaxWorkbench/issues/620) | **offline only** identity naming on PODxt VDI and USB Interface, [#673](https://github.com/guirossibrum/VariaxWorkbench/issues/673) |
 | Current read | **missing** [#620](https://github.com/guirossibrum/VariaxWorkbench/issues/620) | **missing** [#620](https://github.com/guirossibrum/VariaxWorkbench/issues/620) | **missing** [#620](https://github.com/guirossibrum/VariaxWorkbench/issues/620) |
 | Library backup | **missing** [#620](https://github.com/guirossibrum/VariaxWorkbench/issues/620) | **missing** [#620](https://github.com/guirossibrum/VariaxWorkbench/issues/620) | **missing** [#620](https://github.com/guirossibrum/VariaxWorkbench/issues/620) |
 | Live editing | **missing** [#620](https://github.com/guirossibrum/VariaxWorkbench/issues/620) | **missing** [#620](https://github.com/guirossibrum/VariaxWorkbench/issues/620) | **missing** [#620](https://github.com/guirossibrum/VariaxWorkbench/issues/620) |
