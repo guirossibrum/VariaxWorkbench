@@ -143,6 +143,10 @@ pub const G6_EDIT_BUFFER_WRITE_LOCKED: bool = false;
 // Switch path: Variax editor working-buffer live editing
 /// Working-buffer live editing is open for the first owner run (#410 decision 1).
 pub const VARIAX_LIVE_EDIT_SEND_LOCKED: bool = false;
+
+// Switch path: Variax 500/700 working-buffer live editing
+// Closed for the Variax 500/700 hardware observations in #262 and #677.
+pub const VARIAX_500_LIVE_EDIT_LOCKED: bool = true;
 // Switch path: Variax single-message stored preset selection
 /// Single-message preset selection is open for the first owner run (#410 decision 1).
 pub const VARIAX_PRESET_SELECT_LOCKED: bool = false;

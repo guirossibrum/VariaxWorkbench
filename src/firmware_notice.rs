@@ -96,6 +96,12 @@ impl FirmwareNotice {
         self.read_only_profile
     }
 
+    /// The exact 500/700 identity admitted by the read profile may use the
+    /// shared editor controls when its separate live-edit path is enabled.
+    pub fn variax_500_live_edit_allowed(self) -> bool {
+        self.read_only_profile && !crate::hardware_gates::VARIAX_500_LIVE_EDIT_LOCKED
+    }
+
     pub fn device(self) -> Device {
         self.device
     }
@@ -118,6 +124,11 @@ impl FirmwareNotice {
     pub fn message(self) -> String {
         if self.read_only_profile {
             let firmware = self.reported_version().unwrap_or_default();
+            if self.variax_500_live_edit_allowed() {
+                return format!(
+                    "Variax 500/700 firmware {firmware} recognized for working-buffer live editing, identity, current preset read and library backup. Stored writes are unavailable for this guitar."
+                );
+            }
             return format!(
                 "Variax 500 firmware {firmware} recognized with the read-only profile. Use Device Check for identity, current preset read and library backup. CLI commands: variax-workbench device status variax, device read-current variax and device backup variax --full. Edits, sends and stores stay unavailable for this guitar."
             );

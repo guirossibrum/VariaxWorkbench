@@ -3654,13 +3654,22 @@ impl DetectionService {
                     .find(|device| {
                         device.key.attachment == attachment.key
                             && device.key.family_id == "variax"
-                            && matches!(
-                                device.support,
-                                DeviceSupport::Verified(_) | DeviceSupport::Refreshing(_)
-                            )
+                            && match device.support {
+                                DeviceSupport::Verified(_) | DeviceSupport::Refreshing(_) => true,
+                                DeviceSupport::UnverifiedGuitarFirmware(notice) => {
+                                    notice.variax_500_live_edit_allowed()
+                                }
+                                _ => false,
+                            }
                     })
-                    .map(|device| device.key.clone());
-                bridge.companion.register(linked);
+                    .map(|device| {
+                        let variax_500 = matches!(device.support,
+                            DeviceSupport::UnverifiedGuitarFirmware(notice)
+                                if notice.variax_500_live_edit_allowed()
+                        );
+                        (device.key.clone(), variax_500)
+                    });
+                bridge.companion.register_editor(linked);
             }
         }
         self.known = current;

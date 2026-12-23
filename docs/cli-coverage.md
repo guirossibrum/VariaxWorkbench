@@ -1271,6 +1271,10 @@ partway through, check the active guitar model before retrying.
 A send leaves the document's pending changes intact. Close and
 Quit still require a save or explicit discard for a dirty draft. The
 shared live-edit switch controls access in this build. Hardware verification is pending.
+The Linux command uses the same Variax 500/700 working-buffer admission as
+the editor ([#677](https://github.com/guirossibrum/VariaxWorkbench/issues/677)).
+See [switch state](switch-state.md) for availability. Native macOS and Windows
+CLI live edits for this profile are tracked in [#683](https://github.com/guirossibrum/VariaxWorkbench/issues/683).
 Stored-preset workflows are covered under [Stores](#stores).
 
 #### PODxt editor edit buffer (#393)

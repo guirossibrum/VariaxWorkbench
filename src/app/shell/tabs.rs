@@ -513,6 +513,11 @@ impl DeviceTab {
                 DeviceSupport::Refreshing(firmware) => {
                     format!("Checking connection · last verified firmware {firmware}")
                 }
+                DeviceSupport::UnverifiedGuitarFirmware(notice)
+                    if notice.variax_500_live_edit_allowed() =>
+                {
+                    "Variax 500/700 · working-buffer live editing".into()
+                }
                 DeviceSupport::UnverifiedGuitarFirmware(notice) if notice.read_only_profile() => {
                     "Variax 500 · read-only device access".into()
                 }

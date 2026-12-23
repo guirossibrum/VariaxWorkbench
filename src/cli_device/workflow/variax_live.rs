@@ -217,7 +217,9 @@ fn run<B: Backend>(
             }
         }
         let admitted = trace.observe_device(|| backend.verify_guitar(&lease, location, trace))?;
-        if let Some(notice) = admitted.notice {
+        if let Some(notice) = admitted.notice
+            && !(matches!(mode, Mode::Automatic) && notice.variax_500_live_edit_allowed())
+        {
             return Err(Failure {
                 state: State::Unverified,
                 detail: notice.message(),

@@ -1140,6 +1140,85 @@ mod editor_library {
     }
 
     #[test]
+    fn variax_500_uses_the_shared_editor_transcript_on_every_supported_route() {
+        use crate::identity::{REQUEST, tests::VARIAX_600};
+        use crate::session::RouteClass;
+
+        let mut identity = VARIAX_600;
+        identity[10] = 0;
+        identity[12..16].copy_from_slice(b"0310");
+        let before = packed("Previous");
+        let after = packed("Next");
+        let previous = Program::new("Previous", &before).unwrap();
+        let next = Program::new("Next", &after).unwrap();
+        let delta = difference(&previous, &next).unwrap();
+
+        for route in [
+            RouteClass::LinuxVariaxUsbInterface,
+            RouteClass::MacVariaxUsbInterface,
+            RouteClass::WindowsVariaxUsbInterface,
+            RouteClass::LinuxVariaxViaPodxtUsb,
+            RouteClass::MacVariaxViaPodxtUsb,
+        ] {
+            for (member, revision, admitted) in [
+                (0, *b"0310", true),
+                (0, *b"0305", false),
+                (4, *b"0310", false),
+            ] {
+                identity[10] = member;
+                identity[12..16].copy_from_slice(&revision);
+                let mut script = vec![(REQUEST.into(), packets(&identity))];
+                if admitted {
+                    let standalone = route.is_variax_usb_interface();
+                    script.extend(start(false).into_iter().skip(usize::from(standalone)));
+                    // Setup emits no working-buffer upload. The first full program
+                    // comes from the explicit editor action in the callback below.
+                    play_buffer(&mut script, &previous);
+                    append(&mut script, &[0xb0, 79, 63]);
+                    for packet in [
+                        &delta[..HEADER.len() + 1],
+                        &delta[HEADER.len() + 1..delta.len() - 1],
+                        &[0xf7],
+                    ] {
+                        for chunk in packet.chunks(BRIDGE_CHUNK) {
+                            append(&mut script, chunk);
+                        }
+                    }
+                    append(&mut script, SESSION_OFF);
+                    if !standalone {
+                        append(&mut script, BRIDGE_OFF);
+                    }
+                }
+                let mut link = Fake::from_bytes(Path::VariaxViaPodxt, script);
+                link.route = route;
+                let mut quiet = Quiet;
+                let mut session = Session::new(link, &AllowAll, &mut quiet);
+                let result = crate::family::variax::with_editor_connection_for(
+                    &mut session,
+                    || false,
+                    || panic!("cleanup"),
+                    |_| panic!("identity missing"),
+                    true,
+                    |session| {
+                        edit_editor_connected(session, Edit::Full(&previous), || false)?;
+                        edit_editor_connected(session, Edit::Tone(0.5), || false)?;
+                        edit_editor_connected(
+                            session,
+                            Edit::Difference {
+                                previous: &previous,
+                                next: &next,
+                            },
+                            || false,
+                        )
+                    },
+                );
+                assert_eq!(result.is_ok(), admitted, "{route:?}: {result:?}");
+                session.link.assert_finished();
+            }
+        }
+    }
+
+    #[test]
     fn connection_refresh_plays_the_working_buffer_twice_without_reselecting() {
         use crate::identity::{REQUEST, tests::VARIAX_600};
 
