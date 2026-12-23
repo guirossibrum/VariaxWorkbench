@@ -6,7 +6,6 @@ mod legacy;
 mod podxt;
 mod preset;
 mod recording;
-mod rig_check;
 mod session;
 mod shell;
 mod variax;
@@ -109,7 +108,6 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
                 spec.description
             )?;
             match command {
-                W::RigCheckPractice => rig_check::print_practice_help()?,
                 W::VariaxEdit => variax::print_help()?,
                 W::PodxtEdit => podxt::print_help()?,
                 W::WorkbenchHdEdit => workbench_hd::print_help()?,
@@ -147,17 +145,9 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
                 W::DeviceFollow | W::DeviceTuner => {
                     variax_workbench::cli_device::print_stream_help(command)?;
                 }
-                W::RigCheckRun | W::RigCheckContinue => rig_check::print_real_help()?,
                 _ => (),
             }
             return Ok(());
-        }
-        if spec.section == Section::RigCheck
-            && values
-                .iter()
-                .any(|value| value.as_encoded_bytes().starts_with(b"--"))
-        {
-            return Err(invalid_usage(spec.section));
         }
         return match (command, values) {
             (W::Gui, _) => unreachable!("GUI requests run on the main thread"),
@@ -270,24 +260,6 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
             (W::DeviceCapabilities, [family]) => print_device_capabilities(Some(
                 family.to_str().ok_or("family must be valid Unicode")?,
             )),
-            (W::RigCheckRun, []) => rig_check::real(None),
-            (
-                W::RigCheckSpiderV30Identity
-                | W::RigCheckSpiderV60Identity
-                | W::RigCheckSpiderV120Identity
-                | W::RigCheckSpiderV240Identity
-                | W::RigCheckSpiderV240HCIdentity
-                | W::RigCheckSpiderV20Identity,
-                [],
-            ) => rig_check::spider_identity(command),
-            (W::RigCheckContinue, [report]) => rig_check::real(Some(Path::new(report))),
-            (W::RigCheckPractice, [out]) => rig_check::practice(Path::new(out)),
-            (W::RigCheckReportShow, [report]) => rig_check::show(Path::new(report)),
-            (W::RigCheckReportLast, [dir]) => rig_check::show_latest(Path::new(dir)),
-            (W::RigCheckReportCopy, [report]) => rig_check::copy(Path::new(report), None),
-            (W::RigCheckReportCopy, [report, out]) => {
-                rig_check::copy(Path::new(report), Some(Path::new(out)))
-            }
             (
                 W::Version
                 | W::LogDefaultLevel
@@ -349,19 +321,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
                 | W::Wb2Backup
                 | W::Wb2DownloadAll
                 | W::PresetRename
-                | W::DeviceCapabilities
-                | W::RigCheckRun
-                | W::RigCheckSpiderV30Identity
-                | W::RigCheckSpiderV60Identity
-                | W::RigCheckSpiderV120Identity
-                | W::RigCheckSpiderV240Identity
-                | W::RigCheckSpiderV240HCIdentity
-                | W::RigCheckSpiderV20Identity
-                | W::RigCheckContinue
-                | W::RigCheckPractice
-                | W::RigCheckReportShow
-                | W::RigCheckReportLast
-                | W::RigCheckReportCopy,
+                | W::DeviceCapabilities,
                 _,
             ) => Err(invalid_usage(spec.section)),
         };
@@ -388,10 +348,6 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
                 Section::Recording => recording::print_help()?,
                 Section::Device => {
                     outputln!("\nRun 'variax-workbench device capabilities' to list family IDs.")?
-                }
-                Section::RigCheck => {
-                    rig_check::print_practice_help()?;
-                    rig_check::print_real_help()?;
                 }
                 _ => (),
             }

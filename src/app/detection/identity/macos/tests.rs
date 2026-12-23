@@ -224,7 +224,7 @@ fn checked_pod_readiness_is_published_before_optional_guitar_open() {
 }
 
 #[test]
-fn startup_matches_the_successful_rig_check_request_sequence() {
+fn startup_matches_the_verified_request_sequence() {
     let rig = Rig {
         guitar_replies: vec![vec![], split_reply(guitar_reply())],
         ..Default::default()

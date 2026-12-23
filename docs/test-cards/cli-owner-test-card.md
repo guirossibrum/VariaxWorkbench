@@ -2,7 +2,7 @@
 
 This card covers [#378](https://github.com/guirossibrum/VariaxWorkbench/issues/378),
 from the [CLI parity work](../cli-coverage.md). Use one PODxt Live 3.01 with the Variax
-600 3.10 connected over VDI. Close Workbench, Rig Check and other device
+600 3.10 connected over VDI. Close Workbench and other device
 clients. Start with known saved settings and no unsaved PODxt edits. Note the
 starting guitar bank and slot, PODxt channel, displayed tone and linked
 guitar model. Keep verified library backups and the restore procedure
@@ -12,7 +12,7 @@ check its result before proceeding.
 Set `WB` to the absolute path of the **variax-workbench** CLI from the same
 revision, build number and USB profile as the test package. The current
 [release workers](../release-build.md) include the CLI alongside
-Workbench and Rig Check. On Linux, use the sibling `variax-workbench`. On
+Workbench. On Linux, use the sibling `variax-workbench`. On
 macOS, use `Variax Workbench.app/Contents/MacOS/variax-workbench`. Both
 build the CLI with `--bin variax-workbench --no-default-features` and the
 test package's pinned toolchain, revision, build number, target and TRACE
@@ -679,8 +679,7 @@ makes the session exit nonzero.
 ### Other device entry points
 The retired top-level `read-current` prints the replacement commands when
 called with `--help`. Use the scoped `device read-current variax` test in
-this card. Rig Check's interactive real run and continuation
-have their own [procedure](../cli-coverage.md#rig-check-real-continuation).
+this card.
 
 Record the platform, build and revision, result of each step, any skipped
 route, final selections and checked release. Preserve the private console

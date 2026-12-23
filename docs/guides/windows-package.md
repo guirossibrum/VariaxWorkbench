@@ -1,9 +1,9 @@
 # Windows x64 package
 
 The unsigned offline alpha ZIP contains **Variax Workbench.exe**,
-**Rig Check.exe**, **How to open.txt**, **BUILD.txt** and a SHA-256
+**How to open.txt**, **BUILD.txt** and a SHA-256
 manifest. Extract the entire ZIP into a folder you can write to, then open
-either executable. An installer, Line 6 driver and separate C runtime
+Workbench. An installer, Line 6 driver and separate C runtime
 installation are unnecessary.
 
 Both package variants use the same archive name. Check `BUILD.txt` for the
@@ -21,47 +21,12 @@ If Windows SmartScreen shows **Windows protected your PC**, select
 includes a detached `.zip.sha256` file. In PowerShell, run
 `Get-FileHash .\Variax-Workbench-<version>-windows-x64.zip -Algorithm SHA256`
 with the actual archive name and compare the result to that file.
-`SHA256SUMS.txt` inside the ZIP covers both executables and the enclosed
+`SHA256SUMS.txt` inside the ZIP covers the Workbench executable and the enclosed
 text files. [Microsoft SmartScreen documentation](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)
 
 ## Available offline
 
-Variax Workbench opens, edits and saves offline presets and libraries. Rig
-Check offers **Practice** with a simulated rig and **This computer** with the
-Windows version and build, Windows USB and driver inventory, the built-in
-offline engine comparison, and Windows sound-device inventory. The audio
-inventory reports PODxt names when Windows lists them. It sends no messages
-and opens no audio stream. Rig Check saves new reports under
-`%USERPROFILE%\Documents\Rig Check\report`. The launch screen can browse
-older reports under `%LOCALAPPDATA%\Rig Check\reports`.
-
-Device actions show “The Windows connection isn't available in this version
-yet.” The build omits the USB feature.
-
-## Rig Check inventory
-
-Step 0.1 reads the dotted version from `cmd /c ver` and reports its third
-component as the Windows build. The architecture comes from the Windows
-process environment, preferring `PROCESSOR_ARCHITEW6432` when Windows
-supplies it for an emulated process.
-
-Step 0.2 reads the third-party driver store and connected PnP records with
-`pnputil /enum-drivers` and `pnputil /enum-devices /connected`. It recognizes
-English structural fields in UTF-8-compatible output and reports package
-INF names and numeric versions, plus USB vendor/product IDs, OS-reported
-device status and the listed driver INF. The USB instance suffix is omitted.
-An absence means the collector parsed records and found no matching Line 6
-provider or USB vendor ID. Failed, localized or unrecognized results,
-including banner-only output, are reported as unavailable. Optional values
-missing from a recognized Line 6 record are unavailable individually.
-
-A driver-store package does not establish driver loading or MIDI
-availability. The connected records show individual PnP status and driver
-names. They supply no verified mapping from a Line 6 USB record to its host
-controller or to WinMM endpoints, so both report fields remain unavailable.
-The collector uses no MIDI endpoint query. Native validation of the command
-output and the Windows desktop report remains pending. See the
-[Windows transport findings](../research/driver-windows-podxt.md).
+Workbench opens, edits and saves presets and libraries. This profile omits USB.
 
 ## Build natively or download a hosted artifact
 
@@ -74,8 +39,8 @@ rustup toolchain install 1.99.1 --profile minimal
 py -3 packaging/windows/build.py
 ```
 
-The default output is `dist/windows`. The script inspects both unsigned
-x64 executables, checks their DLL imports, verifies both layers of checksums,
+The default output is `dist/windows`. The script inspects the unsigned x64 Workbench
+executable, checks its DLL imports, verifies both layers of checksums,
 and runs a command-line smoke test from the extracted ZIP.
 `verification.txt` records the target, compiler, system DLL imports, sizes,
 and smoke results.
@@ -86,16 +51,8 @@ Windows x64 ZIP from the same commit as the Linux and macOS jobs.
 
 ## Hosted MSVC verification
 
-The workflow exercises Workbench version output, Rig Check's catalogue,
-a simulated Practice step, and the offline engine report. The packaged
-smoke test records the Windows version, matching build number, and
-recognized processor architecture from Rig Check step 0.1 in
-`verification.txt`. It checks that native USB and audio inventory steps
-were skipped, device steps reported the Windows connection notice, and
-This computer recorded zero device messages. The inventory parsers and
-command selection have offline unit coverage.
-Native desktop validation of the USB and audio inventory screens remains
-pending.
+The workflow checks the packaged Workbench version, matching build number
+and default session log level.
 
 ## Owner smoke test on Windows
 
@@ -122,7 +79,3 @@ are the pending native Windows check.
    then reopen it with **Open…**. Change a control, use
    **Save As…** to write a new `.vwm`, and reopen the saved copy to confirm
    the change persisted. [Synthetic preset fixture](../../tests/fixtures/synthetic-host-preset.vwm)
-3. Launch **Rig Check.exe** from the same folder. Choose **Practice**,
-   follow the prompts to run a simulated device step, and confirm it
-   displays a result. Practice uses simulated devices. Live USB, MIDI and
-   audio transport are outside the smoke test.

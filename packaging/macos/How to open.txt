@@ -1,7 +1,7 @@
-Variax Workbench and Rig Check — untested macOS alpha
+Variax Workbench — untested macOS alpha
 
-Drag both apps onto the Applications shortcut. Open each app from Applications.
-These builds use an ad-hoc signature and have not been notarized.
+Drag the app onto the Applications shortcut. Open it from Applications.
+The app uses an ad-hoc signature and has not been notarized.
 
 macOS Catalina
 Right-click the app, choose Open, then confirm Open.
@@ -14,6 +14,5 @@ Fallback for a copy you trust
 In Terminal, use the app's actual name in place of <app>:
   xattr -dr com.apple.quarantine "/Applications/<app>.app"
 
-The offline disk image supports file editing, Rig Check practice and
-computer-only checks. The owner USB disk image also includes the direct USB
+The offline disk image supports file editing. The owner USB disk image also includes the direct USB
 connection. Broader macOS hardware acceptance is still pending.

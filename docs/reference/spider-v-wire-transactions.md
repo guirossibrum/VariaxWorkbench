@@ -11,7 +11,7 @@ comparison of the two Remote 2.01 hosts. It adds no command and no gate
 constant. No device was opened and no vendor image was executed. V30
 stays distinct from V60 and the other Spider V units.
 
-The [identity card](../test-cards/spider-v30-identity-test-card.md) is a
+The [identity card](../archive/rig-check/spider-v30-identity-test-card.md) is a
 pending draft. It is not an owner run.
 
 ## Identity

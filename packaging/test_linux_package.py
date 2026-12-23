@@ -16,10 +16,8 @@ class LinuxPackageTests(unittest.TestCase):
         revision = "a" * 40
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for name in ("assets/ui/shell", "assets/ui/pod-farm", "docs/rig-check", "packaging", "bin"):
+            for name in ("assets/ui/shell", "assets/ui/pod-farm", "packaging", "bin"):
                 (root / name).mkdir(parents=True)
-            for name in ("catalogue", "coverage", "release-notes"):
-                (root / f"docs/rig-check/{name}.md").touch()
             (root / "assets/ui/SOURCES.md").touch()
             shutil.copyfile(REPO / "packaging/log_default.py", root / "packaging/log_default.py")
             tools = {
@@ -71,6 +69,8 @@ done
                         text=True, capture_output=True,
                     )
                     self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                    self.assertFalse((output / "rig-check").exists())
+                    self.assertFalse((target / "release/rig-check").exists())
                     cli = output / "variax-workbench"
                     self.assertTrue(cli.is_file())
                     self.assertEqual(cli.stat().st_mode & 0o777, 0o755)

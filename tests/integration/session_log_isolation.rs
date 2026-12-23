@@ -100,29 +100,3 @@ fn spawned_cli_resolves_and_writes_logs_inside_the_fixture() {
     assert!(!root.join("platform-data").exists());
     assert!(!root.join("logs").exists());
 }
-
-#[test]
-fn rig_check_practice_creates_its_report_and_log_in_the_shared_output_tree() {
-    let fixture = tempfile::tempdir().unwrap();
-    let state = fixture.path().join("app-data");
-    let output = workbench_command!("rig-check", &state)
-        .args(["--practice", "--text"])
-        .stdin(std::process::Stdio::null())
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let visible = state.join("test-home/Documents/Rig Check");
-    let reported = String::from_utf8_lossy(&output.stdout);
-    let report = reported
-        .lines()
-        .find_map(|line| line.strip_prefix("Working report: "))
-        .map(Path::new)
-        .expect("Practice prints its report path");
-    assert_eq!(report.parent().unwrap(), visible.join("report"));
-    assert!(report.is_file());
-    assert_eq!(
-        fs::read_dir(visible.join("log/rig-check")).unwrap().count(),
-        1
-    );
-    assert!(!state.join("rig-check").exists());
-}

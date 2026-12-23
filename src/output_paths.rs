@@ -1,8 +1,8 @@
-//! Default folders for user-visible Workbench and Rig Check output.
+//! Default folders for user-visible Workbench output.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-pub fn rig_check_root() -> Option<PathBuf> {
+pub fn documents_output_root() -> Option<PathBuf> {
     let root = root_for_platform(cfg!(windows), crate::variax_preferences::absolute_env);
     #[cfg(debug_assertions)]
     if let Some(root) = &root {
@@ -21,19 +21,15 @@ fn root_for_platform(windows: bool, absolute: impl Fn(&str) -> Option<PathBuf>) 
 }
 
 pub fn backup() -> Option<PathBuf> {
-    rig_check_root().map(|root| root.join("backup"))
+    documents_output_root().map(|root| root.join("backup"))
 }
 
 pub fn log() -> Option<PathBuf> {
-    rig_check_root().map(|root| root.join("log"))
-}
-
-pub fn rig_check_log() -> Option<PathBuf> {
-    log().map(|root| root.join("rig-check"))
+    documents_output_root().map(|root| root.join("log"))
 }
 
 pub fn report() -> Option<PathBuf> {
-    rig_check_root().map(|root| root.join("report"))
+    documents_output_root().map(|root| root.join("report"))
 }
 
 pub fn log_exports() -> Option<PathBuf> {
@@ -44,23 +40,14 @@ pub fn device_check_reports() -> Option<PathBuf> {
     report().map(|root| root.join("device-check"))
 }
 
-pub fn report_copies() -> Option<PathBuf> {
-    report().map(|root| root.join("copy"))
-}
-
 pub fn file_copies() -> Option<PathBuf> {
-    rig_check_root().map(|root| root.join("copy"))
+    documents_output_root().map(|root| root.join("copy"))
 }
 
 /// Prepare a suggested picker folder. The native picker can still open
 /// without a starting directory if this folder is unavailable.
 pub fn picker_directory(folder: Option<PathBuf>) -> Option<PathBuf> {
     folder.filter(|path| std::fs::create_dir_all(path).is_ok())
-}
-
-pub(crate) fn legacy_loose_reports(report_dir: &Path) -> Option<&Path> {
-    let parent = report_dir.parent()?;
-    (report_dir.file_name()? == "report" && parent.file_name()? == "Rig Check").then_some(parent)
 }
 
 #[cfg(test)]
@@ -95,7 +82,6 @@ mod tests {
                 (backup(), "backup"),
                 (log_exports(), "log/export"),
                 (device_check_reports(), "report/device-check"),
-                (report_copies(), "report/copy"),
                 (file_copies(), "copy"),
             ] {
                 let directory = picker_directory(directory).unwrap();

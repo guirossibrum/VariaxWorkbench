@@ -8,6 +8,8 @@ the generated [switch state](switch-state.md); other pages do not restate it.
 Pending work is in the [roadmap](roadmap.md).
 See [platform parity](reference/platform-parity.md) for coverage by operating system.
 
+Rig Check was retired by the owner on 2026-12-23 ([#691](https://github.com/guirossibrum/VariaxWorkbench/issues/691)). See the [archive](archive/rig-check/) for the retired tool. Existing Workbench backups remain at `Documents/Rig Check/backup/`.
+
 ## Verified on the owner's rig
 
 Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
@@ -15,8 +17,6 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 - Device check steps 1–3, identity, current settings, and library backups.
   The Variax backup changes presets while it reads, then tries to switch back.
   The PODxt backup does not change the current tone.
-- One owner macOS Rig Check continuation (commit 99a62f37) finished with
-  35 passes, including library backups and the Variax and PODxt saves.
 - Variax edit-buffer audition of Reso-5 and a −6 dB trim, read back, with
   stored presets unchanged (#176, 2026-11-24).
 - Variax stored-preset writes in the #238 ladder, rungs 4a–4c, including
@@ -46,11 +46,11 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 - The session log and Variax editor use the adapter route recorded on the attachment. Offline fixtures cover Windows PODxt and relayed Variax WinUSB route labels, an unavailable route, and editor routing without a macOS registry ID. [#656](https://github.com/guirossibrum/VariaxWorkbench/issues/656)
 
-- The shared Workbench, Rig Check and UI gallery shell uses the app's dark theme for light and dark system settings. An offline egui regression test checks panel and text colors for both settings. Native Windows light-mode screenshot acceptance is pending. [#651](https://github.com/guirossibrum/VariaxWorkbench/issues/651)
+- The shared Workbench and UI gallery shell uses the app's dark theme for light and dark system settings. An offline egui regression test checks panel and text colors for both settings. Native Windows light-mode screenshot acceptance is pending. [#651](https://github.com/guirossibrum/VariaxWorkbench/issues/651)
 
 - Windows GNU all-target Clippy covers both the release and USB feature profiles. The USB check compiles the shared ordered PODxt and CLI fake-transport fixtures. [#653](https://github.com/guirossibrum/VariaxWorkbench/issues/653)
 
-- Windows release builds of Variax Workbench and Rig Check use eframe’s Direct3D 12 renderer and Windows GUI subsystem. Startup failures show the reason and log folder in a message box and record the failure in the session log. Offline checks cover message text, GNU cross-build and PE headers/imports. Native Windows VM acceptance is pending. [#649](https://github.com/guirossibrum/VariaxWorkbench/issues/649)
+- Windows release builds of Variax Workbench use eframe’s Direct3D 12 renderer and Windows GUI subsystem. Startup failures show the reason and log folder in a message box and record the failure in the session log. Offline checks cover message text, GNU cross-build and PE headers/imports. Native Windows VM acceptance is pending. [#649](https://github.com/guirossibrum/VariaxWorkbench/issues/649)
 
 - The Windows ZIP ships the pinned, unchanged Zadig 2.9 with its GPLv3 license. The connection window and `diagnostics windows-driver-setup` list the connections that still need WinUSB, give the Zadig steps and the way back to the Line 6 driver, open the bundled Zadig after checking its SHA-256, and recheck the binding. The guided setup is untested on Windows hardware. [#646](https://github.com/guirossibrum/VariaxWorkbench/issues/646) · [Switch state](switch-state.md)
 
@@ -60,9 +60,7 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 - Editor Save As, New Variax file and Variax Save model as support confirmed atomic replacement of eligible models and presets. Libraries require a new destination. Offline fixtures cover cancellation, custom-named backup refusal, failed writes and the CLI `--replace` flag. Native macOS and Windows dialog checks are pending ([#633](https://github.com/guirossibrum/VariaxWorkbench/issues/633)).
 - Startup waits for all connection cards to finish before opening an editor. Fake Linux and macOS route profiles verify that the Variax card publishes progress and completion after the PODxt finishes. Timed identity checks defer during a companion library sweep. The owner's macOS retest is pending ([#635](https://github.com/guirossibrum/VariaxWorkbench/issues/635)).
 
-- Variax 500/700 Rig Check Practice covers Windows PODxt Live VDI and the Linux, macOS and Windows standalone USB Interface. Fake transcripts match the Linux relay for the shared steps, including verified bank-name rewrite and String Volume RAM restore. See the [switch state](switch-state.md) for real-run availability. These routes are untested on hardware ([#689](https://github.com/guirossibrum/VariaxWorkbench/issues/689)).
-- Variax 500/700 Rig Check admits the exact family 7, member 0, firmware 3.10 identity to the existing catalogue in simulation. The Linux and macOS PODxt Live relay steps are untested on hardware. See the [generated switch state](switch-state.md) for real-run availability. [#682](https://github.com/guirossibrum/VariaxWorkbench/issues/682)
-- Variax identity names members 2 and 6 "Variax Bass" and "Variax Bass 705" in the CLI device workflow, the live read summary and Rig Check. Synthetic identity tests cover members 0–6; bass reads stay refused and no bass operation exists. A contributor observed member 6 on a Bass 705 with firmware 2.01; the named build is untested on hardware ([#620](https://github.com/guirossibrum/VariaxWorkbench/issues/620), [#621](https://github.com/guirossibrum/VariaxWorkbench/pull/621)).
+- Variax identity names members 2 and 6 "Variax Bass" and "Variax Bass 705" in the CLI device workflow, and the live read summary. Synthetic identity tests cover members 0–6; bass reads stay refused and no bass operation exists. A contributor observed member 6 on a Bass 705 with firmware 2.01; the named build is untested on hardware ([#620](https://github.com/guirossibrum/VariaxWorkbench/issues/620), [#621](https://github.com/guirossibrum/VariaxWorkbench/pull/621)).
 - PODxt in-tree grouped drag swap, insertion and copy preserve selection order; identical valid swaps and file drops mark slots unsynchronized. Offline fake-snapshot GUI and CLI coverage performs no device sends ([#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573)).
 - PODxt OS file drops open a single tone or library by type without choosing a device row; fixed device-bank self-drops are no-ops and different patch types are rejected. Synthetic GUI and CLI tests cover the offline paths ([#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573), [#612](https://github.com/guirossibrum/VariaxWorkbench/issues/612)).
 
@@ -121,10 +119,9 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 - Windows Variax through PODxt Live VDI uses the shared identity and current-settings procedures on WinUSB interface 1. Editor Get and the existing CLI reads use scoped claims. Scripted tests cover the single identity resend, 32-word relay limit and revocation of stale selections after re-enumeration. The [route switches](switch-state.md) gate access. Windows hardware is untested ([#658](https://github.com/guirossibrum/VariaxWorkbench/issues/658)).
 - Windows Variax VDI library backup uses the shared sweep from Device Check, the first-launch offer and the CLI. Fake WinUSB transcripts cover 60 settings and 12 bank names, checked release, the Variax 500 read-only profile, and verification of the recorded backup folder. The [route switches](switch-state.md) gate access. Windows hardware is untested ([#659](https://github.com/guirossibrum/VariaxWorkbench/issues/659)).
 - Windows Variax VDI live editing, Write to device and Sync share the editor session and scoped library procedures used on Linux. Fake Windows and Linux transcripts cover live sends, the 100 ms preset store sequence, and bank-name timing, send failure and checked release. The [route switches](switch-state.md) gate access. Windows hardware is untested ([#660](https://github.com/guirossibrum/VariaxWorkbench/issues/660)).
-- Windows Variax VDI Rig Check and Device Check use the shared device procedures with checked WinUSB claims. Follow uses the shared event stream and reconnect rechecks guitar identity on the new attachment. Fake routes cover Rig Check messages, Device Check identity and settings, Follow notifications and reuse of the existing tab and library after a verified return. The [route switches](switch-state.md) gate access. Windows hardware is untested ([#661](https://github.com/guirossibrum/VariaxWorkbench/issues/661)).
+- Windows Variax VDI Device Check use the shared device procedures with checked WinUSB claims. Follow uses the shared event stream and reconnect rechecks guitar identity on the new attachment. Fake routes cover Device Check identity and settings, Follow notifications and reuse of the existing tab and library after a verified return. The [route switches](switch-state.md) gate access. Windows hardware is untested ([#661](https://github.com/guirossibrum/VariaxWorkbench/issues/661)).
 - Windows Variax VDI Device CLI covers identity, current settings, library download and backup, Write to device, Sync, Read unmodified and Revert using the shared family procedures. Fake transcripts cover checked release and publishing a new library copy for reads. The [route switches](switch-state.md) gate access. Windows hardware is untested ([#662](https://github.com/guirossibrum/VariaxWorkbench/issues/662)).
 - Windows PODxt Live library backup uses the shared 299-entry sweep and reports progress, counts and the output folder in the app and CLI. The first-launch offer uses the existing per-family manifest and Skip checks, and the Windows worker opens the verified attachment selected for backup. Fake Windows-route transcripts cover complete and partial backups and verification of a recorded nondefault folder. The [route switch](switch-state.md) remains closed and Windows hardware behaviour is untested ([#642](https://github.com/guirossibrum/VariaxWorkbench/issues/642)).
-- Windows Rig Check can run the shared PODxt Live steps through WinUSB interface 0. Fake Windows-route runs cover the PODxt catalogue, checked release and the save rule after an earlier failure. The [route switch](switch-state.md) remains closed and Windows hardware behaviour is untested ([#663](https://github.com/guirossibrum/VariaxWorkbench/issues/663)).
 - Windows PODxt Live Device Check uses the shared consent ladder for USB recognition, PODxt identity and current-tone read, with checked WinUSB release and the usual sanitized report. A fake Windows route covers the staged requests, session rows and refusal after failed release. The [route switch](switch-state.md) remains closed and Windows hardware behaviour is untested ([#664](https://github.com/guirossibrum/VariaxWorkbench/issues/664)).
 - Windows PODxt Live Follow and tuner use the shared receive and tuner procedures through scoped WinUSB links. The editor uses the shared reconnect flow to read the current tone after a replacement attachment verifies. Fake Windows-route fixtures cover ordered Follow notices, tuner on and off, and an attachment returning at the same coordinates. The [route switch](switch-state.md) remains closed and Windows hardware behaviour is untested ([#665](https://github.com/guirossibrum/VariaxWorkbench/issues/665)).
 - Windows PODxt Live Device CLI commands use the shared scoped and retained workflows with WinUSB attachment checks and checked release. Scripted Windows-route links cover reads, diagnostics, downloads, backup, Follow, Tuner, tone audition, editing and stores. The [route switch](switch-state.md) remains closed and Windows hardware behaviour is untested ([#666](https://github.com/guirossibrum/VariaxWorkbench/issues/666)).
@@ -212,7 +209,7 @@ met its own fivefold target.
 [#6](https://github.com/guirossibrum/VariaxWorkbench/issues/6#issuecomment-7119393487)
 completed the scoped Rust/native comparison. The #33 extension matched
 all 11,617 executions byte-for-byte in each original engine lifetime mode.
-The [synthetic measurement fixtures](rig-check/audio-steps.md#offline-synthetic-measurement-fixtures-33)
+The [synthetic measurement fixtures](archive/rig-check/guide/audio-steps.md#offline-synthetic-measurement-fixtures-33)
 check bend pitch over time, overlapping stem timing and calibrated decay
 against analytical targets. Model-specific, combined signal and physical
 comparisons remain pending.
@@ -270,7 +267,7 @@ Editors and CLI:
   publishes a new file atomically. Synthetic tests cover lossless parameter
   patches, retry after failed publication and typed action logs ([#527](https://github.com/guirossibrum/VariaxWorkbench/issues/527)).
 - File and folder dialogs use a shared non-blocking picker across the shell,
-  family editors and Rig Check. Fake picker tests cover pending results and
+  and family editors. Fake picker tests cover pending results and
   cancellation; the 60-second Hyprland and native platform checks remain
   pending ([#584](https://github.com/guirossibrum/VariaxWorkbench/issues/584)).
 - Workbench HD Upload All samples the host-local calendar once and uses the
@@ -381,7 +378,7 @@ Editors and CLI:
 - Workbench HD 2.15 model bytes select the Device Info label, eleven editor
   tuning knob names and twelve editor bank names. Five offline fixture tests
   cover bytes 0–7, the fallback and dated backup model labels ([#526](https://github.com/guirossibrum/VariaxWorkbench/issues/526)).
-- Rig Check reports and checkpoints and editor documents clean up failed
+- Editor documents clean up failed
   atomic saves. The next save removes older app-owned staging files in its
   destination directory, while other active saves keep theirs (#539).
 - Variax editor: live audition, preset selection, Write, Sync, bank-name
@@ -482,19 +479,7 @@ Connections and startup:
   ([#585](https://github.com/guirossibrum/VariaxWorkbench/issues/585)).
 
 Other:
-- Rig Check adds a verified bank-name rewrite and a String Volume preview with exact RAM recovery. Practice tests cover the relay and standalone routes, bank-name read-back, and restoration after a failed preview. See the [switch inventory](switch-state.md) for real-step availability. DSP bypass and persistent String Volume storage are tracked in [#688](https://github.com/guirossibrum/VariaxWorkbench/issues/688). [#684](https://github.com/guirossibrum/VariaxWorkbench/issues/684)
-- Rig Check on Windows uses WinUSB for the standalone Variax 300/600 checks. The fake Windows transport covers identity, current and stored-preset reads, a 60-preset backup, preset stores and checked release. The Windows route is untested on hardware. [#667](https://github.com/guirossibrum/VariaxWorkbench/issues/667)
-- Rig Check on Linux and macOS offers standalone Variax USB Interface identity, current and stored-preset reads, backup verification, and the existing preset store checks. A fake transport covers the steps and save prerequisites. The route is untested on hardware. Interrupted standalone runs require manual verification of the starting state. [#647](https://github.com/guirossibrum/VariaxWorkbench/issues/647)
-- Rig Check uses its compiled device routes to select the real-mode start notice and title. Offline tests exercise the Linux raw MIDI, macOS USB, relayed USB and computer-only cases ([#654](https://github.com/guirossibrum/VariaxWorkbench/issues/654)).
-- A finished Rig Check reports whether any device steps ran if the final rig check was skipped. **Start new** on the finished screen returns to mode choice and starts a separate report after mode selection. Offline Practice report and headless GUI tests cover these paths ([#634](https://github.com/guirossibrum/VariaxWorkbench/issues/634)).
 
-- Rig Check catalogue 1.7 records each step's evidence source and failure
-  rule. After a failed step, preset-switching and guided cards are withheld,
-  and the final guard reads and releases without restoring a sound. Offline
-  fake tests cover these restrictions; audio steps 8.2–8.5 stay unavailable
-  ([#267](https://github.com/guirossibrum/VariaxWorkbench/issues/267)).
-- Spider V30: the owner confirmed the Linux ALSA identity check on build 1152. One inquiry returned both replies and checked release succeeded. [Owner result](https://github.com/guirossibrum/VariaxWorkbench/issues/542#issuecomment-7930126398)
-- Spider V60, V120, V240, V240HC and V20 identity are available on Linux and untested on hardware. Offline tests verify the shared exchange and the member bindings. Users can [report results or open a new issue for a failure](../CONTRIBUTING.md) with a redacted session trace. See [CLI coverage](cli-coverage.md) and [#630](https://github.com/guirossibrum/VariaxWorkbench/issues/630).
 - HD500X has file and static evidence.
 - Recording: synthetic audio and WAV files only. A sealed offline source plan
   and prepare boundary exercises bounded file and fake PCM through the shared
@@ -509,7 +494,7 @@ Other:
 - [#589](https://github.com/guirossibrum/VariaxWorkbench/issues/589) indexes top-level scripts and checks inventory completeness offline.
 
 - [#466](https://github.com/guirossibrum/VariaxWorkbench/issues/466) consolidates
-  the [session log reference](session-log.md), [Rig Check design](rig-check/design.md),
+  the [session log reference](session-log.md), [archived Rig Check design](archive/rig-check/guide/design.md),
   and [macOS PODxt USB notes](research/podxt-macos-usb.md). The retired
   coordinator roles are in the [archive](archive/roles/).
 

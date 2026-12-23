@@ -27,7 +27,7 @@ RUST = "1.99.1"
 MIN_FLATPAK = "1.16.0"
 FEATURES = ["gui", "pinned-math", "usb", "rusb/vendored"]
 MATH_RECEIPT = "libexec/variax-workbench/math-profile.txt"
-BINARIES = ("variax-workbench-gui", "variax-workbench", "rig-check")
+BINARIES = ("variax-workbench-gui", "variax-workbench")
 LOCKS = ("variax-workbench-podxt-live.lock", "variax-workbench-podxt-live.active.lock")
 RULE = "70-variax-workbench.rules"
 RECIPE = f"packaging/flatpak/{APP_ID}.json"
@@ -139,6 +139,9 @@ def verify_build(build_dir, level, revision):
     if context != CONTEXT:
         raise ValueError(f"Unexpected Flatpak sandbox permissions: {context}")
     files = build_dir / "files"
+    if any((files / directory / "rig-check").exists()
+           for directory in ("bin", "libexec/variax-workbench")):
+        raise ValueError("The retired Rig Check executable is in the Flatpak.")
     math_profile = (files / MATH_RECEIPT).read_text(encoding="ascii").strip()
     if math_profile != PINNED_MATH_PROFILE:
         raise ValueError(f"Unexpected compiled Flatpak math profile: {math_profile}")
@@ -152,9 +155,10 @@ def verify_build(build_dir, level, revision):
         if len(header) < 20 or header[:6] != b"\x7fELF\x02\x01" or header[18:20] != b"\x3e\x00":
             raise ValueError(f"Expected x86-64 ELF executable {name}.")
         if name == BINARIES[0]:
-            verify_executable(binary.read_bytes(), level)
-        elif name == "rig-check" and revision.encode("ascii") not in binary.read_bytes():
-            raise ValueError("Rig Check executable does not embed the pinned revision.")
+            payload = binary.read_bytes()
+            verify_executable(payload, level)
+            if revision.encode("ascii") not in payload:
+                raise ValueError("Workbench does not embed the pinned revision.")
     for relative in (
         f"share/applications/{APP_ID}.desktop",
         f"share/icons/hicolor/scalable/apps/{APP_ID}.svg",
@@ -211,8 +215,7 @@ def build(repo, revision, number, profile, destination):
         compiler = stage_rust(source, stage, toolchain)
         recipe["build-options"]["env"].update(
             VARIAX_BUILD_NUMBER=str(number), VARIAX_LOG_PROFILE=log_profile,
-            RIG_CHECK_GIT_COMMIT=revision, RIG_CHECK_RUSTC_VERSION=compiler.splitlines()[0],
-            RIG_CHECK_TARGET=TARGET, SOURCE_DATE_EPOCH=str(epoch),
+            VARIAX_BUILD_REVISION=revision, SOURCE_DATE_EPOCH=str(epoch),
         )
         manifest = stage / f"{APP_ID}.json"
         manifest.write_text(json.dumps(recipe, indent=2) + "\n", encoding="utf-8")

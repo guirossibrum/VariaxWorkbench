@@ -600,19 +600,6 @@ fn diagnostics_reports_the_compiled_default_without_starting_a_session() {
 #[test]
 fn coverage_lists_gui_controls_and_capabilities() {
     let coverage = success(cli(["coverage"]));
-    let real_rows: Vec<_> = coverage
-        .lines()
-        .filter(|line| line.starts_with("| Rig Check ") && line.contains(" (Real) |"))
-        .collect();
-    assert_eq!(
-        real_rows.len(),
-        variax_workbench::rig_check::catalogue::STEPS.len()
-    );
-    assert!(
-        real_rows
-            .iter()
-            .all(|row| row.ends_with(" | Implemented · `rig-check run` |"))
-    );
     for item in [
         "`ShellAction::Help` | Implemented",
         "`PodxtAction::SwapToneSettings` | Implemented · `session`",
@@ -645,14 +632,6 @@ fn coverage_lists_gui_controls_and_capabilities() {
         "`PodxtAction::ReviewLockerChannel` | Implemented · `device review-locker-channel`",
         "`PodxtAction::DismissLockerChannelReview` | Implemented · `device review-locker-channel`",
         "`podxt/SwitchBank` · PODxt Live | Implemented · `device select podxt`",
-        "`RigCheckControl::ChooseReport` | Implemented · `rig-check report-show`",
-        "`RigCheckControl::ResumeReport` | Implemented · `rig-check continue`",
-        "`RigCheckControl::OpenSourceReport` | Implemented · `rig-check report-show`",
-        "`RigCheckControl::StartFresh` | Implemented · `rig-check run`",
-        "`RigCheckPrompt::Resume` | Implemented · `rig-check continue`",
-        "`RigCheckPrompt::BeforeRun` | Implemented · `rig-check run`",
-        "Rig Check 0.1 Computer and operating system (Practice) | Implemented · `rig-check practice`",
-        "Rig Check 0.1 Computer and operating system (Real) | Implemented · `rig-check run`",
         "`VariaxCommand::WriteToDevice` | Implemented · `device write-to-device variax`",
         "`VariaxCommand::ReadUnmodified` | Implemented · `device read-unmodified variax`",
         "`VariaxCommand::RevertSlot` | Implemented · `device revert variax`",
@@ -901,9 +880,6 @@ fn coverage_renders_a_markdown_table_with_an_unindented_header() {
     );
 }
 
-#[path = "../offline_cli/rig_check.rs"]
-mod rig_check;
-
 #[test]
 fn variax_recall_help_and_coverage_are_available_offline() {
     for (selector, syntax) in [("variax", "BANK SLOT"), ("variax-linked", "CHANNEL")] {
@@ -1051,7 +1027,6 @@ fn presentation_audit_rows_map_to_cli_commands() {
         ),
         ("PodxtAction::StartLockerFileDrag", "session"),
         ("PodxtAction::StartLockerDeviceDrag", "session"),
-        ("RigCheckControl::TechnicalDetails", "rig-check report-show"),
     ] {
         assert!(
             coverage.contains(&format!("`{action}` | Implemented · `{command}`")),

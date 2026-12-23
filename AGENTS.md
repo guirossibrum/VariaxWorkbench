@@ -149,7 +149,7 @@ dialog that lists each verified device family with a checkbox, runs the
 selected backups with live progress, and then shows each result (success or
 failure, counts and folder). On the first verified connection for each family
 in a launch, the app checks whether a complete library backup still verifies.
-The default folder is `Documents/Rig Check/backup/`. A backup elsewhere counts
+The Workbench default stays at `Documents/Rig Check/backup/` to preserve existing backups. A backup elsewhere counts
 while its recorded path verifies. If no verified backup remains, the app
 offers again. A remembered Skip suppresses the offer (#538). Stores (Variax
 Write to device, Sync, bank names, String Volume,
@@ -169,10 +169,9 @@ Workbench 1.75 `L6VariaxPatchManager.SendDevicePatch` calls
 `WaitForAck` once for 0x71 with a 15 s timeout. On timeout it throws and
 stops the task without resending. The editor performs no store read-back.
 
-**Rig Check real runs (#267).** Rig Check covers each kind of device message
-the app sends. Its save steps run only when every earlier step in the same
-run passed. After any failure, the rest of the run is read-only. Audio steps
-remain unavailable because audio is not implemented.
+**Rig Check retirement (owner decision 2026-12-23, #691).** Keep the
+[archive](docs/archive/rig-check/) for historical reference. Rig Check is out of
+product scope for future builds, releases and maintenance.
 
 **Distribution (owner decision 2026-11-25, #273).** Builds are not signed or
 notarized; there is no Apple developer account and none is planned. The
@@ -245,7 +244,7 @@ typed GUI action vocabulary and update command dispatch, help and offline
 coverage checks together. Existing gaps must name their tracking issue.
 Only the owner may accept an exemption and its reason. CLI device paths
 reuse the GUI's family operations, gates, per-path switches, consent,
-confirmation, Rig Check prerequisites and session logging. Destructive CLI
+confirmation and session logging. Destructive CLI
 actions require explicit confirmation flags. The agent hardware boundary also applies to the CLI.
 
 Use typed action helpers when wiring egui input. The offline
@@ -326,7 +325,7 @@ Review the [original parity audit](docs/original-parity-audit.md) before releasi
 **Editor backups and read-backs (owner decision 2026-11-29, #405).**
 Perform exactly the backups, global and pack queries, and read-backs each
 original performs for the same editor action. Keep extended checks in the
-Rig Check, Device Check, probes and CLI test commands whose test
+Device Check, probes and CLI test commands whose test
 cards call for them. Identity, checked release and the rig lease still apply.
 
 The hardware gate structure applies. Releases after 1.0 may

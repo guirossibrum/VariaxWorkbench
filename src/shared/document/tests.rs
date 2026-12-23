@@ -64,16 +64,6 @@ fn destination_collisions_and_changed_originals_leave_no_staging_file() {
 }
 
 #[test]
-fn failed_replacement_of_a_directory_leaves_no_staging_file() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("Destination.state");
-    fs::create_dir(&path).unwrap();
-    assert!(replace_owned(&path, b"new state").is_err());
-    assert!(path.is_dir());
-    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
-}
-
-#[test]
 fn stale_cleanup_recognizes_our_names_and_leaves_new_or_locked_files() {
     use std::time::{Duration, UNIX_EPOCH};
 
@@ -115,27 +105,6 @@ fn stale_cleanup_recognizes_our_names_and_leaves_new_or_locked_files() {
     assert!(symlink.symlink_metadata().unwrap().is_symlink());
     drop(active);
     assert!(!active_path.exists());
-}
-
-#[test]
-fn report_start_sweeps_only_owned_staging_files() {
-    let directory = tempfile::tempdir().unwrap();
-    let name = format!("{TEMP_PREFIX}aaabbb111222");
-    let stale = directory.path().join(name);
-    let file = File::create(&stale).unwrap();
-    file.set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000))
-        .unwrap();
-    drop(file);
-    let legacy = directory.path().join(".tmpAbC123");
-    fs::write(&legacy, b"legacy").unwrap();
-    let report = crate::rig_check::report::ReportFile::create(
-        directory.path(),
-        crate::rig_check::redact::Redactor::default(),
-    )
-    .unwrap();
-    assert!(report.path.is_file());
-    assert!(!stale.exists());
-    assert_eq!(fs::read(legacy).unwrap(), b"legacy");
 }
 
 #[test]

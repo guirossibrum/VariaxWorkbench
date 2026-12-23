@@ -23,7 +23,7 @@ values and recovery files stay outside the log.
 
 Workbench uses `Documents/Rig Check/log/` on Linux, macOS and Windows.
 On Unix, an absolute `XDG_DOCUMENTS_DIR` selects the Documents folder.
-Rig Check writes its session logs to `log/rig-check/`. Preferences, first-launch
+Preferences, first-launch
 backup choices and caches remain in the OS application data folder.
 Existing logs stay in their previous folders. `diagnostics logs` lists
 Workbench sessions from both the current and previous folders. Use
@@ -33,7 +33,7 @@ The first part is `workbench-session-<20-digit Unix milliseconds>-<unique suffix
 
 ## Export and diagnostics
 
-In Workbench, open **Help → Diagnostics** to see the first part of the current session, log folder, active minimum level and sink status. **Open log folder** opens the folder in the system file manager. **Export session log…** opens a save picker in `Documents/Rig Check/log/export/` and copies all current parts into one JSONL file in order while Workbench stays open. Choose a new file name if one already exists. The panel shows canceled, completed and failed exports. Rig Check reports and exports have their own locations.
+In Workbench, open **Help → Help → Diagnostics…** to see the first part of the current session, log folder, active minimum level and sink status. **Open log folder** opens the folder in the system file manager. **Export session log…** opens a save picker in `Documents/Rig Check/log/export/` and copies all current parts into one JSONL file in order while Workbench stays open. Choose a new file name if one already exists. The panel shows canceled, completed and failed exports.
 
 ## Levels
 
@@ -104,7 +104,7 @@ transport and timed-check records. These records contain no device payloads
 
 ## Window events
 
-Workbench and Rig Check record root-window transitions at INFO. Each `window`
+Workbench records root-window transitions at INFO. Each `window`
 record carries `unix_ms`, the app endpoint, an `event` and its `source`.
 The viewport source reports `focused` and `unfocused` and records
 `minimized` and `restored` when the viewport reports them.
@@ -154,7 +154,6 @@ and preset names.
 | Workbench HD action simulations and transfer requests `ui` | `view_pickups`, `view_strings`, `open_string_levels`, `open_alt_tunings`, `close_hd_dialog`, `hd_string_level`, `store_hd_string_levels`, `cancel_hd_string_levels`, `download_hd_library`, `cancel_hd_download`, `send_hd_edit`, `store_hd_slot`, `upload_hd_all`, `cancel_hd_upload`, `select_hd_guitar_tuning`, `select_hd_user_tuning`, `copy_hd_tuning_to_user`, `rename_hd_user_tuning`, `begin_hd_user_tuning_rename`, `cancel_hd_user_tuning_rename`, `delete_hd_user_tunings`, `close_hd_tuning_simulation`, `start_hd_pitch_simulation`, `hd_pitch_octave`, `hd_pitch_cents`, `hd_pitch_mix`, `hd_pitch_cents_lock`, `hd_pitch_mix_lock`, and `hd_pitch_preset`. | CLI simulation records the same typed intent as the GUI; indices and counts are numeric, while names and parameter values are omitted. Send and store events record requests only; live routes remain unavailable pending verification. |
 | HD500X and Recording `ui`, operation outcomes | Closed offline editor and file actions, and recording-control intent. Each surface exposes its available actions through the shared inventory. | HD500X live device support and recording streams lack production workflows. Offline result flags describe local behavior. |
 | Device Check `ui`, `device_check_stage`, `device_check_aux`, `transport` | Consent, stage and worker admission, picker disposition, results and scoped device exchanges. | A stopped stage alone can conflate refusal and failure. The deeper producer records carry reasons where available. |
-| Rig Check `rig_check`, `transport` | Launch mode, catalogue ID, stage and decision, typed stop or failure classification, recovery, cleanup, and report actions. | The private report carries exact answers and display details. Standalone owner probes use private capture formats. |
 | Session lifecycle `session_started`, `session_finished`, `queue_overflow`, `size_limit`, `gui_startup_failed` | Log availability and termination evidence, queue drops by level, part rotation, and startup failure. | Queue drops limit reconstruction. Part numbers and the session ID locate the continuation. [Log retention and privacy](#retention-and-privacy) |
 
 See the [producer and action inventory](reference/session-log-inventory.md) for feature details, offline coverage and package verification.
@@ -189,7 +188,7 @@ See the [integration points](reference/session-log-inventory.md#integration-poin
 
 ### Spider V identity
 
-Standalone Rig Check steps 9.1–9.6 record a bounded `spider_identity` event with
-the outcome and a checked-release flag. The [step number](rig-check/catalogue.md#standalone-spider-v-identity-checks) identifies the member. Transport observations use
+Archived standalone Rig Check steps 9.1–9.6 recorded a bounded `spider_identity` event with
+the outcome and a checked-release flag. The [step number](archive/rig-check/guide/catalogue.md#standalone-spider-v-identity-checks) identifies the member. Transport observations use
 `linux_spider_v30_raw_midi` for the V30 and `linux_spider_v_raw_midi` for the other members. The log omits the firmware text,
 serial number and reply bytes. [#628](https://github.com/guirossibrum/VariaxWorkbench/issues/628)

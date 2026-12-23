@@ -1999,7 +1999,7 @@ mod tests {
         let tab = refresh_tests::verified_tab();
         editor.observe_device(Some(&tab));
 
-        let viewport = HiddenWaylandViewport::new();
+        let viewport = HiddenWaylandViewport::default();
         viewport.redraw(&ctx, |ctx| poll_follow(editor, ctx));
         let timeout = Instant::now() + Duration::from_secs(2);
         let worker = editor.follow.worker.as_ref().unwrap();

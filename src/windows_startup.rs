@@ -64,8 +64,8 @@ mod tests {
     #[test]
     fn startup_failure_reports_when_the_log_folder_is_unavailable() {
         assert_eq!(
-            failure_message("Rig Check", "Could not create window.", None),
-            "Rig Check could not start.\r\n\r\nCould not create window.\r\n\r\nSession log folder is unavailable."
+            failure_message("Variax Workbench", "Could not create window.", None),
+            "Variax Workbench could not start.\r\n\r\nCould not create window.\r\n\r\nSession log folder is unavailable."
         );
     }
 }

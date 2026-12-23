@@ -116,8 +116,8 @@ Earlier captures from floating windows using test presets with device discovery 
   New tabs start with your
   latest complete download, factory presets from a selected firmware archive,
   or an empty editor. A verified Variax 3.10 archive also supplies a read-only
-  selector reference for the ten fixed model banks. The editor and Rig Check
-  include a [model library](assets/variax-models/SOURCES.md) for rendering programs. The
+  selector reference for the ten fixed model banks. The editor
+  includes a [model library](assets/variax-models/SOURCES.md) for rendering programs. The
   editor also uses it to offer standard pickup positions offline. Follow
   shows physical tone movement and updates the editor tone position when the
   preset saves it. Clip and DSP overload have separate notices. Read unmodified
@@ -184,16 +184,8 @@ Earlier captures from floating windows using test presets with device discovery 
   home folder and double-click behavior. Use Window to show or hide Tone Locker.
 - **Session diagnostics.** Open Help → Help → Diagnostics to see the current session
   log and minimum level, open its folder, or export a copy. [Log locations](docs/session-log.md).
-- **Rig Check.** Rehearse the checks in Practice or run the guided checks on a
-  supported rig. Linux, macOS and Windows also offer checks for a Variax 300/600 on
-  the standalone Variax USB Interface. That route is untested on hardware.
-  Recover eligible skipped checks from the current run's history.
-  Open a saved report at launch to continue a compatible run
-  after verifying its starting state and backup evidence. New reports and evidence
-  go to `Documents/Rig Check/report/`. Browse earlier reports from the
-  launch screen.
-  The Workbench CLI can run Practice, start or continue a Real run, and read or copy reports.
-  [Rig Check CLI](docs/cli-coverage.md#rig-check).
+- Rig Check was retired on 2026-12-23. Its [archive](docs/archive/rig-check/)
+  preserves the source and guides.
 - **Backups.** Select connected devices in the first-launch offer or start a
   backup from Device Check. Both default to `Documents/Rig Check/backup/`
   and show progress and the saved folder. Full

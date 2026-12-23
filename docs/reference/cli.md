@@ -91,18 +91,16 @@ offers it. Give `--confirm` when asked to confirm the named change, such as
 recalling a channel, applying a working-buffer edit, or storing a preset.
 Some commands need both. `--confirm` also applies to destructive file
 actions where indicated. `device check` prompts for consent separately at
-each step. Real Rig Check prompts at the start and at each step, with
-additional typed confirmation for saves.
+each step.
 
 Commands that show `--cancel` in their help provide a way to back out before
 they open a file or device. For example, `device recall --cancel` keeps the
 playing tone and `file copy INPUT --cancel` skips the copy. For an active
-Follow or tuner session, Ctrl+C requests a stop and checked release. For an
-interactive Real Rig Check, type `stop` and press Enter.
+Follow or tuner session, Ctrl+C requests a stop and checked release.
 
 Hardware support depends on the build, the verified route and the action's
 gates and per-operation switches. The public offline profile provides file
-workflows and Rig Check Practice. A supported USB profile can offer device
+workflows. A supported USB profile can offer device
 actions. A closed switch refuses the action even when both flags are present.
 A running device action can finish with incomplete evidence after release.
 Read its result and preserve partial backup or report files for review.
@@ -136,8 +134,7 @@ both outcomes are printed. Missing sources are skipped.
 
 With one eligible rig, the backups go into dated folders under
 `Documents/Rig Check/backup/`. Pass `--output DIRECTORY` to choose another
-parent folder. Diagnostics uses `Documents/Rig Check/log/` and Real Rig
-Check saves new reports in `Documents/Rig Check/report/`. Commands that
+parent folder. Diagnostics uses `Documents/Rig Check/log/`. Commands that
 take an explicit file still use the path you give them.
 
 ```sh
@@ -220,23 +217,6 @@ variax-workbench device read-unmodified variax draft.vwb restored.vwb --bank 2 -
 ```
  A write that includes
 a bank-name row is refused while its separate switch is closed.
-
-### Run Rig Check and read the report
-
-```sh
-variax-workbench rig-check practice practice-report.txt
-variax-workbench rig-check report-show practice-report.txt
-variax-workbench rig-check run
-variax-workbench rig-check continue /path/to/original-real-report.txt
-```
-
-Practice uses simulated devices. Type `accept` at the start notice and use
-the displayed choices to run, skip, review or stop. Real mode accesses the
-rig only through the steps you authorize. Real writes also require earlier
-checks to pass and the confirmation shown in the save notice. The terminal
-prints the Real report path. Continue uses the original Real report and its
-checkpoint and evidence. Use `rig-check report-copy REPORT NEW_FILE` to
-export a review copy. These commands are interactive and use text output.
 
 ### Export session logs
 

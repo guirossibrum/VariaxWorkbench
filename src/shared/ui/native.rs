@@ -176,15 +176,18 @@ impl ViewportState {
 
 /// Models a hidden compositor that sends no frame-ready callback.
 #[cfg(all(test, target_os = "linux"))]
-pub(crate) struct HiddenWaylandViewport(eframe::NativeOptions);
+pub struct HiddenWaylandViewport(eframe::NativeOptions);
+
+#[cfg(all(test, target_os = "linux"))]
+impl Default for HiddenWaylandViewport {
+    fn default() -> Self {
+        Self(native_options(ViewportBuilder::default(), "wayland", true))
+    }
+}
 
 #[cfg(all(test, target_os = "linux"))]
 impl HiddenWaylandViewport {
-    pub(crate) fn new() -> Self {
-        Self(native_options(ViewportBuilder::default(), "wayland", true))
-    }
-
-    pub(crate) fn redraw(&self, ctx: &egui::Context, update: impl FnMut(&egui::Context)) {
+    pub fn redraw(&self, ctx: &egui::Context, update: impl FnMut(&egui::Context)) {
         assert!(
             !self.0.vsync,
             "a synchronized swap would wait for the hidden compositor"

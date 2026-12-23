@@ -1,6 +1,6 @@
-Variax Workbench and Rig Check — Windows x64 offline alpha
+Variax Workbench — Windows x64 offline alpha
 
-Extract the whole ZIP before opening either executable. No installer,
+Extract the whole ZIP before opening the app. No installer,
 Line 6 driver or separate runtime is required.
 
 The apps are unsigned. If Windows SmartScreen says "Windows protected
@@ -9,12 +9,8 @@ SHA256SUMS.txt lists the checksums of the extracted files. The download
 also includes a separate SHA-256 checksum for the ZIP.
 
 Variax Workbench opens and edits preset and library files offline.
-In Rig Check, choose Practice for a simulated rig or This computer for
-the Windows, USB inventory, offline engine and audio inventory checks.
-The Windows connection isn't available in this version yet.
+The Windows connection is unavailable in this offline build.
 
 The PODxt Live and the Variax USB Interface need the WinUSB driver on
 Windows. The zadig folder holds Zadig 2.9, a free driver installer
 (GNU GPL version 3, see zadig\SOURCES.md), included unchanged.
-
-Rig Check reports are saved under %LOCALAPPDATA%\Rig Check\reports.

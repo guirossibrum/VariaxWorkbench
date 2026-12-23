@@ -642,7 +642,7 @@ impl std::fmt::Display for VerifiedStoreError {
         match self {
             Self::BeforeCommit(error) | Self::Unknown(error) => f.write_str(error),
             Self::Verification(error) => write!(f, "Store acknowledged; read-back failed: {error}"),
-            Self::SilentTimeout => f.write_str("No store reply. Slot state is unknown. Check whether the guitar responds, take a Rig Check backup if it does, and report the result."),
+            Self::SilentTimeout => f.write_str("No store reply. Slot state is unknown. Check whether the guitar responds, if it does, use Back up the Variax in Workbench Device Check. Report the result with the exported Workbench session log."),
         }
     }
 }

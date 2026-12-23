@@ -38,7 +38,7 @@ pub use families::variax::file::{
 };
 pub use shared::file::{PathFacts, open_candidate, open_regular_file, path_facts};
 
-/// The common release build number shown by Workbench and Rig Check.
+/// The common release build number shown by Workbench.
 pub const BUILD_NUMBER: &str = match option_env!("VARIAX_BUILD_NUMBER") {
     Some(number) => number,
     None => "dev",
@@ -194,7 +194,6 @@ pub mod provenance;
 pub mod read_session;
 pub mod recording;
 pub mod rig;
-pub mod rig_check;
 pub mod session_log;
 mod shared;
 pub mod windows_driver_setup;

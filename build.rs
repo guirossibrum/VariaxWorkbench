@@ -1,8 +1,8 @@
 use std::process::Command;
 
 fn main() {
-    println!("cargo:rerun-if-env-changed=RIG_CHECK_GIT_COMMIT");
-    let revision = std::env::var("RIG_CHECK_GIT_COMMIT")
+    println!("cargo:rerun-if-env-changed=VARIAX_BUILD_REVISION");
+    let revision = std::env::var("VARIAX_BUILD_REVISION")
         .ok()
         .or_else(checkout_revision)
         .filter(|revision| {

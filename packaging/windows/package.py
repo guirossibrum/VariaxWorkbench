@@ -10,7 +10,6 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 APPS = {
     "Variax Workbench.exe": "variax-workbench-gui.exe",
-    "Rig Check.exe": "rig-check.exe",
 }
 # Zadig, the GPLv3 WinUSB installer by Akeo Consulting, ships unchanged so the
 # app's driver setup needs no extra download (owner decision 2026-12-22, #646).

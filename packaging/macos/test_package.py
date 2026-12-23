@@ -36,12 +36,19 @@ class PackageTests(unittest.TestCase):
     def test_plist_declares_architecture_minimums_and_icon(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "Info.plist"
-            package.plist(path, "Rig Check", "rig-check", "test.rig-check", "0.9.0")
+            package.plist(path, "Variax Workbench", "variax-workbench-gui", "test.workbench", "0.9.0")
             manifest = plistlib.loads(path.read_bytes())
         self.assertEqual(manifest["LSMinimumSystemVersion"], "10.15")
         self.assertEqual(manifest["LSMinimumSystemVersionByArchitecture"], {"x86_64": "10.15", "arm64": "11.0"})
-        self.assertEqual(manifest["CFBundleExecutable"], "rig-check")
+        self.assertEqual(manifest["CFBundleExecutable"], "variax-workbench-gui")
         self.assertEqual(manifest["CFBundleIconFile"], "AppIcon.icns")
+
+    def test_disk_image_rejects_retired_app(self):
+        with tempfile.TemporaryDirectory() as folder:
+            mount = Path(folder)
+            (mount / "Rig Check.app").mkdir()
+            with self.assertRaisesRegex(ValueError, "retired Rig Check"):
+                package.verify(mount, mount, mount / "fixture.dmg")
 
     def test_runtime_artwork_in_relocated_bundle(self):
         with tempfile.TemporaryDirectory() as folder:

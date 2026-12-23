@@ -52,8 +52,7 @@ def build(revision, build_number, output):
         CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="x86_64-w64-mingw32-gcc",
         RUSTFLAGS="-C target-feature=+crt-static", VARIAX_BUILD_NUMBER=build_number,
         RUSTC=rustc_path, RUSTC_WRAPPER="", RUSTC_WORKSPACE_WRAPPER="",
-        RIG_CHECK_GIT_COMMIT=revision, RIG_CHECK_RUSTC_VERSION=rustc.splitlines()[0],
-        RIG_CHECK_TARGET=GNU_TARGET, VARIAX_LOG_PROFILE="owner",
+        VARIAX_BUILD_REVISION=revision, VARIAX_LOG_PROFILE="owner",
     )
     env.pop("CARGO_ENCODED_RUSTFLAGS", None)
 

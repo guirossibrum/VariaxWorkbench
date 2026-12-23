@@ -27,10 +27,6 @@ fn native_inventory_and_open_refuse_in_the_integration_library() {
             .contains(REFUSAL)
     );
     assert_eq!(LinuxSysfs::new().usb_device_address("1-1"), None);
-    let root = variax_workbench::rig_check::computer::RootFs { root: "/".into() };
-    use variax_workbench::rig_check::computer::FileSource;
-    assert_eq!(root.read("proc/asound/cards"), None);
-    assert!(root.list("sys/bus/usb/devices").is_empty());
 
     #[cfg(feature = "usb")]
     {
@@ -130,31 +126,6 @@ fn every_registered_device_command_refuses_native_access_with_full_consent() {
             assert_eq!(output.status.code(), Some(3), "{command:?}: {output:?}");
         }
     }
-}
-
-#[test]
-fn real_rig_check_refuses_before_asking_for_consent() {
-    let root = tempfile::tempdir().unwrap();
-    let output = common::workbench_command!("variax-workbench", root.path())
-        .args(["rig-check", "run"])
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(3), "{output:?}");
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains(REFUSAL),
-        "{output:?}"
-    );
-    assert!(output.stdout.is_empty(), "{output:?}");
-    let output = common::workbench_command!("rig-check", root.path())
-        .args(["--real", "--text"])
-        .output()
-        .unwrap();
-    assert!(!output.status.success(), "{output:?}");
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains(REFUSAL),
-        "{output:?}"
-    );
-    assert!(output.stdout.is_empty(), "{output:?}");
 }
 
 #[test]

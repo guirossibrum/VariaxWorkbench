@@ -147,9 +147,6 @@ impl FileDialogs for FakeDialogs {
             PickRequest::OpenTone => self.open_pod_tone(),
             PickRequest::SaveTone { name } => self.save_pod_tone(&name),
             PickRequest::Folder => self.pick_folder(),
-            PickRequest::OpenRigReport(_) | PickRequest::SaveRigReport => {
-                unreachable!("Rig Check owns its picker")
-            }
         };
         Box::pin(std::future::ready(path))
     }

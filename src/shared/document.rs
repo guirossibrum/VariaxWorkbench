@@ -1,4 +1,4 @@
-//! Atomic saves for Rig Check and editor documents.
+//! Atomic saves for Workbench documents.
 use std::{
     ffi::OsStr,
     fs::{self, File, Permissions, TryLockError},
@@ -148,13 +148,6 @@ pub fn save_editor_copy(path: &Path, bytes: &[u8], replace: bool) -> Result<(), 
     replace_checked(&canonical, &original, bytes, metadata.permissions())?;
     Operation::begin(Endpoint::Workbench).save_replacement(SaveReplacement::Replaced);
     Ok(())
-}
-
-pub(crate) fn replace_owned(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let temporary = stage_save(parent_folder(path), path.file_name(), |file| {
-        file.write_all(bytes)
-    })?;
-    publish_replacement(temporary, path)
 }
 
 fn publish_replacement(temporary: NamedTempFile, path: &Path) -> Result<(), String> {

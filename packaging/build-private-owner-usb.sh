@@ -81,7 +81,7 @@ REMOTE
 [[ "$remote" =~ ^/[A-Za-z0-9._/-]+/\.variax-owner-pair\.[A-Za-z0-9]+$ ]] ||
     die 'Mac returned an unexpected temporary path.'
 
-printf 'Building Linux Workbench and Rig Check from %s…\n' "$revision"
+printf 'Building Linux Workbench from %s…\n' "$revision"
 (
     cd "$worktree"
     /bin/bash "$worker" "$revision" owner-usb "$linux"
@@ -187,7 +187,7 @@ printf '%s\n' "$revision" > "$stage/pair/REVISION"
 printf '%s\n' "$VARIAX_BUILD_NUMBER" > "$stage/pair/BUILD_NUMBER"
 (
     cd "$stage/pair"
-    sha256sum REVISION BUILD_NUMBER linux/{rig-check,variax-workbench-gui,variax-workbench,catalogue.md,coverage.md,release-notes.md,verification.txt} \
+    sha256sum REVISION BUILD_NUMBER linux/{variax-workbench-gui,variax-workbench,verification.txt} \
         linux/assets/ui/{shell/*.png,pod-farm/*.png,SOURCES.md} \
         'macos/Variax Workbench - Owner USB.dmg' macos/verification.txt > SHA256SUMS
     sha256sum -c SHA256SUMS

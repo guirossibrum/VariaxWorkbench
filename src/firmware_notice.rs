@@ -30,27 +30,22 @@ impl FirmwareNotice {
 
     /// [`Self::variax`] with the Variax 500 read-only profile open or closed.
     pub fn variax_with(identity: &Identity, read_only_profile: bool) -> Option<Self> {
-        use variax::firmware_read::FirmwareStatus;
-
-        let status = if variax::procedures::check_identity(identity).is_ok() {
-            FirmwareStatus::Verified310
-        } else {
-            FirmwareStatus::Unverified
-        };
-        (status == FirmwareStatus::Unverified).then(|| Self {
-            read_only_profile: variax::procedures::check_read_identity_with(
-                identity,
-                read_only_profile,
-            )
-            .is_ok(),
-            ..Self::new(
-                Device::Variax,
-                identity,
-                identity.is_line6()
-                    && identity.family == variax::IDENTITY_FAMILY
-                    && identity.member == 4,
-            )
-        })
+        variax::procedures::check_identity(identity)
+            .is_err()
+            .then(|| Self {
+                read_only_profile: variax::procedures::check_read_identity_with(
+                    identity,
+                    read_only_profile,
+                )
+                .is_ok(),
+                ..Self::new(
+                    Device::Variax,
+                    identity,
+                    identity.is_line6()
+                        && identity.family == variax::IDENTITY_FAMILY
+                        && identity.member == 4,
+                )
+            })
     }
 
     /// The notice for the shared read-only actions (identity, current preset
@@ -164,7 +159,7 @@ impl FirmwareNotice {
             text.push_str(" Its model could not be verified.");
         }
         text.push_str(&format!(
-            " Variax Workbench has only been verified with {model} firmware {verified}. You can open, edit and save files on this computer. Device actions are unavailable for this connection. Please run Rig Check and share its report."
+            " Variax Workbench has only been verified with {model} firmware {verified}. You can open, edit and save files on this computer. Device actions are unavailable for this connection. In Workbench, open Help → Help → Diagnostics… → Export session log… and share the exported file."
         ));
         text
     }
@@ -221,6 +216,11 @@ mod tests {
         let notice = FirmwareNotice::variax_read_with(&variax_500, false).unwrap();
         assert!(!notice.read_only_profile());
         assert!(notice.message().contains("Device actions are unavailable"));
+        assert!(
+            notice
+                .message()
+                .contains("Help → Help → Diagnostics… → Export session log…")
+        );
     }
 
     #[test]

@@ -173,8 +173,7 @@ def verify_owner_delivery(directory, revision, build_number, run_id=None, *,
     files = {
         "linux": [
             linux / name for name in (
-                "rig-check", "variax-workbench-gui", "catalogue.md", "coverage.md",
-                "release-notes.md", "verification.txt",
+                "variax-workbench-gui", "verification.txt",
             )
         ] + [artwork / "SOURCES.md", *artwork_files[0], *artwork_files[1]],
         "macos": [directory / "macos" / name for name in (OWNER_DMG, "verification.txt")],
@@ -247,9 +246,9 @@ def verify_owner_delivery(directory, revision, build_number, run_id=None, *,
         "build_number": int(build_number),
         "platforms": platforms,
         "capabilities": {
-            "linux": "Offline editing, Rig Check Practice, and approved live USB checks.",
-            "macos": "Offline editing, Rig Check Practice, and approved live USB checks.",
-            "windows": "Offline only: UI, file operations, and Rig Check Practice. Live USB unavailable.",
+            "linux": "Offline editing and approved live USB operations.",
+            "macos": "Offline editing and approved live USB operations.",
+            "windows": "Offline only: UI and file operations. Live USB unavailable.",
         },
     }
     if run_id is not None:
