@@ -32,6 +32,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- The offline Variax library browser test opens an aliased home and uses the canonical paths returned by the browser. It checks navigation, non-overwriting rename and refusal to trash a file from another directory ([#675](https://github.com/guirossibrum/VariaxWorkbench/issues/675)).
+
 - Five offline Variax stream replay tests require the pinned-glibc or host-standard editor math profile. The portable-only profile skips those five because it refuses rendered edits and still runs the other stream tests ([#674](https://github.com/guirossibrum/VariaxWorkbench/issues/674)).
 
 - The session log and Variax editor use the adapter route recorded on the attachment. Offline fixtures cover Windows PODxt and relayed Variax WinUSB route labels, an unavailable route, and editor routing without a macOS registry ID. [#656](https://github.com/guirossibrum/VariaxWorkbench/issues/656)

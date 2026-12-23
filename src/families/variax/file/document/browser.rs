@@ -240,27 +240,52 @@ mod tests {
     #[test]
     fn navigation_and_rename_preserve_native_sources_and_refuse_collisions() {
         let temp = tempfile::tempdir().unwrap();
-        let source = temp.path().join("First.vwm");
-        let other = temp.path().join("Second.vwm");
-        fs::write(&source, b"first fixture").unwrap();
-        fs::write(&other, b"second fixture").unwrap();
-        fs::write(temp.path().join("ignore.txt"), b"unrelated").unwrap();
-        let mut view = LibraryDirectory::new(temp.path().to_owned());
+        let home = temp.path().join("Library");
+        fs::create_dir(&home).unwrap();
+        let alias = temp.path().join("Alias");
+        std::os::unix::fs::symlink(&home, &alias).unwrap();
+        fs::write(home.join("First.vwm"), b"first fixture").unwrap();
+        fs::write(home.join("Second.vwm"), b"second fixture").unwrap();
+        fs::write(home.join("ignore.txt"), b"unrelated").unwrap();
+
+        // macOS temporary directories can have an aliased parent. Go Home
+        // resolves it, and the browser supplies selections from that directory.
+        let mut view = LibraryDirectory::new(alias);
         view.go_home().unwrap();
+        let canonical_home = home.canonicalize().unwrap();
+        assert_eq!(view.current(), canonical_home);
         view.create_folder("Session").unwrap();
-        assert_eq!(view.entries().unwrap().len(), 3);
+        let paths: Vec<_> = view
+            .entries()
+            .unwrap()
+            .into_iter()
+            .map(|item| item.path)
+            .collect();
+        assert_eq!(
+            paths,
+            ["Session", "First.vwm", "Second.vwm"].map(|name| canonical_home.join(name))
+        );
+        let [session, source, other] = paths.as_slice() else {
+            unreachable!("the browser returned three entries");
+        };
         assert!(view.create_folder("../outside").is_err());
-        assert!(view.rename(&source, "Second").is_err());
-        assert_eq!(fs::read(&other).unwrap(), b"second fixture");
-        let renamed = view.rename(&source, "Encore").unwrap();
-        assert_eq!(renamed, temp.path().join("Encore.vwm"));
+        assert!(view.rename(source, "Second").is_err());
+        assert_eq!(fs::read(source).unwrap(), b"first fixture");
+        assert_eq!(fs::read(other).unwrap(), b"second fixture");
+        let renamed = view.rename(source, "Encore").unwrap();
+        assert_eq!(renamed, canonical_home.join("Encore.vwm"));
         assert_eq!(fs::read(renamed).unwrap(), b"first fixture");
         assert!(!source.exists());
-        view.go_to(temp.path().join("Session")).unwrap();
+        view.go_to(session.clone()).unwrap();
         assert!(view.entries().unwrap().is_empty());
-        assert!(view.delete(std::slice::from_ref(&other)).is_err());
+        assert!(
+            view.delete_with(std::slice::from_ref(other), |_, _| panic!(
+                "must refuse before trash"
+            ))
+            .is_err()
+        );
         assert!(other.is_file());
         view.go_home().unwrap();
-        assert_eq!(view.current(), temp.path());
+        assert_eq!(view.current(), canonical_home);
     }
 }
