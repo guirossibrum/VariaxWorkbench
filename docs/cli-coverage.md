@@ -1110,6 +1110,10 @@ low-E to high-E order or pass
 restores the starting levels when previewing. `store` sends one confirmed
 request. The `test` modes retain their RAM evidence and read-back procedure.
 [Test card](test-cards/string-volume-test-card.md)
+The shared CLI dialog procedures have fake-transport coverage on Windows VDI,
+including preview restoration and the single confirmed store. Windows VDI
+hardware is untested. [#672](https://github.com/guirossibrum/VariaxWorkbench/issues/672) ·
+[Six-route fixture](../crates/line6-devices/src/family/variax/string_levels/tests.rs)
 
 | Capability | Variax 600 | PODxt Live |
 | --- | --- | --- |
