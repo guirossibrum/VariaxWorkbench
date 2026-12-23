@@ -1094,6 +1094,9 @@ pub fn open(path: &Path) -> Result<Plan, String> {
         .map_err(|_| "The report's companion checkpoint is missing or invalid.")?;
     let state = RigState::parse(&checkpoint)
         .ok_or("The report's companion checkpoint is missing or invalid.")?;
+    if state.standalone_variax {
+        return Err(super::recover::STANDALONE_RECOVERY.into());
+    }
     let current = super::report::interrupted_step(&text);
     let stopped_before_guard = legacy && current.is_none() && stopped_before_legacy_guard(&saved);
     let original_path = original_report_path(path, &state, stopped_before_guard)?;

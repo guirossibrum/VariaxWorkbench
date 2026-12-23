@@ -31,6 +31,7 @@ pub struct RunData {
     pub podxt_identity: Option<Identity>,
     pub podxt_verified: Option<bool>,
     pub no_podxt: bool,
+    pub standalone_variax: bool,
     pub no_variax: bool,
     pub variax_identity: Option<Identity>,
     pub variax_verified: Option<bool>,
@@ -94,6 +95,10 @@ impl RunData {
             .iter()
             .find(|(slot, _)| *slot == preset)
             .map(|(_, program)| *program)
+    }
+
+    pub(super) fn variax_route_verified(&self) -> bool {
+        self.standalone_variax || self.podxt_verified == Some(true)
     }
 
     pub fn rig_description(&self) -> String {
@@ -665,7 +670,11 @@ fn variax_identity(ctx: &mut Ctx<'_>) -> Result<(), String> {
         }
         super::guided::play_phrase(
             ctx,
-            "Check the VDI cable at the guitar and PODxt Live, then press Continue.",
+            if ctx.data.standalone_variax {
+                "Check the VDI cable at the guitar and USB Interface, then press Continue."
+            } else {
+                "Check the VDI cable at the guitar and PODxt Live, then press Continue."
+            },
             "The guitar may come back after the cable is connected.",
         )?;
     };
@@ -1042,7 +1051,7 @@ fn rig_guard(ctx: &mut Ctx<'_>) -> Result<(), String> {
         ctx.rec.show("Rig: the PODxt Live return could not be verified because a dump may still be outstanding.");
         problems.push(error);
     }
-    if ctx.data.podxt_verified == Some(true)
+    if ctx.data.variax_route_verified()
         && let Some(start) = ctx.data.start_program
     {
         let now = with_variax_progress(ctx, VARIAX_SELECT, |session, stopping, progress| {
@@ -1186,7 +1195,7 @@ fn rig_guard(ctx: &mut Ctx<'_>) -> Result<(), String> {
         ctx.rec
             .show("Rig: the Variax starting program was not recorded (3.3 did not pass).");
     }
-    if !ctx.port.direct_usb() && ctx.port.variax_claimed() {
+    if !ctx.data.standalone_variax && !ctx.port.direct_usb() && ctx.port.variax_claimed() {
         match super::port::checked_variax_release(ctx.port) {
             Ok(lines) => {
                 for line in lines {

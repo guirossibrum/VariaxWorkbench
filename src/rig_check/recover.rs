@@ -52,12 +52,15 @@ pub struct RigState {
     /// Bank and slot.
     pub variax_preset: Option<(u8, u8)>,
     pub variax_match_sha256: Option<String>,
+    pub standalone_variax: bool,
     pub finished: bool,
     /// Revalidation started without a verified release or a committed continuation.
     pub resume_cleanup_unverified: bool,
     /// A separate restore completed. The source report still records its original interruption.
     pub recovery_completed: bool,
 }
+
+pub(super) const STANDALONE_RECOVERY: &str = "Verify the Variax starting state by hand before starting a new run. Automatic recovery requires the PODxt Live relay.";
 
 impl RigState {
     pub fn from_run(run: &RunRecord, data: &RunData, report: &str) -> Self {
@@ -69,6 +72,7 @@ impl RigState {
             podxt_tone_sha256: data.start_tone.as_ref().map(|t| sha256_hex(&t.raw)),
             variax_preset: data.start_preset.map(|p| (p.bank(), p.slot())),
             variax_match_sha256: data.start_program.as_ref().and_then(match_hash),
+            standalone_variax: data.standalone_variax,
             finished: run.finished,
             resume_cleanup_unverified: matches!(
                 run.resume_cleanup,
@@ -81,7 +85,7 @@ impl RigState {
     pub fn text(&self) -> String {
         let opt = |v: &Option<String>| v.clone().unwrap_or_default();
         format!(
-            "rig-check-state 1\nreport={}\nstarted={}\npodxt_channel={}\npodxt_tone_sha256={}\nvariax_preset={}\nvariax_match_sha256={}\nfinished={}\nreport_sha256={}\nrecovery_completed={}\nresume_cleanup_unverified={}\n",
+            "rig-check-state 1\nreport={}\nstarted={}\npodxt_channel={}\npodxt_tone_sha256={}\nvariax_preset={}\nvariax_match_sha256={}\nfinished={}\nreport_sha256={}\nrecovery_completed={}\nresume_cleanup_unverified={}\nstandalone_variax={}\n",
             self.report,
             self.started,
             self.podxt_channel.map_or(String::new(), |c| c.to_string()),
@@ -92,7 +96,8 @@ impl RigState {
             self.finished,
             opt(&self.report_sha256),
             self.recovery_completed,
-            self.resume_cleanup_unverified
+            self.resume_cleanup_unverified,
+            self.standalone_variax
         )
     }
 
@@ -119,6 +124,7 @@ impl RigState {
                 "report_sha256" => state.report_sha256 = some(value),
                 "recovery_completed" => state.recovery_completed = value == "true",
                 "resume_cleanup_unverified" => state.resume_cleanup_unverified = value == "true",
+                "standalone_variax" => state.standalone_variax = value == "true",
                 "finished" => state.finished = value == "true",
                 _ => {}
             }
@@ -488,7 +494,9 @@ fn offer_restore_checked(
     let step = catalogue::step(RIG_GUARD).expect("guard step");
     let mut rec = StepRecord::new(RIG_GUARD);
     rec.note(format!("Crash restore: {}", state.describe()));
-    let outcome = if mode == Mode::Real
+    let outcome = if state.standalone_variax {
+        Outcome::NotAvailable(STANDALONE_RECOVERY.into())
+    } else if mode == Mode::Real
         && let Err(reason) = super::approvals::real_device_check(RIG_GUARD)
     {
         Outcome::NotAuthorized(reason)
@@ -706,6 +714,7 @@ mod tests {
             podxt_tone_sha256: Some("aa".into()),
             variax_preset: Some((2, 0)),
             variax_match_sha256: Some("bb".into()),
+            standalone_variax: true,
             finished: false,
             resume_cleanup_unverified: false,
             recovery_completed: false,

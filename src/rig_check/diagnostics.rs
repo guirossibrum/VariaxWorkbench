@@ -158,6 +158,7 @@ pub(crate) enum Route {
     RawMidi,
     Simulated,
     RelayedUsb,
+    StandaloneUsb,
     Unavailable,
 }
 

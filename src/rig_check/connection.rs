@@ -47,6 +47,16 @@ pub fn see_podxt(ctx: &mut Ctx<'_>) -> Result<(), String> {
         .is_some_and(|view| view.podxt_lives().is_empty())
     {
         ctx.data.no_podxt = true;
+        if ctx.port.select_standalone_variax(ctx.step())? {
+            ctx.data.standalone_variax = true;
+            ctx.rec
+                .show("Standalone Variax USB Interface found. Hardware untested.");
+            ctx.data.devices.push((
+                "Variax USB".into(),
+                "Standalone interface (hardware untested)".into(),
+            ));
+            return Ok(());
+        }
         return Err(format!(
             "{}No PODxt Live found",
             super::runner::NOT_APPLICABLE
@@ -96,6 +106,16 @@ fn guitar_driver(ctx: &Ctx<'_>, port: &str) -> Option<String> {
 }
 
 pub fn open_and_release(ctx: &mut Ctx<'_>) -> Result<(), String> {
+    if ctx.data.standalone_variax {
+        let step = ctx.step();
+        super::port::claim_variax(ctx.port, step)?;
+        ctx.rec
+            .show("Variax USB Interface opened. No message was sent.");
+        for line in super::port::checked_variax_release(ctx.port)? {
+            ctx.rec.show(line);
+        }
+        return Ok(());
+    }
     let device = the_podxt(ctx)?;
     let linux_view =
         !ctx.port.direct_usb() && (cfg!(target_os = "linux") || ctx.mode == Mode::Practice);
@@ -156,6 +176,65 @@ mod tests {
         match &run.step(step).outcome {
             Outcome::Failed(reason) => reason.clone(),
             other => panic!("{step}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn standalone_variax_runs_without_podxt_and_preserves_save_rules() {
+        use crate::rig_check::{port::PracticePort, practice::SimRig, run_on};
+
+        for skip_backup in [false, true] {
+            let rig = SimRig::shared(Faults {
+                podxt_absent: true,
+                ..Faults::default()
+            });
+            let mut port = PracticePort::new(rig.clone());
+            port.use_standalone_interface();
+            let mut person = Script::run_all();
+            if skip_backup {
+                person
+                    .overrides
+                    .push((StepId(3, 4), super::super::runner::Decision::Skip));
+            }
+            let (run, data) = run_on(&mut port, &mut person, &mut NoReport, RunData::default());
+            assert!(data.standalone_variax && data.podxt_identity.is_none());
+            assert!(matches!(
+                run.step(StepId(2, 1)).outcome,
+                Outcome::SkippedNotApplicable(_)
+            ));
+            for id in [
+                StepId(1, 2),
+                StepId(3, 1),
+                StepId(3, 2),
+                StepId(3, 3),
+                StepId(6, 2),
+            ] {
+                assert!(
+                    run.step(id).outcome.passed(),
+                    "{id}: {:?}",
+                    run.step(id).outcome
+                );
+            }
+            assert!(!rig.borrow().variax_claimed);
+            if skip_backup {
+                assert_eq!(rig.borrow().variax.stores, 0);
+            } else {
+                assert_eq!(data.variax_library.len(), 60);
+                for id in [
+                    StepId(3, 4),
+                    StepId(3, 5),
+                    StepId(5, 1),
+                    StepId(5, 3),
+                    StepId(5, 4),
+                ] {
+                    assert!(
+                        run.step(id).outcome.passed(),
+                        "{id}: {:?}",
+                        run.step(id).outcome
+                    );
+                }
+                assert_eq!(rig.borrow().variax.stores, 5);
+            }
         }
     }
 
