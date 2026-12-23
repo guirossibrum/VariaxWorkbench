@@ -838,6 +838,18 @@ consent and session logging. Access is gated by the closed
 [WinUSB route switch](switch-state.md). Windows hardware verification is
 pending ([#666](https://github.com/guirossibrum/VariaxWorkbench/issues/666)).
 
+The contributor diagnostic `device connect-test variax --yes --save-report FILE`
+uses the existing universal identity exchange on a standalone Variax USB
+Interface or through PODxt Live. Choose a unit with `--unit ID` when several
+routes match. The command prints a plain-text report and saves the same
+measurements to a new JSONL file. Each received byte records host elapsed
+time and time since the previous byte. Bytes from the same transport read
+share a timestamp. After the transport read containing the complete reply, the command listens
+for one second and reports the host-observed quiet interval. The report includes decoded
+identity and firmware when available and leaves out device paths.
+Only identity requests are sent. Upload behavior remains unmeasured.
+[#692](https://github.com/guirossibrum/VariaxWorkbench/issues/692)
+
 Device library backups default to `Documents/Rig Check/backup/`. Use
 `--output BACKUP_ROOT` for a different parent folder.
 

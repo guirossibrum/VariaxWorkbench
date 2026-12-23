@@ -8,6 +8,7 @@ pub(super) mod podxt_session;
 
 use super::*;
 
+pub(super) mod connect_test;
 #[cfg(feature = "usb")]
 pub(super) mod downloads;
 pub(super) mod locker;
