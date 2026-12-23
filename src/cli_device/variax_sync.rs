@@ -156,7 +156,11 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
         args,
         super::require_native_devices,
         |request, trace| {
-            #[cfg(all(not(test), feature = "usb", any(target_os = "linux", windows)))]
+            #[cfg(all(
+                not(test),
+                feature = "usb",
+                any(target_os = "linux", target_os = "macos", windows)
+            ))]
             {
                 let data_root = crate::session_log::default_data_root();
                 workflow::variax_sync::run(
@@ -167,7 +171,11 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
                     data_root.as_deref(),
                 )
             }
-            #[cfg(not(all(not(test), feature = "usb", any(target_os = "linux", windows))))]
+            #[cfg(not(all(
+                not(test),
+                feature = "usb",
+                any(target_os = "linux", target_os = "macos", windows)
+            )))]
             {
                 let _ = (request, trace);
                 Report::failed(CommandError::refused(
@@ -308,7 +316,7 @@ pub(super) struct ResultRow {
 
 pub fn print_help() -> Result<(), CommandError> {
     outputln!(
-        "{CONSENT}\nUse --slot BANK SLOT with zero-based indices (bank 0–11, slot 0–4). Use --bank BANK to select a bank name independently. Repeat either flag to select several rows. Use --unit ID from 'device list' when several guitars match. Ctrl+C stops remaining work and releases the route."
+        "{CONSENT}\nOn macOS, use a PODxt Live VDI connection or a standalone Variax USB Interface.\nUse --slot BANK SLOT with zero-based indices (bank 0–11, slot 0–4). Use --bank BANK to select a bank name independently. Repeat either flag to select several rows. Use --unit ID from 'device list' when several guitars match. Ctrl+C stops remaining work and releases the route."
     )?;
     Ok(())
 }

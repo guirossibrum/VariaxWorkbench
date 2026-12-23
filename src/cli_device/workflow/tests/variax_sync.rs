@@ -183,12 +183,22 @@ fn operation_script(prepared: &Prepared, ack: &[bool]) -> Vec<Exchange> {
     script
 }
 
+fn route_script(mut script: Vec<Exchange>, route: RouteClass) -> Vec<Exchange> {
+    if route.is_variax_usb_interface() {
+        script.retain(|(request, _)| !matches!(request.as_slice(), BRIDGE_ON | BRIDGE_OFF));
+    }
+    script
+}
+
 #[test]
 fn write_selected_and_multi_slot_sync_only_wait_for_acks() {
     let tmp = tempfile::tempdir().unwrap();
     for route in [
         RouteClass::LinuxVariaxViaPodxtUsb,
+        RouteClass::LinuxVariaxUsbInterface,
         RouteClass::WindowsVariaxViaPodxtUsb,
+        RouteClass::MacVariaxViaPodxtUsb,
+        RouteClass::MacVariaxUsbInterface,
     ] {
         for (command, args, expected) in [
             (
@@ -208,18 +218,34 @@ fn write_selected_and_multi_slot_sync_only_wait_for_acks() {
             let prepared = prepared_stores(&request);
             let fake = Fake {
                 guitar_route: Some(route),
-                guitar_script: RefCell::new(Some(operation_script(&prepared, &[true, true]))),
+                guitar_script: RefCell::new(Some(route_script(
+                    operation_script(&prepared, &[true, true]),
+                    route,
+                ))),
                 ..Default::default()
             };
             let original = std::fs::read(&request.draft).unwrap();
-            let report =
-                run_prepared(&request, prepared, &trace(), || Ok(fixture()), &fake).unwrap();
+            let report = run_prepared(
+                &request,
+                prepared,
+                &trace(),
+                || Ok(variax_route_fixture(route)),
+                &fake,
+            )
+            .unwrap();
             assert!(report.error.is_none(), "{report:?}");
             assert_eq!(report.units[0].state, State::Verified);
             let slots = report.units[0].variax_sync.as_ref().unwrap();
             assert_eq!(slots.verified, expected);
             assert!(slots.pending.is_empty() && !slots.store_unknown);
-            assert_eq!(fake.closed.get(), 2);
+            assert_eq!(
+                fake.closed.get(),
+                if route.is_variax_usb_interface() {
+                    1
+                } else {
+                    2
+                }
+            );
             assert_eq!(
                 *fake.store_delays.borrow(),
                 vec![Duration::from_millis(100); expected.len()]
@@ -491,15 +517,18 @@ fn cli_stopped_store_keeps_prior_slots_and_draft() {
 
 #[test]
 fn read_unmodified_and_revert_save_only_verified_models_to_a_new_copy() {
-    let script_for_reload = |request: &crate::cli_device::variax_sync::Request| {
+    let script_for_reload = |route, request: &crate::cli_device::variax_sync::Request| {
         let mut script = Vec::new();
         enter_block(&mut script);
         read_script(&mut script, request.slots[0], &image("Original", 1));
         leave_block(&mut script);
-        script
+        route_script(script, route)
     };
     for route in [
         RouteClass::LinuxVariaxViaPodxtUsb,
+        RouteClass::LinuxVariaxUsbInterface,
+        RouteClass::MacVariaxViaPodxtUsb,
+        RouteClass::MacVariaxUsbInterface,
         RouteClass::WindowsVariaxViaPodxtUsb,
     ] {
         let tmp = tempfile::tempdir().unwrap();
@@ -511,14 +540,28 @@ fn read_unmodified_and_revert_save_only_verified_models_to_a_new_copy() {
             );
             let fake = Fake {
                 guitar_route: Some(route),
-                guitar_script: RefCell::new(Some(script_for_reload(&request))),
+                guitar_script: RefCell::new(Some(script_for_reload(route, &request))),
                 ..Default::default()
             };
-            let report = run(&request, &trace(), || Ok(fixture()), &fake, None);
+            let report = run(
+                &request,
+                &trace(),
+                || Ok(variax_route_fixture(route)),
+                &fake,
+                None,
+            );
             assert!(report.error.is_none(), "{report:?}");
             assert_eq!(
                 report.units[0].variax_sync.as_ref().unwrap().verified,
                 [(2, 1)]
+            );
+            assert_eq!(
+                fake.closed.get(),
+                if route.is_variax_usb_interface() {
+                    1
+                } else {
+                    2
+                }
             );
             let draft = EditorDocument::open(&request.draft).unwrap();
             let copy = EditorDocument::open(&request.destination).unwrap();
@@ -538,14 +581,20 @@ fn read_unmodified_and_revert_save_only_verified_models_to_a_new_copy() {
 
             let broken = Fake {
                 guitar_route: Some(route),
-                guitar_script: RefCell::new(Some(script_for_reload(&request))),
+                guitar_script: RefCell::new(Some(script_for_reload(route, &request))),
                 release_fails: Some(ProductProfile::Variax600),
                 ..Default::default()
             };
-            let failed = run(&request, &trace(), || Ok(fixture()), &broken, None);
+            let failed = run(
+                &request,
+                &trace(),
+                || Ok(variax_route_fixture(route)),
+                &broken,
+                None,
+            );
             assert_eq!(failed.units[0].state, State::CleanupFailed);
             assert!(!request.destination.exists());
-            assert_eq!(broken.closed.get(), 2);
+            assert_eq!(broken.closed.get(), fake.closed.get());
             assert_eq!(
                 EditorDocument::open(&request.draft)
                     .unwrap()

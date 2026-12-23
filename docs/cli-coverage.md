@@ -1637,11 +1637,16 @@ reads a fresh three-bank bundle to a new file. `cancel` clears preparation
 and queue, leaving the changes staged.
 
 [#364](https://github.com/guirossibrum/VariaxWorkbench/issues/364) adds
-Variax Write to device, Read unmodified, Revert, and Sync through a PODxt Live.
-The existing command entries also cover Windows VDI behind the
+Variax Write to device, Read unmodified, Revert, and Sync on the supported
+Linux USB route through a PODxt Live. Their typed action entries also apply
+to macOS with USB support. On macOS, all four commands support PODxt Live
+VDI and the standalone Variax USB Interface. These macOS paths are untested
+on hardware. [#669](https://github.com/guirossibrum/VariaxWorkbench/issues/669)
+
+The same typed command entries cover Windows VDI through the
 [WinUSB route switches](switch-state.md). Offline transcripts cover device
-status, current settings, backup, library download and these four
-library commands. Windows VDI hardware is untested.
+status, current settings, backup, library download and these four library
+commands. Windows VDI hardware is untested.
 [#662](https://github.com/guirossibrum/VariaxWorkbench/issues/662)
 
 ```sh

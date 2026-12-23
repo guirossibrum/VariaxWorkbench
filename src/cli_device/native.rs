@@ -291,6 +291,20 @@ impl Backend for Native {
         self.with_status_link(lease, location, ProductProfile::Variax600, trace, read)
     }
 
+    #[cfg(target_os = "macos")]
+    fn with_variax_editor_link<T>(
+        &self,
+        lease: &NativeLease,
+        location: &Location,
+        trace: &Trace,
+        run: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        if location.standalone_variax {
+            return self.with_link(lease, location, ProductProfile::Variax600, trace, run);
+        }
+        adapter::open_variax_editor_link(&lease.rig, location, trace, || self.stopping(), run)
+    }
+
     #[cfg(windows)]
     fn with_variax_editor_link<T>(
         &self,

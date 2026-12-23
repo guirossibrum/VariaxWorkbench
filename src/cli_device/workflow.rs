@@ -26,7 +26,11 @@ pub(super) mod string_volume;
 pub(super) mod try_tone;
 #[cfg(any(test, target_os = "linux", all(windows, feature = "usb")))]
 pub(super) mod variax_live;
-#[cfg(any(test, target_os = "linux", all(windows, feature = "usb")))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    all(any(target_os = "macos", windows), feature = "usb")
+))]
 pub(super) mod variax_sync;
 use crate::{
     cli_actions::{Unit, UnitSelectionError, resolve_unit},
@@ -186,7 +190,11 @@ pub(super) trait Backend {
         self.with_link(lease, location, profile, trace, read)
     }
 
-    #[cfg(any(test, target_os = "linux", all(windows, feature = "usb")))]
+    #[cfg(any(
+        test,
+        target_os = "linux",
+        all(any(target_os = "macos", windows), feature = "usb")
+    ))]
     fn with_variax_editor_link<T>(
         &self,
         lease: &Self::Lease,
