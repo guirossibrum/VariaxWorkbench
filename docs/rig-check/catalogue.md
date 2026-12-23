@@ -9,9 +9,10 @@ Audio streams and steps 8.2–8.5 remain unavailable. Practice uses simulated
 devices. Community members can test Real mode on supported hardware under
 the [existing disclaimer](../../README.md#safety).
 
-On Linux and macOS, step 1.1 looks for a single standalone Variax USB
+On Linux, macOS and Windows, step 1.1 looks for a single standalone Variax USB
 Interface when no PODxt Live is connected. The Variax steps use that
-connection without the PODxt prerequisites. The standalone route is
+connection without the PODxt prerequisites. Windows uses the WinUSB driver.
+The standalone route is
 untested on hardware. After an interruption, verify the guitar's starting
 state by hand before starting a new run. [#647](https://github.com/guirossibrum/VariaxWorkbench/issues/647)
 
@@ -298,7 +299,7 @@ so they can be read from where the guitar is.
 ### 1.1 Find the rig on USB
 - **What it does:** Looks for one PODxt Live in the USB list from 0.2 and
   notes its port and speed. If no PODxt Live is connected, it checks for
-  one standalone Variax USB Interface on Linux and macOS.
+  one standalone Variax USB Interface on Linux, macOS and Windows.
 - **You do:** Turn on and connect the equipment you want to check.
   **SEE:** Which connection Rig Check found.
 - **Risk:** None. Failure texts: device absent, more than one PODxt Live,

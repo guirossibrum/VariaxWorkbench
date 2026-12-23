@@ -774,6 +774,8 @@ fn nibbles(data: &[u8]) -> u32 {
 pub struct SimLink {
     rig: Rc<RefCell<SimRig>>,
     podxt: bool,
+    #[cfg(test)]
+    route: line6_devices::session::RouteClass,
 }
 
 impl SimLink {
@@ -781,6 +783,8 @@ impl SimLink {
         Self {
             rig: rig.clone(),
             podxt: true,
+            #[cfg(test)]
+            route: line6_devices::session::RouteClass::Unspecified,
         }
     }
 
@@ -788,11 +792,28 @@ impl SimLink {
         Self {
             rig: rig.clone(),
             podxt: false,
+            #[cfg(test)]
+            route: line6_devices::session::RouteClass::Unspecified,
+        }
+    }
+}
+
+#[cfg(test)]
+impl SimLink {
+    pub(super) fn windows_variax(rig: &Rc<RefCell<SimRig>>) -> Self {
+        Self {
+            route: line6_devices::session::RouteClass::WindowsVariaxUsbInterface,
+            ..Self::variax(rig)
         }
     }
 }
 
 impl Link for SimLink {
+    #[cfg(test)]
+    fn route_class(&self) -> line6_devices::session::RouteClass {
+        self.route
+    }
+
     fn path(&self) -> Path {
         if self.podxt {
             Path::PodxtMidi

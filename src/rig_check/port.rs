@@ -36,6 +36,9 @@ pub trait RigPort {
     fn select_standalone_variax(&mut self, _step: StepId) -> Result<bool, String> {
         Ok(false)
     }
+    fn standalone_variax_available(&self) -> bool {
+        false
+    }
     fn standalone_variax_selected(&self) -> bool {
         false
     }
@@ -187,6 +190,8 @@ pub struct PracticePort {
     podxt: Option<SimLink>,
     variax: Option<SimLink>,
     standalone: bool,
+    #[cfg(test)]
+    windows_standalone: bool,
 }
 
 impl PracticePort {
@@ -196,6 +201,8 @@ impl PracticePort {
             podxt: None,
             variax: None,
             standalone: false,
+            #[cfg(test)]
+            windows_standalone: false,
         }
     }
 }
@@ -205,10 +212,46 @@ impl PracticePort {
     pub(super) fn use_standalone_interface(&mut self) {
         self.standalone = true;
     }
+
+    pub(super) fn use_windows_standalone_interface(&mut self) {
+        self.windows_standalone = true;
+    }
 }
 
 impl RigPort for PracticePort {
+    #[cfg(test)]
+    fn direct_usb(&self) -> bool {
+        self.windows_standalone && !self.standalone
+    }
+
+    #[cfg(test)]
+    fn direct_usb_inventory(&mut self) -> Result<UsbView, String> {
+        Ok(UsbView {
+            inventory_available: true,
+            ..UsbView::default()
+        })
+    }
+
+    #[cfg(test)]
+    fn direct_usb_host_devices(&self) -> Vec<super::computer::Line> {
+        Vec::new()
+    }
+
+    #[cfg(test)]
+    fn variax_supported(&self) -> bool {
+        !self.direct_usb()
+    }
+
+    #[cfg(test)]
+    fn standalone_variax_available(&self) -> bool {
+        self.windows_standalone
+    }
+
     fn select_standalone_variax(&mut self, _step: StepId) -> Result<bool, String> {
+        #[cfg(test)]
+        if self.windows_standalone {
+            self.standalone = true;
+        }
         Ok(self.standalone)
     }
 
@@ -247,6 +290,12 @@ impl RigPort for PracticePort {
             rig.driver_bound = false;
         }
         let rig = &self.rig;
+        #[cfg(test)]
+        if self.windows_standalone {
+            return Ok(self
+                .variax
+                .get_or_insert_with(|| SimLink::windows_variax(rig)));
+        }
         Ok(self.variax.get_or_insert_with(|| SimLink::variax(rig)))
     }
 

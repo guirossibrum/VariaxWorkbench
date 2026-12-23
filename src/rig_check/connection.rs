@@ -181,6 +181,15 @@ mod tests {
 
     #[test]
     fn standalone_variax_runs_without_podxt_and_preserves_save_rules() {
+        check_standalone_variax_steps(false);
+    }
+
+    #[test]
+    fn windows_standalone_variax_runs_without_podxt_and_preserves_save_rules() {
+        check_standalone_variax_steps(true);
+    }
+
+    fn check_standalone_variax_steps(windows: bool) {
         use crate::rig_check::{port::PracticePort, practice::SimRig, run_on};
 
         for skip_backup in [false, true] {
@@ -189,7 +198,11 @@ mod tests {
                 ..Faults::default()
             });
             let mut port = PracticePort::new(rig.clone());
-            port.use_standalone_interface();
+            if windows {
+                port.use_windows_standalone_interface();
+            } else {
+                port.use_standalone_interface();
+            }
             let mut person = Script::run_all();
             if skip_backup {
                 person

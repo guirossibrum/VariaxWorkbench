@@ -29,7 +29,11 @@ impl<'rig> Standalone<'rig> {
         if self.selected() {
             return Ok(true);
         }
-        let attachments = run_if_unlocked(Gate::OsDiscovery, variax_interface::attachments)?;
+        let discover = || run_if_unlocked(Gate::OsDiscovery, variax_interface::attachments);
+        #[cfg(windows)]
+        let attachments = crate::hardware_gates::run_windows_variax_interface(discover)?;
+        #[cfg(not(windows))]
+        let attachments = discover()?;
         match attachments.len() {
             0 => Ok(false),
             1 => {

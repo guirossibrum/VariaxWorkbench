@@ -22,20 +22,35 @@ mod relayed;
 #[cfg(not(all(any(target_os = "macos", windows), feature = "usb")))]
 use relayed as adapter;
 
-#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(
+    feature = "usb",
+    any(target_os = "linux", target_os = "macos", windows)
+))]
 mod standalone;
-#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(
+    feature = "usb",
+    any(target_os = "linux", target_os = "macos", windows)
+))]
 use standalone::Standalone;
 
 #[derive(Default)]
 pub struct RigScope {
     relay: adapter::RigScope,
-    #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+    #[cfg(all(
+        feature = "usb",
+        any(target_os = "linux", target_os = "macos", windows)
+    ))]
     standalone_lock: std::cell::OnceCell<line6_devices::device_lock::DeviceLock>,
 }
 
-pub(super) const DEVICE_ROUTE_COMPILED: bool =
-    device_route_compiled(adapter::PODXT_ROUTE, adapter::VARIAX_ROUTE);
+const STANDALONE_VARIAX_COMPILED: bool = cfg!(all(
+    feature = "usb",
+    any(target_os = "linux", target_os = "macos", windows)
+)) && (!cfg!(windows)
+    || !crate::hardware_gates::WINDOWS_VARIAX_USB_INTERFACE_LOCKED);
+
+pub(super) const DEVICE_ROUTE_COMPILED: bool = STANDALONE_VARIAX_COMPILED
+    || device_route_compiled(adapter::PODXT_ROUTE, adapter::VARIAX_ROUTE);
 
 const fn device_route_compiled(podxt_route: RouteClass, variax_route: RouteClass) -> bool {
     podxt_route.capabilities().podxt_midi.is_some()
@@ -47,7 +62,10 @@ const fn device_route_compiled(podxt_route: RouteClass, variax_route: RouteClass
 pub struct RealPort<'rig> {
     system: Box<dyn FileSource>,
     connection: adapter::Connection<'rig>,
-    #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+    #[cfg(all(
+        feature = "usb",
+        any(target_os = "linux", target_os = "macos", windows)
+    ))]
     standalone: Standalone<'rig>,
 }
 
@@ -68,7 +86,10 @@ impl<'rig> RealPort<'rig> {
         Self {
             system,
             connection: adapter::Connection::new(&scope.relay),
-            #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+            #[cfg(all(
+                feature = "usb",
+                any(target_os = "linux", target_os = "macos", windows)
+            ))]
             standalone: Standalone::new(&scope.standalone_lock),
         }
     }
@@ -94,21 +115,30 @@ impl RigPort for RealPort<'_> {
 
     fn select_standalone_variax(&mut self, step: StepId) -> Result<bool, String> {
         approvals::real_device_check(step)?;
-        if cfg!(any(test, feature = "test-support")) {
+        if !STANDALONE_VARIAX_COMPILED || cfg!(any(test, feature = "test-support")) {
             return Ok(false);
         }
-        #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+        #[cfg(all(
+            feature = "usb",
+            any(target_os = "linux", target_os = "macos", windows)
+        ))]
         {
             self.standalone.select()
         }
-        #[cfg(not(all(feature = "usb", any(target_os = "linux", target_os = "macos"))))]
+        #[cfg(not(all(
+            feature = "usb",
+            any(target_os = "linux", target_os = "macos", windows)
+        )))]
         Ok(false)
     }
 
     fn variax(&mut self, step: StepId) -> Result<&mut dyn Link, String> {
         approvals::real_device_check(step)?;
         refuse_in_tests()?;
-        #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+        #[cfg(all(
+            feature = "usb",
+            any(target_os = "linux", target_os = "macos", windows)
+        ))]
         if self.standalone.selected() {
             return self.standalone.link(step);
         }
@@ -130,17 +160,30 @@ impl RigPort for RealPort<'_> {
         adapter::direct_usb_host_devices()
     }
 
+    fn standalone_variax_available(&self) -> bool {
+        STANDALONE_VARIAX_COMPILED
+    }
+
     fn standalone_variax_selected(&self) -> bool {
-        #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+        #[cfg(all(
+            feature = "usb",
+            any(target_os = "linux", target_os = "macos", windows)
+        ))]
         {
             self.standalone.selected()
         }
-        #[cfg(not(all(feature = "usb", any(target_os = "linux", target_os = "macos"))))]
+        #[cfg(not(all(
+            feature = "usb",
+            any(target_os = "linux", target_os = "macos", windows)
+        )))]
         false
     }
 
     fn direct_usb_release_failed(&self) -> bool {
-        #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+        #[cfg(all(
+            feature = "usb",
+            any(target_os = "linux", target_os = "macos", windows)
+        ))]
         if self.standalone.selected() {
             return self.standalone.release_failed();
         }
@@ -166,7 +209,10 @@ impl RigPort for RealPort<'_> {
     }
 
     fn variax_claimed(&self) -> bool {
-        #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+        #[cfg(all(
+            feature = "usb",
+            any(target_os = "linux", target_os = "macos", windows)
+        ))]
         if self.standalone.selected() {
             return self.standalone.claimed();
         }
@@ -174,7 +220,10 @@ impl RigPort for RealPort<'_> {
     }
 
     fn release_variax(&mut self) -> Result<Vec<String>, String> {
-        #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+        #[cfg(all(
+            feature = "usb",
+            any(target_os = "linux", target_os = "macos", windows)
+        ))]
         if self.standalone.selected() {
             return self.standalone.release();
         }
@@ -245,10 +294,11 @@ mod tests {
 
     #[cfg(all(target_os = "windows", feature = "usb"))]
     #[test]
-    fn windows_podxt_switch_controls_rig_check_route() {
+    fn windows_usb_switches_control_rig_check_routes() {
         assert_eq!(
             std::hint::black_box(DEVICE_ROUTE_COMPILED),
             !line6_devices::transport::usb::podxt_windows::WINDOWS_PODXT_LIVE_USB_LOCKED
+                || !crate::hardware_gates::WINDOWS_VARIAX_USB_INTERFACE_LOCKED
         );
     }
 }
