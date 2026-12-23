@@ -380,6 +380,17 @@ impl LiveEdit {
     }
 
     fn permits(&self, action: Action) -> bool {
+        if self
+            .attachment
+            .as_ref()
+            .is_some_and(|attachment| attachment.variax_500)
+            && !matches!(
+                action,
+                Action::Automatic | Action::History { .. } | Action::Tone(_)
+            )
+        {
+            return false;
+        }
         match action {
             Action::Automatic | Action::History { .. } | Action::Tone(_) | Action::Select => {
                 live_edit_admission().is_ok()

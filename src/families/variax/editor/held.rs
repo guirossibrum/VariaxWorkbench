@@ -30,6 +30,7 @@ type Command = Box<dyn FnOnce(&mut Session<'_, &mut dyn Link>, &dyn Fn() -> bool
 #[cfg_attr(test, derive(Default))]
 pub(super) struct Held {
     offer: Mutex<Option<SyncSender<Command>>>,
+    variax_500: bool,
     trace: Option<(Operation, ConnectionRoute)>,
     presence_gate: Option<Arc<RwLock<()>>>,
     companion: Option<Arc<crate::editor::detection::variax_companion::Dispatch>>,
@@ -39,11 +40,13 @@ impl Held {
     pub(super) fn new(
         trace: Operation,
         route: ConnectionRoute,
+        variax_500: bool,
         presence_gate: Option<Arc<RwLock<()>>>,
         companion: Option<Arc<crate::editor::detection::variax_companion::Dispatch>>,
     ) -> Self {
         Self {
             offer: Mutex::default(),
+            variax_500,
             trace: Some((trace, route)),
             presence_gate,
             companion,
@@ -212,7 +215,7 @@ impl Held {
         let missing = Cell::new(false);
         let now = session.link.elapsed();
         let mut run = || {
-            variax::check_follow_presence(
+            variax::check_follow_presence_for(
                 session,
                 cancelled,
                 |update| {
@@ -223,6 +226,7 @@ impl Held {
                     }
                 },
                 reported_connected,
+                self.variax_500,
             )
         };
         let result = if let Some((parent, route)) = &self.trace {

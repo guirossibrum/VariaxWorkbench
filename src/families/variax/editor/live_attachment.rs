@@ -5,6 +5,7 @@ pub(super) struct Attachment {
     pub(super) key: DeviceKey,
     pub(super) path: String,
     pub(super) address: u8,
+    pub(super) variax_500: bool,
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows", test))]
     pub(super) held: Option<std::sync::Arc<super::held::Held>>,
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows", test))]
@@ -131,24 +132,39 @@ impl Attachment {
     }
 
     pub(super) fn verified(device: &DeviceTab) -> Option<Self> {
-        let (path, address) = device.verified_attachment()?;
-        Some(Self {
+        let location = device.verified_attachment()?;
+        Some(Self::from_location(device, location, false))
+    }
+
+    pub(super) fn live_edit(device: &DeviceTab) -> Option<Self> {
+        Self::verified(device).or_else(|| {
+            device
+                .guitar_firmware_notice()
+                .filter(|notice| notice.variax_500_live_edit_allowed())?;
+            let location = device.device.key.attachment.usb_location()?;
+            Some(Self::from_location(device, location, true))
+        })
+    }
+
+    fn from_location(device: &DeviceTab, (path, address): (&str, u8), variax_500: bool) -> Self {
+        Self {
             key: device.device.key.clone(),
             path: path.into(),
             address,
+            variax_500,
             #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows", test))]
             held: None,
             #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows", test))]
             command_trace: None,
             #[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
             companion: device.device.variax_companion.clone(),
-        })
+        }
     }
 }
 
 impl PartialEq for Attachment {
     fn eq(&self, other: &Self) -> bool {
-        if self.key != other.key {
+        if self.key != other.key || self.variax_500 != other.variax_500 {
             return false;
         }
         #[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]

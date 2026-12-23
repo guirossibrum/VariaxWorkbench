@@ -33,6 +33,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 ## Verified offline, hardware still pending
 
 - Five offline Variax stream replay tests require the pinned-glibc or host-standard editor math profile. The portable-only profile skips those five because it refuses rendered edits and still runs the other stream tests ([#674](https://github.com/guirossibrum/VariaxWorkbench/issues/674)).
+- Variax 500/700 firmware 3.10 uses the shared working-buffer editor procedure. Fake transports exercise a full program, tone CC 79 and difference spans on three standalone USB Interface routes and two PODxt Live relay routes. They also reject the wrong member and firmware before opening the editor session. Physical editing remains untested. See [#677](https://github.com/guirossibrum/VariaxWorkbench/issues/677), [switch state](switch-state.md) and [cross-platform CLI work](https://github.com/guirossibrum/VariaxWorkbench/issues/683).
+
 
 - The session log and Variax editor use the adapter route recorded on the attachment. Offline fixtures cover Windows PODxt and relayed Variax WinUSB route labels, an unavailable route, and editor routing without a macOS registry ID. [#656](https://github.com/guirossibrum/VariaxWorkbench/issues/656)
 

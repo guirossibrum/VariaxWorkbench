@@ -321,7 +321,7 @@ impl Follow {
             )
         });
         let device_key = device.map(|device| device.device.key.clone());
-        let attachment = device.and_then(Attachment::verified);
+        let attachment = device.and_then(Attachment::live_edit);
         if !was_waiting
             && self.waiting_for_verification
             && let Some(attachment) = &self.attachment
@@ -578,6 +578,7 @@ impl Follow {
             held: Arc::new(super::held::Held::new(
                 trace.clone(),
                 route,
+                attachment.variax_500,
                 attachment
                     .companion
                     .as_ref()
@@ -1696,11 +1697,12 @@ fn follow_on_rig(
                 }
                 publish(update, Instant::now());
             };
-            let result = variax::with_editor_connection(
+            let result = variax::with_editor_connection_for(
                 &mut session,
                 cancelled,
                 || cleanup_uncertain.set(true),
                 |miss| identity_miss.set(Some(miss)),
+                attachment.variax_500,
                 |session| connection.held.serve(session, cancelled, on_update),
             );
             let packets = session.packets_in;

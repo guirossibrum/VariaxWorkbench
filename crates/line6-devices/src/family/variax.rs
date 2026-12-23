@@ -18,9 +18,10 @@ mod follow;
 pub mod procedures;
 pub use follow::{
     FOLLOW_EDIT_QUIET_INTERVAL, FOLLOW_PRESENCE_INTERVAL, FollowIdentityMiss, FollowUpdate,
-    check_follow_presence, decode_follow_event, follow, follow_action, follow_after_identity,
-    follow_on_link, follow_on_link_serviced, follow_reporting_cleanup, follow_reporting_preflight,
-    follow_window, poll_follow_updates, reconnect_presence_hint, with_editor_connection,
+    check_follow_presence, check_follow_presence_for, decode_follow_event, follow, follow_action,
+    follow_after_identity, follow_on_link, follow_on_link_serviced, follow_reporting_cleanup,
+    follow_reporting_preflight, follow_window, poll_follow_updates, reconnect_presence_hint,
+    with_editor_connection, with_editor_connection_for,
 };
 pub mod slot_read;
 pub mod span_read;

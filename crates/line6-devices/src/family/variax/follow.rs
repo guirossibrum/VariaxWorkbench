@@ -157,7 +157,7 @@ pub fn follow_after_identity<L: Link>(
     service: impl FnMut(&mut Session<L>) -> Result<(), String>,
     proceed: impl FnOnce() -> bool,
 ) -> Result<(), String> {
-    if !verify_follow_link(session, &cancelled, identity_missed)? {
+    if !verify_follow_link(session, &cancelled, identity_missed, false)? {
         return Ok(());
     }
     if !proceed() {
@@ -181,7 +181,7 @@ fn follow_on<L: Link>(
     cancelled: impl Fn() -> bool,
     publish: impl FnMut(FollowUpdate),
 ) -> Result<(), String> {
-    if !verify_follow_link(session, &cancelled, |_| {})? {
+    if !verify_follow_link(session, &cancelled, |_| {}, false)? {
         return Ok(());
     }
     listen_updates(
@@ -203,7 +203,26 @@ pub fn with_editor_connection<L: Link>(
     identity_missed: impl Fn(FollowIdentityMiss),
     run: impl FnOnce(&mut Session<L>) -> Result<(), String>,
 ) -> Result<(), String> {
-    if !verify_follow_link(session, &cancelled, identity_missed)? {
+    with_editor_connection_for(
+        session,
+        cancelled,
+        cleanup_failed,
+        identity_missed,
+        false,
+        run,
+    )
+}
+
+/// Run the same editor session after checking the expected guitar model.
+pub fn with_editor_connection_for<L: Link>(
+    session: &mut Session<L>,
+    cancelled: impl Fn() -> bool,
+    cleanup_failed: impl Fn(),
+    identity_missed: impl Fn(FollowIdentityMiss),
+    variax_500: bool,
+    run: impl FnOnce(&mut Session<L>) -> Result<(), String>,
+) -> Result<(), String> {
+    if !verify_follow_link(session, &cancelled, identity_missed, variax_500)? {
         return Ok(());
     }
     with_bridged_read_session_reporting_cleanup(
@@ -224,6 +243,7 @@ fn verify_follow_link<L: Link>(
     session: &mut Session<L>,
     cancelled: impl Fn() -> bool,
     identity_missed: impl Fn(FollowIdentityMiss),
+    variax_500: bool,
 ) -> Result<bool, String> {
     let event = Trace::FollowSetup.event();
     if session.link.path() != Path::VariaxViaPodxt
@@ -306,12 +326,19 @@ fn verify_follow_link<L: Link>(
             return Err(error.into());
         }
     };
-    if identity.member != 4 || identity.version != *b"0310" {
+    if !expected_identity(&identity, variax_500) {
         event
             .reply(Reply::Identity)
             .reason(Reason::UnsupportedIdentity)
             .record(session, Outcome::Rejected);
-        return Err("The open link did not verify as Variax 300/600 firmware 3.10.".into());
+        let model = if variax_500 {
+            "Variax 500/700"
+        } else {
+            "Variax 300/600"
+        };
+        return Err(format!(
+            "The open link did not verify as {model} firmware 3.10."
+        ));
     }
     event.reply(Reply::Identity).record(session, Outcome::Reply);
     if cancelled() {
@@ -345,7 +372,7 @@ pub fn follow_window<L: Link>(
             |_| Ok(()),
         )
     } else {
-        if !verify_follow_link(session, &cancelled, |_| {})? {
+        if !verify_follow_link(session, &cancelled, |_| {}, false)? {
             return Ok(());
         }
         listen_updates(
@@ -474,8 +501,19 @@ pub fn poll_follow_updates<L: Link>(
 pub fn check_follow_presence<L: Link>(
     session: &mut Session<L>,
     cancelled: impl Fn() -> bool,
+    publish: impl FnMut(FollowUpdate),
+    reported_connected: &mut bool,
+) -> Result<bool, String> {
+    check_follow_presence_for(session, cancelled, publish, reported_connected, false)
+}
+
+/// Check that the same guitar model is still on the open link.
+pub fn check_follow_presence_for<L: Link>(
+    session: &mut Session<L>,
+    cancelled: impl Fn() -> bool,
     mut publish: impl FnMut(FollowUpdate),
     reported_connected: &mut bool,
+    variax_500: bool,
 ) -> Result<bool, String> {
     let sent_before = session.sent.len();
     let result = (|| {
@@ -507,10 +545,7 @@ pub fn check_follow_presence<L: Link>(
                     if let Event::Sysex(bytes) = &event
                         && let Some(identity) = crate::identity::Identity::parse(bytes)
                     {
-                        verified |= identity.is_line6()
-                            && identity.family == super::IDENTITY_FAMILY
-                            && identity.member == 4
-                            && identity.version == *b"0310";
+                        verified |= expected_identity(&identity, variax_500);
                     } else if !publish_follow_event(
                         session,
                         &event,
@@ -630,3 +665,11 @@ pub fn decode_follow_event(event: &Event) -> Option<FollowUpdate> {
 
 #[cfg(test)]
 mod tests;
+
+fn expected_identity(identity: &crate::identity::Identity, variax_500: bool) -> bool {
+    if variax_500 {
+        super::procedures::is_variax_500_read_only_identity(identity)
+    } else {
+        super::procedures::check_identity(identity).is_ok()
+    }
+}

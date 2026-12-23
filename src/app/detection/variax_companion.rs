@@ -90,6 +90,7 @@ struct State {
     parent_released: bool,
     guitar: Option<DeviceKey>,
     watch_guitar: Option<DeviceKey>,
+    watch_variax_500: bool,
     monitor_active: bool,
     monitor_waiting_identity: bool,
     monitor_notices: VecDeque<Notice>,
@@ -203,7 +204,16 @@ impl Dispatch {
             .clone()
     }
     /// Register only the detector's current, verified linked generation.
+    #[cfg(test)]
     pub(super) fn register(&self, guitar: Option<DeviceKey>) {
+        self.register_editor(guitar.map(|key| (key, false)));
+    }
+
+    pub(super) fn register_editor(&self, guitar: Option<(DeviceKey, bool)>) {
+        let (guitar, variax_500) = match guitar {
+            Some((key, variax_500)) => (Some(key), variax_500),
+            None => (None, false),
+        };
         let mut state = self.state.lock().expect("Variax companion");
         if state.guitar == guitar
             || guitar.is_some()
@@ -213,6 +223,7 @@ impl Dispatch {
         }
         if let Some(key) = &guitar {
             state.watch_guitar = Some(key.clone());
+            state.watch_variax_500 = variax_500;
             state.monitor_waiting_identity = false;
         }
         Self::replace_guitar(&mut state, guitar);
@@ -397,7 +408,7 @@ impl Dispatch {
         parent: &AttachmentKey,
         rig: &DeviceLock,
         cancelled: &dyn Fn() -> bool,
-        verified: bool,
+        verified: Option<bool>,
         trace: &TraceOperation,
     ) -> Result<Option<Notice>, String> {
         use line6_devices::session::{Link, Quiet, Session};
@@ -473,7 +484,7 @@ impl Dispatch {
         &self,
         session: &mut line6_devices::session::Session<L>,
         stopping: &dyn Fn() -> bool,
-        mut verified: bool,
+        mut verified: Option<bool>,
         trace: &TraceOperation,
     ) -> Result<Option<Notice>, String> {
         use line6_devices::family::variax::{self, FollowUpdate};
@@ -481,7 +492,9 @@ impl Dispatch {
         let mut reported = false;
         let mut presence_log = variax_workbench::session_log::PresenceLogger::default();
         while !stopping() {
-            if verified && session.link.elapsed() >= next {
+            if let Some(variax_500) = verified
+                && session.link.elapsed() >= next
+            {
                 let gate = self.presence_gate();
                 let guard = gate.as_ref().map(|gate| gate.try_read());
                 if !matches!(guard, Some(Err(_))) && !self.presence_edit_quiet() {
@@ -490,7 +503,7 @@ impl Dispatch {
                     let now = session.link.elapsed();
                     let route = session.link.route_class().into();
                     let present = presence_log.check(trace, route, now, stopping, || {
-                        variax::check_follow_presence(
+                        variax::check_follow_presence_for(
                             session,
                             stopping,
                             |update| {
@@ -498,13 +511,14 @@ impl Dispatch {
                                 reconnected |= update == FollowUpdate::Connected;
                             },
                             &mut reported,
+                            variax_500,
                         )
                     })?;
                     if reconnected && !stopping() {
                         return Ok(Some(Notice::Connected));
                     }
                     if !present && !stopping() && disconnected {
-                        verified = false;
+                        verified = None;
                         Self::record_monitor_notice(
                             &mut self.state.lock().expect("Variax companion"),
                             Notice::Disconnected,
@@ -522,8 +536,8 @@ impl Dispatch {
                     variax::decode_follow_event(&event),
                     Some(FollowUpdate::Disconnected)
                 ) {
-                    if verified {
-                        verified = false;
+                    if verified.is_some() {
+                        verified = None;
                         Self::record_monitor_notice(
                             &mut self.state.lock().expect("Variax companion"),
                             Notice::Disconnected,
@@ -851,7 +865,7 @@ impl Dispatch {
                     any(target_os = "linux", target_os = "macos", target_os = "windows")
                 ))]
                 if state.watch_guitar.is_some() && !state.monitor_waiting_identity {
-                    let verified = state.guitar.is_some();
+                    let verified = state.guitar.as_ref().map(|_| state.watch_variax_500);
                     state.monitor_active = true;
                     drop(state);
                     let trace = TraceOperation::begin(Endpoint::Variax);
@@ -1049,7 +1063,7 @@ mod tests {
                     .pump_passive(
                         &mut session,
                         &|| false,
-                        true,
+                        Some(false),
                         &TraceOperation::begin(Endpoint::Variax)
                     )
                     .unwrap(),
@@ -1078,7 +1092,7 @@ mod tests {
                     .pump_passive(
                         &mut session,
                         &|| false,
-                        true,
+                        Some(false),
                         &TraceOperation::begin(Endpoint::Variax)
                     )
                     .unwrap(),
@@ -1112,7 +1126,7 @@ mod tests {
                     .pump_passive(
                         &mut session,
                         &|| false,
-                        true,
+                        Some(false),
                         &TraceOperation::begin(Endpoint::Variax)
                     )
                     .unwrap(),

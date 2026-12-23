@@ -2,7 +2,7 @@
 # Each line inventories raw interaction categories and counts in one function.
 # See docs/cli-coverage.md#gui-source-guard for review and update instructions.
 src/app/detection/variax_companion.rs Dispatch::observe_presence field:changed
-src/app/detection/variax_companion.rs Dispatch::register field:changed
+src/app/detection/variax_companion.rs Dispatch::register_editor field:changed
 src/app/detection/variax_companion.rs Dispatch::serve field:changed*2
 src/app/detection/variax_companion.rs Dispatch::stop field:changed
 src/app/detection/variax_companion.rs Dispatch::submit field:changed
