@@ -201,7 +201,7 @@ fn run<B: Backend>(
         if !location.standalone_variax {
             let parent_trace = trace.child(Endpoint::Podxt);
             let parent = parent_trace.observe_device(|| {
-                backend.with_link(
+                backend.with_status_link(
                     &lease,
                     location,
                     ProductProfile::PodxtLive,
@@ -248,7 +248,7 @@ fn run<B: Backend>(
         }
         buffers.current = None;
         let image = trace.observe_device(|| {
-            backend.with_link(&lease, location, ProductProfile::Variax600, trace, |link| {
+            backend.with_variax_editor_link(&lease, location, trace, |link| {
                 let mut log = trace.clone();
                 let mut session = Session::new(link, &BufferWrite, &mut log);
                 session.log_packets = false;

@@ -116,6 +116,9 @@ impl RouteClass {
             },
             Self::WindowsVariaxViaPodxtUsb => RouteCaps {
                 working_buffer_read: true,
+                library_sync: Some(LibrarySyncMode::Scoped),
+                variax_library_refresh: Some(LibraryRefreshMode::VerifiedAttachment),
+                variax_follow: VariaxFollowMode::Open,
                 ..RouteCaps::UNSUPPORTED
             },
             Self::MacPodxtInterrupt => RouteCaps {

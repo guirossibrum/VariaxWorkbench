@@ -233,7 +233,7 @@ pub(super) fn execute(
             cancel,
             status,
         ),
-        #[cfg(all(target_os = "linux", not(test)))]
+        #[cfg(all(any(target_os = "linux", windows), not(test)))]
         Some(LibrarySyncMode::Scoped) => super::procedure_device::sync(
             action,
             attachment,

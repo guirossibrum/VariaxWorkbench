@@ -20,9 +20,9 @@ pub(super) mod stream;
 pub(super) mod string_volume;
 #[cfg(feature = "usb")]
 pub(super) mod try_tone;
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, target_os = "linux", all(windows, feature = "usb")))]
 pub(super) mod variax_live;
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, target_os = "linux", all(windows, feature = "usb")))]
 pub(super) mod variax_sync;
 use crate::{
     cli_actions::{Unit, UnitSelectionError, resolve_unit},
@@ -180,6 +180,17 @@ pub(super) trait Backend {
         read: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
     ) -> Result<T, Failure> {
         self.with_link(lease, location, profile, trace, read)
+    }
+
+    #[cfg(any(test, target_os = "linux", all(windows, feature = "usb")))]
+    fn with_variax_editor_link<T>(
+        &self,
+        lease: &Self::Lease,
+        location: &Location,
+        trace: &Trace,
+        run: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        self.with_link(lease, location, ProductProfile::Variax600, trace, run)
     }
 
     #[cfg(feature = "usb")]

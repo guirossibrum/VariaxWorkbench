@@ -24,6 +24,7 @@ struct Fake {
     fail_release: Cell<bool>,
     verifying_guitar: Cell<bool>,
     guitar_500_route: Option<RouteClass>,
+    guitar_route: Option<RouteClass>,
 }
 
 struct LinkScript<'a> {
@@ -39,6 +40,7 @@ impl Link for LinkScript<'_> {
         if self.route == LinkPath::VariaxViaPodxt {
             self.fake
                 .guitar_500_route
+                .or(self.fake.guitar_route)
                 .unwrap_or(RouteClass::Unspecified)
         } else {
             RouteClass::Unspecified
@@ -260,45 +262,51 @@ fn execute(
 
 #[test]
 fn full_then_difference_preserves_the_unsaved_draft() {
-    let temp = tempfile::tempdir().unwrap();
-    let source = Rendering::load(&temp.path().join("preferences")).unwrap();
-    let mut document = fixture();
-    document.apply(|preset| preset.rename("Model1")).unwrap();
-    let image = render(document.preset(), &source.models, false).unwrap();
-    let mut steps = vec![identity(guitar_reply())];
-    start(&mut steps);
-    steps.extend(upload_packets(&image));
-    finish(&mut steps);
-    let rig = Fake {
-        script: steps.into(),
-        ..Fake::default()
-    };
-    let mut baseline = Buffers::default();
+    for route in [
+        RouteClass::LinuxVariaxViaPodxtUsb,
+        RouteClass::WindowsVariaxViaPodxtUsb,
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let source = Rendering::load(&temp.path().join("preferences")).unwrap();
+        let mut document = fixture();
+        document.apply(|preset| preset.rename("Model1")).unwrap();
+        let image = render(document.preset(), &source.models, false).unwrap();
+        let mut steps = vec![identity(guitar_reply())];
+        start(&mut steps);
+        steps.extend(upload_packets(&image));
+        finish(&mut steps);
+        let rig = Fake {
+            script: steps.into(),
+            guitar_route: Some(route),
+            ..Fake::default()
+        };
+        let mut baseline = Buffers::default();
 
-    let unit = Some("variax:8-2.1");
-    let paths = ["8-3", "8-2.1"];
-    execute(&rig, &source, &document, unit, &mut baseline, &paths).unwrap();
-    assert!(rig.opened.borrow().iter().all(|(path, _)| path == "8-2.1"));
-    assert_eq!(*baseline.current.as_ref().unwrap().image, image);
-    assert_eq!(rig.releases.get(), 3);
-    assert!(document.is_dirty());
+        let unit = Some("variax:8-2.1");
+        let paths = ["8-3", "8-2.1"];
+        execute(&rig, &source, &document, unit, &mut baseline, &paths).unwrap();
+        assert!(rig.opened.borrow().iter().all(|(path, _)| path == "8-2.1"));
+        assert_eq!(*baseline.current.as_ref().unwrap().image, image);
+        assert_eq!(rig.releases.get(), 3);
+        assert!(document.is_dirty());
 
-    document.apply(|preset| preset.rename("Model2")).unwrap();
-    let mut updated = render(document.preset(), &source.models, false).unwrap();
-    let checksum = updated.len() - 3;
-    updated[checksum..].copy_from_slice(&image[checksum..]);
-    let mut steps = vec![identity(guitar_reply())];
-    difference(&mut steps, &updated);
-    rig.script.replace(steps);
-    let pending = document.pending_changes();
+        document.apply(|preset| preset.rename("Model2")).unwrap();
+        let mut updated = render(document.preset(), &source.models, false).unwrap();
+        let checksum = updated.len() - 3;
+        updated[checksum..].copy_from_slice(&image[checksum..]);
+        let mut steps = vec![identity(guitar_reply())];
+        difference(&mut steps, &updated);
+        rig.script.replace(steps);
+        let pending = document.pending_changes();
 
-    execute(&rig, &source, &document, unit, &mut baseline, &paths).unwrap();
-    assert_eq!(*baseline.current.unwrap().image, updated);
-    assert_eq!(rig.releases.get(), 6);
-    assert!(!pending.is_empty());
-    assert_eq!(document.pending_changes(), pending);
-    document.save_as(&temp.path().join("saved.vwm")).unwrap();
-    assert!(document.pending_changes().is_empty());
+        execute(&rig, &source, &document, unit, &mut baseline, &paths).unwrap();
+        assert_eq!(*baseline.current.unwrap().image, updated);
+        assert_eq!(rig.releases.get(), 6);
+        assert!(!pending.is_empty());
+        assert_eq!(document.pending_changes(), pending);
+        document.save_as(&temp.path().join("saved.vwm")).unwrap();
+        assert!(document.pending_changes().is_empty());
+    }
 }
 
 #[test]
@@ -395,38 +403,44 @@ fn assert_full_upload_with_baseline(mode: Mode) {
     start(&mut steps);
     steps.extend(upload_packets(&image));
     finish(&mut steps);
-    let rig = Fake {
-        script: steps.into(),
-        ..Fake::default()
-    };
-    let mut baseline = Buffers {
-        current: Some(Baseline {
-            location: inventory(&["8-2.1"]).pop().unwrap().location.unwrap(),
-            slot: document.selection(),
-            model: document.preset().clone(),
-            image: Box::new(before),
-            tone_sent: false,
-        }),
-        ..Buffers::default()
-    };
-    run(
-        (None, mode),
-        &document,
-        &mut baseline,
-        &Trace::begin(Endpoint::Variax),
-        || Ok(inventory(&["8-2.1"])),
-        &rig,
-        |model, previous, tone| {
-            assert!(previous.is_none());
-            assert!(tone.is_none());
-            prepare_rendered(&source, model, previous)
-                .map(|program| Send::Program(Box::new(program)))
-        },
-    )
-    .unwrap();
-    assert_eq!(*baseline.current.unwrap().image, image);
-    assert!(document.is_dirty());
-    assert_eq!(rig.releases.get(), 3);
+    for route in [
+        RouteClass::LinuxVariaxViaPodxtUsb,
+        RouteClass::WindowsVariaxViaPodxtUsb,
+    ] {
+        let rig = Fake {
+            script: steps.clone().into(),
+            guitar_route: Some(route),
+            ..Fake::default()
+        };
+        let mut baseline = Buffers {
+            current: Some(Baseline {
+                location: inventory(&["8-2.1"]).pop().unwrap().location.unwrap(),
+                slot: document.selection(),
+                model: document.preset().clone(),
+                image: Box::new(before),
+                tone_sent: false,
+            }),
+            ..Buffers::default()
+        };
+        run(
+            (None, mode),
+            &document,
+            &mut baseline,
+            &Trace::begin(Endpoint::Variax),
+            || Ok(inventory(&["8-2.1"])),
+            &rig,
+            |model, previous, tone| {
+                assert!(previous.is_none());
+                assert!(tone.is_none());
+                prepare_rendered(&source, model, previous)
+                    .map(|program| Send::Program(Box::new(program)))
+            },
+        )
+        .unwrap();
+        assert_eq!(*baseline.current.unwrap().image, image);
+        assert!(document.is_dirty());
+        assert_eq!(rig.releases.get(), 3);
+    }
 }
 
 #[test]

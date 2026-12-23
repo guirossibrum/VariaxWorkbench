@@ -597,6 +597,8 @@ fn get_uses_the_held_route_with_the_same_metadata_reads_on_linux_and_macos() {
     let macos = read_on(RouteClass::MacVariaxViaPodxtUsb);
     assert_eq!(linux.name(), NAME);
     assert_eq!(macos.as_bytes(), linux.as_bytes());
+    let windows = read_on(RouteClass::WindowsVariaxViaPodxtUsb);
+    assert_eq!(windows.as_bytes(), linux.as_bytes());
 }
 
 struct LibraryOnly;

@@ -275,8 +275,24 @@ impl Backend for Native {
     }
 
     #[cfg(windows)]
+    fn with_variax_editor_link<T>(
+        &self,
+        lease: &NativeLease,
+        location: &Location,
+        trace: &Trace,
+        run: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        if location.standalone_variax {
+            return Err(Failure::refused(
+                "Variax editor writes require the Windows VDI route.",
+            ));
+        }
+        self.with_status_link(lease, location, ProductProfile::Variax600, trace, run)
+    }
+
+    #[cfg(windows)]
     fn variax_library_writes_unavailable(&self, location: &Location) -> bool {
-        !location.standalone_variax
+        location.standalone_variax
     }
 
     #[cfg(windows)]

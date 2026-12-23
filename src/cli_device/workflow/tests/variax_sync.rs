@@ -186,39 +186,46 @@ fn operation_script(prepared: &Prepared, ack: &[bool]) -> Vec<Exchange> {
 #[test]
 fn write_selected_and_multi_slot_sync_only_wait_for_acks() {
     let tmp = tempfile::tempdir().unwrap();
-    for (command, args, expected) in [
-        (
-            W::DeviceVariaxWrite,
-            &["--slot", "2", "0"][..],
-            &[(2, 0)][..],
-        ),
-        (
-            W::DeviceVariaxSync,
-            &["--slot", "2", "0", "--slot", "2", "1"],
-            &[(2, 0), (2, 1)],
-        ),
+    for route in [
+        RouteClass::LinuxVariaxViaPodxtUsb,
+        RouteClass::WindowsVariaxViaPodxtUsb,
     ] {
-        let mut options = args.to_vec();
-        options.extend(["--yes", "--confirm", "--json"]);
-        let request = request(command, tmp.path(), &options);
-        let prepared = prepared_stores(&request);
-        let fake = Fake {
-            guitar_script: RefCell::new(Some(operation_script(&prepared, &[true, true]))),
-            ..Default::default()
-        };
-        let original = std::fs::read(&request.draft).unwrap();
-        let report = run_prepared(&request, prepared, &trace(), || Ok(fixture()), &fake).unwrap();
-        assert!(report.error.is_none(), "{report:?}");
-        assert_eq!(report.units[0].state, State::Verified);
-        let slots = report.units[0].variax_sync.as_ref().unwrap();
-        assert_eq!(slots.verified, expected);
-        assert!(slots.pending.is_empty() && !slots.store_unknown);
-        assert_eq!(fake.closed.get(), 2);
-        assert_eq!(
-            *fake.store_delays.borrow(),
-            vec![Duration::from_millis(100); expected.len()]
-        );
-        assert_eq!(std::fs::read(&request.draft).unwrap(), original);
+        for (command, args, expected) in [
+            (
+                W::DeviceVariaxWrite,
+                &["--slot", "2", "0"][..],
+                &[(2, 0)][..],
+            ),
+            (
+                W::DeviceVariaxSync,
+                &["--slot", "2", "0", "--slot", "2", "1"],
+                &[(2, 0), (2, 1)],
+            ),
+        ] {
+            let mut options = args.to_vec();
+            options.extend(["--yes", "--confirm", "--json"]);
+            let request = request(command, tmp.path(), &options);
+            let prepared = prepared_stores(&request);
+            let fake = Fake {
+                guitar_route: Some(route),
+                guitar_script: RefCell::new(Some(operation_script(&prepared, &[true, true]))),
+                ..Default::default()
+            };
+            let original = std::fs::read(&request.draft).unwrap();
+            let report =
+                run_prepared(&request, prepared, &trace(), || Ok(fixture()), &fake).unwrap();
+            assert!(report.error.is_none(), "{report:?}");
+            assert_eq!(report.units[0].state, State::Verified);
+            let slots = report.units[0].variax_sync.as_ref().unwrap();
+            assert_eq!(slots.verified, expected);
+            assert!(slots.pending.is_empty() && !slots.store_unknown);
+            assert_eq!(fake.closed.get(), 2);
+            assert_eq!(
+                *fake.store_delays.borrow(),
+                vec![Duration::from_millis(100); expected.len()]
+            );
+            assert_eq!(std::fs::read(&request.draft).unwrap(), original);
+        }
     }
 }
 
@@ -570,41 +577,66 @@ fn bank_store_cli_accepts_no_backup_and_sends_the_original_sequence() {
     let (log, guard) =
         SessionLog::open_lossless_for_test(Some(tmp.path().join("logs")), Severity::Trace);
     let trace = Trace::with_log(&log, Endpoint::Variax);
-    for command in [W::DeviceVariaxSync, W::DeviceVariaxWrite] {
-        let template = request(command, tmp.path(), &["--bank", "2", "--yes", "--confirm"]);
-        let mut args = vec![template.draft.into_os_string()];
-        args.extend(["--bank", "2", "--yes", "--confirm"].map(OsString::from));
-        let request = parse(command, &args).unwrap();
-        assert!(request.destination.as_os_str().is_empty());
-        let draft = EditorDocument::open(&request.draft).unwrap();
-        let name = draft.banks().unwrap()[2].name.as_bytes();
-        let mut script = Vec::new();
-        enter_block(&mut script);
-        script.push((
-            vec![0xc0, Preset::new(2, 0).unwrap().program_number()],
-            None,
-        ));
-        let mut frame = [0; 19];
-        frame[0] = 0x6c;
-        frame[1..1 + name.len()].copy_from_slice(name);
-        wrapped(&mut script, &frame);
-        leave_block(&mut script);
-        let fake = Fake {
-            guitar_script: RefCell::new(Some(script)),
-            ..Default::default()
-        };
-        let report = run(&request, &trace, || Ok(fixture()), &fake, None);
-        assert!(report.error.is_none(), "{report:?}");
-        assert_eq!(
-            report.units[0].variax_sync.as_ref().unwrap().sent_banks,
-            [2]
-        );
-        assert!(
-            fake.pauses
-                .borrow()
-                .windows(2)
-                .any(|pair| pair == [Duration::from_millis(200), Duration::from_millis(700)])
-        );
+    for route in [
+        RouteClass::LinuxVariaxViaPodxtUsb,
+        RouteClass::WindowsVariaxViaPodxtUsb,
+    ] {
+        for command in [W::DeviceVariaxSync, W::DeviceVariaxWrite] {
+            let template = request(command, tmp.path(), &["--bank", "2", "--yes", "--confirm"]);
+            let mut args = vec![template.draft.into_os_string()];
+            args.extend(["--bank", "2", "--yes", "--confirm"].map(OsString::from));
+            let request = parse(command, &args).unwrap();
+            assert!(request.destination.as_os_str().is_empty());
+            let draft = EditorDocument::open(&request.draft).unwrap();
+            let name = draft.banks().unwrap()[2].name.as_bytes();
+            let mut script = Vec::new();
+            enter_block(&mut script);
+            script.push((
+                vec![0xc0, Preset::new(2, 0).unwrap().program_number()],
+                None,
+            ));
+            let mut frame = [0; 19];
+            frame[0] = 0x6c;
+            frame[1..1 + name.len()].copy_from_slice(name);
+            wrapped(&mut script, &frame);
+            leave_block(&mut script);
+            for (fail_write, fail_release) in
+                [(false, false), (true, false), (false, true), (true, true)]
+            {
+                let fake = Fake {
+                    guitar_route: Some(route),
+                    release_fails: fail_release.then_some(ProductProfile::Variax600),
+                    fail_guitar_write: fail_write.then(|| frame.to_vec()),
+                    guitar_script: RefCell::new(Some(script.clone())),
+                    ..Default::default()
+                };
+                let report = run(&request, &trace, || Ok(fixture()), &fake, None);
+                assert_eq!(
+                    report.error.is_some(),
+                    fail_write || fail_release,
+                    "{report:?}"
+                );
+                let row = &report.units[0];
+                let sync = row.variax_sync.as_ref().unwrap();
+                assert_eq!(sync.bank_store_unknown, fail_write, "{report:?}");
+                assert_eq!(sync.sent_banks, if fail_write { &[][..] } else { &[2][..] });
+                assert_eq!(fake.closed.get(), 2);
+                if fail_release {
+                    assert!(
+                        row.detail.as_ref().unwrap().contains("release failed"),
+                        "{report:?}"
+                    );
+                }
+                let pauses = fake.pauses.borrow();
+                assert!(pauses.contains(&Duration::from_millis(200)));
+                assert_eq!(
+                    pauses.windows(2).any(
+                        |pair| pair == [Duration::from_millis(200), Duration::from_millis(700)]
+                    ),
+                    !fail_write
+                );
+            }
+        }
     }
     drop(guard);
     let text = std::fs::read_to_string(log.status().path.unwrap()).unwrap();
