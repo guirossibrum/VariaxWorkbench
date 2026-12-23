@@ -1,7 +1,7 @@
 use super::super::TraceOperation;
 use super::{
-    ReadCommand, ReadUpdate, RunOnLink, checked_release, podxt, run_owned_link,
-    verified_usb_location, with_session,
+    ReadCommand, ReadUpdate, RunOnLink, checked_release, podxt, read_with_publication,
+    run_owned_link, verified_usb_location, with_session,
 };
 use crate::editor::detection;
 use line6_devices::{
@@ -21,32 +21,44 @@ pub(in super::super) fn platform_read(
     command: ReadCommand,
     stop: &AtomicBool,
     reply_pending: &AtomicBool,
-    _: Option<&AtomicBool>,
+    acquired: Option<&AtomicBool>,
     (operation, cleanup_failed): (&TraceOperation, &mut bool),
     publish: impl FnMut(ReadUpdate),
 ) -> Result<(), String> {
-    if command != ReadCommand::Tuner {
-        return Err(variax_workbench::PODXT_LIVE_READS_UNAVAILABLE.into());
-    }
     let cancelled = || stop.load(Ordering::Acquire);
-    operation.observe_device(|| {
-        with_session(
-            cancelled,
-            reply_pending,
-            || wait_for_edit_lock(cancelled, DeviceLock::acquire, std::thread::sleep),
-            |rig, run| {
-                let link = open_platform(device, rig, cancelled)?;
-                let (result, release) = run_owned_link(link, reply_pending, run, |mut link| {
-                    checked_release(Some(operation), || link.finish())
-                });
-                *cleanup_failed = release.is_err();
-                after_release(result, release)
+    let with_link = |rig: &DeviceLock, run: RunOnLink<'_, ()>| {
+        let link = open_platform(device, rig, cancelled)?;
+        let (result, release) = run_owned_link(link, reply_pending, run, |mut link| {
+            checked_release(Some(operation), || link.finish())
+        });
+        *cleanup_failed = release.is_err();
+        after_release(result, release)
+    };
+    match command {
+        ReadCommand::Tuner => operation.observe_device(|| {
+            with_session(
+                cancelled,
+                reply_pending,
+                || wait_for_edit_lock(cancelled, DeviceLock::acquire, std::thread::sleep),
+                with_link,
+                variax_workbench::device_stream::PodxtEditorReadPolicy(command),
+                Some(operation.clone()),
+                |session| podxt::tuner_on_verified_session(session, cancelled, publish, |_| {}),
+            )
+        }),
+        ReadCommand::Refresh { initial: false } => read_with_publication(
+            command,
+            (stop, reply_pending),
+            || match acquired {
+                Some(acquired) => DeviceLock::acquire_for_download(cancelled, acquired),
+                None => DeviceLock::acquire().map_err(|error| error.to_string()),
             },
-            variax_workbench::device_stream::PodxtEditorReadPolicy(command),
-            Some(operation.clone()),
-            |session| podxt::tuner_on_verified_session(session, cancelled, publish, |_| {}),
-        )
-    })
+            with_link,
+            operation,
+            publish,
+        ),
+        _ => Err(variax_workbench::PODXT_LIVE_READS_UNAVAILABLE.into()),
+    }
 }
 
 pub(in super::super) fn open_platform<'rig>(

@@ -39,6 +39,7 @@ struct Fake {
     refused: bool,
     unverified_pod: bool,
     recall: Option<recall::Scenario>,
+    pod_route: Option<RouteClass>,
     pod_script: RefCell<Option<Vec<Exchange>>>,
     store: Option<store::Scenario>,
     unverified_guitar: bool,
@@ -259,7 +260,7 @@ impl Backend for Fake {
                 fake: self,
                 path,
                 route: if profile == ProductProfile::PodxtLive {
-                    RouteClass::WindowsPodxtUsb
+                    self.pod_route.unwrap_or(RouteClass::WindowsPodxtUsb)
                 } else {
                     self.guitar_500_route
                         .or(self.guitar_route)

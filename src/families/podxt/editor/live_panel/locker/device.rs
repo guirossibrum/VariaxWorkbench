@@ -1,7 +1,12 @@
 use super::*;
 
 use podxt::PreparedStore;
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 use variax_workbench::session_log::PodxtStoreOutcome;
 
 pub enum Transaction {
@@ -95,7 +100,14 @@ impl Worker {
     }
 }
 
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(
+    not(test),
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, feature = "usb")
+    )
+))]
 fn run(
     device: &detection::DeviceKey,
     transaction: Transaction,
@@ -125,7 +137,7 @@ fn run(
                     checked_release(Some(log), || link.finish())
                 })
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", all(windows, feature = "usb")))]
             with_verified_platform_link(device, rig, reply_pending, Some(log), run)
         };
         match transaction {
@@ -142,46 +154,14 @@ fn run(
                         hardware_gates::PodxtLockerStorePolicy,
                         Some(log.clone()),
                         |session| {
-                            use podxt::EditorBlockResult;
-                            let outcome = track_reply(reply_pending, |outstanding| {
-                                *outstanding = true;
-                                let outcome = podxt::store_editor_block(
-                                    session,
-                                    prepared,
-                                    &podxt::StoreControl::default(),
-                                    stopping,
-                                );
-                                *outstanding =
-                                    matches!(outcome, Ok(EditorBlockResult::Unknown { .. }));
-                                outcome
-                            })?;
-                            Ok(match outcome {
-                                EditorBlockResult::Acknowledged(entries) => {
-                                    for entry in &entries {
-                                        log.podxt_store(
-                                            entry.location,
-                                            PodxtStoreOutcome::Acknowledged,
-                                        );
-                                    }
-                                    let selection = current
-                                        .map(|current| podxt::reselect_after_editor_sync(session, *current, &entries))
-                                        .transpose();
-                                    match selection {
-                                        Ok(selection) => Completion { entries, selection, result: Ok(()) },
-                                        Err(error) => Completion {
-                                            entries,
-                                            selection: None,
-                                            result: Err(format!("The store was acknowledged. Could not reselect the current patch. {error}")),
-                                        },
-                                    }
-                                }
-                                EditorBlockResult::Unknown { slots, reason } => {
-                                    for slot in slots {
-                                        log.podxt_store(slot, PodxtStoreOutcome::SlotStateUnknown);
-                                    }
-                                    return Err(format!("PODxt slot state unknown. {reason}"));
-                                }
-                            })
+                            sync_on(
+                                session,
+                                prepared,
+                                current.map(|current| *current),
+                                reply_pending,
+                                stopping,
+                                log,
+                            )
                         },
                     )
                 })
@@ -215,7 +195,11 @@ fn run(
                                 },
                             )
                         });
-                        Ok(Completion { entries, selection: None, result })
+                        Ok(Completion {
+                            entries,
+                            selection: None,
+                            result,
+                        })
                     },
                 )?;
                 if let Some(path) = backup {
@@ -242,7 +226,69 @@ fn run(
     })
 }
 
-#[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
+fn sync_on(
+    session: &mut MidiSession<'_, &mut dyn Link>,
+    prepared: Vec<PreparedStore>,
+    current: Option<podxt::EditorSyncCurrent>,
+    reply_pending: &AtomicBool,
+    stopping: impl Fn() -> bool,
+    log: &TraceOperation,
+) -> Result<Completion, String> {
+    use podxt::EditorBlockResult;
+
+    let outcome = track_reply(reply_pending, |outstanding| {
+        *outstanding = true;
+        let outcome =
+            podxt::store_editor_block(session, prepared, &podxt::StoreControl::default(), stopping);
+        *outstanding = matches!(outcome, Ok(EditorBlockResult::Unknown { .. }));
+        outcome
+    })?;
+    match outcome {
+        EditorBlockResult::Acknowledged(entries) => {
+            for entry in &entries {
+                log.podxt_store(entry.location, PodxtStoreOutcome::Acknowledged);
+            }
+            let selection = current
+                .map(|current| podxt::reselect_after_editor_sync(session, current, &entries))
+                .transpose();
+            Ok(match selection {
+                Ok(selection) => Completion {
+                    entries,
+                    selection,
+                    result: Ok(()),
+                },
+                Err(error) => Completion {
+                    entries,
+                    selection: None,
+                    result: Err(format!(
+                        "The store was acknowledged. Could not reselect the current patch. {error}"
+                    )),
+                },
+            })
+        }
+        EditorBlockResult::Unknown { slots, reason } => {
+            for slot in slots {
+                log.podxt_store(slot, PodxtStoreOutcome::SlotStateUnknown);
+            }
+            Err(format!("PODxt slot state unknown. {reason}"))
+        }
+    }
+}
+
+#[cfg(any(
+    test,
+    not(any(
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, feature = "usb")
+    ))
+))]
 fn run(
     _: &detection::DeviceKey,
     transaction: Transaction,
@@ -258,3 +304,6 @@ fn run(
     }
     Err("PODxt Locker device access is unavailable in this build.".into())
 }
+
+#[cfg(test)]
+mod tests;

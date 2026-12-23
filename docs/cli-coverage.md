@@ -1590,7 +1590,10 @@ PODxt original setup stores remain under
 
 [#370](https://github.com/guirossibrum/VariaxWorkbench/issues/370) adds
 PODxt Tone Locker staging to `variax-workbench session`. [#394](https://github.com/guirossibrum/VariaxWorkbench/issues/394) aligns the Locker device transactions with Line 6 Edit.
-Use `session --help` for the Locker command list.
+Use `session --help` for the Locker command list. Windows Locker Sync uses
+the same block and checked release over WinUSB. The desktop Locker uses
+Refresh to load its baseline. The [WinUSB route switch](switch-state.md) is closed and Windows hardware
+verification is pending ([#687](https://github.com/guirossibrum/VariaxWorkbench/issues/687)).
 
 ```text
 podxt device-locker load-backup ./podxt-backup

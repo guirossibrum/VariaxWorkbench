@@ -1,6 +1,11 @@
 //! PODxt editor sessions and their native link boundaries.
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 use super::requires_library;
 use super::{PENDING_REPLY, podxt};
 #[cfg(any(
@@ -10,7 +15,12 @@ use super::{PENDING_REPLY, podxt};
     all(windows, feature = "usb")
 ))]
 use super::{ReadCommand, ReadUpdate};
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 use line6_devices::session::RouteCaps;
 pub(super) use line6_devices::{
     gate::{GatePolicy, Operation},
@@ -161,7 +171,12 @@ pub(super) fn transaction<'a, G>(
     )
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 fn transaction_on_route<'a, G>(
     command: ReadCommand,
     stop: &'a AtomicBool,
@@ -203,7 +218,12 @@ fn transaction_on_route<'a, G>(
     }
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 pub(super) fn read_with_publication<G>(
     command: ReadCommand,
     (stop, reply_pending): (&AtomicBool, &AtomicBool),
