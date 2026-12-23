@@ -712,19 +712,6 @@ mod tests {
     }
 
     #[test]
-    fn closed_paths_refuse_before_open() {
-        let mut output = String::new();
-        let result = capture::run::<Fake>(
-            &mut output,
-            |_| Ok(Choice::Run),
-            || panic!("closed paths must not open"),
-            || false,
-        );
-        assert!(result.is_err());
-        assert_eq!(output.matches("disabled in this build").count(), 3);
-    }
-
-    #[test]
     fn passive_framing_error_continues_but_transport_failure_stops() {
         for (error, expected, sends) in [
             (
@@ -830,7 +817,7 @@ mod tests {
         for verify_identity in [false, true] {
             let events = Rc::new(RefCell::new(Events::default()));
             let mut output = String::new();
-            capture::run_steps(
+            capture::run(
                 &mut output,
                 |step| {
                     Ok(if step == Step::Identity && !verify_identity {
@@ -848,7 +835,6 @@ mod tests {
                     Ok(link)
                 },
                 || false,
-                |_| Ok(()),
             )
             .unwrap();
             assert_eq!(
