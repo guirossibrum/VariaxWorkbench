@@ -712,6 +712,41 @@ fn device_check_variax_backup_matches_capture_files_on_all_vdi_routes() {
 }
 
 #[test]
+fn windows_vdi_cli_backup_requires_checked_release_to_publish_a_complete_manifest() {
+    for fail_release in [false, true] {
+        let disk = tempfile::tempdir().unwrap();
+        let mut backend =
+            CaptureBackend::new(vec![pod(vec![pod_identity()]), guitar(guitar_sweep(false))]);
+        backend.variax_route = Some(RouteClass::WindowsVariaxViaPodxtUsb);
+        backend.podxt_route = Some(RouteClass::WindowsPodxtUsb);
+        backend.fail_release_on_close = fail_release.then_some(2);
+        let result = backup("variax", disk.path(), &backend);
+        let row = &result.units[0];
+        assert_eq!(
+            row.state,
+            if fail_release {
+                State::CleanupFailed
+            } else {
+                State::Verified
+            },
+            "{result:?}"
+        );
+        let capture = row.backup.as_ref().unwrap();
+        assert_eq!(capture.captured_entries, 60);
+        assert_eq!(capture.complete, !fail_release);
+        assert_eq!(
+            verified_manifest_entries(&capture.path)
+                .unwrap()
+                .iter()
+                .filter(|entry| entry.starts_with("bank-names/"))
+                .count(),
+            12
+        );
+        backend.assert_finished(2);
+    }
+}
+
+#[test]
 fn variax_500_library_backup_publishes_after_checked_release_on_every_route() {
     for route in VARIAX_500_ROUTES
         .into_iter()

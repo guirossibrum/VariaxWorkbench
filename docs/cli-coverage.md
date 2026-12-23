@@ -1020,7 +1020,8 @@ variax-workbench device download podxt --refresh --yes --output refreshed.l6b
   desktop's 750 ms delay. Retry a failed sweep explicitly after checking the
   device state. `--retry-guitar` verifies the guitar connection.
   `--recover-driver` is explicit consent to recover an unbound Linux guitar
-  interface before verification. Get Edit Buffer is available on Linux.
+  interface before verification. Read-only Get Edit Buffer and library
+  download also use the gated Windows VDI route.
 - The shared device-tab Cancel control maps to `device download --skip` before
   starting, or Ctrl+C during an active download. The active read stops through
   the same family cleanup and checked-release path
@@ -1629,8 +1630,12 @@ reads a fresh three-bank bundle to a new file. `cancel` clears preparation
 and queue, leaving the changes staged.
 
 [#364](https://github.com/guirossibrum/VariaxWorkbench/issues/364) adds
-Variax Write to device, Read unmodified, Revert, and Sync on the supported
-Linux USB route through a PODxt Live.
+Variax Write to device, Read unmodified, Revert, and Sync through a PODxt Live.
+The existing command entries also cover Windows VDI behind the
+[WinUSB route switches](switch-state.md). Offline transcripts cover device
+status, current settings, backup, library download and these four
+library commands. Windows VDI hardware is untested.
+[#662](https://github.com/guirossibrum/VariaxWorkbench/issues/662)
 
 ```sh
 variax-workbench device write-to-device variax DRAFT.vwb --slot 2 0 --yes --confirm

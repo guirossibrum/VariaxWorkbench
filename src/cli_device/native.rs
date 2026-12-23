@@ -34,16 +34,42 @@ extern "C" fn request_stop(_: libc::c_int) {
 #[cfg(unix)]
 pub(super) struct Cancellation(Vec<(libc::c_int, libc::sigaction)>);
 
-/// Windows keeps the console's default Ctrl+C handling: ending the process
-/// releases the WinUSB claim. Workflows still check STOP between requests.
 #[cfg(windows)]
 pub(super) struct Cancellation;
 
 #[cfg(windows)]
+unsafe extern "system" fn request_console_stop(event: u32) -> i32 {
+    use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT};
+    if matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT) {
+        STOP.store(true, Ordering::Relaxed);
+        1
+    } else {
+        0
+    }
+}
+
+#[cfg(windows)]
 impl Cancellation {
     pub(super) fn install() -> Result<Self, Failure> {
+        use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
         STOP.store(false, Ordering::Relaxed);
+        // SAFETY: The process-lifetime callback only writes the stop flag.
+        if unsafe { SetConsoleCtrlHandler(Some(request_console_stop), 1) } == 0 {
+            return Err(Failure::refused(format!(
+                "Cannot install cancellation handler: {}",
+                std::io::Error::last_os_error()
+            )));
+        }
         Ok(Self)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Cancellation {
+    fn drop(&mut self) {
+        use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
+        // SAFETY: Remove the same process-lifetime callback registered above.
+        unsafe { SetConsoleCtrlHandler(Some(request_console_stop), 0) };
     }
 }
 

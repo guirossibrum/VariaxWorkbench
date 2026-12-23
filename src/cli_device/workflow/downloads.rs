@@ -521,7 +521,13 @@ impl<B: Backend, F: FnMut(Progress<'_>) -> Result<(), CommandError>> Selected<'_
         let lease = self.backend.begin_download(kind, self.trace)?;
         self.check_route()?;
         if profile == ProductProfile::Variax600 && !self.location.standalone_variax {
-            self.verify_bridge(&lease, kind == Kind::EditBuffer)?;
+            self.verify_bridge(
+                &lease,
+                matches!(
+                    kind,
+                    Kind::VariaxLibrary | Kind::EditBuffer | Kind::RetryGuitar
+                ),
+            )?;
             self.check_route()?;
         }
         if matches!(kind, Kind::RetryGuitar | Kind::RecoverDriver) {
@@ -546,7 +552,7 @@ impl<B: Backend, F: FnMut(Progress<'_>) -> Result<(), CommandError>> Selected<'_
             let exchange = |link: &mut dyn Link| {
                 self.exchange(kind, &child, link, retry, outstanding, &mut initial_capture)
             };
-            if kind == Kind::EditBuffer {
+            if matches!(kind, Kind::VariaxLibrary | Kind::EditBuffer) {
                 self.backend
                     .with_status_link(&lease, self.location, profile, &child, exchange)
             } else {
@@ -566,14 +572,14 @@ impl<B: Backend, F: FnMut(Progress<'_>) -> Result<(), CommandError>> Selected<'_
         result.map(Some)
     }
 
-    fn verify_bridge(&self, lease: &B::Lease, current_only: bool) -> Result<(), Failure> {
+    fn verify_bridge(&self, lease: &B::Lease, read_only: bool) -> Result<(), Failure> {
         let parent = self.trace.child(Endpoint::Podxt);
         let identity = parent.observe_device(|| {
             let verify = |link: &mut dyn Link| {
                 verify_on(link, ProductProfile::PodxtLive, &|| self.stopping())
             };
             let profile = ProductProfile::PodxtLive;
-            if current_only {
+            if read_only {
                 self.backend
                     .with_status_link(lease, self.location, profile, &parent, verify)
             } else {

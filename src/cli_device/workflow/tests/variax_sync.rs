@@ -491,42 +491,71 @@ fn cli_stopped_store_keeps_prior_slots_and_draft() {
 
 #[test]
 fn read_unmodified_and_revert_save_only_verified_models_to_a_new_copy() {
-    let tmp = tempfile::tempdir().unwrap();
-    for command in [W::DeviceVariaxReadUnmodified, W::DeviceVariaxRevert] {
-        let request = request(
-            command,
-            tmp.path(),
-            &["--slot", "2", "1", "--yes", "--confirm"],
-        );
+    let script_for_reload = |request: &crate::cli_device::variax_sync::Request| {
         let mut script = Vec::new();
         enter_block(&mut script);
         read_script(&mut script, request.slots[0], &image("Original", 1));
         leave_block(&mut script);
-        let fake = Fake {
-            guitar_script: RefCell::new(Some(script)),
-            ..Default::default()
-        };
-        let report = run(&request, &trace(), || Ok(fixture()), &fake, None);
-        assert!(report.error.is_none(), "{report:?}");
-        assert_eq!(
-            report.units[0].variax_sync.as_ref().unwrap().verified,
-            [(2, 1)]
-        );
-        let draft = EditorDocument::open(&request.draft).unwrap();
-        let copy = EditorDocument::open(&request.destination).unwrap();
-        assert_eq!(draft.banks().unwrap()[2].presets()[1].name(), "Draft 1");
-        assert_eq!(copy.banks().unwrap()[2].presets()[1].name(), "Original");
-        assert_eq!(copy.banks().unwrap()[2].presets()[0].name(), "Draft 0");
+        script
+    };
+    for route in [
+        RouteClass::LinuxVariaxViaPodxtUsb,
+        RouteClass::WindowsVariaxViaPodxtUsb,
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        for command in [W::DeviceVariaxReadUnmodified, W::DeviceVariaxRevert] {
+            let request = request(
+                command,
+                tmp.path(),
+                &["--slot", "2", "1", "--yes", "--confirm"],
+            );
+            let fake = Fake {
+                guitar_route: Some(route),
+                guitar_script: RefCell::new(Some(script_for_reload(&request))),
+                ..Default::default()
+            };
+            let report = run(&request, &trace(), || Ok(fixture()), &fake, None);
+            assert!(report.error.is_none(), "{report:?}");
+            assert_eq!(
+                report.units[0].variax_sync.as_ref().unwrap().verified,
+                [(2, 1)]
+            );
+            let draft = EditorDocument::open(&request.draft).unwrap();
+            let copy = EditorDocument::open(&request.destination).unwrap();
+            assert_eq!(draft.banks().unwrap()[2].presets()[1].name(), "Draft 1");
+            assert_eq!(copy.banks().unwrap()[2].presets()[1].name(), "Original");
+            assert_eq!(copy.banks().unwrap()[2].presets()[0].name(), "Draft 0");
 
-        let refused = run(
-            &request,
-            &trace(),
-            || panic!("destination refusal before inventory"),
-            &fake,
-            None,
-        );
-        assert!(refused.error.unwrap().contains("Choose a new output path"));
-        std::fs::remove_file(request.destination).unwrap();
+            let refused = run(
+                &request,
+                &trace(),
+                || panic!("destination refusal before inventory"),
+                &fake,
+                None,
+            );
+            assert!(refused.error.unwrap().contains("Choose a new output path"));
+            std::fs::remove_file(&request.destination).unwrap();
+
+            let broken = Fake {
+                guitar_route: Some(route),
+                guitar_script: RefCell::new(Some(script_for_reload(&request))),
+                release_fails: Some(ProductProfile::Variax600),
+                ..Default::default()
+            };
+            let failed = run(&request, &trace(), || Ok(fixture()), &broken, None);
+            assert_eq!(failed.units[0].state, State::CleanupFailed);
+            assert!(!request.destination.exists());
+            assert_eq!(broken.closed.get(), 2);
+            assert_eq!(
+                EditorDocument::open(&request.draft)
+                    .unwrap()
+                    .banks()
+                    .unwrap()[2]
+                    .presets()[1]
+                    .name(),
+                "Draft 1"
+            );
+        }
     }
 }
 

@@ -642,38 +642,51 @@ fn stops_before_open_when_already_cancelled() {
 #[cfg(feature = "usb")]
 #[test]
 fn current_settings_requires_both_blocks_and_rejects_unverified_firmware() {
-    for (read, unverified_guitar, expected) in [
-        (Read::Current, false, State::Verified),
-        (Read::Incomplete, false, State::Incomplete),
-        (Read::Current, true, State::Unverified),
+    for route in [
+        RouteClass::LinuxVariaxViaPodxtUsb,
+        RouteClass::WindowsVariaxViaPodxtUsb,
     ] {
         let fake = Fake {
-            read,
-            unverified_guitar,
-            ..Fake::default()
+            guitar_route: Some(route),
+            ..Default::default()
         };
-        let result = invoke(
-            W::DeviceReadCurrent,
-            &["variax", "--json", "--yes"],
-            &fake,
-            fixture,
-        );
-        assert_eq!(result.units[0].state, expected, "{result:?}");
-        assert_eq!(fake.closed.get(), if unverified_guitar { 2 } else { 3 });
-        if expected == State::Verified {
-            let json: serde_json::Value =
-                serde_json::from_str(&result.render(true).unwrap()).unwrap();
-            assert_eq!(json["units"][0]["settings"]["name"], "Rig");
-            assert_eq!(
-                json["units"][0]["settings"]["scope"],
-                "current_settings_metadata"
+        let status = invoke(W::DeviceStatus, &["variax", "--yes"], &fake, fixture);
+        assert_eq!(status.units[0].state, State::Verified, "{status:?}");
+        assert_eq!(fake.closed.get(), 2);
+        for (read, unverified_guitar, expected) in [
+            (Read::Current, false, State::Verified),
+            (Read::Incomplete, false, State::Incomplete),
+            (Read::Current, true, State::Unverified),
+        ] {
+            let fake = Fake {
+                guitar_route: Some(route),
+                read,
+                unverified_guitar,
+                ..Fake::default()
+            };
+            let result = invoke(
+                W::DeviceReadCurrent,
+                &["variax", "--json", "--yes"],
+                &fake,
+                fixture,
             );
-            assert_eq!(
-                json["units"][0]["settings"]["parameters"]["string1_tuning"],
-                0
-            );
-        } else {
-            assert!(result.units[0].settings.is_none());
+            assert_eq!(result.units[0].state, expected, "{result:?}");
+            assert_eq!(fake.closed.get(), if unverified_guitar { 2 } else { 3 });
+            if expected == State::Verified {
+                let json: serde_json::Value =
+                    serde_json::from_str(&result.render(true).unwrap()).unwrap();
+                assert_eq!(json["units"][0]["settings"]["name"], "Rig");
+                assert_eq!(
+                    json["units"][0]["settings"]["scope"],
+                    "current_settings_metadata"
+                );
+                assert_eq!(
+                    json["units"][0]["settings"]["parameters"]["string1_tuning"],
+                    0
+                );
+            } else {
+                assert!(result.units[0].settings.is_none());
+            }
         }
     }
 }
