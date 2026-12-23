@@ -224,13 +224,33 @@ fn read_winusb_buffer(attachment: &Attachment, cancel: &AtomicBool) -> Result<Pr
     })
 }
 
+#[cfg(any(target_os = "linux", windows, test))]
+fn run_scoped_sync_session<L: line6_devices::session::Link, T>(
+    link: L,
+    cancel: &AtomicBool,
+    policy: variax_workbench::variax_device_sync::Action,
+    execute: impl FnOnce(&mut Session<'_, L>) -> Result<T, String>,
+    finish: impl FnOnce(L) -> Result<(), String>,
+) -> Result<T, String> {
+    let mut log = line6_devices::session::Quiet;
+    let mut session = Session::new(link, &policy, &mut log);
+    session.log_packets = false;
+    let result = check_cancel(cancel)
+        .and_then(|()| procedures::identify(&mut session))
+        .and_then(|_| check_cancel(cancel))
+        .and_then(|()| execute(&mut session));
+    match (result, finish(session.link)) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Ok(_), Err(error)) | (Err(error), Ok(())) => Err(error),
+        (Err(error), Err(cleanup)) => Err(format!("{error}. {cleanup}")),
+    }
+}
+
 #[cfg(all(any(target_os = "linux", windows), not(test)))]
 mod scoped {
     use super::*;
     use crate::editor::variax_panel::device_sync::{Action, Report};
-    use line6_devices::{
-        device_lock::DeviceLock, session::Quiet, transport::usb::UsbInterfaceLink,
-    };
+    use line6_devices::{device_lock::DeviceLock, transport::usb::UsbInterfaceLink};
     use std::{path::Path, sync::mpsc::Sender};
     use variax_workbench::{
         hardware_gates::{Gate, run_if_unlocked},
@@ -268,43 +288,8 @@ mod scoped {
         execute: impl FnOnce(&mut Session<'_, UsbInterfaceLink<&DeviceLock>>) -> Result<T, String>,
     ) -> Result<T, String> {
         check_cancel(cancel)?;
-        #[cfg(windows)]
-        let link = {
-            if attachment.key.attachment.standalone_variax {
-                return Err(
-                    "Variax library device actions are unavailable on this Windows route.".into(),
-                );
-            }
-            attachment
-                .open_direct_checked(rig, &|| cancel.load(Ordering::Relaxed))
-                .map_err(|error| error.message)?
-        };
-        #[cfg(target_os = "linux")]
-        let link = {
-            let location = (&*attachment.path, attachment.address);
-            if attachment.key.attachment.standalone_variax {
-                variax_workbench::usb::check_variax_interface(
-                    rig,
-                    location,
-                    attachment.key.attachment.usb_attachment_token(),
-                    || cancel.load(Ordering::Relaxed),
-                )?
-            } else {
-                variax_workbench::usb::open_variax_bridge_borrowed(rig, location)?
-            }
-        };
-        let mut log = Quiet;
-        let mut session = Session::new(link, &policy, &mut log);
-        session.log_packets = false;
-        let result = check_cancel(cancel)
-            .and_then(|()| procedures::identify(&mut session))
-            .and_then(|_| check_cancel(cancel))
-            .and_then(|()| execute(&mut session));
-        match (result, session.link.finish()) {
-            (Ok(value), Ok(())) => Ok(value),
-            (Ok(_), Err(error)) | (Err(error), Ok(())) => Err(error),
-            (Err(error), Err(cleanup)) => Err(format!("{error}. {cleanup}")),
-        }
+        let link = attachment.open_scoped_sync(rig, &|| cancel.load(Ordering::Relaxed))?;
+        run_scoped_sync_session(link, cancel, policy, execute, |mut link| link.finish())
     }
 
     pub(in crate::editor::variax_panel) fn sync(

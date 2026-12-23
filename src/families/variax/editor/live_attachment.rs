@@ -73,6 +73,28 @@ impl Attachment {
         self.open_checked_with_route(rig, cancelled, true)
     }
 
+    #[cfg(all(not(test), any(target_os = "linux", windows)))]
+    pub(super) fn open_scoped_sync<'rig>(
+        &self,
+        rig: &'rig line6_devices::device_lock::DeviceLock,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<
+        line6_devices::transport::usb::UsbInterfaceLink<
+            &'rig line6_devices::device_lock::DeviceLock,
+        >,
+        String,
+    > {
+        #[cfg(target_os = "linux")]
+        if !self.key.attachment.standalone_variax {
+            return variax_workbench::usb::open_variax_bridge_borrowed(
+                rig,
+                (&self.path, self.address),
+            );
+        }
+        self.open_direct_checked(rig, cancelled)
+            .map_err(|error| error.message)
+    }
+
     #[cfg(all(
         not(test),
         any(target_os = "linux", target_os = "macos", target_os = "windows")
