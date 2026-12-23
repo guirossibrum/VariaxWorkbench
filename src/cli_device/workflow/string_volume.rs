@@ -1,4 +1,7 @@
-use super::{super::string_volume::decision, *};
+use super::{
+    super::string_volume::{Setup, decision},
+    *,
+};
 use crate::{
     session_log::{Decision, EditorAction, WidgetInput},
     string_volume::{EditSession, save_store_evidence, store_evidence_path, verify_ram_backup},
@@ -6,26 +9,59 @@ use crate::{
 
 #[cfg(not(test))]
 pub(in crate::cli_device) fn run_native(
-    evidence: Option<&std::path::Path>,
-    values: Option<[f32; 6]>,
-    store: bool,
-    unit: Option<&str>,
+    setup: Setup,
     trace: &Trace,
 ) -> Result<String, CommandError> {
     use super::super::native::Native;
+    run_with_backend(
+        setup,
+        trace,
+        &Native,
+        system_inventory,
+        |bridge| {
+            crate::string_volume::route_supported(crate::cli_device::declared_route(
+                ProductProfile::Variax600,
+                bridge.standalone_variax,
+            ))
+        },
+        || {
+            #[cfg(windows)]
+            return super::super::native::StringVolumeCancellation::install()
+                .map_err(CommandError::refused);
+            #[cfg(not(windows))]
+            Ok(())
+        },
+        wait_for_close,
+    )
+}
+
+fn run_with_backend<B: Backend, C>(
+    setup: Setup,
+    trace: &Trace,
+    backend: &B,
+    inventory: impl FnOnce() -> Result<Vec<Bridge>, String>,
+    eligible: impl Fn(&Bridge) -> bool,
+    install_cancel: impl FnOnce() -> Result<C, CommandError>,
+    wait: impl Fn(std::fmt::Arguments<'_>, &dyn Fn() -> bool) -> Result<(), String>,
+) -> Result<String, CommandError> {
     use crate::string_volume::{StringVolumePolicy, backup_name};
     use variax::string_levels;
 
-    let mut bridges = discover(trace, system_inventory).map_err(admission_error)?;
-    bridges.retain(|bridge| {
-        crate::string_volume::route_supported(crate::cli_device::declared_route(
-            ProductProfile::Variax600,
-            bridge.standalone_variax,
-        ))
-    });
+    let Setup {
+        evidence,
+        values,
+        store,
+        unit,
+    } = setup;
+    let mut bridges = discover(trace, inventory).map_err(admission_error)?;
+    bridges.retain(eligible);
     let candidates = list(&bridges).units;
-    let index = select_units(Some(DeviceFamily::VariaxWorkbench), unit, &candidates)
-        .map_err(admission_error)?[0];
+    let index = select_units(
+        Some(DeviceFamily::VariaxWorkbench),
+        unit.as_deref(),
+        &candidates,
+    )
+    .map_err(admission_error)?[0];
     let bridge = crate::cli_device::bridge_for(&bridges, index);
     let location = bridge.location.as_ref().ok_or_else(|| {
         CommandError::refused(
@@ -35,13 +71,10 @@ pub(in crate::cli_device) fn run_native(
                 .unwrap_or_else(|| "The device route is unavailable.".into()),
         )
     })?;
-    let backend = Native;
     let lease = backend
         .begin()
         .map_err(|error| CommandError::new(error.state.status(), error.detail))?;
-    #[cfg(windows)]
-    let _cancel =
-        super::super::native::StringVolumeCancellation::install().map_err(CommandError::refused)?;
+    let _cancel = install_cancel()?;
     let stopping = || backend.stopping();
     let result = trace.observe_device(|| {
         backend.with_status_link(&lease, location, ProductProfile::Variax600, trace, |link| {
@@ -51,13 +84,13 @@ pub(in crate::cli_device) fn run_native(
             if stopping() {
                 return Err(Failure::cancelled());
             }
-            if let Some(root) = evidence {
+            if let Some(root) = evidence.as_deref() {
                 let values = values
                     .ok_or_else(|| Failure::refused("Specify six levels for the owner test."))?;
                 let name = backup_name().map_err(Failure::refused)?;
                 string_levels::with_temporary_edit(&mut session, root, &name, |edit| {
                     apply(edit, values, store, trace, &stopping, |backup| {
-                        wait_for_close(
+                        wait(
                             format_args!(
                                 "String levels verified in RAM. Backup: {}.",
                                 backup.display()
@@ -87,7 +120,7 @@ pub(in crate::cli_device) fn run_native(
                             EditorRequest::Cancel => dialog.cancel(),
                         },
                         |starting| {
-                            wait_for_close(
+                            wait(
                                 format_args!("Starting levels (E A D G B E): {starting:.3?}."),
                                 &stopping,
                             )
@@ -214,7 +247,6 @@ enum RunOutcome {
     Stored([f32; 6]),
     Restored,
     Cancelled,
-    #[cfg(not(test))]
     Evidence(Outcome),
 }
 

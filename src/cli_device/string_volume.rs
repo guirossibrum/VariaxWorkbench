@@ -11,15 +11,15 @@ use std::{ffi::OsString, path::PathBuf};
 const CONSENT: &str = "Supply --yes for device access and --confirm for string-level writes, including temporary previews.";
 
 #[derive(Debug)]
-struct Setup {
-    evidence: Option<PathBuf>,
-    values: Option<[f32; 6]>,
-    store: bool,
-    unit: Option<String>,
+pub(super) struct Setup {
+    pub(super) evidence: Option<PathBuf>,
+    pub(super) values: Option<[f32; 6]>,
+    pub(super) store: bool,
+    pub(super) unit: Option<String>,
 }
 
 #[derive(Debug)]
-enum Request {
+pub(super) enum Request {
     Cancel,
     Setup {
         setup: Setup,
@@ -28,7 +28,7 @@ enum Request {
     },
 }
 
-fn parse(args: &[OsString]) -> Result<Request, String> {
+pub(super) fn parse(args: &[OsString]) -> Result<Request, String> {
     let usage = || {
         format!(
             "Usage: variax-workbench {}",
@@ -144,24 +144,44 @@ pub(super) fn run(args: &[OsString]) -> Result<(), CommandError> {
     let request = parse(args).map_err(CommandError::usage)?;
     let _guard = crate::session_log::start(crate::output_paths::log());
     let trace = Operation::begin(Endpoint::Variax);
+    outputln!(
+        "{}",
+        run_with(request, &trace, super::require_native_devices, execute)?
+    )?;
+    Ok(())
+}
+
+pub(super) fn run_with(
+    request: Request,
+    trace: &Operation,
+    admit: impl FnOnce() -> Result<(), CommandError>,
+    execute: impl FnOnce(Setup, &Operation) -> Result<String, CommandError>,
+) -> Result<String, CommandError> {
     let Request::Setup {
         setup,
         yes,
         confirm,
     } = request
     else {
-        decision(&trace, Decision::Cancel, Disposition::Cancelled);
-        command(&trace, Disposition::Cancelled);
+        decision(trace, Decision::Cancel, Disposition::Cancelled);
+        command(trace, Disposition::Cancelled);
         trace.finished(true);
         return Err(CommandError::cancelled("String Volume Setup cancelled."));
     };
     let result = if yes && confirm {
-        super::require_native_devices().and_then(|()| dispatch(setup, yes, confirm, &trace))
+        admit().and_then(|()| {
+            check_edit_approval().map_err(CommandError::refused)?;
+            if setup.store && !store_approved() {
+                return Err(CommandError::refused(STORE_UNAVAILABLE));
+            }
+            command(trace, Disposition::Accepted);
+            execute(setup, trace)
+        })
     } else {
-        dispatch(setup, yes, confirm, &trace)
+        Err(CommandError::refused(CONSENT))
     };
     command(
-        &trace,
+        trace,
         match &result {
             Ok(_) => Disposition::Applied,
             Err(error) => match error.status {
@@ -172,43 +192,17 @@ pub(super) fn run(args: &[OsString]) -> Result<(), CommandError> {
         },
     );
     trace.finished(result.is_ok());
-    outputln!("{}", result?)?;
-    Ok(())
+    result
 }
 
-fn dispatch(
-    setup: Setup,
-    yes: bool,
-    confirm: bool,
-    trace: &Operation,
-) -> Result<String, CommandError> {
-    if !yes || !confirm {
-        return Err(CommandError::refused(CONSENT));
-    }
-    check_edit_approval().map_err(CommandError::refused)?;
-    if setup.store && !store_approved() {
-        return Err(CommandError::refused(STORE_UNAVAILABLE));
-    }
-    command(trace, Disposition::Accepted);
-    let Setup {
-        evidence,
-        values,
-        store,
-        unit,
-    } = setup;
+fn execute(setup: Setup, trace: &Operation) -> Result<String, CommandError> {
     #[cfg(all(
         not(test),
         feature = "usb",
         any(target_os = "linux", target_os = "macos", target_os = "windows")
     ))]
     {
-        super::workflow::string_volume::run_native(
-            evidence.as_deref(),
-            values,
-            store,
-            unit.as_deref(),
-            trace,
-        )
+        super::workflow::string_volume::run_native(setup, trace)
     }
     #[cfg(not(all(
         not(test),
@@ -216,7 +210,7 @@ fn dispatch(
         any(target_os = "linux", target_os = "macos", target_os = "windows")
     )))]
     {
-        let _ = (evidence, values, store, unit);
+        let _ = (setup, trace);
         Err(CommandError::refused(
             "This build cannot open a USB link for String Volume Setup.",
         ))
@@ -246,15 +240,7 @@ mod tests {
                 .chain(flags.iter().copied())
                 .map(OsString::from)
                 .collect();
-            let Request::Setup {
-                setup,
-                yes,
-                confirm,
-            } = parse(&args).unwrap()
-            else {
-                unreachable!()
-            };
-            let error = dispatch(setup, yes, confirm, &trace).unwrap_err();
+            let error = run_with(parse(&args).unwrap(), &trace, || Ok(()), execute).unwrap_err();
             assert_eq!(error.status, Status::Refused);
             assert_eq!(error.detail, reason);
         }
