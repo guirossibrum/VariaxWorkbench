@@ -32,6 +32,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- Variax 500/700 Write to device uses the shared single-preset store at the exact 3.10 identity. Connection refresh binds the editor library and recalls the working program once under the owner-approved startup deviation. Physical startup, editing and stores remain untested. [#678](https://github.com/guirossibrum/VariaxWorkbench/issues/678) · [Switch state](switch-state.md)
+
 - The Variax 500/700 String Volume Setup uses the shared six-slider editor and CLI procedure at the exact 3.10 identity. Fake standalone USB Interface and PODxt Live relay routes exercise the starting read, slider preview, Cancel restoration and OK store. Physical editing and flash persistence remain untested. [#681](https://github.com/guirossibrum/VariaxWorkbench/issues/681) · [Switch state](switch-state.md)
 
 - Windows PODxt VDI String Volume Setup uses the shared Variax dialog and checked interface claims. Fake Windows, Linux and macOS VDI links match the same read, preview, cancel, store and cleanup scripts. The [route switches](switch-state.md) gate access. Windows hardware remains untested ([#672](https://github.com/guirossibrum/VariaxWorkbench/issues/672)).

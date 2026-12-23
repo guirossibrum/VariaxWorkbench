@@ -257,12 +257,21 @@ pub(super) fn run_prepared<B: Backend>(
                 return Err(Failure::cancelled());
             }
             let identified = identified.map_err(incomplete)?;
-            publish_identity(
-                &mut row,
-                Evidence::from_identity(&identified.identity, Family::Variax),
-                None,
-            )?;
-            procedures::check_identity(&identified.identity).map_err(|detail| Failure {
+            let single_preset = request.action == sync::Action::WriteSelected
+                && prepared.targets.len() == 1
+                && prepared.banks.is_empty();
+            let mut evidence = Evidence::from_identity(&identified.identity, Family::Variax);
+            let check = if single_preset {
+                let result = sync::check_write_selected_identity(&identified.identity, None);
+                if result.is_ok() {
+                    evidence.notice = None;
+                }
+                result
+            } else {
+                procedures::check_identity(&identified.identity)
+            };
+            publish_identity(&mut row, evidence, None)?;
+            check.map_err(|detail| Failure {
                 state: State::Unverified,
                 detail,
             })?;

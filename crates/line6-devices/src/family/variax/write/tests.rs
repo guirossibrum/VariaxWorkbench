@@ -1219,14 +1219,15 @@ mod editor_library {
     }
 
     #[test]
-    fn connection_refresh_plays_the_working_buffer_twice_without_reselecting() {
+    fn connection_refresh_uses_the_approved_playback_count_without_reselecting() {
         use crate::identity::{REQUEST, tests::VARIAX_600};
 
         let mut identity = VARIAX_600;
         identity[12..16].copy_from_slice(b"0310");
         let bytes = packed("Edited");
         let working = Program::new("Edited", &bytes).unwrap();
-        for fail_post_task in [false, true] {
+        for (variax_500, fail_post_task) in [(false, false), (false, true), (true, false)] {
+            identity[10] = if variax_500 { 0 } else { 4 };
             // Successful preflight after reopening the Mac relay. The fake
             // checks that the two identity packets require only one request.
             let mut script = vec![(REQUEST.into(), packets(&identity))];
@@ -1243,7 +1244,9 @@ mod editor_library {
             dsp(&mut script, false);
             play_buffer(&mut script, &working);
             let post_task = script.len();
-            play_buffer(&mut script, &working);
+            if !variax_500 {
+                play_buffer(&mut script, &working);
+            }
             if fail_post_task {
                 script.truncate(post_task + 1);
                 append(&mut script, &[0xf7]);
@@ -1256,19 +1259,31 @@ mod editor_library {
                 fake.fail_at = vec![post_task];
             }
             let mut session = Session::new(fake, &AllowAll, &mut quiet);
-            let verified =
-                crate::family::variax::backup::identify_for_refresh(&mut session, &|| false)
-                    .unwrap();
-            assert_eq!(verified.requests, 1);
-            let (result, cleanup_failed) = download_on_connect(
+            let verified = crate::family::variax::backup::identify_for_refresh_checked(
                 &mut session,
-                Some(|metadata: crate::family::variax::PresetMetadata| {
-                    assert_eq!(metadata.name, "Edited");
-                    Ok(bytes)
-                }),
-                || false,
-                |_| {},
-            );
+                &|| false,
+                |identity| {
+                    if variax_500 {
+                        assert!(procedures::is_variax_500_read_only_identity(identity));
+                        Ok(())
+                    } else {
+                        procedures::check_identity(identity)
+                    }
+                },
+            )
+            .unwrap();
+            assert_eq!(verified.requests, 1);
+            let (result, cleanup_failed) =
+                crate::family::variax::editor_library::download_on_connect_with_playback(
+                    &mut session,
+                    Some(|metadata: crate::family::variax::PresetMetadata| {
+                        assert_eq!(metadata.name, "Edited");
+                        Ok(bytes)
+                    }),
+                    !variax_500,
+                    || false,
+                    |_| {},
+                );
             let completed = result.unwrap().unwrap();
             assert!(!cleanup_failed);
             assert_eq!(completed.library.presets.len(), 60);
@@ -1506,6 +1521,65 @@ mod editor_library {
             )
             .unwrap();
             session.link.assert_finished();
+        }
+    }
+
+    #[test]
+    fn variax_500_single_store_uses_one_upload_and_never_retries() {
+        use crate::identity::{REQUEST, tests::VARIAX_600};
+        use crate::session::RouteClass;
+
+        let mut identity = VARIAX_600;
+        identity[10] = 0;
+        identity[12..16].copy_from_slice(b"0310");
+        let bytes = packed("Sound");
+        let program = Program::new("Sound", &bytes).unwrap();
+        for route in [
+            RouteClass::LinuxVariaxUsbInterface,
+            RouteClass::MacVariaxUsbInterface,
+            RouteClass::WindowsVariaxUsbInterface,
+            RouteClass::LinuxVariaxViaPodxtUsb,
+            RouteClass::MacVariaxViaPodxtUsb,
+        ] {
+            for ack in [false, true] {
+                let mut script = vec![(REQUEST.to_vec(), packets(&identity))];
+                dsp(&mut script, true);
+                play_buffer(&mut script, &program);
+                append(&mut script, VARIAX_HEADER);
+                append(&mut script, &[0x61, 4]);
+                script.push((vec![0xf7], if ack { packets(ACK) } else { Vec::new() }));
+                dsp(&mut script, false);
+
+                let mut link = Fake::from_bytes(Path::VariaxViaPodxt, script);
+                link.route = route;
+                let mut quiet = Quiet;
+                let mut session = Session::new(link, &AllowAll, &mut quiet);
+                procedures::identify_checked(&mut session, |identity| {
+                    assert!(procedures::is_variax_500_read_only_identity(identity));
+                    Ok(())
+                })
+                .unwrap();
+                let result = editor_patch_block_connected(
+                    &mut session,
+                    true,
+                    |session| {
+                        store_editor_patch_with_cancellable_ack(
+                            session,
+                            Preset::new(0, 0).unwrap(),
+                            &program,
+                            || false,
+                        )
+                        .map_err(|error| error.to_string())
+                    },
+                    |_| Ok(()),
+                );
+                if ack {
+                    result.unwrap();
+                } else {
+                    assert!(result.unwrap_err().contains("Timed out waiting"));
+                }
+                session.link.assert_finished();
+            }
         }
     }
 

@@ -229,6 +229,7 @@ fn run_scoped_sync_session<L: line6_devices::session::Link, T>(
     link: L,
     cancel: &AtomicBool,
     policy: variax_workbench::variax_device_sync::Action,
+    variax_500: bool,
     execute: impl FnOnce(&mut Session<'_, L>) -> Result<T, String>,
     finish: impl FnOnce(L) -> Result<(), String>,
 ) -> Result<T, String> {
@@ -236,7 +237,20 @@ fn run_scoped_sync_session<L: line6_devices::session::Link, T>(
     let mut session = Session::new(link, &policy, &mut log);
     session.log_packets = false;
     let result = check_cancel(cancel)
-        .and_then(|()| procedures::identify(&mut session))
+        .and_then(|()| {
+            procedures::identify_checked(&mut session, |identity| {
+                if variax_500
+                    && policy == variax_workbench::variax_device_sync::Action::WriteSelected
+                {
+                    variax_workbench::variax_device_sync::check_write_selected_identity(
+                        identity,
+                        Some(true),
+                    )
+                } else {
+                    procedures::check_identity(identity)
+                }
+            })
+        })
         .and_then(|_| check_cancel(cancel))
         .and_then(|()| execute(&mut session));
     match (result, finish(session.link)) {
@@ -289,7 +303,14 @@ mod scoped {
     ) -> Result<T, String> {
         check_cancel(cancel)?;
         let link = attachment.open_scoped_sync(rig, &|| cancel.load(Ordering::Relaxed))?;
-        run_scoped_sync_session(link, cancel, policy, execute, |mut link| link.finish())
+        run_scoped_sync_session(
+            link,
+            cancel,
+            policy,
+            attachment.variax_500,
+            execute,
+            |mut link| link.finish(),
+        )
     }
 
     pub(in crate::editor::variax_panel) fn sync(

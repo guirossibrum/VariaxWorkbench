@@ -321,7 +321,7 @@ impl Follow {
             )
         });
         let device_key = device.map(|device| device.device.key.clone());
-        let attachment = device.and_then(Attachment::live_edit);
+        let attachment = device.and_then(Attachment::editor_connection);
         if !was_waiting
             && self.waiting_for_verification
             && let Some(attachment) = &self.attachment

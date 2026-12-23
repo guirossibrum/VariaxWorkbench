@@ -82,6 +82,14 @@ impl BundleFile {
     /// Build the native fixed library from the original librarian read.
     /// RequestBankName can return no name on silence.
     pub fn from_editor_variax(loaded: &LoadedVariax, author: &str) -> Result<Self, String> {
+        Self::from_editor_variax_product(loaded, author, 0x0007_0004)
+    }
+
+    pub fn from_editor_variax_product(
+        loaded: &LoadedVariax,
+        author: &str,
+        product_id: u32,
+    ) -> Result<Self, String> {
         use crate::preset::PresetText;
 
         let mut banks = Vec::new();
@@ -100,7 +108,7 @@ impl BundleFile {
                 .map(|(_, metadata)| {
                     let mut model = PresetFile::from_metadata(
                         &editor_metadata(metadata),
-                        0x0007_0004,
+                        product_id,
                         0x0310_0000,
                     )?;
                     if !author.is_empty() {

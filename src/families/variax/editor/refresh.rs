@@ -68,6 +68,7 @@ enum CapturePlayback {
     CheckedReturn(Restore),
     EditorRefresh(Option<variax::Preset>),
     ConnectionRefresh {
+        product_id: u32,
         selection: variax::editor_library::StartupSelection,
         starting: Box<variax::PresetMetadata>,
         settings: Box<variax::backup::LoadedVariax>,
@@ -145,6 +146,7 @@ enum ReadKind {
         Box<Transfer>,
     ),
     Connection {
+        managed: bool,
         #[cfg_attr(
             not(any(test, target_os = "linux", target_os = "macos", target_os = "windows")),
             allow(dead_code)
@@ -283,7 +285,7 @@ impl Refresh {
                 crate::editor::detection::DeviceSupport::PresenceUncertain
             )
         });
-        let attachment = device.and_then(Attachment::verified);
+        let attachment = device.and_then(Attachment::write_selected);
         #[cfg(test)]
         if self.attachment != attachment {
             self.test_trigger = trace.cloned();
@@ -378,7 +380,7 @@ impl Refresh {
         trace: Operation,
         kind: ReadKind,
     ) -> Result<(), String> {
-        let managed = matches!(kind, ReadKind::Connection { .. });
+        let managed = matches!(kind, ReadKind::Connection { managed: true, .. });
         let kind = Arc::new(kind);
         let attachment = self
             .attachment
@@ -750,6 +752,21 @@ impl VariaxEditor {
             && self.name_draft.is_none()
             && self.author_draft.is_none())
         .then(|| DocumentView::capture(self));
+        if self
+            .refresh
+            .attachment
+            .as_ref()
+            .is_some_and(|attachment| attachment.variax_500)
+        {
+            let kind = ReadKind::Connection {
+                managed: false,
+                preferences: self.preferences_path.clone(),
+            };
+            if let Err(error) = self.refresh.start(read, replace, trace, kind) {
+                self.error = Some(error);
+            }
+            return;
+        }
         let transfer = playback
             .then(|| self.prepare_librarian_transfer(None))
             .transpose();
@@ -936,6 +953,7 @@ impl VariaxEditor {
             replace,
             trace.clone(),
             ReadKind::Connection {
+                managed: true,
                 preferences: self.preferences_path.clone(),
             },
         )?;
@@ -1203,12 +1221,12 @@ impl VariaxEditor {
                 }
                 CapturePlayback::EditorRefresh(position) => (position, false),
                 CapturePlayback::ConnectionRefresh {
-                    selection, starting, settings, bank_names, playback_failure
+                    product_id, selection, starting, settings, bank_names, playback_failure
                 } => {
                     bank_name_count = bank_names;
                     retained_settings = Some(Arc::new(*settings));
                     attempt.trace.variax_startup_selection(selection);
-                    startup = Some((selection, starting));
+                    startup = Some((selection, starting, product_id));
                     if let Some(failure) = playback_failure {
                         let (reason, message) = match failure {
                             PlaybackFailure::Recall(_) => (
@@ -1254,7 +1272,7 @@ impl VariaxEditor {
             self.status = "Saved the Variax backup bundle.".into();
             return Ok(());
         }
-        if let Some((selection, _)) = &startup {
+        if let Some((selection, _, _)) = &startup {
             let known = match selection {
                 variax::editor_library::StartupSelection::Bank { slot, .. } => *slot,
                 _ => None,
@@ -1264,7 +1282,7 @@ impl VariaxEditor {
         let result = result.and_then(|capture| {
             let (bundle, position, stored_preset_recalled) = capture.expect("library capture");
             let mut position = position.map(|to| (usize::from(to.bank()), usize::from(to.slot())));
-            let working = if let Some((selection, starting)) = startup {
+            let working = if let Some((selection, starting, product_id)) = startup {
                 use variax::editor_library::StartupSelection;
                 match selection {
                     StartupSelection::Bank {
@@ -1283,7 +1301,7 @@ impl VariaxEditor {
                         let metadata = variax_workbench::PresetMetadata::from_bytes(starting.raw)?;
                         let preset = variax_workbench::preset::PresetFile::from_metadata(
                             &metadata,
-                            0x0007_0004,
+                            product_id,
                             0x0310_0000,
                         )?;
                         Some((bank, preset, matches))
@@ -1573,11 +1591,12 @@ fn read_on_companion(
                         })
                     };
                     match &*kind {
-                        ReadKind::Connection { preferences } => read_connection_exchange(
+                        ReadKind::Connection { preferences, .. } => read_connection_exchange(
                             link.on_connect(),
                             &progress,
                             cancelled,
                             preferences.as_deref(),
+                            false,
                             finish,
                         ),
                         _ => read_sweep_exchange(rig, link, &progress, cancelled, finish),
@@ -1691,12 +1710,13 @@ fn read_library_on(
     match run_if_unlocked(Gate::FullBackupRead, || {
         Ok(native::open(rig, attachment, cancelled, direct))
     }) {
-        Ok(Ok(link)) if let ReadKind::Connection { preferences } = kind => {
+        Ok(Ok(link)) if let ReadKind::Connection { preferences, .. } = kind => {
             read_connection_exchange(
                 link,
                 progress,
                 cancelled,
                 preferences.as_deref(),
+                attachment.variax_500,
                 |mut link| link.finish().err(),
             )
         }
@@ -1784,13 +1804,16 @@ fn read_connection_exchange<L: line6_devices::session::Link>(
     progress: &AtomicUsize,
     cancelled: &dyn Fn() -> bool,
     preferences: Option<&std::path::Path>,
+    variax_500: bool,
     finish: impl FnOnce(L) -> Option<String>,
 ) -> (ReadResult, bool) {
     use line6_devices::{
-        family::variax::{backup::identify_for_refresh, editor_library::download_on_connect},
+        family::variax::{
+            backup::identify_for_refresh_checked, editor_library::download_on_connect_with_playback,
+        },
         session::{Quiet, Session},
     };
-    use variax_workbench::variax_editor_library::prepare_connection_buffer;
+    use variax_workbench::variax_editor_library::prepare_connection_buffer_for;
     let policy = SweepPolicy {
         allow_edit_buffer: TransferAction::Refresh.refusal().is_none()
             && !is_locked(Gate::EditBufferWrite),
@@ -1798,32 +1821,42 @@ fn read_connection_exchange<L: line6_devices::session::Link>(
     let mut log = Quiet;
     let mut session = Session::new(link, &policy, &mut log);
     session.log_packets = false;
-    if let Err(error) = identify_for_refresh(&mut session, cancelled) {
+    if let Err(error) = identify_for_refresh_checked(&mut session, cancelled, |identity| {
+        variax_workbench::variax_device_sync::check_write_selected_identity(
+            identity,
+            Some(variax_500),
+        )
+    }) {
         let release_error = finish(session.link);
         let cleanup_failed = release_error.is_some();
         return (Err(read_failure(error, release_error)), cleanup_failed);
     }
+    let product_id = if variax_500 { 0x0007_0000 } else { 0x0007_0004 };
     let prepare = policy
         .allow_edit_buffer
-        .then_some(|metadata| prepare_connection_buffer(preferences, metadata));
-    let (result, cleanup_failed) = download_on_connect(&mut session, prepare, cancelled, |_| {
-        progress.fetch_add(1, Ordering::Relaxed);
-    });
+        .then_some(|metadata| prepare_connection_buffer_for(preferences, metadata, product_id));
+    let (result, cleanup_failed) =
+        download_on_connect_with_playback(&mut session, prepare, !variax_500, cancelled, |_| {
+            progress.fetch_add(1, Ordering::Relaxed);
+        });
     let release_error = finish(session.link);
     let cleanup_failed = cleanup_failed || release_error.is_some();
     let result = match result {
         Ok(Some(completed)) => {
-            BundleFile::from_editor_variax(&completed.library, "").map(|bundle| Capture {
-                bundle,
-                playback: CapturePlayback::ConnectionRefresh {
-                    selection: completed.startup_selection,
-                    starting: Box::new(completed.starting),
-                    bank_names: completed.library.bank_names.len(),
-                    settings: Box::new(completed.library),
-                    playback_failure: completed.playback_failure,
+            BundleFile::from_editor_variax_product(&completed.library, "", product_id).map(
+                |bundle| Capture {
+                    bundle,
+                    playback: CapturePlayback::ConnectionRefresh {
+                        product_id,
+                        selection: completed.startup_selection,
+                        starting: Box::new(completed.starting),
+                        bank_names: completed.library.bank_names.len(),
+                        settings: Box::new(completed.library),
+                        playback_failure: completed.playback_failure,
+                    },
+                    release_error: release_error.clone(),
                 },
-                release_error: release_error.clone(),
-            })
+            )
         }
         Ok(None) if !cleanup_failed => {
             return (
@@ -2050,6 +2083,7 @@ pub(super) mod tests {
                 progress,
                 &|| stop.load(Ordering::Acquire),
                 None,
+                false,
                 |link| {
                     link.finish(|identities, selects, banks| {
                         assert_eq!((identities, selects, banks), (1, 60, 12));
@@ -2151,6 +2185,7 @@ pub(super) mod tests {
             progress,
             &|| stop.load(Ordering::Acquire),
             None,
+            false,
             |link| {
                 link.finish(|identity, programs, banks| {
                     assert_eq!((identity, programs, banks), (1, 60, 12))
@@ -2184,12 +2219,18 @@ pub(super) mod tests {
             ),
         ];
         for (input, matches, unknown) in cases {
-            let (result, failed) =
-                read_connection_exchange(input, &AtomicUsize::new(0), &|| false, None, |link| {
+            let (result, failed) = read_connection_exchange(
+                input,
+                &AtomicUsize::new(0),
+                &|| false,
+                None,
+                false,
+                |link| {
                     link.finish(|identity, programs, banks| {
                         assert_eq!((identity, programs, banks), (1, 60, 12))
                     })
-                });
+                },
+            );
             assert!(!failed);
             let capture = result.unwrap();
             let CapturePlayback::ConnectionRefresh { selection, .. } = capture.playback else {
@@ -2219,6 +2260,7 @@ pub(super) mod tests {
             progress,
             &|| stop.load(Ordering::Acquire),
             None,
+            false,
             |link| {
                 link.finish(|identities, selects, banks| {
                     assert_eq!((identities, selects, banks), (1, 60, 12));

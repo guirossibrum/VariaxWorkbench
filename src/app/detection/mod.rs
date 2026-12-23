@@ -3668,7 +3668,8 @@ impl DetectionService {
                         DeviceSupport::Verified(_) | DeviceSupport::Refreshing(_) => false,
                         DeviceSupport::UnverifiedGuitarFirmware(notice)
                             if notice.variax_500_live_edit_allowed()
-                                || notice.variax_500_string_volume_allowed() =>
+                                || notice.variax_500_string_volume_allowed()
+                                || notice.variax_500_write_selected_allowed() =>
                         {
                             true
                         }

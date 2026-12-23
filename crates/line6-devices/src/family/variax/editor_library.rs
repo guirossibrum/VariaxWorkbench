@@ -268,6 +268,17 @@ pub fn download_on_connect<L: Link>(
     stopping: impl Fn() -> bool,
     progress: impl FnMut(Preset),
 ) -> (Result<Option<ConnectionLibrary>, String>, bool) {
+    download_on_connect_with_playback(session, prepare, true, stopping, progress)
+}
+
+/// The 500/700 approved startup deviation skips the second playback.
+pub fn download_on_connect_with_playback<L: Link>(
+    session: &mut Session<L>,
+    prepare: Option<impl FnOnce(PresetMetadata) -> Result<procedures::Image, String>>,
+    replay_after_recall: bool,
+    stopping: impl Fn() -> bool,
+    progress: impl FnMut(Preset),
+) -> (Result<Option<ConnectionLibrary>, String>, bool) {
     let cleanup_failed = Cell::new(false);
     let result = with_bridged_read_session_reporting_cleanup(
         session,
@@ -326,7 +337,7 @@ pub fn download_on_connect<L: Link>(
             let playback_failure = (|| {
                 if let Some(program) = working.map_err(PlaybackFailure::Recall)? {
                     let recalled = recall(session, Some(&program)).map_err(PlaybackFailure::Recall);
-                    let post_task = if stopping() {
+                    let post_task = if !replay_after_recall || stopping() {
                         Ok(())
                     } else {
                         Playback::Working(&program)

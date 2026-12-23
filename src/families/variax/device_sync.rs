@@ -44,6 +44,24 @@ impl Action {
     }
 }
 
+/// Check the reported model before a single-preset store or editor startup.
+pub fn check_write_selected_identity(
+    identity: &line6_devices::identity::Identity,
+    expected_500: Option<bool>,
+) -> Result<(), String> {
+    use line6_devices::family::variax::procedures;
+    if expected_500 != Some(false) && procedures::is_variax_500_read_only_identity(identity) {
+        if crate::hardware_gates::VARIAX_500_WRITE_SELECTED_LOCKED {
+            return Err("Variax 500/700 Write to device is disabled in this build.".into());
+        }
+        return Ok(());
+    }
+    if expected_500 == Some(true) {
+        return Err("Expected Variax 500/700 firmware 3.10 on this attachment.".into());
+    }
+    procedures::check_identity(identity)
+}
+
 pub use line6_devices::family::variax::bank_name_store_refusal;
 
 #[derive(Clone)]
