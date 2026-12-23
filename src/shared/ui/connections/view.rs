@@ -548,42 +548,42 @@ pub fn show_supported(
     }
 }
 
-/// Returns Open Zadig or the opening of the restore guide.
-fn driver_setup(ui: &mut egui::Ui, setup: &super::DriverSetup) -> Option<Action> {
+/// Returns Open Zadig or the opening of the restore guide. The restore guide
+/// stays reachable once every connection has WinUSB (#646).
+pub(super) fn driver_setup(ui: &mut egui::Ui, setup: &super::DriverSetup) -> Option<Action> {
     ui.label(&setup.summary);
-    if setup.steps.is_empty() {
-        return None;
-    }
     let mut chosen = None;
-    egui::CollapsingHeader::new("Set up the USB driver")
-        .id_salt("windows-driver-setup")
-        .default_open(true)
+    if !setup.steps.is_empty() {
+        egui::CollapsingHeader::new("Set up the USB driver")
+            .id_salt("windows-driver-setup")
+            .default_open(true)
+            .show(ui, |ui| {
+                ui.label(RichText::new(crate::windows_driver_setup::EFFECT).color(theme::DANGER));
+                for (number, step) in setup.steps.iter().enumerate() {
+                    ui.label(format!("{}. {step}", number + 1));
+                }
+                if ui.button("Open Zadig").clicked() {
+                    chosen = Some(Action::OpenZadig);
+                }
+            });
+    }
+    if let Some(message) = &setup.message {
+        ui.label(message);
+    }
+    let restore = egui::CollapsingHeader::new("Go back to the Line 6 driver")
+        .id_salt("windows-driver-restore")
         .show(ui, |ui| {
-            ui.label(RichText::new(crate::windows_driver_setup::EFFECT).color(theme::DANGER));
-            for (number, step) in setup.steps.iter().enumerate() {
+            for (number, step) in crate::windows_driver_setup::RESTORE_STEPS
+                .iter()
+                .enumerate()
+            {
                 ui.label(format!("{}. {step}", number + 1));
             }
-            if ui.button("Open Zadig").clicked() {
-                chosen = Some(Action::OpenZadig);
-            }
-            if let Some(message) = &setup.message {
-                ui.label(message);
-            }
-            let restore = egui::CollapsingHeader::new("Go back to the Line 6 driver")
-                .id_salt("windows-driver-restore")
-                .show(ui, |ui| {
-                    for (number, step) in crate::windows_driver_setup::RESTORE_STEPS
-                        .iter()
-                        .enumerate()
-                    {
-                        ui.label(format!("{}. {step}", number + 1));
-                    }
-                });
-            // Each click on the guide's heading is logged (#646).
-            if restore.header_response.clicked() {
-                chosen = Some(Action::ShowDriverRestore);
-            }
         });
+    // Each click on the guide's heading is logged (#646).
+    if restore.header_response.clicked() {
+        chosen = Some(Action::ShowDriverRestore);
+    }
     chosen
 }
 

@@ -1163,3 +1163,65 @@ fn reconnect_keeps_the_window_open_for_identity_or_sync_errors() {
         }
     }
 }
+
+#[test]
+fn driver_setup_keeps_the_restore_guide_once_every_connection_has_winusb() {
+    use super::{DriverSetup, view::driver_setup};
+    fn frame(
+        ctx: &egui::Context,
+        setup: &DriverSetup,
+        events: Vec<egui::Event>,
+    ) -> (egui::FullOutput, Option<Action>) {
+        let mut action = None;
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 900.0))),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| action = driver_setup(ui, setup));
+            },
+        );
+        (output, action)
+    }
+    fn click(ctx: &egui::Context, setup: &DriverSetup, text: &str) -> Option<Action> {
+        let pos = text_shape(&frame(ctx, setup, vec![]).0, text).center();
+        frame(
+            ctx,
+            setup,
+            vec![
+                egui::Event::PointerMoved(pos),
+                pointer(pos, true),
+                pointer(pos, false),
+            ],
+        )
+        .1
+    }
+    const RESTORE: &str = "Go back to the Line 6 driver";
+
+    let needed = DriverSetup {
+        summary: "WinUSB is still needed for: Variax USB Interface.".into(),
+        steps: vec!["1".into()],
+        message: None,
+    };
+    let ctx = egui::Context::default();
+    assert_eq!(click(&ctx, &needed, "Open Zadig"), Some(Action::OpenZadig));
+    assert_eq!(
+        click(&ctx, &needed, RESTORE),
+        Some(Action::ShowDriverRestore)
+    );
+
+    let ready = DriverSetup {
+        summary: "Every connection the app uses has the WinUSB driver.".into(),
+        steps: Vec::new(),
+        message: None,
+    };
+    let ctx = egui::Context::default();
+    let (output, _) = frame(&ctx, &ready, vec![]);
+    assert_eq!(home_text_count(&output, "Open Zadig"), 0);
+    assert_eq!(
+        click(&ctx, &ready, RESTORE),
+        Some(Action::ShowDriverRestore)
+    );
+}
