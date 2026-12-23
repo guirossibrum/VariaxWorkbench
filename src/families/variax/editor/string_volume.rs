@@ -211,9 +211,17 @@ impl VariaxEditor {
         if self.connection_status.is_none() {
             return;
         }
-        let ready = cfg!(all(feature = "usb", target_os = "linux"))
-            && editing_approved()
-            && self.string_volume.attachment.is_some()
+        let ready = cfg!(all(
+            feature = "usb",
+            any(target_os = "linux", target_os = "macos")
+        )) && editing_approved()
+            && self
+                .string_volume
+                .attachment
+                .as_ref()
+                .is_some_and(|attachment| {
+                    !cfg!(target_os = "macos") || !attachment.key.attachment.standalone_variax
+                })
             && !self.follow.disconnected()
             && !self.device_sync.stopped_after_store()
             && !self.is_reading()
@@ -381,7 +389,11 @@ impl VariaxEditor {
     }
 }
 
-#[cfg(all(feature = "usb", target_os = "linux", not(test)))]
+#[cfg(all(
+    feature = "usb",
+    any(target_os = "linux", target_os = "macos"),
+    not(test)
+))]
 fn edit_attached(attachment: Attachment, io: WorkerIo) -> Result<Exit, String> {
     use crate::editor::detection::variax_companion::{Completed, Operation as CompanionOperation};
     use line6_devices::device_lock::DeviceLock;
@@ -412,7 +424,11 @@ fn edit_attached(attachment: Attachment, io: WorkerIo) -> Result<Exit, String> {
     result
 }
 
-#[cfg(all(feature = "usb", target_os = "linux", not(test)))]
+#[cfg(all(
+    feature = "usb",
+    any(target_os = "linux", target_os = "macos"),
+    not(test)
+))]
 fn edit_on_rig(
     rig: &line6_devices::device_lock::DeviceLock,
     attachment: &Attachment,
@@ -476,7 +492,11 @@ fn edit_on_rig(
     }
 }
 
-#[cfg(not(all(feature = "usb", target_os = "linux", not(test))))]
+#[cfg(not(all(
+    feature = "usb",
+    any(target_os = "linux", target_os = "macos"),
+    not(test)
+)))]
 fn edit_attached(_: Attachment, _: WorkerIo) -> Result<Exit, String> {
     Err("This build cannot open a USB link for String Volume Setup.".into())
 }

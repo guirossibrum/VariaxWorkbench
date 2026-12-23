@@ -16,7 +16,10 @@ pub(in crate::cli_device) fn run_native(
     use crate::string_volume::{StringVolumePolicy, backup_name};
     use variax::string_levels;
 
-    let bridges = discover(trace, system_inventory).map_err(admission_error)?;
+    let mut bridges = discover(trace, system_inventory).map_err(admission_error)?;
+    if cfg!(target_os = "macos") {
+        bridges.retain(|bridge| !bridge.standalone_variax);
+    }
     let candidates = list(&bridges).units;
     let index = select_units(Some(DeviceFamily::VariaxWorkbench), unit, &candidates)
         .map_err(admission_error)?[0];

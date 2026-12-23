@@ -16,7 +16,7 @@ mod podxt_review;
 mod recall;
 mod store;
 pub(super) mod stream;
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, target_os = "linux", all(feature = "usb", target_os = "macos")))]
 pub(super) mod string_volume;
 #[cfg(feature = "usb")]
 pub(super) mod try_tone;
