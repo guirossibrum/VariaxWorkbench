@@ -183,12 +183,22 @@ fn operation_script(prepared: &Prepared, ack: &[bool]) -> Vec<Exchange> {
     script
 }
 
+fn route_script(mut script: Vec<Exchange>, route: RouteClass) -> Vec<Exchange> {
+    if route.is_variax_usb_interface() {
+        script.retain(|(request, _)| !matches!(request.as_slice(), BRIDGE_ON | BRIDGE_OFF));
+    }
+    script
+}
+
 #[test]
 fn write_selected_and_multi_slot_sync_only_wait_for_acks() {
     let tmp = tempfile::tempdir().unwrap();
     for route in [
         RouteClass::LinuxVariaxViaPodxtUsb,
+        RouteClass::LinuxVariaxUsbInterface,
         RouteClass::WindowsVariaxViaPodxtUsb,
+        RouteClass::MacVariaxViaPodxtUsb,
+        RouteClass::MacVariaxUsbInterface,
     ] {
         for (command, args, expected) in [
             (
@@ -208,18 +218,34 @@ fn write_selected_and_multi_slot_sync_only_wait_for_acks() {
             let prepared = prepared_stores(&request);
             let fake = Fake {
                 guitar_route: Some(route),
-                guitar_script: RefCell::new(Some(operation_script(&prepared, &[true, true]))),
+                guitar_script: RefCell::new(Some(route_script(
+                    operation_script(&prepared, &[true, true]),
+                    route,
+                ))),
                 ..Default::default()
             };
             let original = std::fs::read(&request.draft).unwrap();
-            let report =
-                run_prepared(&request, prepared, &trace(), || Ok(fixture()), &fake).unwrap();
+            let report = run_prepared(
+                &request,
+                prepared,
+                &trace(),
+                || Ok(variax_route_fixture(route)),
+                &fake,
+            )
+            .unwrap();
             assert!(report.error.is_none(), "{report:?}");
             assert_eq!(report.units[0].state, State::Verified);
             let slots = report.units[0].variax_sync.as_ref().unwrap();
             assert_eq!(slots.verified, expected);
             assert!(slots.pending.is_empty() && !slots.store_unknown);
-            assert_eq!(fake.closed.get(), 2);
+            assert_eq!(
+                fake.closed.get(),
+                if route.is_variax_usb_interface() {
+                    1
+                } else {
+                    2
+                }
+            );
             assert_eq!(
                 *fake.store_delays.borrow(),
                 vec![Duration::from_millis(100); expected.len()]
@@ -492,41 +518,63 @@ fn cli_stopped_store_keeps_prior_slots_and_draft() {
 #[test]
 fn read_unmodified_and_revert_save_only_verified_models_to_a_new_copy() {
     let tmp = tempfile::tempdir().unwrap();
-    for command in [W::DeviceVariaxReadUnmodified, W::DeviceVariaxRevert] {
-        let request = request(
-            command,
-            tmp.path(),
-            &["--slot", "2", "1", "--yes", "--confirm"],
-        );
-        let mut script = Vec::new();
-        enter_block(&mut script);
-        read_script(&mut script, request.slots[0], &image("Original", 1));
-        leave_block(&mut script);
-        let fake = Fake {
-            guitar_script: RefCell::new(Some(script)),
-            ..Default::default()
-        };
-        let report = run(&request, &trace(), || Ok(fixture()), &fake, None);
-        assert!(report.error.is_none(), "{report:?}");
-        assert_eq!(
-            report.units[0].variax_sync.as_ref().unwrap().verified,
-            [(2, 1)]
-        );
-        let draft = EditorDocument::open(&request.draft).unwrap();
-        let copy = EditorDocument::open(&request.destination).unwrap();
-        assert_eq!(draft.banks().unwrap()[2].presets()[1].name(), "Draft 1");
-        assert_eq!(copy.banks().unwrap()[2].presets()[1].name(), "Original");
-        assert_eq!(copy.banks().unwrap()[2].presets()[0].name(), "Draft 0");
+    for route in [
+        RouteClass::LinuxVariaxViaPodxtUsb,
+        RouteClass::LinuxVariaxUsbInterface,
+        RouteClass::MacVariaxViaPodxtUsb,
+        RouteClass::MacVariaxUsbInterface,
+    ] {
+        for command in [W::DeviceVariaxReadUnmodified, W::DeviceVariaxRevert] {
+            let request = request(
+                command,
+                tmp.path(),
+                &["--slot", "2", "1", "--yes", "--confirm"],
+            );
+            let mut script = Vec::new();
+            enter_block(&mut script);
+            read_script(&mut script, request.slots[0], &image("Original", 1));
+            leave_block(&mut script);
+            let fake = Fake {
+                guitar_route: Some(route),
+                guitar_script: RefCell::new(Some(route_script(script, route))),
+                ..Default::default()
+            };
+            let report = run(
+                &request,
+                &trace(),
+                || Ok(variax_route_fixture(route)),
+                &fake,
+                None,
+            );
+            assert!(report.error.is_none(), "{report:?}");
+            assert_eq!(
+                report.units[0].variax_sync.as_ref().unwrap().verified,
+                [(2, 1)]
+            );
+            assert_eq!(
+                fake.closed.get(),
+                if route.is_variax_usb_interface() {
+                    1
+                } else {
+                    2
+                }
+            );
+            let draft = EditorDocument::open(&request.draft).unwrap();
+            let copy = EditorDocument::open(&request.destination).unwrap();
+            assert_eq!(draft.banks().unwrap()[2].presets()[1].name(), "Draft 1");
+            assert_eq!(copy.banks().unwrap()[2].presets()[1].name(), "Original");
+            assert_eq!(copy.banks().unwrap()[2].presets()[0].name(), "Draft 0");
 
-        let refused = run(
-            &request,
-            &trace(),
-            || panic!("destination refusal before inventory"),
-            &fake,
-            None,
-        );
-        assert!(refused.error.unwrap().contains("Choose a new output path"));
-        std::fs::remove_file(request.destination).unwrap();
+            let refused = run(
+                &request,
+                &trace(),
+                || panic!("destination refusal before inventory"),
+                &fake,
+                None,
+            );
+            assert!(refused.error.unwrap().contains("Choose a new output path"));
+            std::fs::remove_file(request.destination).unwrap();
+        }
     }
 }
 
