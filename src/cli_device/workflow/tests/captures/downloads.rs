@@ -408,36 +408,42 @@ fn save_notice_retires_the_podxt_read_before_the_next_slot() {
 
 #[test]
 fn complete_variax_download_retries_checked_preflight_and_restores_original() {
-    let missed = (VariaxRequest::Identity.bytes(), None);
-    let backend = CaptureBackend::new(vec![
-        pod(vec![pod_identity()]),
-        guitar(vec![missed.clone(), missed]),
-        pod(vec![pod_identity()]),
-        guitar(guitar_sweep(false)),
-    ]);
-    let mut retries = 0;
-    let result = download(
-        &mut Downloads::default(),
-        &["variax", "--yes", "--retry"],
-        &backend,
-        fixture,
-        |state, read, _| {
-            if state == "retry_wait" {
-                assert_eq!(backend.state.closed.get(), 2);
-                assert_eq!(read, 0);
-                retries += 1;
-            }
-        },
-    )
-    .unwrap();
-    assert_eq!(retries, 1);
-    assert_eq!(result.count, 60);
-    let captured = result.download.unwrap();
-    assert_eq!(captured.selection, Some((0, 0)));
-    let bundle = crate::bundle::BundleFile::parse(captured.bytes).unwrap();
-    assert_eq!(bundle.banks().len(), 12);
-    assert!(bundle.banks().iter().all(|bank| bank.presets().len() == 5));
-    backend.assert_finished(4);
+    for route in [
+        RouteClass::LinuxVariaxViaPodxtUsb,
+        RouteClass::WindowsVariaxViaPodxtUsb,
+    ] {
+        let missed = (VariaxRequest::Identity.bytes(), None);
+        let mut backend = CaptureBackend::new(vec![
+            pod(vec![pod_identity()]),
+            guitar(vec![missed.clone(), missed]),
+            pod(vec![pod_identity()]),
+            guitar(guitar_sweep(false)),
+        ]);
+        backend.variax_route = Some(route);
+        let mut retries = 0;
+        let result = download(
+            &mut Downloads::default(),
+            &["variax", "--yes", "--retry"],
+            &backend,
+            fixture,
+            |state, read, _| {
+                if state == "retry_wait" {
+                    assert_eq!(backend.state.closed.get(), 2);
+                    assert_eq!(read, 0);
+                    retries += 1;
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(retries, 1);
+        assert_eq!(result.count, 60);
+        let captured = result.download.unwrap();
+        assert_eq!(captured.selection, Some((0, 0)));
+        let bundle = crate::bundle::BundleFile::parse(captured.bytes).unwrap();
+        assert_eq!(bundle.banks().len(), 12);
+        assert!(bundle.banks().iter().all(|bank| bank.presets().len() == 5));
+        backend.assert_finished(4);
+    }
 }
 
 #[test]

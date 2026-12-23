@@ -1027,7 +1027,8 @@ variax-workbench device download podxt --refresh --yes --output refreshed.l6b
   desktop's 750 ms delay. Retry a failed sweep explicitly after checking the
   device state. `--retry-guitar` verifies the guitar connection.
   `--recover-driver` is explicit consent to recover an unbound Linux guitar
-  interface before verification. Get Edit Buffer is available on Linux.
+  interface before verification. Read-only Get Edit Buffer and library
+  download also use the gated Windows VDI route.
 - The shared device-tab Cancel control maps to `device download --skip` before
   starting, or Ctrl+C during an active download. The active read stops through
   the same family cleanup and checked-release path
@@ -1109,6 +1110,11 @@ low-E to high-E order or pass
 restores the starting levels when previewing. `store` sends one confirmed
 request. The `test` modes retain their RAM evidence and read-back procedure.
 [Test card](test-cards/string-volume-test-card.md)
+The shared CLI dialog procedures have fake-transport coverage on Windows VDI,
+including preview restoration and the single confirmed store. A fake Windows
+VDI CLI run checks unit selection, consent, preview cancellation and checked
+release. Windows VDI hardware is untested. [#672](https://github.com/guirossibrum/VariaxWorkbench/issues/672) ·
+[Six-route fixture](../crates/line6-devices/src/family/variax/string_levels/tests.rs)
 
 | Capability | Variax 600 | PODxt Live |
 | --- | --- | --- |
@@ -1646,6 +1652,12 @@ to macOS with USB support. On macOS, all four commands support PODxt Live
 VDI and the standalone Variax USB Interface. On Windows, the same four
 typed entries cover the standalone Variax USB Interface through WinUSB.
 These paths are untested on hardware. [#669](https://github.com/guirossibrum/VariaxWorkbench/issues/669) · [#670](https://github.com/guirossibrum/VariaxWorkbench/issues/670)
+
+The same typed command entries cover Windows VDI through the
+[WinUSB route switches](switch-state.md). Offline transcripts cover device
+status, current settings, backup, library download and these four library
+commands. Windows VDI hardware is untested.
+[#662](https://github.com/guirossibrum/VariaxWorkbench/issues/662)
 
 ```sh
 variax-workbench device write-to-device variax DRAFT.vwb --slot 2 0 --yes --confirm

@@ -518,27 +518,31 @@ fn cli_stopped_store_keeps_prior_slots_and_draft() {
 
 #[test]
 fn read_unmodified_and_revert_save_only_verified_models_to_a_new_copy() {
-    let tmp = tempfile::tempdir().unwrap();
+    let script_for_reload = |route, request: &crate::cli_device::variax_sync::Request| {
+        let mut script = Vec::new();
+        enter_block(&mut script);
+        read_script(&mut script, request.slots[0], &image("Original", 1));
+        leave_block(&mut script);
+        route_script(script, route)
+    };
     for route in [
         RouteClass::LinuxVariaxViaPodxtUsb,
         RouteClass::LinuxVariaxUsbInterface,
         RouteClass::MacVariaxViaPodxtUsb,
         RouteClass::MacVariaxUsbInterface,
+        RouteClass::WindowsVariaxViaPodxtUsb,
         RouteClass::WindowsVariaxUsbInterface,
     ] {
+        let tmp = tempfile::tempdir().unwrap();
         for command in [W::DeviceVariaxReadUnmodified, W::DeviceVariaxRevert] {
             let request = request(
                 command,
                 tmp.path(),
                 &["--slot", "2", "1", "--yes", "--confirm"],
             );
-            let mut script = Vec::new();
-            enter_block(&mut script);
-            read_script(&mut script, request.slots[0], &image("Original", 1));
-            leave_block(&mut script);
             let fake = Fake {
                 guitar_route: Some(route),
-                guitar_script: RefCell::new(Some(route_script(script, route))),
+                guitar_script: RefCell::new(Some(script_for_reload(route, &request))),
                 ..Default::default()
             };
             let report = run(
@@ -575,7 +579,33 @@ fn read_unmodified_and_revert_save_only_verified_models_to_a_new_copy() {
                 None,
             );
             assert!(refused.error.unwrap().contains("Choose a new output path"));
-            std::fs::remove_file(request.destination).unwrap();
+            std::fs::remove_file(&request.destination).unwrap();
+
+            let broken = Fake {
+                guitar_route: Some(route),
+                guitar_script: RefCell::new(Some(script_for_reload(route, &request))),
+                release_fails: Some(ProductProfile::Variax600),
+                ..Default::default()
+            };
+            let failed = run(
+                &request,
+                &trace(),
+                || Ok(variax_route_fixture(route)),
+                &broken,
+                None,
+            );
+            assert_eq!(failed.units[0].state, State::CleanupFailed);
+            assert!(!request.destination.exists());
+            assert_eq!(broken.closed.get(), fake.closed.get());
+            assert_eq!(
+                EditorDocument::open(&request.draft)
+                    .unwrap()
+                    .banks()
+                    .unwrap()[2]
+                    .presets()[1]
+                    .name(),
+                "Draft 1"
+            );
         }
     }
 }
