@@ -19,6 +19,19 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
     match (command, args) {
         (W::Version, []) => outputln!("{}", variax_workbench::app_title())?,
         (W::LogDefaultLevel, []) => outputln!("{}", session_log::DEFAULT_LEVEL.label())?,
+        (W::WindowsDriverStatus, []) => {
+            use variax_workbench::windows_driver_status;
+            let bindings = windows_driver_status::read().map_err(CommandError::refused)?;
+            let _log = session_log::start(output_paths::log());
+            let operation = session_log::Operation::begin(session_log::Endpoint::Workbench);
+            windows_driver_status::record(&operation, &bindings);
+            if bindings.is_empty() {
+                outputln!("No supported Line 6 USB device is present.")?;
+            }
+            for binding in &bindings {
+                outputln!("{}", windows_driver_status::describe(binding))?;
+            }
+        }
         (W::DiagnosticsStatus, []) => {
             let folder = output_paths::log();
             outputln!("{}", session_log::status_message(None))?;

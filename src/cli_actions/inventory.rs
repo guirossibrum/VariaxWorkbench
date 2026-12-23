@@ -65,6 +65,10 @@ const DESKTOP_METADATA: &[(&str, Coverage)] = &[
         workbench(W::PresetInspect),
     ),
     ("Desktop launcher help", workbench(W::Help)),
+    (
+        "Device connections · Windows USB driver status",
+        workbench(W::WindowsDriverStatus),
+    ),
     ("PODxt General preferences", workbench(W::PodxtPreferences)),
     (
         "PodxtAction::ReviewCurrentStore · PODxt Live diagnostics",

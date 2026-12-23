@@ -201,6 +201,7 @@ pub struct Connections {
     detection: Detection,
     rows: Vec<Row>,
     diagnostics: Vec<String>,
+    windows_driver_status: Vec<String>,
     visible: bool,
     hidden: bool,
     background: bool,
@@ -767,6 +768,16 @@ impl Connections {
                 row.shown = row.status != Status::Disconnected;
             }
         }
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn progress_visible(&self) -> bool {
+        self.visible && !self.hidden
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn set_windows_driver_status(&mut self, rows: Vec<String>) {
+        self.windows_driver_status = rows;
     }
 
     pub fn report_diagnostic(&mut self, message: String) {

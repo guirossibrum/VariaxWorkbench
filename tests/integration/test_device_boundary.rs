@@ -156,3 +156,19 @@ fn real_rig_check_refuses_before_asking_for_consent() {
     );
     assert!(output.stdout.is_empty(), "{output:?}");
 }
+
+#[test]
+fn windows_driver_status_cli_reports_unavailable_without_native_access() {
+    let root = tempfile::tempdir().unwrap();
+    let output = common::workbench_command!("variax-workbench", root.path())
+        .args(["diagnostics", "windows-driver-status"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let expected = if cfg!(windows) {
+        "Windows USB driver status is unavailable in this build."
+    } else {
+        "USB driver status is available on Windows only."
+    };
+    assert!(String::from_utf8_lossy(&output.stderr).contains(expected));
+}
