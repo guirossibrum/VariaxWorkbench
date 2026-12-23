@@ -199,6 +199,7 @@ fn write_selected_and_multi_slot_sync_only_wait_for_acks() {
         RouteClass::WindowsVariaxViaPodxtUsb,
         RouteClass::MacVariaxViaPodxtUsb,
         RouteClass::MacVariaxUsbInterface,
+        RouteClass::WindowsVariaxUsbInterface,
     ] {
         for (command, args, expected) in [
             (
@@ -530,6 +531,7 @@ fn read_unmodified_and_revert_save_only_verified_models_to_a_new_copy() {
         RouteClass::MacVariaxViaPodxtUsb,
         RouteClass::MacVariaxUsbInterface,
         RouteClass::WindowsVariaxViaPodxtUsb,
+        RouteClass::WindowsVariaxUsbInterface,
     ] {
         let tmp = tempfile::tempdir().unwrap();
         for command in [W::DeviceVariaxReadUnmodified, W::DeviceVariaxRevert] {
@@ -606,6 +608,30 @@ fn read_unmodified_and_revert_save_only_verified_models_to_a_new_copy() {
             );
         }
     }
+}
+
+#[cfg(feature = "usb")]
+#[test]
+fn windows_standalone_status_lists_the_four_variax_library_commands() {
+    let route = RouteClass::WindowsVariaxUsbInterface;
+    let fake = Fake {
+        guitar_route: Some(route),
+        ..Default::default()
+    };
+    let report = invoke(W::DeviceStatus, &["variax", "--yes"], &fake, || {
+        variax_route_fixture(route)
+    });
+    assert!(report.error.is_none(), "{report:?}");
+    assert_eq!(report.units[0].state, State::Verified);
+    for command in [
+        "device write-to-device variax",
+        "device sync variax",
+        "device read-unmodified variax",
+        "device revert variax",
+    ] {
+        assert!(report.units[0].operations.contains(&command), "{command}");
+    }
+    assert_eq!(fake.closed.get(), 1);
 }
 
 #[test]
