@@ -259,7 +259,7 @@ impl Backend for Fake {
                 fake: self,
                 path,
                 route: if profile == ProductProfile::PodxtLive {
-                    RouteClass::Unspecified
+                    RouteClass::WindowsPodxtUsb
                 } else {
                     self.guitar_500_route
                         .or(self.guitar_route)

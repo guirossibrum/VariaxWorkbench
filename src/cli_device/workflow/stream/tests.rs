@@ -45,7 +45,11 @@ impl Link for Script<'_> {
     }
 
     fn route_class(&self) -> RouteClass {
-        self.fake.pod_route.unwrap_or(RouteClass::Unspecified)
+        if self.path == Path::PodxtMidi {
+            self.fake.pod_route.unwrap_or(RouteClass::WindowsPodxtUsb)
+        } else {
+            RouteClass::Unspecified
+        }
     }
 
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
@@ -1541,7 +1545,11 @@ fn variax_follow_requires_explicit_draft_consent_before_discovery() {
 
 #[test]
 fn podxt_follow_replays_the_addressed_draft_without_echoing_a_clean_channel() {
-    for route in [RouteClass::LinuxPodxtRawMidi, RouteClass::MacPodxtInterrupt] {
+    for route in [
+        RouteClass::LinuxPodxtRawMidi,
+        RouteClass::MacPodxtInterrupt,
+        RouteClass::WindowsPodxtUsb,
+    ] {
         check_podxt_draft_follow(route, false);
     }
 }

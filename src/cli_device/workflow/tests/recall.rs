@@ -429,7 +429,10 @@ fn closed_channel_policy_sends_no_identity_or_program_requests() {
     assert_eq!(result.unwrap_err().state, State::Refused);
 }
 
-#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(
+    feature = "usb",
+    any(target_os = "linux", target_os = "macos", windows)
+))]
 #[test]
 fn selection_keeps_sent_state_and_uses_no_extra_link_for_skip_or_a_decided_family() {
     use crate::cli_device::startup_backup;
@@ -485,7 +488,10 @@ fn selection_keeps_sent_state_and_uses_no_extra_link_for_skip_or_a_decided_famil
     }
 }
 
-#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(
+    feature = "usb",
+    any(target_os = "linux", target_os = "macos", windows)
+))]
 #[test]
 fn cancelled_recall_does_not_remember_an_explicit_startup_choice() {
     use crate::cli_device::startup_backup;
