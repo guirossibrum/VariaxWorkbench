@@ -147,6 +147,8 @@ impl<P: TimestampPort> Link for SpiderLink<P> {
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
             Err(error) => return Err(format!("Cannot start {model} MIDI input: {error}")),
         }
+        self.assembler = Assembler::default();
+        self.replies.clear();
         port.write(bytes)?;
         // Use the end of the write as a conservative cutoff. A response
         // already arriving during the write is ineligible.
@@ -181,9 +183,7 @@ impl<P: TimestampPort> IdentityLink for SpiderLink<P> {
     }
 
     fn read_buffered(&mut self, output: &mut [u8]) -> Result<BufferedReply, ReadError> {
-        let cutoff = self
-            .sent
-            .ok_or_else(|| ReadError::Transport("MIDI inquiry has not been sent".into()))?;
+        let cutoff = self.sent.unwrap_or_default();
         let port = self.port.as_mut().ok_or(ReadError::Disconnected)?;
         let mut records = [0; 512];
         // Bound work per poll even when unrelated MIDI is arriving continuously.
@@ -195,8 +195,13 @@ impl<P: TimestampPort> IdentityLink for SpiderLink<P> {
                 Ok(0) => return Err(ReadError::Disconnected),
                 Ok(size) => {
                     self.replies.extend(
-                        feed_records(&records[..size], cutoff, &mut self.assembler)
-                            .map_err(ReadError::Transport)?,
+                        feed_records(
+                            &records[..size],
+                            cutoff,
+                            &mut self.assembler,
+                            self.sent.is_none(),
+                        )
+                        .map_err(ReadError::Transport)?,
                     );
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
@@ -243,6 +248,7 @@ fn feed_records(
     bytes: &[u8],
     cutoff: Duration,
     assembler: &mut Assembler,
+    passive: bool,
 ) -> Result<Vec<Vec<u8>>, String> {
     const RECORD: usize = 32;
     let records = bytes.as_chunks::<RECORD>();
@@ -265,8 +271,10 @@ fn feed_records(
             continue;
         }
         for event in assembler.feed(&record[16..16 + length])? {
-            if let Event::Sysex(reply) = event {
-                replies.push(reply);
+            match event {
+                Event::Sysex(reply) => replies.push(reply),
+                Event::Short(reply) if passive => replies.push(reply),
+                Event::Short(_) => {}
             }
         }
     }

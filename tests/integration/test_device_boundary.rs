@@ -93,6 +93,7 @@ fn every_registered_device_command_refuses_native_access_with_full_consent() {
             W::DeviceTryCurrentTone => &["--yes", "--confirm"],
             W::DeviceStringVolume => &["preview", "--current", "--yes", "--confirm"],
             W::DeviceVariaxConnectTest => &["--yes", "--save-report", "connect-test.jsonl"],
+            W::DeviceSpiderDiagnostic => &["--yes", "--save-report", "spider-diagnostic.txt"],
             W::DeviceDownload => &["podxt", "--output", "new.l6t", "--yes"],
             W::DeviceBackup => &["variax", "--output", "backup", "--yes"],
             W::DevicePodxtStage | W::DevicePodxtEdit => {

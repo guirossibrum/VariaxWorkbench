@@ -32,6 +32,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- The Linux Spider V30 owner diagnostic records passive MIDI followed by a single identity inquiry in one new report. Fake transports cover order, skip, stop, reply capture and release. The [switch page](switch-state.md) records availability. Hardware verification of this diagnostic is pending ([#700](https://github.com/guirossibrum/VariaxWorkbench/issues/700)).
+
 - Linux PODxt Live detection waits for ALSA permissions using the same bounded retry as attachment opens. Offline fixtures cover delayed access after power-on, cancellation during the wait and the visible Retry after a permanent denial. The owner's plug-in and power-on check is pending. [#698](https://github.com/guirossibrum/VariaxWorkbench/issues/698)
 
 - The shared Variax writer gives an identified 500/700 a 500 ms quiet interval after a full program upload. Fake clocks cover startup, held edits, preset stores and bank-task playback, including cleanup after cancellation or ambiguous final-chunk delivery. The 300/600 timing is unchanged. The interval remains untested on hardware. [#696](https://github.com/guirossibrum/VariaxWorkbench/issues/696)

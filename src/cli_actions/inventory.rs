@@ -60,6 +60,10 @@ const DESKTOP_METADATA: &[(&str, Coverage)] = &[
         "Variax contributor connection test · read-only identity timing",
         workbench(W::DeviceVariaxConnectTest),
     ),
+    (
+        "Spider V30 owner diagnostic · passive MIDI and identity",
+        workbench(W::DeviceSpiderDiagnostic),
+    ),
     ("Atomic file copy", workbench(W::FileCopy)),
     (
         "ShellAction::OpenFile · Workbench HD preview",
