@@ -167,6 +167,14 @@ impl Attachment {
         Self::verified_or_500(device, |notice| notice.variax_500_string_volume_allowed())
     }
 
+    pub(super) fn write_selected(device: &DeviceTab) -> Option<Self> {
+        Self::verified_or_500(device, |notice| notice.variax_500_write_selected_allowed())
+    }
+
+    pub(super) fn editor_connection(device: &DeviceTab) -> Option<Self> {
+        Self::live_edit(device).or_else(|| Self::write_selected(device))
+    }
+
     fn verified_or_500(
         device: &DeviceTab,
         permits_500: impl FnOnce(variax_workbench::firmware_notice::FirmwareNotice) -> bool,

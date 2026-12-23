@@ -523,6 +523,15 @@ pub fn identify_for_refresh<L: Link>(
     session: &mut Session<L>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<variax::Identified, RefreshError> {
+    identify_for_refresh_checked(session, cancelled, variax::procedures::check_identity)
+}
+
+/// Verify the expected editor attachment using the existing refresh timing.
+pub fn identify_for_refresh_checked<L: Link>(
+    session: &mut Session<L>,
+    cancelled: &dyn Fn() -> bool,
+    check_identity: impl FnOnce(&crate::identity::Identity) -> Result<(), String>,
+) -> Result<variax::Identified, RefreshError> {
     let event = Trace::Preflight.event().reply(Reply::Identity);
     event.record(session, Outcome::Started);
     let identified = match variax::identify_exchange(
@@ -565,7 +574,7 @@ pub fn identify_for_refresh<L: Link>(
     event
         .result(
             session,
-            variax::procedures::check_identity(&identified.identity),
+            check_identity(&identified.identity),
             Reason::UnsupportedIdentity,
         )
         .map_err(|error| RefreshError::Read(format!("Guitar sync identity: {error}")))?;

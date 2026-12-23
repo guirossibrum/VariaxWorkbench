@@ -187,9 +187,17 @@ pub fn prepare_connection_buffer(
     preferences: Option<&Path>,
     metadata: line6_devices::family::variax::PresetMetadata,
 ) -> Result<procedures::Image, String> {
+    prepare_connection_buffer_for(preferences, metadata, 0x0007_0004)
+}
+
+pub fn prepare_connection_buffer_for(
+    preferences: Option<&Path>,
+    metadata: line6_devices::family::variax::PresetMetadata,
+    product_id: u32,
+) -> Result<procedures::Image, String> {
     Action::Refresh.check_gates()?;
     let metadata = crate::PresetMetadata::from_bytes(metadata.raw)?;
-    let model = PresetFile::from_metadata(&metadata, 0x0007_0004, 0x0310_0000)?;
+    let model = PresetFile::from_metadata(&metadata, product_id, 0x0310_0000)?;
     let working = prepare_send(preferences, &model, None)?;
     Ok(*working.program()?.bytes())
 }

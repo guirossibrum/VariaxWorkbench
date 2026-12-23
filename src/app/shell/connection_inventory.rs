@@ -176,7 +176,7 @@ impl Workbench {
             let device = self.connection_inventory.devices.get(key)?;
             (key.family_id == "variax"
                 && self.tabs.is_dismissed(key)
-                && matches!(device.support, DeviceSupport::Verified(_)))
+                && editor_connection_verified(&device.support))
             .then_some((row.attachment, key))
         })
     }
@@ -193,7 +193,7 @@ impl Workbench {
 
     pub(super) fn open_connected_editor(&mut self, key: &DeviceKey) -> Option<super::TabId> {
         let device = self.connection_inventory.devices.get(key)?;
-        if !matches!(device.support, DeviceSupport::Verified(_)) {
+        if !editor_connection_verified(&device.support) {
             return None;
         }
         match self
@@ -337,7 +337,7 @@ impl Workbench {
             };
             let device = entry.device.as_ref().expect("matched device tab");
             let verified = device.connection == Connection::Present
-                && matches!(device.device.support, DeviceSupport::Verified(_));
+                && editor_connection_verified(&device.device.support);
             if let Sync::Running(read) = row.sync {
                 let update = if verified {
                     entry.editor.connection_sync_update()
@@ -598,7 +598,7 @@ impl Workbench {
                 .connection_inventory
                 .devices
                 .get(&item.key)
-                .is_some_and(|device| matches!(device.support, DeviceSupport::Verified(_)));
+                .is_some_and(|device| editor_connection_verified(&device.support));
             current
                 && verified
                 && self.verified_connection_tab(&item.key).is_some()
@@ -659,7 +659,7 @@ impl Workbench {
             let device = entry.device.as_ref()?;
             (device.device.key == *key
                 && device.connection == Connection::Present
-                && matches!(device.device.support, DeviceSupport::Verified(_)))
+                && editor_connection_verified(&device.device.support))
             .then_some(entry.id)
         })
     }
@@ -1258,12 +1258,23 @@ fn row_key(key: &DeviceKey) -> RowKey {
     (key.attachment.path.clone(), key.family_id)
 }
 
+fn editor_connection_verified(support: &DeviceSupport) -> bool {
+    matches!(support, DeviceSupport::Verified(_))
+        || matches!(support, DeviceSupport::UnverifiedGuitarFirmware(notice)
+            if notice.variax_500_write_selected_allowed())
+}
+
 fn verification(device: &DetectedDevice) -> Option<Verification> {
     Some(match device.support {
         DeviceSupport::Verified(_) => Verification::Verified,
         DeviceSupport::Refreshing(_) | DeviceSupport::PresenceUncertain => return None,
         DeviceSupport::IdentityPending => Verification::Checking,
         DeviceSupport::FileEditingOnly => Verification::Unsupported,
+        DeviceSupport::UnverifiedGuitarFirmware(notice)
+            if notice.variax_500_write_selected_allowed() =>
+        {
+            Verification::Verified
+        }
         DeviceSupport::UnverifiedGuitarFirmware(notice) if notice.read_only_profile() => {
             Verification::ReadOnly(notice.message())
         }

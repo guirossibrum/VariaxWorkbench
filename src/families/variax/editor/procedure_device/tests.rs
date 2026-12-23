@@ -952,6 +952,7 @@ fn scoped_sync_standalone_transcript_and_release_match_on_linux_and_windows() {
                 &mut wire,
                 &AtomicBool::new(false),
                 Action::Sync,
+                false,
                 |session| {
                     let report = sync_with_playback(
                         session,
