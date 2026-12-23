@@ -18,6 +18,9 @@ pub(in crate::device_probe) struct Connection {
     paired: Option<(String, u8)>,
     #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
     exact: bool,
+    #[cfg(all(feature = "usb", windows, not(test)))]
+    pub(in crate::device_probe) podxt:
+        Option<line6_devices::transport::usb::podxt_windows::Attachment>,
     lock_recognition: bool,
 }
 
@@ -66,6 +69,40 @@ impl Connection {
         {
             self.standalone = None;
             self.paired = None;
+        }
+        #[cfg(all(feature = "usb", windows, not(test)))]
+        {
+            self.podxt = None;
+            self.standalone = None;
+            if super::super::windows_podxt_check_available() {
+                let found = super::super::hardware_gates::run_if_unlocked(
+                    super::super::Gate::OsDiscovery,
+                    line6_devices::transport::usb::podxt_windows::attachments,
+                )?;
+                let recognition = match found.as_slice() {
+                    [] if crate::windows_usb_available() => None,
+                    [] => Some(Recognition::Absent),
+                    [only] => {
+                        self.podxt = Some(only.clone());
+                        Some(Recognition::Recognised {
+                            device: UsbDevice {
+                                sysfs_name: only.path.clone(),
+                                vendor_id: super::super::PODXT_LIVE_USB.0,
+                                product_id: super::super::PODXT_LIVE_USB.1,
+                                product: Some("PODxt Live".into()),
+                                bcd_device: None,
+                                interfaces: Vec::new(),
+                            },
+                            sound_cards: Vec::new(),
+                        })
+                    }
+                    _ => Some(Recognition::Several(found.len())),
+                };
+                if let Some(recognition) = recognition {
+                    calls.os_reads += 1;
+                    return Ok((recognition, UsbCollector::Windows));
+                }
+            }
         }
         #[cfg(all(feature = "usb", target_os = "windows", not(test)))]
         if crate::windows_usb_available() {
@@ -147,6 +184,10 @@ impl Connection {
         ))]
         if (device.vendor_id, device.product_id) == super::super::VARIAX_USB_INTERFACE {
             return self.standalone.is_some();
+        }
+        #[cfg(all(feature = "usb", windows, not(test)))]
+        if let Some(podxt) = &self.podxt {
+            return podxt.path == device.sysfs_name;
         }
         #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
         if self.exact && self.paired.is_none() {

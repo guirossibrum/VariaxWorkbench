@@ -5,7 +5,6 @@ use crate::outputln;
 use crate::{
     device_probe::{
         Consent, DEFAULT_CONSENT, ProbeBackend, ProbeMode, ProbeSession, Stage, StageStatus,
-        consent_yes_label,
     },
     session_log::{DeviceCheckIntent, Disposition, Operation as Trace},
 };
@@ -106,14 +105,19 @@ fn prompt<B: ProbeBackend>(
                 };
                 writeln!(terminal, "{action}")
             } else {
-                writeln!(terminal, "{}\n{}", stage.action(), stage.risk())
+                writeln!(
+                    terminal,
+                    "{}\n{}",
+                    session.stage_action(stage),
+                    session.stage_risk(stage)
+                )
             }
         })
         .map_err(|error| error.to_string())?;
     write!(
         terminal,
         "{}? [y/N] ",
-        consent_yes_label(session.mode(), stage)
+        session.stage_yes_label(session.mode(), stage)
     )
     .and_then(|()| terminal.flush())
     .map_err(|error| error.to_string())?;
@@ -209,10 +213,16 @@ pub(super) fn run(args: &[std::ffi::OsString], trace: &Trace) -> Result<(), supe
     super::require_native_devices()?;
     use crate::device_probe::{HostRig, LinuxSysfs};
     let rig = HostRig::new(LinuxSysfs::new());
-    #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+    #[cfg(all(
+        feature = "usb",
+        any(target_os = "linux", target_os = "macos", windows)
+    ))]
     let _cancellation = super::native::Cancellation::install()
         .map_err(|error| CommandError::new(error.state.status(), error.detail))?;
-    #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+    #[cfg(all(
+        feature = "usb",
+        any(target_os = "linux", target_os = "macos", windows)
+    ))]
     let rig = rig
         .with_cancellation(&super::native::STOP)
         .with_native_editor_route();
@@ -220,9 +230,15 @@ pub(super) fn run(args: &[std::ffi::OsString], trace: &Trace) -> Result<(), supe
     let rig = rig.with_exact_attachment();
     let mut session = ProbeSession::new(rig);
     let stopping = || {
-        #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+        #[cfg(all(
+            feature = "usb",
+            any(target_os = "linux", target_os = "macos", windows)
+        ))]
         return super::native::STOP.load(std::sync::atomic::Ordering::Relaxed);
-        #[cfg(not(all(feature = "usb", any(target_os = "linux", target_os = "macos"))))]
+        #[cfg(not(all(
+            feature = "usb",
+            any(target_os = "linux", target_os = "macos", windows)
+        )))]
         false
     };
     run_session(
@@ -232,10 +248,14 @@ pub(super) fn run(args: &[std::ffi::OsString], trace: &Trace) -> Result<(), supe
         save_report,
         stopping,
         |rig, stage, input, terminal| {
-            #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+            #[cfg(all(
+                feature = "usb",
+                any(target_os = "linux", target_os = "macos", windows)
+            ))]
             if let Some(root) = crate::session_log::default_data_root()
                 && let Some(attachment) = rig.check_attachment()
-                && let Some(family) = verified_family(stage, attachment.standalone_variax)
+                && let Some(family) =
+                    verified_family(stage, attachment.standalone_variax, rig.podxt_only())
             {
                 use super::{Bridge, Location, startup_backup};
                 use std::io::IsTerminal;
@@ -246,7 +266,7 @@ pub(super) fn run(args: &[std::ffi::OsString], trace: &Trace) -> Result<(), supe
                         path: attachment.path,
                         address: attachment.address,
                         standalone_variax: attachment.standalone_variax,
-                        #[cfg(target_os = "macos")]
+                        #[cfg(any(target_os = "macos", windows))]
                         registry_id: attachment.registry_id,
                     }),
                     detail: None,
@@ -329,10 +349,17 @@ fn run_session<B: ProbeBackend>(
     outcome
 }
 
-#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
-fn verified_family(stage: Stage, standalone: bool) -> Option<super::DeviceFamily> {
+#[cfg(all(
+    feature = "usb",
+    any(target_os = "linux", target_os = "macos", windows)
+))]
+fn verified_family(
+    stage: Stage,
+    standalone: bool,
+    podxt_only: bool,
+) -> Option<super::DeviceFamily> {
     match stage {
-        Stage::Identification => Some(super::DeviceFamily::VariaxWorkbench),
+        Stage::Identification if !podxt_only => Some(super::DeviceFamily::VariaxWorkbench),
         Stage::SettingsRead if !standalone => Some(super::DeviceFamily::PodXt),
         _ => None,
     }

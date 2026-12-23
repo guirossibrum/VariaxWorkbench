@@ -222,7 +222,10 @@ fn simulated_change_check_compares_the_second_read_after_separate_consent() {
     }
 }
 
-#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(
+    feature = "usb",
+    any(target_os = "linux", target_os = "macos", windows)
+))]
 #[test]
 fn guided_check_offers_each_family_only_after_its_verified_stage() {
     for (refuse, expected) in [
@@ -254,7 +257,7 @@ fn guided_check_offers_each_family_only_after_its_verified_stage() {
             &mut Vec::new(),
             || false,
             |rig, stage, _, _| {
-                if let Some(family) = verified_family(stage, false) {
+                if let Some(family) = verified_family(stage, false, false) {
                     assert_eq!(rig.rig.calls().identity_requests, 1);
                     offered.push(family);
                 }
@@ -264,5 +267,10 @@ fn guided_check_offers_each_family_only_after_its_verified_stage() {
         assert_eq!(result.is_ok(), refuse.is_none());
         assert_eq!(offered, expected);
     }
-    assert!(verified_family(Stage::SettingsRead, true).is_none());
+    assert!(verified_family(Stage::SettingsRead, true, false).is_none());
+    assert!(verified_family(Stage::Identification, false, true).is_none());
+    assert_eq!(
+        verified_family(Stage::SettingsRead, false, true),
+        Some(super::super::DeviceFamily::PodXt)
+    );
 }

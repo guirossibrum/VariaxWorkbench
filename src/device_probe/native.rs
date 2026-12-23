@@ -6,3 +6,6 @@ pub(super) use macos::Connection;
 mod metadata;
 #[cfg(not(all(target_os = "macos", feature = "usb", not(test))))]
 pub(super) use metadata::Connection;
+
+#[cfg(all(windows, feature = "usb", not(test)))]
+mod windows;
