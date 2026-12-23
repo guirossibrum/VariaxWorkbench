@@ -88,6 +88,12 @@ worker checks that stable and the project's pinned Rust 1.99.1 compiler
 report the same compiler commit. It records the compiler used in the
 manifest, the ZIP's `BUILD.txt`, and the verification report.
 
+The Windows desktop apps use the Windows Direct3D 12 runtime and system FXC
+shader compiler. DXGI can select the WARP software adapter when no compatible
+hardware adapter is available. The ZIP contains no graphics runtime DLLs.
+Use `scripts/check.sh windows` with the lane's Windows cache for the offline
+Windows GNU release build and all-target Clippy checks.
+
 `release-manifest.json` records the SHA, build number, per-platform build
 and math profiles, targets, checksums, and supported tests. Windows supports UI and file
 operations and Rig Check Practice only. Its verification covers unsigned x64

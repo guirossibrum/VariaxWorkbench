@@ -4,6 +4,11 @@
 //! `rig-check --real` uses the connected rig under the released step approvals.
 //! The person confirms each step.
 
+#![cfg_attr(
+    all(windows, feature = "gui", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 use std::io;
 use std::path::PathBuf;
 use variax_workbench::rig_check::{
@@ -242,6 +247,18 @@ fn window(options: Options) -> std::process::ExitCode {
         }),
     );
     if let Err(error) = result {
+        if let Some(log) = variax_workbench::session_log::current() {
+            log.record_gui_startup_failure(variax_workbench::session_log::Endpoint::RigCheck);
+        }
+        #[cfg(windows)]
+        {
+            let status = variax_workbench::session_log::status();
+            variax_workbench::windows_startup::show_failure(
+                "Rig Check",
+                &error.to_string(),
+                status.as_ref().and_then(|status| status.folder.as_deref()),
+            );
+        }
         eprintln!("Cannot open the window: {error}. Use --text for the terminal version.");
         return std::process::ExitCode::FAILURE;
     }
@@ -249,6 +266,15 @@ fn window(options: Options) -> std::process::ExitCode {
 }
 
 fn main() -> std::process::ExitCode {
+    #[cfg(all(windows, feature = "gui", not(debug_assertions)))]
+    if std::env::args().skip(1).any(|arg| {
+        matches!(
+            arg.as_str(),
+            "--text" | "--catalogue" | "--compare" | "--mockups"
+        )
+    }) {
+        variax_workbench::windows_startup::attach_parent_console();
+    }
     let options = match options() {
         Ok(options) => options,
         Err(usage) => {

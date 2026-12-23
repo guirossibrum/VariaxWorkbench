@@ -625,7 +625,19 @@ impl eframe::App for Workbench {
         self.render(ctx);
     }
 
+    #[cfg(not(windows))]
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.finish_exit();
+    }
+
+    #[cfg(windows)]
+    fn on_exit(&mut self) {
+        self.finish_exit();
+    }
+}
+
+impl Workbench {
+    fn finish_exit(&mut self) {
         self.release_devices_on_exit();
         if self.permit_close
             && let Some(window) = &self.window_preferences
@@ -634,9 +646,7 @@ impl eframe::App for Workbench {
             eprintln!("Could not save window preferences: {error}");
         }
     }
-}
 
-impl Workbench {
     fn device_check_button(
         &mut self,
         ui: &mut egui::Ui,
@@ -2134,6 +2144,13 @@ pub(crate) fn run(title: &str, arguments: impl IntoIterator<Item = String>) -> e
         .collect();
     let arguments = match parse_options(arguments, &default_artwork()) {
         Ok(options) => options,
+        #[cfg(windows)]
+        Err(error) => {
+            return Err(eframe::Error::AppCreation(
+                format!("{error}\n{USAGE}").into(),
+            ));
+        }
+        #[cfg(not(windows))]
         Err(error) => {
             eprintln!("{error}\n{USAGE}");
             std::process::exit(1);

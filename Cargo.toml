@@ -53,7 +53,7 @@ default = ["gui", "usb"]
 portable-math = []
 # Proof profile for #424. It inherits the experimental profile’s device policy.
 pinned-math = ["portable-math", "dep:fpmath"]
-gui = ["dep:eframe", "dep:winit", "dep:image", "dep:rfd", "podxt-table"]
+gui = ["dep:eframe", "dep:wgpu", "dep:winit", "dep:image", "dep:rfd", "podxt-table"]
 podxt-table = []
 # Cargo enables this through the self dev-dependency for every test target.
 test-support = ["line6-devices/test-support"]
@@ -78,11 +78,16 @@ rustix = { version = "=1.1.6", features = ["fs"] }
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
+eframe = { version = "=0.33.3", optional = true, default-features = false, features = ["default_fonts", "wgpu"] }
+wgpu = { version = "=27.0.1", optional = true, default-features = false, features = ["dx12"] }
 # Use the same pinned SDK bindings as the device crate for the OS clock.
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_SystemInformation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Console", "Win32_System_SystemInformation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libloading = { version = "=0.8.9", optional = true }
+
+[target.'cfg(not(windows))'.dependencies]
+eframe = { version = "=0.33.3", optional = true, default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 rfd = { version = "0.18", optional = true }
@@ -96,7 +101,6 @@ shlex = "=2.0.1"
 tempfile = "3"
 rusb = { version = "=0.9.4", path = "third_party/usb/rusb-0.9.4", optional = true }
 line6-devices = { path = "crates/line6-devices", default-features = false }
-eframe = { version = "=0.33.3", optional = true, default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 winit = { version = "=0.30.13", optional = true, default-features = false, features = ["wayland", "x11"] }
 image = { version = "0.25", optional = true, default-features = false, features = ["png"] }
 serde = { version = "1", features = ["derive"] }
