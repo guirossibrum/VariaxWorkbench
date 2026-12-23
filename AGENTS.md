@@ -126,7 +126,7 @@ Agents never run device tools against real hardware or open USB, MIDI or
 audio devices. Use captured data, fake transports and CPU emulation. Tests
 must not enumerate real devices or read real `/proc` or `/sys`.
 
-Live operations use hardware gates G1–G7 in `src/hardware_gates.rs`; there is
+Live operations use hardware gates G1–G3 and G5–G7 in `src/hardware_gates.rs`; there is
 no G8 constant, and firmware install and reset stay outside the product scope
 ([gate notes](docs/hardware-gates.md)). Each
 device path names its gate and goes through `run_if_unlocked`. Per-path
@@ -331,13 +331,16 @@ cards call for them. Identity, checked release and the rig lease still apply.
 The hardware gate structure applies. Releases after 1.0 may
 add features and improvements.
 
-The final objective is one Rust app for guitar editing, POD editing, USB audio
-recording/DAW integration, libraries and device-specific maintenance/update
+The final objective is one Rust app for guitar editing, POD editing, libraries, and
+device-specific maintenance/update
 workflows. Initial rig: Variax 600 + PODxt Live on Linux. Future targets include
 Workbench HD/JTV-69, POD HD500X and additional independently verified models.
 See docs/product-vision.md. Do not assume cross-family format/firmware or audio
-compatibility. Roadmap scope does not authorize hardware access: opening audio
-capture/playback streams also requires separate explicit user authorization.
+compatibility. Devices connect to the operating system for recording in a DAW.
+Under the 2026-12-23 decision ([#702](https://github.com/guirossibrum/VariaxWorkbench/issues/702)),
+“the devices connect to the system and recording is done as such” and the
+“app does not need to be running for recording to work”. Agents never open
+audio devices.
 
 ## Long-term portability — user requirement
 

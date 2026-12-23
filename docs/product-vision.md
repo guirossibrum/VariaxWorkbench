@@ -1,7 +1,7 @@
 # Product objective: one application for the connected guitar rig
 
 The final objective is **one Rust application** for guitar editing, POD editing,
-preset/library management, USB audio recording and device maintenance. The present
+preset/library management and device maintenance. The present
 VariaxWorkbench repository and GUI are the starting point, not a commitment to a
 guitar-only application. This is a target architecture and roadmap, not a claim
 that these features already work.
@@ -34,38 +34,15 @@ Target the user's Variax 600 → VDI → PODxt Live → USB → Linux setup:
 
 - Guitar models, pickups, wiring, tuning and preset libraries.
 - PODxt Live amp/cab/effect controls, presets and librarian functions.
-- USB audio routing, recording into the app and interoperability with external
-  recording software; processed/clean capture and monitoring where supported.
+- Devices connect to the operating system. Record in any DAW with Workbench open or closed.
 - Shared device information, applicable firmware versions, offline image
   inspection, backups and evidence-based recovery/maintenance workflows.
 - A coordinated view of both devices without confusing the guitar and POD
   endpoints, model identities, data formats or firmware images.
 
-Line 6's [GearBox recording guide](https://line6.com/media/support/toneporthelp/GearBox2_OnlineSupport_Recording_Rev03.pdf)
-explicitly describes PODxt Live processing feeding Record Send 1-2 digitally over
-USB (printed page 10), and processed versus unprocessed recording and re-amping
-routing for the PODxt family (printed pages 21–22). The original USB driver
-therefore supported audio use, not only preset/control traffic.
-
-This confirms the historical hardware capability. It does **not** establish
-current Linux capture, playback, VDI-source routing, rates, bit depths, buffering
-or latency. Those must be recovered and validated. Investigate the existing Linux
-audio driver/stack first; the downloaded Windows/macOS drivers are reference
-material and cannot simply be loaded into Linux. Audio and control-interface
-ownership must coexist without reset, unexpected routing changes or interference
-with a DAW. Opening a real recording/playback stream is live hardware access and
-is not authorized in the present phase. The offline GearBox and Linux-driver
-record is [POD USB audio](reference/pod-usb-audio.md).
-
-The offline test recorder in [recording files](guides/recording.md) provides explicit
-input and route selection, integer levels, start/feed/stop/cancel,
-non-overwriting saves, file integrity, and bounded buffers for synthetic and
-file-backed streams. It does not open a live stream. Monitoring, processed/clean,
-and re-amping behavior on a connected device remain unrecovered.
-
 ## Shared application, independent device implementations
 
-Provide common Guitar, POD, Recording, Library and Maintenance workflows with a
+Provide common Guitar, POD, Library and Maintenance workflows with a
 shared device/session and capability registry. Each backend declares what it can
 actually do, with exact supported model/firmware/transport combinations.
 
@@ -75,12 +52,11 @@ shared screen must never imply preset interchangeability, firmware compatibility
 or identical audio behavior. Unsupported operations should be explicit, with no
 automatic fallback to another model or unsafe generic device operation.
 
-Keep the source-level gate mechanism. G1–G7 are open. Checked recall and
+Keep the source-level gate mechanism. G1–G3 and G5–G7 are open. Checked recall and
 linked recall remain disabled. Firmware installation is out of scope and has
 no G8 constant. Device discovery,
-control, recording/playback and maintenance need independent operation policies
-and simulation coverage. Firmware availability must not trigger an update;
-entering a recording page must not open a stream automatically.
+control and maintenance need independent operation policies
+and simulation coverage. Firmware availability must not trigger an update.
 
 ## Platform and device boundaries
 
@@ -142,9 +118,8 @@ The README summarizes current capabilities. The [status ledger](status.md)
 records verified work, and the [roadmap](roadmap.md) records pending features
 and unavailable behavior.
 
-All current tests remain offline, with equipment disconnected. Recording, playback,
-POD edits and firmware updates share the same risk boundary as guitar control.
-Full device/audio emulation and successful offline tests cannot guarantee safety
+All current tests remain offline, with equipment disconnected.
+Device emulation and successful offline tests cannot guarantee safety
 on real equipment; any later connection or operation requires separate explicit
 authorization after the relevant evidence, backups and recovery prerequisites.
 

@@ -1,8 +1,5 @@
-use super::super::tests::{
-    app, click_prompt, prepare_quit_take, prompt_frame, recording_frame, recording_frame_tall,
-};
+use super::super::tests::{app, click_prompt, prompt_frame, workbench_frame, workbench_frame_tall};
 use super::*;
-use variax_workbench::recording::ClockSelection;
 
 fn prepared_tone_bytes(bytes: &[u8]) -> Vec<u8> {
     pod_preset::PodTone::import_editor_tone(bytes.to_vec())
@@ -100,13 +97,13 @@ fn assert_close_log((_dir, log, guard): CloseLog, private: &[&str], expected: &[
 }
 
 fn click_pod(context: &egui::Context, app: &mut Workbench, id: &'static str) {
-    recording_frame(context, app, vec![]);
+    workbench_frame(context, app, vec![]);
     let pos = match id {
         "open-pod" => app.tab_buttons["podxt"].center(),
         "show-variax" => app.tab_buttons["variax"].center(),
         _ => app.podxt().pod_buttons[id].center(),
     };
-    recording_frame(
+    workbench_frame(
         context,
         app,
         vec![
@@ -119,7 +116,7 @@ fn click_pod(context: &egui::Context, app: &mut Workbench, id: &'static str) {
             },
         ],
     );
-    recording_frame(
+    workbench_frame(
         context,
         app,
         vec![egui::Event::PointerButton {
@@ -181,7 +178,7 @@ fn file_stage_html_exports_the_active_draft_through_the_typed_picker() {
         locker::tests::label_position(&frame, "File actions"),
     );
     click_pod(&ctx, &mut app, "export-file-tone-list");
-    recording_frame(&ctx, &mut app, vec![]);
+    workbench_frame(&ctx, &mut app, vec![]);
 
     let html = fs::read_to_string(output).unwrap();
     assert!(html.contains(
@@ -205,9 +202,9 @@ fn click_pod_model_enable(
     app: &mut Workbench,
     control: pod_preset::PodModelEnable,
 ) {
-    recording_frame(context, app, vec![]);
+    workbench_frame(context, app, vec![]);
     let pos = app.podxt().pod_model_enable_checks[&control].center();
-    recording_frame(
+    workbench_frame(
         context,
         app,
         vec![
@@ -220,7 +217,7 @@ fn click_pod_model_enable(
             },
         ],
     );
-    recording_frame(
+    workbench_frame(
         context,
         app,
         vec![egui::Event::PointerButton {
@@ -233,15 +230,15 @@ fn click_pod_model_enable(
 }
 
 fn open_pod_model_enable_menu(context: &egui::Context, app: &mut Workbench) {
-    recording_frame(context, app, vec![]);
+    workbench_frame(context, app, vec![]);
     click_pod_model_enable_menu(context, app);
-    recording_frame(context, app, vec![]);
+    workbench_frame(context, app, vec![]);
 }
 
 fn click_pod_model_enable_menu(context: &egui::Context, app: &mut Workbench) {
-    recording_frame(context, app, vec![]);
+    workbench_frame(context, app, vec![]);
     let pos = app.podxt().pod_model_enable_menu.unwrap().center();
-    recording_frame(
+    workbench_frame(
         context,
         app,
         vec![
@@ -254,7 +251,7 @@ fn click_pod_model_enable_menu(context: &egui::Context, app: &mut Workbench) {
             },
         ],
     );
-    recording_frame(
+    workbench_frame(
         context,
         app,
         vec![egui::Event::PointerButton {
@@ -540,7 +537,7 @@ fn pod_model_enable_gui_clicks_direct_tone_and_bundle_and_disables_noncanonical_
     app.podxt_mut().pod_library.import_bytes(amp_tone).unwrap();
     app.podxt_mut().pod_selected = Some(0);
     app.select_test_editor::<PodxtEditor>();
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     open_pod_model_enable_menu(&context, &mut app);
     assert!(
         app.podxt()
@@ -587,7 +584,7 @@ fn pod_model_enable_gui_clicks_direct_tone_and_bundle_and_disables_noncanonical_
         .import_bytes(short_minfo)
         .unwrap();
     app.podxt_mut().pod_selected = Some(0);
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     open_pod_model_enable_menu(&context, &mut app);
     assert!(
         !app.podxt()
@@ -628,7 +625,7 @@ fn pod_model_enable_gui_clicks_direct_tone_and_bundle_and_disables_noncanonical_
         .import_bytes(noncanonical.clone())
         .unwrap();
     app.podxt_mut().pod_selected = Some(0);
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     open_pod_model_enable_menu(&context, &mut app);
     assert!(
         !app.podxt()
@@ -647,7 +644,7 @@ fn pod_model_enable_gui_clicks_direct_tone_and_bundle_and_disables_noncanonical_
         .load_pod_bundle_bytes(sample_pod_bundle(std::slice::from_ref(&eq_tone)))
         .unwrap();
     app.select_test_editor::<PodxtEditor>();
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     open_pod_model_enable_menu(&context, &mut app);
     assert!(
         app.podxt()
@@ -854,7 +851,7 @@ fn sample_delay_association_pod_tone_with_bits(model_id: u32, value_bits: u32) -
 }
 
 fn click_pod_at(context: &egui::Context, app: &mut Workbench, pos: Pos2) {
-    recording_frame(
+    workbench_frame(
         context,
         app,
         vec![
@@ -867,7 +864,7 @@ fn click_pod_at(context: &egui::Context, app: &mut Workbench, pos: Pos2) {
             },
         ],
     );
-    recording_frame(
+    workbench_frame(
         context,
         app,
         vec![egui::Event::PointerButton {
@@ -880,16 +877,16 @@ fn click_pod_at(context: &egui::Context, app: &mut Workbench, pos: Pos2) {
 }
 
 fn choose_cab_popup(context: &egui::Context, app: &mut Workbench, model_id: u32) {
-    recording_frame(context, app, vec![]);
+    workbench_frame(context, app, vec![]);
     let combo = app
         .podxt()
         .pod_cab_combo
         .expect("CAB choice combo is rendered");
     click_pod_at(context, app, combo.center());
-    recording_frame(context, app, vec![]);
+    workbench_frame(context, app, vec![]);
     let option = app.podxt().pod_cab_options[&model_id].center();
     click_pod_at(context, app, option);
-    recording_frame(context, app, vec![]);
+    workbench_frame(context, app, vec![]);
 }
 
 #[test]
@@ -909,7 +906,7 @@ fn cab_popup_choice_persists_until_apply_and_isolated_per_tone() {
         .unwrap();
     app.podxt_mut().pod_selected = Some(0);
 
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     choose_cab_popup(&context, &mut app, 0x0102_0002);
     assert_eq!(app.podxt().pod_library.tone(0).unwrap().as_bytes(), first);
     assert!(!app.podxt().pod_library.is_dirty(0));
@@ -920,7 +917,7 @@ fn cab_popup_choice_persists_until_apply_and_isolated_per_tone() {
             pod_preset::PodCabModelChoice::try_from(0x0102_0002).unwrap()
         ))
     );
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert_eq!(
         app.podxt().pod_cab_pending.unwrap().1.model_id(),
         0x0102_0002
@@ -938,10 +935,10 @@ fn cab_popup_choice_persists_until_apply_and_isolated_per_tone() {
         app.podxt().pod_cab_pending.unwrap().1.model_id(),
         0x0102_0003
     );
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     let second_row = app.podxt().pod_rows[&1].center();
     click_pod_at(&context, &mut app, second_row);
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert_eq!(app.podxt().pod_selected, Some(1));
     assert_eq!(app.podxt().pod_cab_pending.unwrap().0, 1);
     assert_eq!(
@@ -966,7 +963,7 @@ fn l6pa_cab_mic_controls_render_and_apply_only_after_explicit_choice() {
         .import_bytes(original.clone())
         .unwrap();
     app.podxt_mut().pod_selected = Some(0);
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert!(app.podxt().pod_cab_combo.is_some());
     choose_cab_popup(&context, &mut app, 0x0102_0002);
     assert_eq!(
@@ -1017,7 +1014,7 @@ fn l6pa_cab_edit_saves_reopens_and_stale_stages_do_not_cross_tones() {
         .import_bytes(sibling.clone())
         .unwrap();
     app.podxt_mut().pod_selected = Some(0);
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
 
     choose_cab_popup(&context, &mut app, 0x0102_0002);
     assert_eq!(
@@ -1048,7 +1045,7 @@ fn l6pa_cab_edit_saves_reopens_and_stale_stages_do_not_cross_tones() {
     let staged = app.podxt().pod_cab_pending;
     let sibling_row = app.podxt().pod_rows[&1].center();
     click_pod_at(&context, &mut app, sibling_row);
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert_eq!(app.podxt().pod_selected, Some(1));
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().cab_edit_model_id(),
@@ -1068,12 +1065,12 @@ fn synthetic_amp_and_effects_tone_applies_and_reopens_edits() {
         style.spacing.slider_width = 220.0;
     });
     app.select_test_editor::<PodxtEditor>();
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert!(app.podxt().pod_buttons.contains_key("load-pod"));
 
     app.podxt_mut()
         .import_pod_document(sample_amp_effects_tone(b"L6PA"));
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert_eq!(app.podxt().pod_selected, Some(0));
     assert!(app.podxt().pod_bundle.is_none());
     assert_eq!(
@@ -1166,13 +1163,13 @@ fn synthetic_stompbox_collection_saves_the_changed_model() {
     let (context, mut app) = app();
     context.style_mut(|style| style.animation_time = 0.0);
     app.select_test_editor::<PodxtEditor>();
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert!(app.podxt().pod_buttons.contains_key("load-pod"));
 
     let tone = sample_stomp_model_tone(0x0205_0006);
     app.podxt_mut()
         .import_pod_document(sample_pod_bundle(&[tone]));
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert_eq!(app.podxt().pod_selected, Some(0));
     assert!(app.podxt().pod_bundle.is_some());
     assert_eq!(
@@ -1286,7 +1283,7 @@ fn pod_tab_navigates_banks_channels_and_preserves_block_edits() {
         .load_pod_bundle_bytes(fixed_pod_banks(&[bank_one, bank_two]))
         .unwrap();
     app.select_test_editor::<PodxtEditor>();
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert!(app.podxt().pod_buttons.contains_key("pod-channel-a"));
     assert!(app.podxt().pod_buttons.contains_key("pod-channel-d"));
     assert!(app.podxt().pod_visible.contains("Fetch needs gate G5"));
@@ -1457,7 +1454,7 @@ fn pod_tab_navigates_banks_channels_and_preserves_block_edits() {
         original_e
     );
 
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert!(
         app.podxt()
             .pod_visible
@@ -1557,10 +1554,10 @@ fn pod_tab_browses_thirty_two_banks_and_a_short_bank() {
     let (context, mut app) = app();
     context.style_mut(|style| style.animation_time = 0.0);
     app.select_test_editor::<PodxtEditor>();
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     app.podxt_mut()
         .import_pod_document(sample_amp_effects_tone(b"L6PA"));
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     click_pod(&context, &mut app, "pod-channel-b");
     assert_eq!(app.podxt().pod_selected, Some(0));
     click_pod(&context, &mut app, "pod-channel-d");
@@ -1575,10 +1572,10 @@ fn pod_tab_browses_thirty_two_banks_and_a_short_bank() {
         .load_pod_bundle_bytes(fixed_pod_banks(&banks))
         .unwrap();
     assert_eq!(app.podxt().pod_bundle.as_ref().unwrap().bank_count(), 32);
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     for bank in 0..32 {
         app.podxt_mut().show_pod_channel(bank, 3);
-        recording_frame(&context, &mut app, vec![]);
+        workbench_frame(&context, &mut app, vec![]);
         assert_eq!(app.podxt().pod_bank, bank);
         assert_eq!(app.podxt().pod_selected, Some(bank * 4 + 3));
         assert!(app.podxt().pod_buttons.contains_key("pod-channel-a"));
@@ -1600,13 +1597,13 @@ fn pod_tab_browses_thirty_two_banks_and_a_short_bank() {
             assert_eq!(bundle.preset_count(bank), Some(4));
         }
         app.select_test_editor::<PodxtEditor>();
-        recording_frame(&context, &mut app, vec![]);
+        workbench_frame(&context, &mut app, vec![]);
         click_pod(&context, &mut app, "pod-bank-up");
         click_pod(&context, &mut app, "pod-channel-d");
         assert_eq!(app.podxt().pod_bank, 1);
         assert_eq!(app.podxt().pod_selected, Some(7));
         app.podxt_mut().show_pod_channel(31, 0);
-        recording_frame(&context, &mut app, vec![]);
+        workbench_frame(&context, &mut app, vec![]);
         assert_eq!(app.podxt().pod_bank, 31);
         assert_eq!(
             app.podxt().pod_bundle.as_ref().unwrap().preset_count(31),
@@ -1633,7 +1630,7 @@ fn l6pa_cab_stage_replacement_and_save_quit_failures_use_real_gui_paths() {
         .import_bytes(original.clone())
         .unwrap();
     app.podxt_mut().pod_selected = Some(0);
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
 
     choose_cab_popup(&context, &mut app, 0x0102_0002);
     assert_eq!(
@@ -1671,7 +1668,7 @@ fn l6pa_cab_stage_replacement_and_save_quit_failures_use_real_gui_paths() {
     );
     assert!(!app.podxt().pod_dirty());
 
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     choose_cab_popup(&context, &mut app, 0x0102_0003);
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
@@ -1766,7 +1763,7 @@ fn cab_mic_gui_apply_collision_save_reopen_revert_and_quit_cancel() {
     let original = sample_cab_mic_pod_tone(0x0102_0000, 1);
     app.podxt_mut().pod_library.import_bytes(original).unwrap();
     app.podxt_mut().pod_selected = Some(0);
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
 
     choose_cab_popup(&context, &mut app, 0x0102_0002);
     assert_eq!(
@@ -1817,7 +1814,7 @@ fn cab_mic_gui_apply_collision_save_reopen_revert_and_quit_cancel() {
     app.podxt_mut().pod_library.revert_unsaved(0).unwrap();
     app.podxt_mut().refresh_selected_pod_name();
     assert_eq!(app.podxt().pod_cab_pending, None);
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert_eq!(
         app.podxt().pod_cab_pending.unwrap().1.model_id(),
         0x0102_0002
@@ -1850,10 +1847,10 @@ fn select_delay_heads_choice(
     app: &mut Workbench,
     choice: pod_preset::DelayHeadsSelection,
 ) {
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
     let choice_rect = app.podxt().pod_delay_heads_choices[&choice];
     click_pod_at_tall(context, app, choice_rect.center());
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
 }
 
 fn select_delay_bits_choice(
@@ -1861,10 +1858,10 @@ fn select_delay_bits_choice(
     app: &mut Workbench,
     choice: pod_preset::DelayBitsSelection,
 ) {
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
     let choice_rect = app.podxt().pod_delay_bits_choices[&choice];
     click_pod_at_tall(context, app, choice_rect.center());
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
 }
 
 fn select_stomp_wave_choice(
@@ -1872,10 +1869,10 @@ fn select_stomp_wave_choice(
     app: &mut Workbench,
     choice: pod_preset::StompWaveSelection,
 ) {
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
     let choice_rect = app.podxt().pod_stomp_wave_choices[&choice];
     click_pod_at_tall(context, app, choice_rect.center());
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
 }
 
 fn stage_stomp_harmony1_choice(
@@ -1883,10 +1880,10 @@ fn stage_stomp_harmony1_choice(
     app: &mut Workbench,
     choice: pod_preset::StompHarmony1M335Selection,
 ) {
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
     let rect = app.podxt().pod_harmony1_choices[&choice];
     click_pod_at_tall(context, app, rect.center());
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
 }
 
 fn stage_delay_note_choice(
@@ -1894,80 +1891,80 @@ fn stage_delay_note_choice(
     app: &mut Workbench,
     choice: pod_preset::DelayNoteChoice,
 ) {
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
     let option = app.podxt().pod_delay_note_options[&choice];
     click_pod_at_tall(context, app, option.center());
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
 }
 
 fn choose_delay_model_popup(context: &egui::Context, app: &mut Workbench, model_id: u32) {
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
     let combo = app
         .podxt()
         .pod_delay_model_combo
         .expect("Delay model selector is rendered");
     click_pod_at_tall(context, app, combo.center());
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
     let option = app.podxt().pod_delay_model_options[&model_id];
     click_pod_at_tall(context, app, option.center());
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
 }
 
 fn choose_mod_model_popup(context: &egui::Context, app: &mut Workbench, model_id: u32) {
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
     let combo = app
         .podxt()
         .pod_mod_model_combo
         .expect("Mod model selector is rendered");
     click_pod_at_tall(context, app, combo.center());
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
     let option = app.podxt().pod_mod_model_options[&model_id];
     click_pod_at_tall(context, app, option.center());
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
 }
 
 fn choose_stomp_model_popup(context: &egui::Context, app: &mut Workbench, model_id: u32) {
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
     let combo = app
         .podxt()
         .pod_stomp_model_combo
         .expect("Stomp model selector is rendered");
     click_pod_at_tall(context, app, combo.center());
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
     let option = app.podxt().pod_stomp_model_options[&model_id];
     click_pod_at_tall(context, app, option.center());
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
 }
 
 fn choose_reverb_model_popup(context: &egui::Context, app: &mut Workbench, model_id: u32) {
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
     let combo = app
         .podxt()
         .pod_reverb_model_combo
         .expect("Reverb model selector is rendered");
     click_pod_at_tall(context, app, combo.center());
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
     let option = app.podxt().pod_reverb_model_options[&model_id];
     click_pod_at_tall(context, app, option.center());
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
 }
 
 fn choose_amp_model_popup(context: &egui::Context, app: &mut Workbench, model_id: u32) {
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
     let combo = app
         .podxt()
         .pod_amp_model_combo
         .expect("AMP model selector is rendered");
     click_pod_at_tall(context, app, combo.center());
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
     assert_eq!(app.podxt().pod_amp_model_options.len(), 43);
     let option = app.podxt().pod_amp_model_options[&model_id];
     click_pod_at_tall(context, app, option.center());
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
 }
 
 fn click_pod_button_tall(context: &egui::Context, app: &mut Workbench, id: &'static str) {
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
     let position = app.podxt().pod_buttons[id].center();
     click_pod_at_tall(context, app, position);
 }
@@ -1977,21 +1974,21 @@ fn stage_mod_note_choice(
     app: &mut Workbench,
     choice: pod_preset::ModNoteChoice,
 ) {
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
     let option = app.podxt().pod_mod_note_options[&choice];
     click_pod_at_tall(context, app, option.center());
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
 }
 
 fn drag_delay_time_slider(context: &egui::Context, app: &mut Workbench, fraction: f32) {
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
     let rect = app
         .podxt()
         .pod_delay_time_slider
         .expect("visible Delay TIME slider");
     let start = Pos2::new(rect.center().x, rect.center().y);
     let end = Pos2::new(rect.left() + rect.width() * fraction, rect.center().y);
-    recording_frame_tall(
+    workbench_frame_tall(
         context,
         app,
         vec![
@@ -2004,8 +2001,8 @@ fn drag_delay_time_slider(context: &egui::Context, app: &mut Workbench, fraction
             },
         ],
     );
-    recording_frame_tall(context, app, vec![egui::Event::PointerMoved(end)]);
-    recording_frame_tall(
+    workbench_frame_tall(context, app, vec![egui::Event::PointerMoved(end)]);
+    workbench_frame_tall(
         context,
         app,
         vec![egui::Event::PointerButton {
@@ -2018,14 +2015,14 @@ fn drag_delay_time_slider(context: &egui::Context, app: &mut Workbench, fraction
 }
 
 fn drag_mod_speed_slider(context: &egui::Context, app: &mut Workbench, fraction: f32) {
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
     let rect = app
         .podxt()
         .pod_mod_speed_slider
         .expect("visible Mod SPEED slider");
     let start = Pos2::new(rect.center().x, rect.center().y);
     let end = Pos2::new(rect.left() + rect.width() * fraction, rect.center().y);
-    recording_frame_tall(
+    workbench_frame_tall(
         context,
         app,
         vec![
@@ -2038,8 +2035,8 @@ fn drag_mod_speed_slider(context: &egui::Context, app: &mut Workbench, fraction:
             },
         ],
     );
-    recording_frame_tall(context, app, vec![egui::Event::PointerMoved(end)]);
-    recording_frame_tall(
+    workbench_frame_tall(context, app, vec![egui::Event::PointerMoved(end)]);
+    workbench_frame_tall(
         context,
         app,
         vec![egui::Event::PointerButton {
@@ -2056,14 +2053,14 @@ fn stage_stomp_harmony2_choice(
     app: &mut Workbench,
     choice: pod_preset::StompHarmony1457Selection,
 ) {
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
     let rect = app.podxt().pod_harmony2_choices[&choice];
     click_pod_at_tall(context, app, rect.center());
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
 }
 
 fn click_pod_at_tall(context: &egui::Context, app: &mut Workbench, pos: Pos2) {
-    recording_frame_tall(
+    workbench_frame_tall(
         context,
         app,
         vec![
@@ -2076,7 +2073,7 @@ fn click_pod_at_tall(context: &egui::Context, app: &mut Workbench, pos: Pos2) {
             },
         ],
     );
-    recording_frame_tall(
+    workbench_frame_tall(
         context,
         app,
         vec![egui::Event::PointerButton {
@@ -2089,14 +2086,14 @@ fn click_pod_at_tall(context: &egui::Context, app: &mut Workbench, pos: Pos2) {
 }
 
 fn drag_pod_drive_slider(context: &egui::Context, app: &mut Workbench) {
-    recording_frame(context, app, vec![]);
+    workbench_frame(context, app, vec![]);
     let rect = app
         .podxt()
         .pod_drive_slider
         .expect("visible Amp Drive slider");
     let start = Pos2::new(rect.left() + rect.width() * 0.45, rect.center().y);
     let end = Pos2::new(rect.left() + rect.width() * 0.78, rect.center().y);
-    recording_frame(
+    workbench_frame(
         context,
         app,
         vec![
@@ -2109,8 +2106,8 @@ fn drag_pod_drive_slider(context: &egui::Context, app: &mut Workbench) {
             },
         ],
     );
-    recording_frame(context, app, vec![egui::Event::PointerMoved(end)]);
-    recording_frame(
+    workbench_frame(context, app, vec![egui::Event::PointerMoved(end)]);
+    workbench_frame(
         context,
         app,
         vec![egui::Event::PointerButton {
@@ -2123,14 +2120,14 @@ fn drag_pod_drive_slider(context: &egui::Context, app: &mut Workbench) {
 }
 
 fn drag_pod_drive_slider_tall(context: &egui::Context, app: &mut Workbench) {
-    recording_frame_tall(context, app, vec![]);
+    workbench_frame_tall(context, app, vec![]);
     let rect = app
         .podxt()
         .pod_drive_slider
         .expect("visible Amp Drive slider");
     let start = Pos2::new(rect.left() + rect.width() * 0.45, rect.center().y);
     let end = Pos2::new(rect.left() + rect.width() * 0.78, rect.center().y);
-    recording_frame_tall(
+    workbench_frame_tall(
         context,
         app,
         vec![
@@ -2143,8 +2140,8 @@ fn drag_pod_drive_slider_tall(context: &egui::Context, app: &mut Workbench) {
             },
         ],
     );
-    recording_frame_tall(context, app, vec![egui::Event::PointerMoved(end)]);
-    recording_frame_tall(
+    workbench_frame_tall(context, app, vec![egui::Event::PointerMoved(end)]);
+    workbench_frame_tall(
         context,
         app,
         vec![egui::Event::PointerButton {
@@ -2161,11 +2158,11 @@ fn drag_pod_stomp_slider(
     app: &mut Workbench,
     control: pod_preset::StompControl,
 ) {
-    recording_frame(context, app, vec![]);
+    workbench_frame(context, app, vec![]);
     let rect = app.podxt().pod_stomp_sliders[&control];
     let start = Pos2::new(rect.left() + rect.width() * 0.35, rect.center().y);
     let end = Pos2::new(rect.left() + rect.width() * 0.73, rect.center().y);
-    recording_frame(
+    workbench_frame(
         context,
         app,
         vec![
@@ -2178,8 +2175,8 @@ fn drag_pod_stomp_slider(
             },
         ],
     );
-    recording_frame(context, app, vec![egui::Event::PointerMoved(end)]);
-    recording_frame(
+    workbench_frame(context, app, vec![egui::Event::PointerMoved(end)]);
+    workbench_frame(
         context,
         app,
         vec![egui::Event::PointerButton {
@@ -2196,11 +2193,11 @@ fn drag_pod_whammy_slider(
     app: &mut Workbench,
     control: pod_preset::StompWhammyKnob,
 ) {
-    recording_frame(context, app, vec![]);
+    workbench_frame(context, app, vec![]);
     let rect = app.podxt().pod_whammy_knob_sliders[&control];
     let start = Pos2::new(rect.left() + rect.width() * 0.35, rect.center().y);
     let end = Pos2::new(rect.left() + rect.width() * 0.73, rect.center().y);
-    recording_frame(
+    workbench_frame(
         context,
         app,
         vec![
@@ -2213,8 +2210,8 @@ fn drag_pod_whammy_slider(
             },
         ],
     );
-    recording_frame(context, app, vec![egui::Event::PointerMoved(end)]);
-    recording_frame(
+    workbench_frame(context, app, vec![egui::Event::PointerMoved(end)]);
+    workbench_frame(
         context,
         app,
         vec![egui::Event::PointerButton {
@@ -2231,11 +2228,11 @@ fn drag_pod_eq_frequency_slider(
     app: &mut Workbench,
     band: pod_preset::PodxtEqBand,
 ) {
-    recording_frame(context, app, vec![]);
+    workbench_frame(context, app, vec![]);
     let rect = app.podxt().pod_eq_frequency_sliders[&band];
     let start = Pos2::new(rect.left() + rect.width() * 0.35, rect.center().y);
     let end = Pos2::new(rect.left() + rect.width() * 0.17, rect.center().y);
-    recording_frame(
+    workbench_frame(
         context,
         app,
         vec![
@@ -2248,8 +2245,8 @@ fn drag_pod_eq_frequency_slider(
             },
         ],
     );
-    recording_frame(context, app, vec![egui::Event::PointerMoved(end)]);
-    recording_frame(
+    workbench_frame(context, app, vec![egui::Event::PointerMoved(end)]);
+    workbench_frame(
         context,
         app,
         vec![egui::Event::PointerButton {
@@ -2266,11 +2263,11 @@ fn drag_pod_eq_gain_slider(
     app: &mut Workbench,
     band: pod_preset::PodxtEqBand,
 ) {
-    recording_frame(context, app, vec![]);
+    workbench_frame(context, app, vec![]);
     let rect = app.podxt().pod_eq_gain_sliders[&band];
     let start = Pos2::new(rect.left() + rect.width() * 0.35, rect.center().y);
     let end = Pos2::new(rect.left() + rect.width() * 0.17, rect.center().y);
-    recording_frame(
+    workbench_frame(
         context,
         app,
         vec![
@@ -2283,8 +2280,8 @@ fn drag_pod_eq_gain_slider(
             },
         ],
     );
-    recording_frame(context, app, vec![egui::Event::PointerMoved(end)]);
-    recording_frame(
+    workbench_frame(context, app, vec![egui::Event::PointerMoved(end)]);
+    workbench_frame(
         context,
         app,
         vec![egui::Event::PointerButton {
@@ -2301,11 +2298,11 @@ fn drag_pod_mod_slider(
     app: &mut Workbench,
     control: pod_preset::ModControl,
 ) {
-    recording_frame(context, app, vec![]);
+    workbench_frame(context, app, vec![]);
     let rect = app.podxt().pod_mod_sliders[&control];
     let start = Pos2::new(rect.left() + rect.width() * 0.35, rect.center().y);
     let end = Pos2::new(rect.left() + rect.width() * 0.73, rect.center().y);
-    recording_frame(
+    workbench_frame(
         context,
         app,
         vec![
@@ -2318,8 +2315,8 @@ fn drag_pod_mod_slider(
             },
         ],
     );
-    recording_frame(context, app, vec![egui::Event::PointerMoved(end)]);
-    recording_frame(
+    workbench_frame(context, app, vec![egui::Event::PointerMoved(end)]);
+    workbench_frame(
         context,
         app,
         vec![egui::Event::PointerButton {
@@ -2336,11 +2333,11 @@ fn drag_pod_reverb_slider(
     app: &mut Workbench,
     control: pod_preset::ReverbControl,
 ) {
-    recording_frame(context, app, vec![]);
+    workbench_frame(context, app, vec![]);
     let rect = app.podxt().pod_reverb_sliders[&control];
     let start = Pos2::new(rect.left() + rect.width() * 0.35, rect.center().y);
     let end = Pos2::new(rect.left() + rect.width() * 0.73, rect.center().y);
-    recording_frame(
+    workbench_frame(
         context,
         app,
         vec![
@@ -2353,8 +2350,8 @@ fn drag_pod_reverb_slider(
             },
         ],
     );
-    recording_frame(context, app, vec![egui::Event::PointerMoved(end)]);
-    recording_frame(
+    workbench_frame(context, app, vec![egui::Event::PointerMoved(end)]);
+    workbench_frame(
         context,
         app,
         vec![egui::Event::PointerButton {
@@ -2371,11 +2368,11 @@ fn drag_pod_delay_slider(
     app: &mut Workbench,
     control: pod_preset::DelayControl,
 ) {
-    recording_frame(context, app, vec![]);
+    workbench_frame(context, app, vec![]);
     let rect = app.podxt().pod_delay_sliders[&control];
     let start = Pos2::new(rect.left() + rect.width() * 0.35, rect.center().y);
     let end = Pos2::new(rect.left() + rect.width() * 0.73, rect.center().y);
-    recording_frame(
+    workbench_frame(
         context,
         app,
         vec![
@@ -2388,8 +2385,8 @@ fn drag_pod_delay_slider(
             },
         ],
     );
-    recording_frame(context, app, vec![egui::Event::PointerMoved(end)]);
-    recording_frame(
+    workbench_frame(context, app, vec![egui::Event::PointerMoved(end)]);
+    workbench_frame(
         context,
         app,
         vec![egui::Event::PointerButton {
@@ -2439,7 +2436,7 @@ fn offline_pod_tone_window_does_not_open_a_device_or_edit_the_guitar() {
         ..Default::default()
     });
     click_pod(&context, &mut app, "load-pod");
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert!(app.podxt().pod_visible.contains("L6AS"));
     assert!(app.podxt().pod_visible.contains("11110002"));
     assert!(app.podxt().pod_visible.contains("22220003"));
@@ -2494,7 +2491,7 @@ fn pod_amp_model_apply_preserves_save_revert_and_quit_guards() {
         .import_bytes(original.clone())
         .unwrap();
     app.podxt_mut().pod_selected = Some(0);
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert!(app.podxt().pod_drive_slider.is_some());
 
     let no_amp = pod_preset::PodAmpModelChoice::NoAmp;
@@ -2598,7 +2595,7 @@ fn pod_amp_combo_stages_all_choices_and_applies_from_pack_gated_current_id() {
         .import_bytes(original.clone())
         .unwrap();
     app.podxt_mut().pod_selected = Some(0);
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     assert!(!app.podxt().pod_library.is_dirty(0));
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().amp_model_id(),
@@ -2617,7 +2614,7 @@ fn pod_amp_combo_stages_all_choices_and_applies_from_pack_gated_current_id() {
     );
     assert!(!app.podxt().pod_library.is_dirty(0));
     click_pod_button_tall(&context, &mut app, "pod-amp-model-apply");
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
 
     let changed = app.podxt().pod_library.tone(0).unwrap();
     assert_eq!(changed.amp_model_id(), Some(0x0002_002e));
@@ -2665,10 +2662,10 @@ fn pod_amp_first_choice_is_reachable_from_every_pack_gated_current_id() {
         original[amp..amp + 4].copy_from_slice(&current_id.to_be_bytes());
         app.podxt_mut().pod_library.import_bytes(original).unwrap();
         app.podxt_mut().pod_selected = Some(0);
-        recording_frame_tall(&context, &mut app, vec![]);
+        workbench_frame_tall(&context, &mut app, vec![]);
         choose_amp_model_popup(&context, &mut app, 0x0002_0000);
         click_pod_button_tall(&context, &mut app, "pod-amp-model-apply");
-        recording_frame_tall(&context, &mut app, vec![]);
+        workbench_frame_tall(&context, &mut app, vec![]);
         assert_eq!(
             app.podxt().pod_library.tone(0).unwrap().amp_model_id(),
             Some(0x0002_0000),
@@ -2706,7 +2703,7 @@ fn pod_amp_failed_apply_retains_pending_choice_and_tone_bytes() {
         .unwrap();
     app.podxt_mut().pod_selected = Some(0);
     let choice = pod_preset::PodAmpModelChoice::Model2002e;
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     choose_amp_model_popup(&context, &mut app, choice.model_id());
     let pending = Some((0, pod_preset::PLEXI_45_MODEL, choice));
     assert_eq!(app.podxt().pod_amp_model_pending, pending);
@@ -2802,7 +2799,7 @@ fn pod_amp_pending_survives_legacy_rejection_and_unrelated_edit() {
         .import_bytes(tone.clone())
         .unwrap();
     app.podxt_mut().pod_selected = Some(0);
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     choose_amp_model_popup(&context, &mut app, 0x0002_002e);
     let pending = Some((
         0,
@@ -2812,7 +2809,7 @@ fn pod_amp_pending_survives_legacy_rejection_and_unrelated_edit() {
     assert_eq!(app.podxt().pod_amp_model_pending, pending);
     assert!(!app.podxt().pod_library.is_dirty(0));
     click_pod_button_tall(&context, &mut app, "pod-amp-no-amp");
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     assert_eq!(app.podxt().pod_library.tone(0).unwrap().as_bytes(), tone);
     assert!(!app.podxt().pod_library.is_dirty(0));
     assert_eq!(app.podxt().pod_amp_model_pending, pending);
@@ -2823,7 +2820,7 @@ fn pod_amp_pending_survives_legacy_rejection_and_unrelated_edit() {
     app.podxt_mut().pod_library.import_bytes(tone).unwrap();
     app.podxt_mut().pod_amp_model_pending = None;
     app.podxt_mut().pod_selected = Some(0);
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     choose_amp_model_popup(&context, &mut app, 0x0002_002e);
     drag_pod_drive_slider(&context, &mut app);
     assert_eq!(app.podxt().pod_amp_model_pending, pending);
@@ -2852,7 +2849,7 @@ fn pod_amp_stage_only_quit_resolves_failed_apply_and_other_quit_prompts() {
         .import_bytes(original.clone())
         .unwrap();
     app.podxt_mut().pod_selected = Some(0);
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     choose_amp_model_popup(&context, &mut app, 0x0002_002e);
     let pending = Some((
         0,
@@ -2913,7 +2910,7 @@ fn pod_amp_stage_only_quit_resolves_failed_apply_and_other_quit_prompts() {
         .import_bytes(original.clone())
         .unwrap();
     app.podxt_mut().pod_selected = Some(0);
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     choose_amp_model_popup(&context, &mut app, 0x0002_002e);
     let pending = app.podxt().pod_amp_model_pending;
     app.request_close(&context);
@@ -2944,7 +2941,7 @@ fn pod_amp_stage_only_quit_resolves_failed_apply_and_other_quit_prompts() {
         .import_bytes(original.clone())
         .unwrap();
     app.podxt_mut().pod_selected = Some(0);
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     choose_amp_model_popup(&context, &mut app, 0x0002_002e);
     let staged_before_edit = app.podxt().pod_amp_model_pending;
     app.podxt_mut()
@@ -2997,7 +2994,7 @@ fn pod_amp_stage_load_navigation_and_explicit_discard_are_preserving() {
         .import_bytes(original.clone())
         .unwrap();
     app.podxt_mut().pod_selected = Some(0);
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     choose_amp_model_popup(&context, &mut app, 0x0002_002e);
     let pending = app.podxt().pod_amp_model_pending;
     click_pod_button_tall(&context, &mut app, "load-pod");
@@ -3031,7 +3028,7 @@ fn pod_amp_stage_load_navigation_and_explicit_discard_are_preserving() {
     ));
     assert_eq!(app.podxt().pod_amp_model_pending, navigation_stage);
     let first_baseline = app.podxt().pod_library.tone(0).unwrap().as_bytes().to_vec();
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     let row = app.podxt().pod_rows[&1].center();
     click_pod_at_tall(&context, &mut app, row);
     assert_eq!(app.podxt().pod_selected, Some(1));
@@ -3046,7 +3043,7 @@ fn pod_amp_stage_load_navigation_and_explicit_discard_are_preserving() {
     );
 
     app.podxt_mut().pod_selected = Some(1);
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     choose_amp_model_popup(&context, &mut app, 0x0002_002e);
     let explicit_pending = app.podxt().pod_amp_model_pending;
     app.podxt_mut().pod_reverb_model_pending = Some((
@@ -3076,7 +3073,7 @@ fn pod_amp_stage_load_navigation_and_explicit_discard_are_preserving() {
     });
     app.podxt_mut().pod_library.import_bytes(original).unwrap();
     app.podxt_mut().pod_selected = Some(0);
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     choose_amp_model_popup(&context, &mut app, 0x0002_002e);
     assert!(app.podxt().pod_amp_model_pending.is_some());
     click_pod_button_tall(&context, &mut app, "load-pod");
@@ -3118,7 +3115,7 @@ fn pod_amp_bundle_quit_discard_preserves_only_matching_stage_origin() {
         ..Default::default()
     });
     app.load_pod_tone();
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     assert!(
         app.podxt().pod_bundle.is_some(),
         "{}",
@@ -3205,7 +3202,7 @@ fn pod_amp_bundle_quit_discard_preserves_only_matching_stage_origin() {
         ..Default::default()
     });
     app.load_pod_tone();
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
         prepared_tone_bytes(&original_tone)
@@ -3301,7 +3298,7 @@ fn pod_amp_context_change_clears_stale_stage_and_bundle_rejection_is_atomic() {
         .pod_library
         .set_amp_model_choice(1, pod_preset::PodAmpModelChoice::Line6Clean)
         .unwrap();
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     assert_eq!(app.podxt().pod_amp_model_pending, None);
     assert_eq!(app.podxt().pod_library.tone(0).unwrap().as_bytes(), first);
     let clean_model_id = app
@@ -3314,7 +3311,7 @@ fn pod_amp_context_change_clears_stale_stage_and_bundle_rejection_is_atomic() {
     app.podxt_mut().pod_amp_model_pending =
         Some((1, clean_model_id, pod_preset::PodAmpModelChoice::Model2002e));
     app.podxt_mut().pod_library.revert_unsaved(1).unwrap();
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     assert_eq!(app.podxt().pod_amp_model_pending, None);
     assert_eq!(
         app.podxt().pod_library.tone(1).unwrap().as_bytes(),
@@ -3349,7 +3346,7 @@ fn offline_pod_bundle_window_navigates_edits_saves_and_guards_quit() {
 
     click_pod(&context, &mut app, "open-pod");
     click_pod(&context, &mut app, "load-pod");
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert_eq!(app.podxt().pod_bundle.as_ref().unwrap().bank_count(), 2);
     assert_eq!(app.podxt().pod_library.len(), 2);
     assert_eq!(
@@ -3451,12 +3448,12 @@ fn pod_membership_controls_are_folder_only_and_refresh_selection_and_pending_cho
     app.podxt_mut()
         .load_pod_bundle_bytes(original.clone())
         .unwrap();
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert!(!app.podxt().pod_buttons.contains_key("pod-duplicate-entry"));
     app.podxt_mut().pod_selected = Some(1);
     app.podxt_mut().refresh_selected_pod_name();
     assert_eq!(app.podxt().pod_selected, Some(1));
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert!(app.podxt().pod_buttons.contains_key("pod-duplicate-entry"));
 
     app.podxt_mut().pod_cab_pending = Some((
@@ -3557,7 +3554,7 @@ fn fixed_bank_reorder_controls_keep_selection_save_and_quit_state_offline() {
     app.podxt_mut()
         .load_pod_bundle_bytes(original.clone())
         .unwrap();
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert!(app.podxt().pod_buttons.contains_key("pod-move-entry-up"));
     assert!(app.podxt().pod_buttons.contains_key("pod-move-entry-down"));
     assert!(!app.podxt().pod_buttons.contains_key("pod-duplicate-entry"));
@@ -3670,52 +3667,6 @@ fn fixed_bank_reorder_controls_keep_selection_save_and_quit_state_offline() {
 }
 
 #[test]
-fn cancelling_recording_quit_preserves_pending_pod_membership_changes() {
-    let (context, mut app) = app();
-    context.style_mut(|style| style.animation_time = 0.0);
-    let fixed_tone = sample_drive_pod_tone();
-    let folder_tone = sample_pod_tone();
-    let original = sample_pod_bundle(&[fixed_tone, folder_tone.clone()]);
-    app.select_test_editor::<PodxtEditor>();
-    app.podxt_mut().load_pod_bundle_bytes(original).unwrap();
-    app.podxt_mut().pod_selected = Some(1);
-    app.podxt_mut().refresh_selected_pod_name();
-    recording_frame(&context, &mut app, vec![]);
-
-    click_pod(&context, &mut app, "pod-duplicate-entry");
-    assert_eq!(app.podxt().pod_selected, Some(2));
-    assert_eq!(app.podxt().pod_bundle.as_ref().unwrap().entry_count(), 3);
-
-    assert_eq!(
-        app.podxt().pending_changes(),
-        ["Offline PODxt collection edits"]
-    );
-    prepare_quit_take(&mut app, ClockSelection::Integer(48_000));
-    app.request_close(&context);
-    assert!(matches!(app.test_pending(), Some(Pending::QuitPod)));
-    click_prompt(&context, &mut app, "discard");
-    assert_eq!(app.podxt().pod_bundle.as_ref().unwrap().entry_count(), 3);
-    assert!(app.podxt().pod_bundle.as_ref().unwrap().is_dirty());
-    assert_eq!(app.podxt().pod_selected, Some(2));
-    assert_eq!(
-        app.podxt().pod_name,
-        pod_preset::PodTone::parse(folder_tone).unwrap().name()
-    );
-    assert!(matches!(app.test_pending(), Some(Pending::QuitRecording)));
-
-    click_prompt(&context, &mut app, "cancel");
-    assert!(app.test_pending().is_none());
-    assert!(app.recorder.has_unsaved_take());
-    assert_eq!(app.podxt().pod_selected, Some(2));
-    recording_frame(&context, &mut app, vec![]);
-    assert!(app.podxt().pod_rows.contains_key(&2));
-    assert!(app.podxt().pod_buttons.contains_key("pod-duplicate-entry"));
-    const {
-        assert!(!hardware_gates::is_locked(Gate::CurrentSettingsRead));
-    }
-}
-
-#[test]
 fn podxt_eq_gui_edits_preserve_maximum_frequency_and_gain_on_render() {
     let (context, mut app) = app();
     context.style_mut(|style| style.animation_time = 0.0);
@@ -3729,7 +3680,7 @@ fn podxt_eq_gui_edits_preserve_maximum_frequency_and_gain_on_render() {
     });
     app.select_test_editor::<PodxtEditor>();
     app.load_pod_tone();
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
         original
@@ -3747,7 +3698,7 @@ fn podxt_eq_gui_edits_preserve_maximum_frequency_and_gain_on_render() {
     assert_eq!(frequency.to_bits(), 0x3f80_0000);
     assert!(app.podxt().pod_library.is_dirty(0));
     app.podxt_mut().pod_library.revert_unsaved(0).unwrap();
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
         original
@@ -3783,7 +3734,7 @@ fn podxt_eq_reset_stages_applies_discards_and_resolves_quit_before_dirty_prompt(
     app.podxt_mut().pod_selected = Some(index);
     app.select_test_editor::<PodxtEditor>();
 
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert!(app.podxt().pod_buttons.contains_key("pod-eq-reset-stage"));
     click_pod_button_tall(&context, &mut app, "pod-eq-reset-stage");
     assert_eq!(
@@ -3793,7 +3744,7 @@ fn podxt_eq_reset_stages_applies_discards_and_resolves_quit_before_dirty_prompt(
     assert!(!app.podxt().pod_library.is_dirty(index));
     assert!(app.podxt().pod_eq_reset_pending.is_some());
 
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     click_pod_button_tall(&context, &mut app, "pod-eq-reset-discard");
     assert_eq!(
         app.podxt().pod_library.tone(index).unwrap().as_bytes(),
@@ -3803,7 +3754,7 @@ fn podxt_eq_reset_stages_applies_discards_and_resolves_quit_before_dirty_prompt(
     assert!(app.podxt().pod_eq_reset_pending.is_none());
 
     click_pod_button_tall(&context, &mut app, "pod-eq-reset-stage");
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     click_pod_button_tall(&context, &mut app, "pod-eq-reset-apply");
     let edited = app.podxt().pod_library.tone(index).unwrap().as_bytes();
     assert!(app.podxt().pod_library.is_dirty(index));
@@ -3837,7 +3788,7 @@ fn podxt_eq_reset_stages_applies_discards_and_resolves_quit_before_dirty_prompt(
     assert!(app.podxt().pod_message.contains("Nothing was sent"));
 
     app.podxt_mut().pod_library.revert_unsaved(index).unwrap();
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     click_pod_button_tall(&context, &mut app, "pod-eq-reset-stage");
     app.request_close(&context);
     assert!(matches!(app.test_pending(), Some(Pending::QuitPod)));
@@ -3850,7 +3801,7 @@ fn podxt_eq_reset_stages_applies_discards_and_resolves_quit_before_dirty_prompt(
     );
     assert!(!app.podxt().pod_library.is_dirty(index));
 
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     click_pod_button_tall(&context, &mut app, "pod-eq-reset-stage");
     app.request_close(&context);
     prompt_frame(&context, &mut app, vec![]);
@@ -3865,7 +3816,7 @@ fn podxt_eq_reset_stages_applies_discards_and_resolves_quit_before_dirty_prompt(
         assert!(!hardware_gates::is_locked(Gate::CurrentSettingsRead));
     }
     app.podxt_mut().pod_library.revert_unsaved(index).unwrap();
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     click_pod_button_tall(&context, &mut app, "pod-eq-reset-stage");
     app.request_close(&context);
     click_prompt(&context, &mut app, "eq-reset-quit-discard");
@@ -3911,7 +3862,7 @@ fn podxt_eq_staged_in_bundle_cannot_cross_cancelled_or_successful_document_repla
         .unwrap();
     app.select_test_editor::<PodxtEditor>();
 
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     click_pod_button_tall(&context, &mut app, "pod-eq-reset-stage");
     let pending = app.podxt().pod_eq_reset_pending.clone().unwrap();
     assert_eq!(
@@ -3960,7 +3911,7 @@ fn podxt_eq_staged_in_bundle_cannot_cross_cancelled_or_successful_document_repla
     assert!(!app.podxt().pod_library.is_dirty(0));
 
     app.podxt_mut().pod_buttons.clear();
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     assert!(app.podxt().pod_buttons.contains_key("pod-eq-reset-stage"));
     assert!(!app.podxt().pod_buttons.contains_key("pod-eq-reset-apply"));
     app.request_close(&context);
@@ -3993,7 +3944,7 @@ fn podxt_eq_and_amp_stages_resolve_against_a_loaded_bundle() {
         ..Default::default()
     });
     app.load_pod_tone();
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     assert!(
         app.podxt().pod_bundle.is_some(),
         "{}",
@@ -4102,7 +4053,7 @@ fn podxt_eq_and_amp_stages_resolve_against_a_loaded_bundle() {
         ..Default::default()
     });
     app.load_pod_tone();
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     app.podxt_mut().pod_selected = Some(1);
     assert_eq!(
         app.podxt().pod_library.tone(1).unwrap().as_bytes(),
@@ -4162,7 +4113,7 @@ fn podxt_eq_graph_slider_edits_two_words_and_preserves_failed_save_state() {
     });
     app.select_test_editor::<PodxtEditor>();
     app.load_pod_tone();
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert_eq!(app.podxt().pod_eq_frequency_sliders.len(), 4);
     assert_eq!(app.podxt().pod_eq_gain_sliders.len(), 4);
     let before = app.podxt().pod_library.tone(0).unwrap().as_bytes().to_vec();
@@ -4421,7 +4372,7 @@ fn amp_stomp_mod_delay_and_reverb_sliders_edit_selected_tone_and_quit_guard_keep
         app.podxt().pod_message
     );
     assert_eq!(app.podxt().pod_selected, Some(1));
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert!(app.podxt().pod_drive_slider.is_none());
     assert!(app.podxt().pod_stomp_sliders.is_empty());
     assert!(
@@ -4438,7 +4389,7 @@ fn amp_stomp_mod_delay_and_reverb_sliders_edit_selected_tone_and_quit_guard_keep
     let first_row = app.podxt().pod_rows[&0].center();
     click_pod_at(&context, &mut app, first_row);
     assert_eq!(app.podxt().pod_selected, Some(0));
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert!(app.podxt().pod_drive_slider.is_some());
     let stomp_controls = [
         pod_preset::StompControl::Drive,
@@ -4684,7 +4635,7 @@ fn stomp_harmony_gui_fuzzy_choice_stages_then_applies_without_implicit_writes() 
             .import_bytes(original.clone())
             .unwrap(),
     );
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
         original
@@ -4750,7 +4701,7 @@ fn stomp_harmony_gui_stages_until_apply_and_keeps_the_other_selector_independent
         .pod_library
         .import_bytes(sample_stomp_harmony_pod_tone())
         .unwrap();
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     let original = app.podxt().pod_library.tone(0).unwrap().as_bytes().to_vec();
     stage_stomp_harmony1_choice(
         &context,
@@ -4771,12 +4722,12 @@ fn stomp_harmony_gui_stages_until_apply_and_keeps_the_other_selector_independent
     );
     let second_row = app.podxt().pod_rows[&1].center();
     click_pod_at_tall(&context, &mut app, second_row);
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     assert_eq!(app.podxt().pod_selected, Some(1));
     assert!(app.podxt().pod_harmony_pending.is_none());
     let first_row = app.podxt().pod_rows[&0].center();
     click_pod_at_tall(&context, &mut app, first_row);
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     stage_stomp_harmony1_choice(
         &context,
         &mut app,
@@ -4869,7 +4820,7 @@ fn mod_note_gui_stages_per_tone_and_applies_only_on_request() {
         .pod_library
         .import_bytes(sample_delay_note_tone(0, 0))
         .unwrap();
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     let original = app.podxt().pod_library.tone(0).unwrap().as_bytes().to_vec();
     stage_mod_note_choice(&context, &mut app, pod_preset::ModNoteChoice::Quarter);
     assert_eq!(
@@ -4883,7 +4834,7 @@ fn mod_note_gui_stages_per_tone_and_applies_only_on_request() {
 
     let second_row = app.podxt().pod_rows[&1].center();
     click_pod_at_tall(&context, &mut app, second_row);
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     assert_eq!(app.podxt().pod_selected, Some(1));
     assert!(app.podxt().pod_mod_pending.is_none());
     let second_original = app.podxt().pod_library.tone(1).unwrap().as_bytes().to_vec();
@@ -4897,7 +4848,7 @@ fn mod_note_gui_stages_per_tone_and_applies_only_on_request() {
 
     let first_row = app.podxt().pod_rows[&0].center();
     click_pod_at_tall(&context, &mut app, first_row);
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     stage_mod_note_choice(&context, &mut app, pod_preset::ModNoteChoice::Quarter);
     click_pod(&context, &mut app, "pod-mod-apply");
     let mut expected = pod_preset::PodTone::parse(original).unwrap();
@@ -4950,7 +4901,7 @@ fn mod_note_off_gui_applies_both_active_delay_gestures() {
         expected
             .set_mod_note_choice(pod_preset::ModNoteChoice::Off)
             .unwrap();
-        recording_frame_tall(&context, &mut app, vec![]);
+        workbench_frame_tall(&context, &mut app, vec![]);
         stage_mod_note_choice(&context, &mut app, pod_preset::ModNoteChoice::Off);
         click_pod(&context, &mut app, "pod-mod-apply");
         assert_eq!(
@@ -4974,7 +4925,7 @@ fn mod_speed_gui_stages_discards_applies_and_retains_failed_edits() {
         .pod_library
         .import_bytes(sample_delay_note_tone(0, 99))
         .unwrap();
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     let original = app.podxt().pod_library.tone(0).unwrap().as_bytes().to_vec();
     drag_mod_speed_slider(&context, &mut app, 0.2);
     assert_eq!(
@@ -5009,7 +4960,7 @@ fn mod_speed_gui_stages_discards_applies_and_retains_failed_edits() {
 
     let second_row = app.podxt().pod_rows[&1].center();
     click_pod_at_tall(&context, &mut app, second_row);
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     let invalid_original = app.podxt().pod_library.tone(1).unwrap().as_bytes().to_vec();
     drag_mod_speed_slider(&context, &mut app, 0.2);
     assert_eq!(
@@ -5029,7 +4980,7 @@ fn mod_speed_gui_stages_discards_applies_and_retains_failed_edits() {
 
     let first_row = app.podxt().pod_rows[&0].center();
     click_pod_at_tall(&context, &mut app, first_row);
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     drag_mod_speed_slider(&context, &mut app, 0.3);
     assert!(app.podxt().pod_mod_pending.is_some());
     app.podxt_mut().pod_library.revert_unsaved(0).unwrap();
@@ -5059,7 +5010,7 @@ fn mod_speed_bundle_gui_saves_without_overwrite_and_reopens() {
     app.podxt_mut()
         .load_pod_bundle_bytes(original_bundle.clone())
         .unwrap();
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     drag_mod_speed_slider(&context, &mut app, 0.2);
     assert_eq!(
         app.podxt().pod_bundle.as_ref().unwrap().as_bytes(),
@@ -5089,7 +5040,7 @@ fn mod_speed_bundle_gui_saves_without_overwrite_and_reopens() {
     assert_ne!(saved_bytes, original_bundle);
 
     click_pod(&context, &mut app, "load-pod");
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     assert_eq!(
         app.podxt()
             .pod_library
@@ -5122,7 +5073,7 @@ fn delay_model_gui_stages_per_tone_applies_only_id_and_can_discard() {
         .import_bytes(original.clone())
         .unwrap();
     app.podxt_mut().pod_selected = Some(index);
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     stage_delay_note_choice(&context, &mut app, pod_preset::DelayNoteChoice::Quarter);
     assert!(app.podxt().pod_delay_pending.is_some());
     choose_delay_model_popup(&context, &mut app, 0x0202_0003);
@@ -5176,7 +5127,7 @@ fn delay_model_gui_stages_per_tone_applies_only_id_and_can_discard() {
     assert!(app.podxt().pod_delay_model_pending.is_some());
     let second_row = app.podxt().pod_rows[&1];
     click_pod_at_tall(&context, &mut app, second_row.center());
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     assert_eq!(app.podxt().pod_selected, Some(1));
     assert_eq!(app.podxt().pod_delay_model_pending, None);
 
@@ -5253,7 +5204,7 @@ fn mod_model_gui_directly_replaces_each_gated_current_id_and_invalidates_note_st
             .import_bytes(original.clone())
             .unwrap();
         app.podxt_mut().pod_selected = Some(index);
-        recording_frame_tall(&context, &mut app, vec![]);
+        workbench_frame_tall(&context, &mut app, vec![]);
         stage_delay_note_choice(&context, &mut app, pod_preset::DelayNoteChoice::Quarter);
         stage_mod_note_choice(&context, &mut app, pod_preset::ModNoteChoice::Quarter);
         assert!(
@@ -5305,7 +5256,7 @@ fn reverb_model_gui_apply_and_discard_preserve_other_stages_and_bundle_baseline(
         .import_bytes(original.clone())
         .unwrap();
     app.podxt_mut().pod_selected = Some(index);
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     choose_reverb_model_popup(&context, &mut app, 0x0204_0003);
     assert_eq!(
         app.podxt().pod_reverb_model_pending.unwrap().1.model_id(),
@@ -5417,7 +5368,7 @@ fn reverb_model_gui_failed_apply_navigation_load_save_reopen_and_quit_guard() {
         .import_bytes(other.clone())
         .unwrap();
     app.podxt_mut().pod_selected = Some(index);
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
 
     // Failed Apply retains the staged choice and the pre-existing dirty baseline.
     choose_reverb_model_popup(&context, &mut app, 0x0204_0003);
@@ -5477,11 +5428,11 @@ fn reverb_model_gui_failed_apply_navigation_load_save_reopen_and_quit_guard() {
     choose_reverb_model_popup(&context, &mut app, 0x0204_0003);
     let second_row = app.podxt().pod_rows[&second].center();
     click_pod_at_tall(&context, &mut app, second_row);
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     assert_eq!(app.podxt().pod_selected, Some(second));
     assert_eq!(app.podxt().pod_reverb_model_pending, None);
     app.podxt_mut().pod_selected = Some(index);
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
 
     // Loading through the actual button clears staged Reverb state.
     let directory = tempfile::tempdir().unwrap();
@@ -5593,7 +5544,7 @@ fn stomp_model_gui_directly_replaces_all_gated_current_ids_and_invalidates_only_
             .import_bytes(original.clone())
             .unwrap();
         app.podxt_mut().pod_selected = Some(index);
-        recording_frame_tall(&context, &mut app, vec![]);
+        workbench_frame_tall(&context, &mut app, vec![]);
         assert_eq!(
             app.podxt()
                 .pod_library
@@ -5663,7 +5614,7 @@ fn stomp_model_gui_discards_and_bundle_apply_reopens_preserving_copy() {
     app.podxt_mut()
         .load_pod_bundle_bytes(sample_pod_bundle(std::slice::from_ref(&original)))
         .unwrap();
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     choose_stomp_model_popup(&context, &mut app, 0x0205_0000);
     click_pod_button_tall(&context, &mut app, "pod-stomp-model-discard");
     assert_eq!(
@@ -5798,7 +5749,7 @@ fn mod_model_gui_applies_and_discards_within_the_selected_bundle_entry() {
         .load_pod_bundle_bytes(sample_pod_bundle(&[original.clone()]))
         .unwrap();
 
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     stage_mod_note_choice(&context, &mut app, pod_preset::ModNoteChoice::Quarter);
     assert!(app.podxt().pod_mod_pending.is_some());
     choose_mod_model_popup(&context, &mut app, 0x0203_0005);
@@ -5910,7 +5861,7 @@ fn mod_model_apply_save_reopen_navigation_load_revert_and_quit_guard() {
         ..Default::default()
     });
 
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     choose_mod_model_popup(&context, &mut app, 0x0203_0005);
     click_pod_button_tall(&context, &mut app, "pod-mod-model-apply");
     assert!(app.podxt().pod_dirty());
@@ -5938,13 +5889,13 @@ fn mod_model_apply_save_reopen_navigation_load_revert_and_quit_guard() {
     assert!(app.podxt().pod_mod_model_pending.is_some());
     let second = app.podxt().pod_rows[&1].center();
     click_pod_at_tall(&context, &mut app, second);
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     assert_eq!(app.podxt().pod_selected, Some(1));
     assert_eq!(app.podxt().pod_mod_model_pending, None);
 
     let first = app.podxt().pod_rows[&0].center();
     click_pod_at_tall(&context, &mut app, first);
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     choose_mod_model_popup(&context, &mut app, 0x0203_0007);
     assert!(app.podxt().pod_mod_model_pending.is_some());
     click_pod_button_tall(&context, &mut app, "load-pod");
@@ -6016,7 +5967,7 @@ fn delay_model_gui_can_directly_replace_each_pack_gated_current_model() {
             .unwrap();
         app.podxt_mut().pod_selected = Some(index);
 
-        recording_frame_tall(&context, &mut app, vec![]);
+        workbench_frame_tall(&context, &mut app, vec![]);
         stage_delay_note_choice(&context, &mut app, pod_preset::DelayNoteChoice::Quarter);
         assert!(app.podxt().pod_delay_pending.is_some());
         choose_delay_model_popup(&context, &mut app, 0x0202_0002);
@@ -6094,7 +6045,7 @@ fn delay_model_apply_invalidates_stale_parameter_stage_in_bundle() {
     app.podxt_mut()
         .load_pod_bundle_bytes(sample_pod_bundle(&[original.clone()]))
         .unwrap();
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     stage_delay_note_choice(&context, &mut app, pod_preset::DelayNoteChoice::Quarter);
     assert!(app.podxt().pod_delay_pending.is_some());
     choose_delay_model_popup(&context, &mut app, 0x0202_0003);
@@ -6145,7 +6096,7 @@ fn delay_model_apply_save_collision_reopen_revert_and_quit_guard() {
         pod_open: [Some(saved.clone())].into(),
         ..Default::default()
     });
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     choose_delay_model_popup(&context, &mut app, 0x0202_0003);
     click_pod_button_tall(&context, &mut app, "pod-delay-model-apply");
     assert!(app.podxt().pod_dirty());
@@ -6242,7 +6193,7 @@ fn delay_note_gui_stages_per_tone_applies_offline_and_keeps_unsaved_guards() {
         .import_bytes(original.clone())
         .unwrap();
     app.podxt_mut().pod_selected = Some(0);
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
 
     stage_delay_note_choice(&context, &mut app, pod_preset::DelayNoteChoice::Quarter);
     assert_eq!(
@@ -6258,13 +6209,13 @@ fn delay_note_gui_stages_per_tone_applies_offline_and_keeps_unsaved_guards() {
     );
     let second_row = app.podxt().pod_rows[&1].center();
     click_pod_at_tall(&context, &mut app, second_row);
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     assert_eq!(app.podxt().pod_selected, Some(1));
     assert!(app.podxt().pod_delay_pending.is_none());
 
     let first_row = app.podxt().pod_rows[&0].center();
     click_pod_at_tall(&context, &mut app, first_row);
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     stage_delay_note_choice(&context, &mut app, pod_preset::DelayNoteChoice::Quarter);
     click_pod(&context, &mut app, "pod-delay-apply");
     let applied = app.podxt().pod_library.tone(0).unwrap().as_bytes().to_vec();
@@ -6310,7 +6261,7 @@ fn delay_note_gui_stages_per_tone_applies_offline_and_keeps_unsaved_guards() {
                 .delay_time_ms()
                 .unwrap()
     );
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     assert_eq!(
         app.podxt().pod_delay_pending,
         Some((0, PendingDelayEdit::TimeMs(staged_time))),
@@ -6322,14 +6273,14 @@ fn delay_note_gui_stages_per_tone_applies_offline_and_keeps_unsaved_guards() {
     );
     let second_row = app.podxt().pod_rows[&1].center();
     click_pod_at_tall(&context, &mut app, second_row);
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     assert!(
         app.podxt().pod_delay_pending.is_none(),
         "tone switch clears staged TIME"
     );
     let first_row = app.podxt().pod_rows[&0].center();
     click_pod_at_tall(&context, &mut app, first_row);
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
 
     drag_delay_time_slider(&context, &mut app, 0.75);
     click_pod(&context, &mut app, "pod-delay-discard");
@@ -6398,7 +6349,7 @@ fn delay_note_gui_applies_changed_repeated_and_off_with_active_mod() {
             .import_bytes(original.clone())
             .unwrap();
         app.podxt_mut().pod_selected = Some(0);
-        recording_frame_tall(&context, &mut app, vec![]);
+        workbench_frame_tall(&context, &mut app, vec![]);
         stage_delay_note_choice(&context, &mut app, choice);
         assert_eq!(
             app.podxt().pod_library.tone(0).unwrap().as_bytes(),
@@ -6432,7 +6383,7 @@ fn delay_note_gui_preserves_input_when_tempo_is_invalid() {
             .import_bytes(original.clone())
             .unwrap(),
     );
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     stage_delay_note_choice(&context, &mut app, pod_preset::DelayNoteChoice::Quarter);
     click_pod(&context, &mut app, "pod-delay-apply");
     assert_eq!(
@@ -6451,7 +6402,7 @@ fn delay_time_gui_bundle_apply_reverts_through_shared_bundle_path() {
     app.podxt_mut()
         .load_pod_bundle_bytes(original_bundle.clone())
         .unwrap();
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
 
     drag_delay_time_slider(&context, &mut app, 0.75);
     let pending = app.podxt().pod_delay_pending;
@@ -6519,7 +6470,7 @@ fn stomp_harmony_gui_hides_a_selector_with_duplicate_parameter_records() {
             .unwrap()
             .as_bytes()
             .to_vec();
-        recording_frame_tall(&context, &mut app, vec![]);
+        workbench_frame_tall(&context, &mut app, vec![]);
         if target == 0x0010_0001 {
             assert!(app.podxt().pod_harmony1_choices.is_empty());
             assert!(!app.podxt().pod_buttons.contains_key("pod-harmony1-apply"));
@@ -6553,7 +6504,7 @@ fn stomp_wave_gui_displays_fuzzy_choice_until_explicit_selection() {
     });
     click_pod(&context, &mut app, "open-pod");
     click_pod(&context, &mut app, "load-pod");
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     assert_eq!(app.podxt().pod_library.tone(0).unwrap().as_bytes(), bytes);
     assert!(!app.podxt().pod_library.is_dirty(0));
     select_stomp_wave_choice(&context, &mut app, pod_preset::StompWaveSelection::Wave5);
@@ -6592,7 +6543,7 @@ fn stomp_wave_choices_edit_dirty_save_quit_and_reopen_in_gui() {
         "{}",
         app.podxt().pod_message
     );
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     assert!(!app.podxt().pod_library.is_dirty(0));
     assert!(matches!(
         app.podxt()
@@ -6787,7 +6738,7 @@ fn whammy_knob_gui_edit_preserves_other_control_and_guards_save_and_quit() {
     });
     click_pod(&context, &mut app, "open-pod");
     click_pod(&context, &mut app, "load-pod");
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     assert_eq!(app.podxt().pod_whammy_knob_sliders.len(), 2);
     assert!(
         !app.podxt().pod_library.is_dirty(0),
@@ -6889,7 +6840,7 @@ fn stomp_wave_bundle_gui_edit_is_dirty_and_saves_a_preserving_copy() {
     click_pod(&context, &mut app, "load-pod");
     assert!(app.podxt().pod_bundle.is_some());
     assert!(!app.podxt().pod_bundle.as_ref().unwrap().is_dirty());
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     select_stomp_wave_choice(&context, &mut app, pod_preset::StompWaveSelection::Wave8);
     assert!(app.podxt().pod_bundle.as_ref().unwrap().is_dirty());
     assert!(app.podxt().pod_library.is_dirty(0));
@@ -6939,7 +6890,7 @@ fn whammy_bundle_gui_routes_typed_knob_edit_through_collection_save() {
     click_pod(&context, &mut app, "open-pod");
     click_pod(&context, &mut app, "load-pod");
     assert!(app.podxt().pod_bundle.is_some());
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     let heel = app
         .podxt()
         .pod_library
@@ -7000,7 +6951,7 @@ fn delay_heads_gui_displays_fuzzy_choice_without_writing_until_clicked() {
         });
         click_pod(&context, &mut app, "open-pod");
         click_pod(&context, &mut app, "load-pod");
-        recording_frame_tall(&context, &mut app, vec![]);
+        workbench_frame_tall(&context, &mut app, vec![]);
         assert_eq!(
             app.podxt().pod_library.tone(0).unwrap().as_bytes(),
             original
@@ -7038,7 +6989,7 @@ fn delay_bits_gui_displays_fuzzy_choice_without_writing_until_clicked() {
     });
     click_pod(&context, &mut app, "open-pod");
     click_pod(&context, &mut app, "load-pod");
-    recording_frame_tall(&context, &mut app, vec![]);
+    workbench_frame_tall(&context, &mut app, vec![]);
     assert_eq!(
         app.podxt().pod_library.tone(0).unwrap().as_bytes(),
         original
@@ -7085,7 +7036,7 @@ fn delay_association_combos_keep_unknown_values_until_explicit_choice_and_save_r
             app.podxt().pod_message
         );
         assert_eq!(app.podxt().pod_selected, Some(0));
-        recording_frame(&context, &mut app, vec![]);
+        workbench_frame(&context, &mut app, vec![]);
         assert!(!app.podxt().pod_library.is_dirty(0));
 
         if model_id == 0x0202_0005 {
@@ -7421,7 +7372,7 @@ fn delay_bits_all_gui_choices_match_shared_fixture_and_log_once() {
         });
         click_pod(&context, &mut app, "open-pod");
         click_pod(&context, &mut app, "load-pod");
-        recording_frame(&context, &mut app, vec![]);
+        workbench_frame(&context, &mut app, vec![]);
         select_delay_bits_choice(&context, &mut app, choice);
         select_delay_bits_choice(&context, &mut app, choice);
         let mut expected = pod_preset::PodTone::parse(original.to_vec()).unwrap();
@@ -7476,7 +7427,7 @@ fn delay_bits_gui_hides_choice_for_wrong_model_target_or_version() {
             .unwrap();
         app.podxt_mut().pod_selected = Some(0);
         app.select_test_editor::<PodxtEditor>();
-        recording_frame_tall(&context, &mut app, vec![]);
+        workbench_frame_tall(&context, &mut app, vec![]);
         assert!(app.podxt().pod_delay_bits_choices.is_empty(), "{case}");
         assert_eq!(app.podxt().pod_library.tone(0).unwrap().as_bytes(), bytes);
         assert!(!app.podxt().pod_library.is_dirty(0));
@@ -7500,7 +7451,7 @@ fn stomp_wave_all_gui_choices_match_shared_fixture_and_log_once() {
         });
         click_pod(&context, &mut app, "open-pod");
         click_pod(&context, &mut app, "load-pod");
-        recording_frame(&context, &mut app, vec![]);
+        workbench_frame(&context, &mut app, vec![]);
         select_stomp_wave_choice(&context, &mut app, choice);
         select_stomp_wave_choice(&context, &mut app, choice);
         let mut expected = pod_preset::PodTone::parse(original.to_vec()).unwrap();
@@ -7555,7 +7506,7 @@ fn stomp_wave_gui_hides_choice_for_wrong_model_target_or_version() {
             .unwrap();
         app.podxt_mut().pod_selected = Some(0);
         app.select_test_editor::<PodxtEditor>();
-        recording_frame_tall(&context, &mut app, vec![]);
+        workbench_frame_tall(&context, &mut app, vec![]);
         assert!(app.podxt().pod_stomp_wave_choices.is_empty(), "{case}");
         assert_eq!(app.podxt().pod_library.tone(0).unwrap().as_bytes(), bytes);
         assert!(!app.podxt().pod_library.is_dirty(0));
@@ -7793,7 +7744,7 @@ fn whammy_gui_numeric_entry_matches_transition_boundaries() {
             });
             click_pod(&context, &mut app, "open-pod");
             click_pod(&context, &mut app, "load-pod");
-            recording_frame_tall(&context, &mut app, vec![]);
+            workbench_frame_tall(&context, &mut app, vec![]);
             let area = app.podxt().pod_whammy_knob_sliders[&knob];
             let before = app
                 .podxt()
@@ -7815,7 +7766,7 @@ fn whammy_gui_numeric_entry_matches_transition_boundaries() {
                 .find_map(|shape| numeric_point(&shape.shape, area, before))
                 .expect("numeric slider value");
             click_pod_at_tall(&context, &mut app, point);
-            recording_frame_tall(
+            workbench_frame_tall(
                 &context,
                 &mut app,
                 vec![egui::Event::Text(position.to_string())],
@@ -7855,7 +7806,7 @@ fn empty_fixed_bank_actions_keep_the_library_reachable_without_a_selected_tone()
             .preset_count(app.podxt().pod_bank),
         Some(0)
     );
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert_eq!(
         app.podxt_mut().apply_empty_bank_action(false),
         Disposition::Applied

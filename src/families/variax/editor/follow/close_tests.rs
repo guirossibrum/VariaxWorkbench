@@ -364,10 +364,6 @@ fn exercise_close(case: CloseCase) {
 
         let output = match case {
             CloseCase::ControlQ => {
-                crate::editor::tests::prepare_quit_take(
-                    &mut app,
-                    variax_workbench::recording::ClockSelection::Integer(44_100),
-                );
                 let modifiers = egui::Modifiers::CTRL;
                 render(
                     &ctx,
@@ -423,22 +419,6 @@ fn exercise_close(case: CloseCase) {
             } else {
                 crate::editor::tests::click_prompt(&ctx, &mut app, "discard");
             }
-        }
-
-        if matches!(case, CloseCase::ControlQ) {
-            assert!(app.recorder.has_unsaved_take());
-            assert!(
-                !app.variax()
-                    .follow
-                    .worker
-                    .as_ref()
-                    .unwrap()
-                    .stop
-                    .load(Ordering::Relaxed),
-                "Follow must keep running until the recording decision"
-            );
-            crate::editor::tests::click_prompt(&ctx, &mut app, "discard");
-            assert!(!app.recorder.has_unsaved_take());
         }
 
         let pending = frame(

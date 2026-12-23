@@ -15,7 +15,6 @@ pub enum Gate {
     IdentityRequest,
     CurrentSettingsRead,
     DeviceCheckCurrentSettingsRead,
-    AudioCapture,
     FullBackupRead,
     /// Device-check library backup only. The editor and every other path stay
     /// behind [`G5_FULL_BACKUP_READ_LOCKED`].
@@ -46,9 +45,6 @@ pub const G3_CURRENT_SETTINGS_READ_LOCKED: bool = false;
 // Switch path: G3 Device Check step 3 current settings read
 /// The approved Device check step 3 procedure has its own compile-time lock.
 pub const G3_DEVICE_CHECK_READ_LOCKED: bool = false;
-// Switch path: G4 audio capture gate
-/// Released 2026-11-23 with every other gate.
-pub const G4_AUDIO_CAPTURE_LOCKED: bool = false;
 // Switch path: G5 full library backup read
 /// Released 2026-11-23 with every other gate.
 pub const G5_FULL_BACKUP_READ_LOCKED: bool = false;
@@ -171,7 +167,6 @@ pub const fn is_locked(gate: Gate) -> bool {
         Gate::IdentityRequest => G2_IDENTITY_REQUEST_LOCKED,
         Gate::CurrentSettingsRead => G3_CURRENT_SETTINGS_READ_LOCKED,
         Gate::DeviceCheckCurrentSettingsRead => G3_DEVICE_CHECK_READ_LOCKED,
-        Gate::AudioCapture => G4_AUDIO_CAPTURE_LOCKED,
         Gate::FullBackupRead => G5_FULL_BACKUP_READ_LOCKED,
         Gate::DeviceCheckBackup => G5_DEVICE_CHECK_BACKUP_LOCKED,
         Gate::EditBufferWrite => G6_EDIT_BUFFER_WRITE_LOCKED,
@@ -337,12 +332,11 @@ impl line6_devices::gate::GatePolicy for PodxtEditorWrite {
 mod tests {
     use super::*;
 
-    const ALL_GATES: [Gate; 12] = [
+    const ALL_GATES: [Gate; 11] = [
         Gate::OsDiscovery,
         Gate::IdentityRequest,
         Gate::CurrentSettingsRead,
         Gate::DeviceCheckCurrentSettingsRead,
-        Gate::AudioCapture,
         Gate::FullBackupRead,
         Gate::DeviceCheckBackup,
         Gate::EditBufferWrite,
@@ -359,7 +353,6 @@ mod tests {
             assert!(!G2_IDENTITY_REQUEST_LOCKED);
             assert!(!G3_CURRENT_SETTINGS_READ_LOCKED);
             assert!(!G3_DEVICE_CHECK_READ_LOCKED);
-            assert!(!G4_AUDIO_CAPTURE_LOCKED);
             assert!(!G5_FULL_BACKUP_READ_LOCKED);
             assert!(!G5_DEVICE_CHECK_BACKUP_LOCKED);
             assert!(!G6_EDIT_BUFFER_WRITE_LOCKED);

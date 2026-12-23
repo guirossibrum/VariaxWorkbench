@@ -230,10 +230,8 @@ fn compact_toolbar_keeps_route_in_footer_and_device_actions_keyboard_reachable()
             focus(&mut app, full_bounds("Tools"), false);
             tap(&mut app, egui::Key::Enter);
             let tools = frame(&mut app, vec![]);
-            for label in ["Device check…", "Test recording…"] {
-                assert!(text_rect(&output, label).is_none());
-                assert!(text_rect(&tools, label).is_some(), "{label}");
-            }
+            assert!(text_rect(&output, "Device check…").is_none());
+            assert!(text_rect(&tools, "Device check…").is_some());
             let device_check = app.device_check_buttons["open"];
             focus(&mut app, device_check, true);
             tap(&mut app, egui::Key::Enter);

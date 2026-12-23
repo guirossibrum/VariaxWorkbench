@@ -19,7 +19,6 @@ current guitar download button is **Download from guitar…**
 | Family actions, including `Replace file in this tab…` | each family's `actions` | Stay as tab actions in the top bar, after Save copy |
 | `Live access locked` | Variax `actions` | Remove. Guitar reads and writes are Device check |
 | `Device check…` | `src/gui.rs` | Toolbar button. Opens the restyled window |
-| `Test recording…` | shell | Toolbar button. Its panel is unchanged in this proposal |
 | `Milestone & Help` | shell | Becomes `Help`. Milestone text already lives in Help and stays there |
 | Tab label plus ` *` and `×` | `tab_strip` | Tab with family accent, the word `Unsaved` when dirty, and a 32px close control |
 | Status: build number, version, editor status, device status, detection error | bottom panel | Status chip and editor status only. Build number and version move to Help |

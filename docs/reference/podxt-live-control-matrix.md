@@ -292,7 +292,7 @@ rejected or unimplemented until their own source contract and synthetic
 compatibility tests are admitted. This matrix is not an issue-acceptance claim.
 The broader criteria for formats/models/effects, editor workflows and
 compatibility/preservation/rejection testing remain partial. Lack of physical
-testing is tracked separately from offline acceptance. G1–G7 are open and
+testing is tracked separately from offline acceptance. G1–G3 and G5–G7 are open and
 audio streams remain disabled.
 
 ## Remaining source/input gaps — 2026-11-19

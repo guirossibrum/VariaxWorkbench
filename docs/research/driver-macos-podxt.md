@@ -40,7 +40,7 @@ Evidence labels distinguish **Static fact**, **Inference** and **Unknown**. Addr
 
 ## Audio kext
 
-**Static fact.** The PODxt Live factory branch at `0x2ff04` supplies the XT profile and alternate 1. The shared `CreateEngine` routine selects `com_line6_driver_isoenginext` when its engine selector is 1 at `0x9eb1`–`0x9ed0`. The [existing audio dataflow trace](../reference/audio-capture-session.md) ties this selector to the exact Live personality. The audio and MIDI paths share the interface-0 provider.
+**Static fact.** The PODxt Live factory branch at `0x2ff04` supplies the XT profile and alternate 1. The shared `CreateEngine` routine selects `com_line6_driver_isoenginext` when its engine selector is 1 at `0x9eb1`–`0x9ed0`. The [existing audio dataflow trace](https://github.com/guirossibrum/VariaxWorkbench/blob/67810057e1ed39c32c20d12ec7b68f70542ab1fc/docs/reference/audio-capture-session.md) ties this selector to the exact Live personality. The audio and MIDI paths share the interface-0 provider.
 
 | Stage | Static fact — 7.6.8 x86_64 | Inference or unknown |
 | --- | --- | --- |

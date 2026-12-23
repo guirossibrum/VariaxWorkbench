@@ -178,17 +178,6 @@ Variax 300/600 route on USB interface 1. Linux uses scoped library Sync and macO
 | Reconnect | **missing** [#509](https://github.com/guirossibrum/VariaxWorkbench/issues/509) | **missing** [#509](https://github.com/guirossibrum/VariaxWorkbench/issues/509) | **missing** [#509](https://github.com/guirossibrum/VariaxWorkbench/issues/509) |
 | Device CLI | **missing** [#479](https://github.com/guirossibrum/VariaxWorkbench/issues/479) | **missing** [#479](https://github.com/guirossibrum/VariaxWorkbench/issues/479) | **missing** [#479](https://github.com/guirossibrum/VariaxWorkbench/issues/479) |
 
-## Audio and recording
-
-| Function | Linux | macOS | Windows |
-| --- | --- | --- | --- |
-| Capture and save from WAV or synthetic input | **offline only** [#98](https://github.com/guirossibrum/VariaxWorkbench/issues/98) | **offline only** [#98](https://github.com/guirossibrum/VariaxWorkbench/issues/98) | **offline only** [#98](https://github.com/guirossibrum/VariaxWorkbench/issues/98) |
-| Inspect native route and formats | **offline only** static PODxt route and fake ALSA results, [#118](https://github.com/guirossibrum/VariaxWorkbench/issues/118) | **offline only** fake USB packets, [#98](https://github.com/guirossibrum/VariaxWorkbench/issues/98) | **offline only** fake WASAPI input, [#98](https://github.com/guirossibrum/VariaxWorkbench/issues/98) |
-| Open native capture or playback stream | **switch closed** [`AUDIO_STREAMS_APPROVED`](../switch-state.md), [#98](https://github.com/guirossibrum/VariaxWorkbench/issues/98) | **switch closed** [`AUDIO_STREAMS_APPROVED`](../switch-state.md), [#98](https://github.com/guirossibrum/VariaxWorkbench/issues/98) | **switch closed** [`AUDIO_STREAMS_APPROVED`](../switch-state.md), [#98](https://github.com/guirossibrum/VariaxWorkbench/issues/98) |
-| Native capture backend | **missing** [#98](https://github.com/guirossibrum/VariaxWorkbench/issues/98) | **missing** [#302](https://github.com/guirossibrum/VariaxWorkbench/issues/302) | **missing** [#98](https://github.com/guirossibrum/VariaxWorkbench/issues/98) |
-| Native playback and monitoring | **missing** [#98](https://github.com/guirossibrum/VariaxWorkbench/issues/98) | **missing** [#98](https://github.com/guirossibrum/VariaxWorkbench/issues/98) | **missing** [#98](https://github.com/guirossibrum/VariaxWorkbench/issues/98) |
-| Recording CLI | **offline only** software sources, [#98](https://github.com/guirossibrum/VariaxWorkbench/issues/98) | **offline only** software sources, [#98](https://github.com/guirossibrum/VariaxWorkbench/issues/98) | **offline only** software sources, [#98](https://github.com/guirossibrum/VariaxWorkbench/issues/98) |
-
 ## Packaging and installation
 
 Shared desktop actions apply wherever the corresponding editor exists. The Windows offline ZIP contains the Workbench GUI. Windows Workbench CLI cells elsewhere on this page refer to source builds.

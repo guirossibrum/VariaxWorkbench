@@ -474,14 +474,8 @@ fn legacy_commands_keep_output_exit_status_and_saved_bytes() {
          Metadata block 1:    f0 00 01 0c 07 00 3c 00 02 00 00 00 00 03 05 03 00 00 00 f7\n\
          Metadata block 2:    f0 00 01 0c 07 00 3c 00 02 00 00 00 00 03 07 03 00 00 00 f7\n"
     );
-    failure(
-        cli(["inspect"]),
-        "Usage: variax-workbench audio-capabilities",
-    );
-    failure(
-        cli([] as [&str; 0]),
-        "Usage: variax-workbench audio-capabilities",
-    );
+    failure(cli(["inspect"]), "Usage: variax-workbench preview");
+    failure(cli([] as [&str; 0]), "Usage: variax-workbench preview");
 }
 
 #[cfg(unix)]
@@ -729,11 +723,11 @@ fn coverage_reports_the_approved_exemptions_and_tracked_capabilities() {
             .count()
     };
     assert_eq!(count("Exempt · [#366]"), 13);
-    assert_eq!(count("Exempt · [#372]"), 37);
-    assert_eq!(count("Exempt · "), 50);
-    assert_eq!(count("Pending · [#372]"), 42);
+    assert_eq!(count("Exempt · [#372]"), 33);
+    assert_eq!(count("Exempt · "), 46);
+    assert_eq!(count("Pending · [#372]"), 23);
     assert!(coverage.contains(&format!(
-        "{} rows · {} implemented · {} pending · 50 exempt · {} catalogue only",
+        "{} rows · {} implemented · {} pending · 46 exempt · {} catalogue only",
         rows.len(),
         count("Implemented · "),
         count("Pending · "),
@@ -786,29 +780,10 @@ fn coverage_reports_the_approved_exemptions_and_tracked_capabilities() {
         ),
         (
             &["variax", "podxt", "workbench-hd", "jtv"],
-            &["InspectOfflineDeviceDescriptor", "TransformOfflineRecord"],
+            &["InspectOfflineDeviceDescriptor"],
             "Exempt · [#372]",
         ),
-        (
-            &["variax", "workbench-hd", "jtv"],
-            &[
-                "SelectRecordRoute",
-                "StartAudioCapture",
-                "StopAudioCapture",
-                "OpenAudioStream",
-            ],
-            "Pending · [#372]",
-        ),
-        (
-            &["podxt", "hd500x"],
-            &["StartAudioCapture", "StopAudioCapture", "OpenAudioStream"],
-            "Pending · [#372]",
-        ),
-        (
-            &["hd500x"],
-            &["SelectRecordRoute", "SendControl"],
-            "Pending · [#372]",
-        ),
+        (&["hd500x"], &["SendControl"], "Pending · [#372]"),
         (&["jtv"], &["OpenGuitarPreset"], "Pending · [#372]"),
         (
             &["workbench-hd"],

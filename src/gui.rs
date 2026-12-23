@@ -16,7 +16,6 @@ use variax_workbench::hardware_gates;
 #[cfg(any(test, all(feature = "usb", target_os = "linux")))]
 use variax_workbench::hardware_gates::Gate;
 use variax_workbench::pod_preset;
-use variax_workbench::recording;
 #[cfg(test)]
 use variax_workbench::rig::ProductProfile;
 use variax_workbench::rig::{Rejection, RoleKind, Session};
@@ -38,9 +37,6 @@ mod hd500x_panel;
 mod podxt_panel;
 #[path = "families/workbench_hd/editor/mod.rs"]
 mod workbench_hd_panel;
-
-#[path = "tools/recording/panel.rs"]
-mod recording_panel;
 
 use variax_workbench::file_picker::{FileFilter, PickFuture, PickRequest, Picker};
 
@@ -72,12 +68,6 @@ trait FileDialogs {
     fn start_picker(&mut self, request: PickRequest) -> PickFuture;
 
     #[cfg(test)]
-    fn open_wav(&mut self) -> Option<PathBuf>;
-    #[cfg(test)]
-    fn save_wav(&mut self, suggested: &str) -> Option<PathBuf>;
-    #[cfg(test)]
-    fn save_aiff(&mut self, suggested: &str) -> Option<PathBuf>;
-    #[cfg(test)]
     fn open_pod_tone(&mut self) -> Option<PathBuf>;
     #[cfg(test)]
     fn save_pod_tone(&mut self, suggested: &str) -> Option<PathBuf>;
@@ -105,7 +95,6 @@ struct FakeDialogs {
     open: std::collections::VecDeque<Option<PathBuf>>,
     save: std::collections::VecDeque<Option<PathBuf>>,
     artwork: std::collections::VecDeque<Option<PathBuf>>,
-    wav: std::collections::VecDeque<Option<PathBuf>>,
     pod_open: std::collections::VecDeque<Option<PathBuf>>,
     pod_save: std::collections::VecDeque<Option<PathBuf>>,
     #[cfg_attr(test, allow(dead_code))]
@@ -141,9 +130,6 @@ impl FileDialogs for FakeDialogs {
                 self.save.pop_front().expect("unexpected report picker")
             }
             PickRequest::Artwork => self.artwork.pop_front().expect("unexpected artwork picker"),
-            PickRequest::OpenWav => self.open_wav(),
-            PickRequest::SaveAudio { name, aiff: true } => self.save_aiff(&name),
-            PickRequest::SaveAudio { name, aiff: false } => self.save_wav(&name),
             PickRequest::OpenTone => self.open_pod_tone(),
             PickRequest::SaveTone { name } => self.save_pod_tone(&name),
             PickRequest::Folder => self.pick_folder(),
@@ -151,15 +137,6 @@ impl FileDialogs for FakeDialogs {
         Box::pin(std::future::ready(path))
     }
 
-    fn open_wav(&mut self) -> Option<PathBuf> {
-        self.wav.pop_front().expect("unexpected wav dialog")
-    }
-    fn save_wav(&mut self, _: &str) -> Option<PathBuf> {
-        self.save.pop_front().expect("unexpected audio save dialog")
-    }
-    fn save_aiff(&mut self, _: &str) -> Option<PathBuf> {
-        self.save.pop_front().expect("unexpected AIFF save dialog")
-    }
     fn open_pod_tone(&mut self) -> Option<PathBuf> {
         self.pod_open
             .pop_front()
@@ -198,14 +175,6 @@ enum PickerAction {
     StartupBackup(Vec<SelectedStartupBackup>),
     SaveReport {
         restart: bool,
-        operation: Operation,
-    },
-    LoadRecording {
-        operation: Operation,
-    },
-    SaveRecording {
-        aiff: bool,
-        quit: bool,
         operation: Operation,
     },
     #[allow(dead_code)] // Editor-lane migration, see docs/reference/non-blocking-pickers.md.
@@ -499,8 +468,6 @@ struct Workbench {
     window_preferences: Option<WindowPreferences>,
     screenshot: Option<PathBuf>,
     frame_count: u32,
-    recording_open: bool,
-    recorder: recording::Panel,
     device_check_open: bool,
     device_check_notice: String,
     /// Backup question waiting for Yes or No. Nothing is sent until Yes.
@@ -540,9 +507,8 @@ struct Workbench {
     #[cfg(test)]
     pending_buttons: HashMap<&'static str, Rect>,
     #[cfg(test)]
-    recording_buttons: HashMap<&'static str, Rect>,
+    tools_menu_buttons: HashMap<&'static str, Rect>,
     #[cfg(test)]
-    recording_visible: String,
     #[cfg(test)]
     device_check_buttons: HashMap<&'static str, Rect>,
     #[cfg(test)]
@@ -577,7 +543,6 @@ struct Workbench {
     waiting_for_hardware: bool,
     closing_tab: Option<TabId>,
     close_discards: Vec<tabs::DeferredDiscard>,
-    recording_close_pending: bool,
     wb2_factory_names: Option<Vec<String>>,
     wb2_quit_files: Option<variax_workbench::workbench_hd_quit::SessionFiles>,
     #[cfg(test)]
@@ -2225,7 +2190,6 @@ enum Pending {
     Quit,
     QuitPod,
     QuitHd,
-    QuitRecording,
 }
 
 #[cfg(test)]
@@ -2312,9 +2276,6 @@ impl Workbench {
     }
 
     fn test_pending(&self) -> Option<Pending> {
-        if self.recording_close_pending {
-            return Some(Pending::QuitRecording);
-        }
         if let Some(id) = self.closing_tab {
             return Some(if id == self.test_editor_id::<PodxtEditor>() {
                 Pending::QuitPod
@@ -2409,7 +2370,6 @@ impl Workbench {
 
 #[cfg(test)]
 mod tests {
-    pub(super) use super::recording_panel::tests::prepare_quit_take;
     use super::*;
 
     pub(super) fn app() -> (egui::Context, Workbench) {
@@ -2475,7 +2435,7 @@ mod tests {
         app.poll_picker(context);
     }
 
-    pub(super) fn recording_frame(
+    pub(super) fn workbench_frame(
         context: &egui::Context,
         app: &mut Workbench,
         events: Vec<egui::Event>,
@@ -2491,7 +2451,7 @@ mod tests {
         );
     }
 
-    pub(super) fn recording_frame_tall(
+    pub(super) fn workbench_frame_tall(
         context: &egui::Context,
         app: &mut Workbench,
         events: Vec<egui::Event>,
@@ -2510,9 +2470,9 @@ mod tests {
         if id == "open" {
             click_toolbar_tools(context, app);
         }
-        recording_frame(context, app, vec![]);
-        recording_frame(context, app, vec![]);
-        click_recording_frame(context, app, app.device_check_buttons[id].center());
+        workbench_frame(context, app, vec![]);
+        workbench_frame(context, app, vec![]);
+        click_workbench_frame(context, app, app.device_check_buttons[id].center());
         if id == "yes" {
             finish_device_check_stage(context, app);
         }
@@ -2522,20 +2482,20 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(3);
         while app.device_check_stage.is_some() {
             assert!(Instant::now() < deadline, "Device Check did not finish");
-            recording_frame(context, app, vec![]);
+            workbench_frame(context, app, vec![]);
             std::thread::sleep(Duration::from_millis(1));
         }
-        recording_frame(context, app, vec![]);
+        workbench_frame(context, app, vec![]);
     }
 
     pub(super) fn click_toolbar_tools(context: &egui::Context, app: &mut Workbench) {
-        recording_frame(context, app, vec![]);
-        recording_frame(context, app, vec![]);
-        click_recording_frame(context, app, app.recording_buttons["tools-menu"].center());
+        workbench_frame(context, app, vec![]);
+        workbench_frame(context, app, vec![]);
+        click_workbench_frame(context, app, app.tools_menu_buttons["tools-menu"].center());
     }
 
-    pub(super) fn click_recording_frame(context: &egui::Context, app: &mut Workbench, pos: Pos2) {
-        recording_frame(
+    pub(super) fn click_workbench_frame(context: &egui::Context, app: &mut Workbench, pos: Pos2) {
+        workbench_frame(
             context,
             app,
             vec![
@@ -2548,7 +2508,7 @@ mod tests {
                 },
             ],
         );
-        recording_frame(
+        workbench_frame(
             context,
             app,
             vec![egui::Event::PointerButton {
@@ -2558,7 +2518,7 @@ mod tests {
                 modifiers: Default::default(),
             }],
         );
-        recording_frame(context, app, vec![]);
+        workbench_frame(context, app, vec![]);
     }
 
     fn device_check_app() -> (egui::Context, Workbench) {
@@ -2577,7 +2537,7 @@ mod tests {
         app.device_check_focus = None;
         // Let the injected session draw its consent buttons and focus No
         // before sending the first keyboard event.
-        recording_frame(&context, &mut app, vec![]);
+        workbench_frame(&context, &mut app, vec![]);
         (context, app)
     }
 
@@ -2820,7 +2780,7 @@ mod tests {
         let window = context
             .memory(|memory| memory.area_rect(egui::Id::new("Device check")))
             .unwrap();
-        click_recording_frame(
+        click_workbench_frame(
             &context,
             &mut app,
             Pos2::new(window.right() - 20.0, window.top() + 18.0),
@@ -2828,8 +2788,8 @@ mod tests {
         assert!(!app.device_check_open);
         assert!(app.picker.is_open(), "the picker still owns the slot");
         ready.set(true);
-        recording_frame(&context, &mut app, vec![]);
-        recording_frame(&context, &mut app, vec![]);
+        workbench_frame(&context, &mut app, vec![]);
+        workbench_frame(&context, &mut app, vec![]);
         assert!(!app.picker.is_open());
         assert!(!path.exists());
         assert_eq!(app.device_check().backend().calls(), Default::default());
@@ -2874,7 +2834,7 @@ mod tests {
 
         // Rendering alone never runs a step.
         for _ in 0..5 {
-            recording_frame(&context, &mut app, vec![]);
+            workbench_frame(&context, &mut app, vec![]);
         }
         assert_eq!(app.device_check().backend().calls(), Default::default());
         assert!(app.device_check().locked(Stage::ChangeCheck));
@@ -2915,7 +2875,7 @@ mod tests {
 
     fn press_device_check_enter(context: &egui::Context, app: &mut Workbench) {
         for pressed in [true, false] {
-            recording_frame(
+            workbench_frame(
                 context,
                 app,
                 vec![device_check_key(egui::Key::Enter, pressed, false)],
@@ -2939,7 +2899,7 @@ mod tests {
         for index in 0..3 {
             let (context, mut app) = scripted_device_check_app(device_probe::Scenario::Connected);
             for _ in 0..index {
-                recording_frame(&context, &mut app, vec![]);
+                workbench_frame(&context, &mut app, vec![]);
                 let yes_id = app.device_check_button_ids["yes"];
                 context.memory_mut(|memory| memory.request_focus(yes_id));
                 press_device_check_enter(&context, &mut app);
@@ -3092,10 +3052,10 @@ mod tests {
     }
 
     fn dispatch_device_check_yes(context: &egui::Context, app: &mut Workbench) {
-        recording_frame(context, app, vec![]);
+        workbench_frame(context, app, vec![]);
         let yes = app.device_check_button_ids["yes"];
         context.memory_mut(|memory| memory.request_focus(yes));
-        recording_frame(
+        workbench_frame(
             context,
             app,
             vec![device_check_key(egui::Key::Enter, true, false)],
@@ -3143,7 +3103,7 @@ mod tests {
         let (log, guard) =
             SessionLog::open_lossless_for_test(Some(dir.path().join("logs")), Severity::Trace);
         let (context, mut app, release) = delayed_identity(false, &log);
-        recording_frame(&context, &mut app, vec![]);
+        workbench_frame(&context, &mut app, vec![]);
         assert!(app.device_check_visible.contains("Step 2 is running"));
         assert!(!app.device_check_buttons.contains_key("yes"));
         assert!(!app.device_check_buttons.contains_key("restart"));
@@ -3184,7 +3144,7 @@ mod tests {
         // An Enter still held down across the result cannot answer the new question.
         let next_yes = app.device_check_button_ids["yes"];
         context.memory_mut(|memory| memory.request_focus(next_yes));
-        recording_frame(
+        workbench_frame(
             &context,
             &mut app,
             vec![device_check_key(egui::Key::Enter, true, true)],
@@ -3192,7 +3152,7 @@ mod tests {
         assert!(app.device_check_stage.is_none());
         assert_eq!(app.device_check().awaiting(), Some(Stage::SettingsRead));
         assert_eq!(app.device_check().backend().calls().settings_reads, 0);
-        recording_frame(
+        workbench_frame(
             &context,
             &mut app,
             vec![device_check_key(egui::Key::Enter, false, false)],
@@ -3260,17 +3220,17 @@ mod tests {
         let (log, guard) =
             SessionLog::open_lossless_for_test(Some(dir.path().join("logs")), Severity::Trace);
         let (context, mut app, release) = delayed_identity(false, &log);
-        recording_frame(&context, &mut app, vec![]);
+        workbench_frame(&context, &mut app, vec![]);
         let window = context
             .memory(|memory| memory.area_rect(egui::Id::new("Device check")))
             .unwrap();
         let close_at = Pos2::new(window.right() - 20.0, window.top() + 18.0);
-        click_recording_frame(&context, &mut app, close_at);
+        click_workbench_frame(&context, &mut app, close_at);
         assert!(app.device_check_open);
         assert!(app.device_check_stage.is_some());
         assert!(app.device_check_visible.contains("before closing"));
 
-        click_recording_frame(&context, &mut app, close_at);
+        click_workbench_frame(&context, &mut app, close_at);
         assert!(app.device_check_stage.is_some());
 
         release.send(()).unwrap();
@@ -3380,7 +3340,7 @@ mod tests {
         );
         assert_eq!(app.device_check().awaiting(), Some(Stage::Identification));
         for _ in 0..5 {
-            recording_frame(&context, &mut app, vec![]);
+            workbench_frame(&context, &mut app, vec![]);
         }
         assert_eq!(
             app.device_check().status(Stage::Identification),
@@ -3483,7 +3443,7 @@ mod tests {
         let tree = fake_host_tree(&["1-2"]);
         let (context, mut app) = device_check_app();
         inject_device_check_tree(&mut app, &tree);
-        recording_frame(&context, &mut app, vec![]);
+        workbench_frame(&context, &mut app, vec![]);
         assert_eq!(app.device_check().mode(), ProbeMode::ThisComputer);
         let RigBackend::ThisComputer(rig) = app.device_check().backend() else {
             panic!("expected This computer mode");
@@ -3615,7 +3575,7 @@ mod tests {
         let tree = fake_host_tree(&["1-2"]);
         let (context, mut app) = device_check_app();
         inject_device_check_tree(&mut app, &tree);
-        recording_frame(&context, &mut app, vec![]);
+        workbench_frame(&context, &mut app, vec![]);
         assert!(app.device_check_visible.contains(BACKUP_VARIAX));
         assert!(app.device_check_visible.contains(BACKUP_PODXT));
         assert!(
@@ -3664,7 +3624,7 @@ mod tests {
             pressed,
             modifiers: Default::default(),
         };
-        recording_frame(
+        workbench_frame(
             &context,
             &mut app,
             vec![egui::Event::PointerMoved(close), click(true), click(false)],
@@ -3698,7 +3658,7 @@ mod tests {
         app.tone_channel = "24C".into();
         click_device_check(&context, &mut app, "tone-channel");
         for _ in 0..3 {
-            recording_frame(&context, &mut app, vec![]);
+            workbench_frame(&context, &mut app, vec![]);
         }
         assert_eq!(app.device_check().backend().calls(), calls);
         assert!(app.backup_rx.is_none() && app.tone_rx.is_none());
@@ -3731,7 +3691,7 @@ mod tests {
         let tree = fake_host_tree(&["1-2"]);
         let (context, mut app) = device_check_app();
         inject_device_check_tree(&mut app, &tree);
-        recording_frame(&context, &mut app, vec![]);
+        workbench_frame(&context, &mut app, vec![]);
         assert!(app.device_check_visible.contains(TONE_TRY));
         assert!(app.device_check_visible.contains(TONE_CHANNEL));
         assert!(app.device_check_visible.contains(TONE_KEEP));
@@ -3767,7 +3727,7 @@ mod tests {
         let tree = fake_host_tree(&["1-2"]);
         let (context, mut app) = device_check_app();
         inject_device_check_tree(&mut app, &tree);
-        recording_frame(&context, &mut app, vec![]);
+        workbench_frame(&context, &mut app, vec![]);
         click_device_check(&context, &mut app, "no");
         assert_eq!(
             app.device_check().status(Stage::UsbRecognition),
@@ -3799,10 +3759,10 @@ mod tests {
         let tree = fake_host_tree(&["1-2"]);
         let (context, mut app) = device_check_app();
         inject_device_check_tree(&mut app, &tree);
-        recording_frame(&context, &mut app, vec![]);
+        workbench_frame(&context, &mut app, vec![]);
         let yes_id = app.device_check_button_ids["yes"];
         context.memory_mut(|memory| memory.request_focus(yes_id));
-        recording_frame(
+        workbench_frame(
             &context,
             &mut app,
             vec![egui::Event::Key {
@@ -3826,7 +3786,7 @@ mod tests {
         let tree = fake_host_tree(&["1-2"]);
         let (context, mut app) = device_check_app();
         inject_device_check_tree(&mut app, &tree);
-        recording_frame(&context, &mut app, vec![]);
+        workbench_frame(&context, &mut app, vec![]);
         assert_eq!(app.device_check().mode(), ProbeMode::ThisComputer);
         assert_eq!(app.device_check().awaiting(), Some(Stage::UsbRecognition));
         assert_eq!(app.device_check().backend().calls(), Default::default());
@@ -3836,7 +3796,7 @@ mod tests {
             .memory(|memory| memory.area_rect(egui::Id::new("Device check")))
             .expect("device check window");
         let close_at = Pos2::new(window.right() - 20.0, window.top() + 18.0);
-        recording_frame(
+        workbench_frame(
             &context,
             &mut app,
             vec![

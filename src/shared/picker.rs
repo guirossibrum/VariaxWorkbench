@@ -34,11 +34,6 @@ pub enum PickRequest {
     },
     #[allow(dead_code)]
     Artwork,
-    OpenWav,
-    SaveAudio {
-        name: String,
-        aiff: bool,
-    },
     #[allow(dead_code)]
     OpenTone,
     #[allow(dead_code)]
@@ -64,9 +59,7 @@ impl PickRequest {
         let directory = match self {
             Self::SaveSessionLog => output_paths::log_exports(),
             Self::SaveDeviceCheckReport { .. } => output_paths::device_check_reports(),
-            Self::SaveWorkbenchFile { .. } | Self::SaveTone { .. } | Self::SaveAudio { .. } => {
-                output_paths::file_copies()
-            }
+            Self::SaveWorkbenchFile { .. } | Self::SaveTone { .. } => output_paths::file_copies(),
             _ => None,
         };
         output_paths::picker_directory(directory)
@@ -128,20 +121,6 @@ impl PickRequest {
                     .save_file(),
             ),
             Self::Artwork | Self::Folder => file_path(dialog.pick_folder()),
-            Self::OpenWav => file_path(dialog.add_filter("PCM WAV", &["wav"]).pick_file()),
-            Self::SaveAudio { name, aiff } => {
-                let (label, extensions): (_, &[_]) = if aiff {
-                    ("Exact-clock AIFF", &["aiff", "aif"])
-                } else {
-                    ("PCM WAV", &["wav"])
-                };
-                file_path(
-                    dialog
-                        .add_filter(label, extensions)
-                        .set_file_name(name)
-                        .save_file(),
-                )
-            }
             Self::OpenTone => file_path(dialog.pick_file()),
             Self::SaveTone { name } => file_path(dialog.set_file_name(name).save_file()),
         }
@@ -169,16 +148,11 @@ impl PickRequest {
                 Dialog::save_in("workbench-session-log.jsonl".into(), directory)
             }
             Self::SaveDeviceCheckReport { name } => Dialog::save_in(name, directory),
-            Self::SaveAudio { name, aiff } => Dialog::save_in(
-                name_with_extension(name, if aiff { "aiff" } else { "wav" }),
-                directory,
-            ),
             Self::SaveTone { name } => Dialog::save_in(name_with_extension(name, "l6t"), directory),
             Self::OpenWorkbenchFile(Some(home)) => Dialog::OpenIn(home),
-            Self::OpenEditorFile(_)
-            | Self::OpenWorkbenchFile(None)
-            | Self::OpenWav
-            | Self::OpenTone => Dialog::Open,
+            Self::OpenEditorFile(_) | Self::OpenWorkbenchFile(None) | Self::OpenTone => {
+                Dialog::Open
+            }
         };
         let shared = Arc::new(std::sync::Mutex::new((None, None::<Waker>)));
         let worker = Arc::clone(&shared);

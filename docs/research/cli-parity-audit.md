@@ -1,6 +1,10 @@
 # CLI parity audit
 
 Audit date 2026-12-01. Base `844f7a76d7a9d15213eb419c57bbd9835bff68e7` (#512).
+This page records the inventory and findings at the audit date. For current
+commands, run `variax-workbench coverage` and see the [CLI coverage guide](../cli-coverage.md).
+The recorder and its CLI rows were removed in [#702](https://github.com/guirossibrum/VariaxWorkbench/issues/702).
+
 The offline inventory was produced with:
 
 ```sh
@@ -14,7 +18,7 @@ are not inventory rows, so the counts still describe this head. The
 registry is descriptive and cannot unlock a gate. #512 is included in the
 path comparison below.
 
-## Inventory
+## Inventory at the audit revision
 
 1021 rows: 912 implemented, 56 pending, 50 exempt, 3 catalogue only.
 The owner approved the 50 exemptions on 2026-11-29
@@ -82,7 +86,7 @@ store, recall, tuner, and the features named below. It did not open all
 `podxt edit` offline or `direct::Transaction::send` on `device edit-session`.
 That send uses `shared::audition::audition`.
 
-## Divergences
+## Divergences observed at the audit revision
 
 **Alternate Tuning (#459).** `VariaxEditor::live_control_changed` returns
 `Action::Automatic` / `LiveStage::Admission` / `Disposition::NoOp` when a

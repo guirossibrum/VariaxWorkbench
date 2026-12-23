@@ -2525,7 +2525,6 @@ dependencies = [
  "fpmath",
  "image",
  "libc",
- "libloading",
  "libm",
  "line6-devices",
  "md-5",

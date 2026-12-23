@@ -165,7 +165,7 @@ may accompany it. Colour is not the only signal.
 The top bar is the product mark, the name Variax Workbench, and the commands
 that apply to the whole window:
 
-`Open file…` · `New offline tab` · `Detect devices` · `Save copy…` · `Device check…` · `Test recording…` · `Help`
+`Open file…` · `New offline tab` · `Detect devices` · `Save copy…` · `Device check…` · `Help`
 
 `New offline tab` is one menu: `Variax (example banks)`, `PODxt Live`,
 `POD HD500X`. The start page does not repeat those labels as a second row of
@@ -181,7 +181,6 @@ The status bar is one line: the page status, then the connection chip. Errors
 use `danger` and stay on this line. A long error wraps inside the bar rather
 than covering the page.
 
-Test recording keeps its current panel. This proposal does not redraw it.
 Firmware installation is not a button.
 
 ## Start

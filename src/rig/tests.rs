@@ -2380,9 +2380,7 @@ fn physical_claims_and_planned_work_do_not_start_a_backend() {
                 let expected = if profile == ProductProfile::PodHd500x
                     && matches!(
                         operation,
-                        Operation::InspectFirmware
-                            | Operation::InspectOfflineDeviceDescriptor
-                            | Operation::TransformOfflineRecord
+                        Operation::InspectFirmware | Operation::InspectOfflineDeviceDescriptor
                     ) {
                     CapabilityState::Offline
                 } else {
@@ -2396,7 +2394,7 @@ fn physical_claims_and_planned_work_do_not_start_a_backend() {
     let mut attempts = 0;
     let locked = session.reject_physical(
         RoleKind::Pod,
-        Operation::OpenAudioStream,
+        Operation::OpenMidi,
         Some(CapabilityState::Offline),
         || {
             attempts += 1;
@@ -2407,7 +2405,7 @@ fn physical_claims_and_planned_work_do_not_start_a_backend() {
     assert_eq!(
         locked,
         Err(Rejection::Locked {
-            operation: Operation::OpenAudioStream,
+            operation: Operation::OpenMidi,
         })
     );
     let extension = Session::extension(ProductProfile::Jtv69).expect("jtv");
@@ -2452,174 +2450,10 @@ fn physical_claims_and_planned_work_do_not_start_a_backend() {
     );
     assert_eq!(
         session
-            .capability(RoleKind::Pod, Operation::SelectRecordRoute)
-            .expect("route")
-            .state,
-        CapabilityState::Offline
-    );
-    assert_eq!(
-        session
-            .capability(RoleKind::Guitar, Operation::SelectRecordRoute)
-            .expect("guitar route")
-            .state,
-        CapabilityState::Unsupported
-    );
-    assert_eq!(
-        session
             .capability(RoleKind::Pod, Operation::ReadInstalledUsbComponent)
             .expect("usb read")
             .state,
         CapabilityState::Locked
-    );
-}
-
-#[test]
-fn pod_record_route_stays_offline_while_capture_stays_locked() {
-    let session = Session::initial_rig();
-    assert!(LIVE_BACKEND_INITIALIZER.is_none());
-    assert!(session.live_backend_is_absent());
-    let planned = session
-        .select_record_route(crate::pod_audio::RecordRoute::SendCleanGuitar, 66, 2)
-        .expect("clean route");
-    assert!(!planned.stream_opened);
-    assert!(planned.outbound.is_empty());
-    assert_eq!(planned.behavior.mode_number, 2);
-    assert!(!planned.coexistence.guitar.source_initializes_pcm);
-    assert!(planned.coexistence.pod.source_initializes_pcm);
-
-    assert_eq!(
-        session
-            .capability(RoleKind::Guitar, Operation::SelectRecordRoute)
-            .expect("guitar")
-            .state,
-        CapabilityState::Unsupported
-    );
-    let extension = Session::extension(ProductProfile::PodHd500x).expect("extension");
-    assert_eq!(
-        extension.select_record_route(crate::pod_audio::RecordRoute::SendProcessedGuitar, 66, 1),
-        Err(Rejection::Unverified {
-            profile: ProductProfile::PodHd500x,
-            operation: Operation::SelectRecordRoute,
-        })
-    );
-
-    let mut attempts = 0;
-    let locked = session.reject_physical(
-        RoleKind::Pod,
-        Operation::StartAudioCapture,
-        Some(CapabilityState::Offline),
-        || {
-            attempts += 1;
-            Ok(())
-        },
-    );
-    assert_eq!(attempts, 0);
-    assert_eq!(
-        locked,
-        Err(Rejection::Locked {
-            operation: Operation::StartAudioCapture,
-        })
-    );
-    assert_eq!(
-        session.select_record_route(crate::pod_audio::RecordRoute::SendProcessedGuitar, 64, 1),
-        Err(Rejection::Format {
-            detail: "period byte count is not a multiple of the 6-byte frame".into(),
-        })
-    );
-}
-
-#[test]
-fn hd500x_macos_audio_request_planning_is_scoped_without_route_or_capture_promotion() {
-    use crate::rig::hd500x_audio::{
-        AUDIO_INTERFACE, BULK_INTERFACE, CHANNELS_PER_STREAM, CONFIGURATION, HD500X_PRODUCT_ID,
-        HD500X_VENDOR_ID, HardwareStatus, INPUT_STREAMS, OUTPUT_STREAMS, OfflineProviderEvidence,
-        OfflineResult, ProviderAssessment, REQUESTED_ALTERNATE_SETTING, Request,
-        SETUP_FORMAT_VALUE, Stage,
-    };
-
-    let synthetic_request = Request {
-        vendor_id: HD500X_VENDOR_ID,
-        product_id: HD500X_PRODUCT_ID,
-        configuration: CONFIGURATION,
-        audio_interface: AUDIO_INTERFACE,
-        bulk_interface: BULK_INTERFACE,
-        requested_alternate_setting: REQUESTED_ALTERNATE_SETTING,
-        input_streams: INPUT_STREAMS,
-        output_streams: OUTPUT_STREAMS,
-        input_channels_per_stream: CHANNELS_PER_STREAM,
-        output_channels_per_stream: CHANNELS_PER_STREAM,
-        sample_rate_hz: 48_000,
-        setup_format_value: SETUP_FORMAT_VALUE,
-    };
-    let hd = Session::extension(ProductProfile::PodHd500x).expect("HD500X extension");
-    let plan = hd
-        .plan_hd500x_macos_audio_request(synthetic_request)
-        .expect("declared static request");
-    assert_eq!(plan.requested_sample_rate_hz, 48_000);
-    assert_eq!(plan.hardware_status(), HardwareStatus::UnverifiedAndLocked);
-    assert!(!plan.stream_opened());
-
-    let offline_only = OfflineProviderEvidence {
-        alternate_setting: OfflineResult::SyntheticSuccess,
-        ordered_pipe_lookups: vec![OfflineResult::SyntheticSuccess; 2],
-        ordered_transfer_preparations: vec![OfflineResult::SyntheticSuccess; 2],
-    };
-    assert_eq!(
-        plan.assess_offline_provider(&offline_only),
-        Ok(ProviderAssessment::SyntheticPrerequisitesReported)
-    );
-    assert_eq!(plan.hardware_status(), HardwareStatus::UnverifiedAndLocked);
-    assert!(!plan.stream_opened());
-    assert_eq!(
-        hd.select_record_route(crate::pod_audio::RecordRoute::SendProcessedGuitar, 66, 1),
-        Err(Rejection::Unverified {
-            profile: ProductProfile::PodHd500x,
-            operation: Operation::SelectRecordRoute,
-        })
-    );
-    assert_eq!(
-        hd.plan_hd500x_macos_audio_request(Request {
-            sample_rate_hz: 0,
-            ..synthetic_request
-        }),
-        Err(Rejection::Format {
-            detail: crate::rig::hd500x_audio::RequestError::UnsupportedSampleRate.to_string(),
-        })
-    );
-
-    let mut attempts = 0;
-    assert_eq!(
-        hd.reject_extension_physical(Operation::OpenAudioStream, None, || {
-            attempts += 1;
-            Ok(())
-        }),
-        Err(Rejection::Locked {
-            operation: Operation::OpenAudioStream,
-        })
-    );
-    assert_eq!(attempts, 0);
-    assert_eq!(
-        plan.assess_offline_provider(&OfflineProviderEvidence::default()),
-        Ok(ProviderAssessment::Pending {
-            stage: Stage::AlternateSetting,
-            completed: 0,
-        })
-    );
-
-    let other = Session::extension(ProductProfile::Jtv69).expect("JTV extension");
-    assert_eq!(
-        other.plan_hd500x_macos_audio_request(synthetic_request),
-        Err(Rejection::Unverified {
-            profile: ProductProfile::Jtv69,
-            operation: Operation::SelectRecordRoute,
-        })
-    );
-    assert_eq!(
-        Session::initial_rig().plan_hd500x_macos_audio_request(synthetic_request),
-        Err(Rejection::Unsupported {
-            profile: ProductProfile::Variax600,
-            operation: Operation::SelectRecordRoute,
-        })
     );
 }
 
@@ -3405,98 +3239,6 @@ fn pod_model_enable_session_rejects_short_minf_with_canonical_padding() {
 }
 
 #[test]
-fn offline_recording_gate_does_not_call_capture_or_open_a_stream() {
-    let session = Session::initial_rig();
-    assert!(LIVE_BACKEND_INITIALIZER.is_none());
-    assert!(session.live_backend_is_absent());
-    let mut attempts = 0;
-    let opened = crate::pod_audio::plan(
-        crate::pod_audio::RecordRoute::SendCleanGuitar,
-        crate::recording::OFFLINE_ROUTE_PERIOD_BYTES,
-        crate::recording::OFFLINE_ROUTE_PERIODS,
-        || attempts += 1,
-    )
-    .expect("plan");
-    assert_eq!(attempts, 0);
-    assert!(!opened.stream_opened);
-    assert!(opened.outbound.is_empty());
-    let gate = session
-        .gate_offline_recording(
-            crate::pod_audio::RecordRoute::SendCleanGuitar,
-            crate::recording::OFFLINE_ROUTE_PERIOD_BYTES,
-            crate::recording::OFFLINE_ROUTE_PERIODS,
-            || {
-                attempts += 1;
-                Ok(())
-            },
-        )
-        .expect("gate");
-    assert_eq!(attempts, 0);
-    assert!(!gate.stream_opened);
-    assert_eq!(gate.outbound_len, 0);
-    assert!(gate.capture_stays_locked);
-    assert!(crate::pod_audio::iso_buffers_if_known().is_err());
-    assert!(crate::pod_audio::max_packet_size().is_err());
-
-    let extension = Session::extension(ProductProfile::PodHd500x).expect("extension");
-    let extension_gate = extension.gate_offline_recording(
-        crate::pod_audio::RecordRoute::SendProcessedGuitar,
-        crate::recording::OFFLINE_ROUTE_PERIOD_BYTES,
-        crate::recording::OFFLINE_ROUTE_PERIODS,
-        || {
-            attempts += 1;
-            Ok(())
-        },
-    );
-    assert_eq!(attempts, 0);
-    assert_eq!(
-        extension_gate,
-        Err(Rejection::Unverified {
-            profile: ProductProfile::PodHd500x,
-            operation: Operation::SelectRecordRoute,
-        })
-    );
-    assert_eq!(
-        session
-            .capability(RoleKind::Guitar, Operation::SelectRecordRoute)
-            .expect("guitar")
-            .state,
-        CapabilityState::Unsupported
-    );
-    let locked = session.reject_physical(
-        RoleKind::Pod,
-        Operation::StartAudioCapture,
-        Some(CapabilityState::Offline),
-        || {
-            attempts += 1;
-            Ok(())
-        },
-    );
-    assert_eq!(attempts, 0);
-    assert_eq!(
-        locked,
-        Err(Rejection::Locked {
-            operation: Operation::StartAudioCapture,
-        })
-    );
-    assert_eq!(
-        session.gate_offline_recording(
-            crate::pod_audio::RecordRoute::SendCleanGuitar,
-            64,
-            1,
-            || {
-                attempts += 1;
-                Ok(())
-            },
-        ),
-        Err(Rejection::Format {
-            detail: "period byte count is not a multiple of the 6-byte frame".into(),
-        })
-    );
-    assert_eq!(attempts, 0);
-}
-
-#[test]
 fn pod_hd500x_identity_stays_on_its_profile_and_does_not_open_other_families() {
     assert!(LIVE_BACKEND_INITIALIZER.is_none());
     let session = Session::initial_rig();
@@ -3541,14 +3283,10 @@ fn pod_hd500x_identity_stays_on_its_profile_and_does_not_open_other_families() {
     }
     let open_note =
         capability::capability(ProductProfile::PodHd500x, Operation::OpenPodPreset).note;
-    let route_note =
-        capability::capability(ProductProfile::PodHd500x, Operation::SelectRecordRoute).note;
     let firmware_note =
         capability::capability(ProductProfile::PodHd500x, Operation::InspectFirmware).note;
     assert!(open_note.contains("H5EP/H5ES/H5EB framing"));
     assert!(open_note.contains("does not prove physical target compatibility"));
-    assert!(route_note.contains("48000"));
-    assert!(route_note.contains("EngineFormatLock"));
     assert!(firmware_note.contains("6260"));
     assert!(firmware_note.contains("1.04"));
     match hd
@@ -3622,13 +3360,6 @@ fn pod_hd500x_identity_stays_on_its_profile_and_does_not_open_other_families() {
             operation: Operation::OpenPodPreset,
         })
     );
-    assert_eq!(
-        hd.select_record_route(crate::pod_audio::RecordRoute::SendCleanGuitar, 66, 2),
-        Err(Rejection::Unverified {
-            profile: ProductProfile::PodHd500x,
-            operation: Operation::SelectRecordRoute,
-        })
-    );
     let pod_image = synthetic_container(PODXT_LIVE_PRODUCT_ID, PODXT_LIVE_VERSION, b"pod-image");
     let variax_image = synthetic_container(
         VARIAX_300_600_PRODUCT_ID,
@@ -3655,10 +3386,6 @@ fn pod_hd500x_identity_stays_on_its_profile_and_does_not_open_other_families() {
         );
     }
     assert_eq!(attempts, 0);
-    assert_eq!(
-        capability::capability(ProductProfile::PodHd500x, Operation::SelectRecordRoute).state,
-        CapabilityState::Unverified
-    );
     assert_eq!(
         capability::capability(ProductProfile::PodHd500x, Operation::InspectFirmware).state,
         CapabilityState::Offline

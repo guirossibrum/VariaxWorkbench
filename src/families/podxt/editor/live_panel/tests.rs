@@ -66,7 +66,7 @@ fn open_pod_file_can_be_edited_and_saved_during_connection_read() {
     assert!(app.podxt().menu_busy());
 }
 use crate::editor::detection::{PresenceSource, SimulatedGuitar, SimulatedJob, SimulatedOutcome};
-use crate::editor::tests::recording_frame;
+use crate::editor::tests::workbench_frame;
 use line6_devices::family::podxt::{EDIT_BUFFER_LEN, PodxtRequest, StoredTone};
 use line6_devices::session::{Path as MidiPath, Request};
 use std::{
@@ -201,7 +201,7 @@ fn shell_passes_verified_attachment_and_disconnect_cancels_the_worker() {
     app.detection = Some(DetectionService::new(Box::new(presence.clone())));
     let frame = |app: &mut Workbench| {
         app.next_detection = Instant::now();
-        recording_frame(&ctx, app, vec![]);
+        workbench_frame(&ctx, app, vec![]);
     };
 
     frame(&mut app);

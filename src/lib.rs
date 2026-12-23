@@ -179,7 +179,6 @@ pub mod models;
 pub mod output_paths;
 pub mod pickup;
 pub mod pod_assets;
-pub mod pod_audio;
 pub mod pod_farm_state;
 pub mod pod_hd500x;
 pub mod pod_hd_independent;
@@ -192,7 +191,6 @@ pub mod podxt_live;
 pub mod probe_report;
 pub mod provenance;
 pub mod read_session;
-pub mod recording;
 pub mod rig;
 pub mod session_log;
 mod shared;
@@ -507,8 +505,6 @@ mod tests {
         assert_eq!(preset.raw[191], 0xa5);
     }
 }
-
-pub mod variax_bridge_record;
 
 #[path = "app/editor_help.rs"]
 pub mod editor_help;
