@@ -45,11 +45,12 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
             let operation = session_log::Operation::begin(session_log::Endpoint::Workbench);
             windows_driver_status::record(&operation, &bindings);
             setup::record_check(&operation, &bindings);
-            outputln!("{}", setup::summary(&bindings))?;
-            let pending = setup::pending(&bindings);
-            if !pending.is_empty() {
+            let check = setup::Check::new(&bindings);
+            outputln!("{}", check.summary())?;
+            let steps = check.steps();
+            if !steps.is_empty() {
                 outputln!("{}", setup::EFFECT)?;
-                for (number, step) in setup::setup_steps(&pending).iter().enumerate() {
+                for (number, step) in steps.iter().enumerate() {
                     outputln!("{}. {step}", number + 1)?;
                 }
             }
@@ -57,6 +58,11 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
             outputln!("To go back to the Line 6 driver:")?;
             for (number, step) in setup::RESTORE_STEPS.iter().enumerate() {
                 outputln!("{}. {step}", number + 1)?;
+            }
+            if open && !check.can_open_zadig() {
+                return Err(CommandError::refused(
+                    "Zadig is needed only for a listed connection without WinUSB.",
+                ));
             }
             if open {
                 let result = setup::open_zadig();

@@ -26,65 +26,160 @@ pub const RESTORE_STEPS: [&str; 6] = [
     "Open this window again. It shows which driver each connection now uses.",
 ];
 
-/// Connections the app uses that are not yet bound to WinUSB. The PODxt Live
-/// parent node is left out while its interface nodes exist, because Windows'
-/// composite driver owns the parent in that case.
-pub fn pending(bindings: &[DriverBinding]) -> Vec<DriverNode> {
-    let composite = bindings.iter().any(|binding| {
-        matches!(
-            binding.node,
-            DriverNode::PodxtLiveInterface0 | DriverNode::PodxtLiveInterface1
-        )
-    });
-    let mut nodes: Vec<_> = bindings
-        .iter()
-        .filter(|binding| binding.service != DriverService::WinUsb)
-        .filter(|binding| !(composite && binding.node == DriverNode::PodxtLive))
-        .map(|binding| binding.node)
-        .collect();
-    nodes.sort();
-    nodes.dedup();
-    nodes
+/// Steps when a driver owns the whole PODxt Live, so Windows hides its two
+/// interfaces from Zadig. Inferred from Windows' composite-device handling and
+/// untested on Windows hardware (#646).
+pub const WHOLE_DEVICE_STEPS: [&str; 4] = [
+    "Open Device Manager and find the PODxt Live.",
+    "Right-click it, choose Uninstall device, tick the box that removes the driver for this device, then choose Uninstall.",
+    "Unplug the USB cable and plug it in again. Windows should then list PODxt Live interface 0 and interface 1 separately, and this window offers Zadig for each.",
+    "These steps are untested on Windows hardware. If the interfaces still do not appear, save the session log and report it.",
+];
+
+const REQUIRED_PODXT: [DriverNode; 2] = [
+    DriverNode::PodxtLiveInterface0,
+    DriverNode::PodxtLiveInterface1,
+];
+
+/// The WinUSB state of every connection the app needs. A PODxt Live needs
+/// WinUSB on both interfaces 0 and 1; the parent node never counts, and an
+/// interface Windows has not listed is never reported ready.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Check {
+    /// Required connections Windows lists with another driver or none.
+    pub needs_winusb: Vec<DriverNode>,
+    /// Required PODxt Live interfaces Windows has not listed.
+    pub missing: Vec<DriverNode>,
+    /// A driver owns the whole PODxt Live, so neither interface is listed.
+    pub whole_device: bool,
+    /// Required connections already on WinUSB.
+    pub winusb: Vec<DriverNode>,
 }
 
-/// The three USB ID boxes Zadig shows for a node: vendor, product, interface.
-pub fn usb_id(node: DriverNode) -> &'static str {
+impl Check {
+    pub fn new(bindings: &[DriverBinding]) -> Self {
+        let service = |node| {
+            bindings
+                .iter()
+                .find(|binding| binding.node == node)
+                .map(|binding| binding.service)
+        };
+        let mut check = Self::default();
+        let mut sort = |node, service: Option<DriverService>| match service {
+            Some(DriverService::WinUsb) => check.winusb.push(node),
+            Some(_) => check.needs_winusb.push(node),
+            None => check.missing.push(node),
+        };
+        let podxt = service(DriverNode::PodxtLive).is_some()
+            || REQUIRED_PODXT.iter().any(|node| service(*node).is_some());
+        let interfaces = REQUIRED_PODXT.iter().any(|node| service(*node).is_some());
+        if podxt && !interfaces {
+            check.whole_device = true;
+        } else if podxt {
+            for node in REQUIRED_PODXT {
+                sort(node, service(node));
+            }
+        }
+        if let Some(variax) = service(DriverNode::VariaxUsbInterface) {
+            sort(DriverNode::VariaxUsbInterface, Some(variax));
+        }
+        check
+    }
+
+    pub fn present(&self) -> bool {
+        self.whole_device
+            || !(self.needs_winusb.is_empty() && self.missing.is_empty() && self.winusb.is_empty())
+    }
+
+    pub fn ready(&self) -> bool {
+        self.present()
+            && !self.whole_device
+            && self.needs_winusb.is_empty()
+            && self.missing.is_empty()
+    }
+
+    /// Zadig can help only with connections Windows already lists.
+    pub fn can_open_zadig(&self) -> bool {
+        !self.needs_winusb.is_empty()
+    }
+
+    pub fn summary(&self) -> String {
+        if !self.present() {
+            return "No supported Line 6 USB device is present.".into();
+        }
+        let names = |nodes: &[DriverNode]| {
+            nodes
+                .iter()
+                .map(|node| node.label())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        if self.ready() {
+            return format!(
+                "Every connection the app uses has the WinUSB driver: {}.",
+                names(&self.winusb)
+            );
+        }
+        let mut parts = Vec::new();
+        if self.whole_device {
+            parts.push("A driver is bound to the whole PODxt Live, so Windows does not list its interfaces 0 and 1.".to_string());
+        }
+        if !self.missing.is_empty() {
+            parts.push(format!("Windows has not listed: {}.", names(&self.missing)));
+        }
+        if !self.needs_winusb.is_empty() {
+            parts.push(format!(
+                "WinUSB is still needed for: {}.",
+                names(&self.needs_winusb)
+            ));
+        }
+        if !self.winusb.is_empty() {
+            parts.push(format!("Already on WinUSB: {}.", names(&self.winusb)));
+        }
+        parts.join(" ")
+    }
+
+    /// The steps a user follows, in order; empty when ready.
+    pub fn steps(&self) -> Vec<String> {
+        let mut steps: Vec<String> = Vec::new();
+        if self.whole_device {
+            steps.extend(WHOLE_DEVICE_STEPS.iter().map(|step| step.to_string()));
+            return steps;
+        }
+        if !self.missing.is_empty() {
+            steps.push("Unplug the PODxt Live and plug it in again, then wait until this window lists both PODxt Live interfaces.".into());
+        }
+        if self.can_open_zadig() {
+            steps.extend([
+                "Choose Open Zadig. When Windows asks whether Zadig may make changes, choose Yes."
+                    .to_string(),
+                "In Zadig, open the Options menu and tick List All Devices.".to_string(),
+            ]);
+            for node in &self.needs_winusb {
+                if let Some(id) = usb_id(*node) {
+                    steps.push(format!(
+                        "In the device list, choose the entry whose USB ID reads {id} ({}). Next to the green arrow, choose WinUSB, then choose Replace Driver or Install Driver and wait for the success message.",
+                        node.label(),
+                    ));
+                }
+            }
+            steps.push(
+                "Close Zadig. This window checks the driver again within two seconds.".into(),
+            );
+        }
+        steps
+    }
+}
+
+/// The USB ID boxes Zadig shows for a connection that may take WinUSB. The
+/// PODxt Live parent has none: WinUSB on the whole device is not the route.
+pub fn usb_id(node: DriverNode) -> Option<&'static str> {
     match node {
-        DriverNode::PodxtLive => "0E41 4650",
-        DriverNode::PodxtLiveInterface0 => "0E41 4650 00",
-        DriverNode::PodxtLiveInterface1 => "0E41 4650 01",
-        DriverNode::VariaxUsbInterface => "0E41 534D",
+        DriverNode::PodxtLive => None,
+        DriverNode::PodxtLiveInterface0 => Some("0E41 4650 00"),
+        DriverNode::PodxtLiveInterface1 => Some("0E41 4650 01"),
+        DriverNode::VariaxUsbInterface => Some("0E41 534D"),
     }
-}
-
-pub fn summary(bindings: &[DriverBinding]) -> String {
-    if bindings.is_empty() {
-        return "No supported Line 6 USB device is present.".into();
-    }
-    let pending = pending(bindings);
-    if pending.is_empty() {
-        "Every connection the app uses has the WinUSB driver.".into()
-    } else {
-        let names: Vec<_> = pending.iter().map(|node| node.label()).collect();
-        format!("WinUSB is still needed for: {}.", names.join(", "))
-    }
-}
-
-/// Zadig steps for the pending nodes, in the order a user follows them.
-pub fn setup_steps(pending: &[DriverNode]) -> Vec<String> {
-    let mut steps = vec![
-        "Choose Open Zadig. When Windows asks whether Zadig may make changes, choose Yes.".into(),
-        "In Zadig, open the Options menu and tick List All Devices.".into(),
-    ];
-    for node in pending {
-        steps.push(format!(
-            "In the device list, choose the entry whose USB ID reads {} ({}). Next to the green arrow, choose WinUSB, then choose Replace Driver or Install Driver and wait for the success message.",
-            usb_id(*node),
-            node.label(),
-        ));
-    }
-    steps.push("Close Zadig. This window checks the driver again within two seconds.".into());
-    steps
 }
 
 pub fn setup_available() -> Result<(), String> {
@@ -144,8 +239,9 @@ pub fn record_launch(operation: &Operation, result: &Result<(), String>) {
 
 /// Records the binding check, and the setup offer when a connection needs WinUSB.
 pub fn record_check(operation: &Operation, bindings: &[DriverBinding]) {
-    if !bindings.is_empty() {
-        let ready = pending(bindings).is_empty();
+    let check = Check::new(bindings);
+    if check.present() {
+        let ready = check.ready();
         operation.windows_driver_setup("check", if ready { "ready" } else { "needed" });
         if !ready {
             operation.windows_driver_setup("offer", "shown");
@@ -165,55 +261,83 @@ mod tests {
         DriverBinding { node, service }
     }
 
+    use DriverNode::{PodxtLive, PodxtLiveInterface0 as Mi0, PodxtLiveInterface1 as Mi1};
+    use DriverService::{Line6PodxtLive, Other, WinUsb};
+
     #[test]
-    fn pending_skips_winusb_and_the_composite_parent() {
-        let bindings = [
-            binding(DriverNode::PodxtLive, DriverService::Other),
-            binding(DriverNode::PodxtLiveInterface0, DriverService::WinUsb),
-            binding(
-                DriverNode::PodxtLiveInterface1,
-                DriverService::Line6PodxtLive,
-            ),
+    fn parent_only_inventory_is_not_ready_and_never_offers_zadig_for_the_parent() {
+        for service in [Line6PodxtLive, WinUsb] {
+            let check = Check::new(&[binding(PodxtLive, service)]);
+            assert!(check.whole_device && !check.ready() && !check.can_open_zadig());
+            assert!(check.summary().contains("whole PODxt Live"));
+            let steps = check.steps().join(" ");
+            assert!(steps.contains("Uninstall device") && !steps.contains("Zadig."));
+            assert!(!steps.contains("0E41 4650 "), "{steps}");
+        }
+    }
+
+    #[test]
+    fn one_listed_interface_is_never_ready() {
+        for (present, absent) in [(Mi0, Mi1), (Mi1, Mi0)] {
+            let check = Check::new(&[binding(PodxtLive, Other), binding(present, WinUsb)]);
+            assert_eq!(check.missing, [absent]);
+            assert!(!check.ready() && !check.can_open_zadig());
+            assert!(
+                check
+                    .summary()
+                    .contains(&format!("Windows has not listed: {}.", absent.label()))
+            );
+            assert!(check.steps()[0].starts_with("Unplug the PODxt Live"));
+        }
+        let check = Check::new(&[binding(Mi0, Line6PodxtLive)]);
+        assert_eq!(
+            (check.needs_winusb.as_slice(), check.missing.as_slice()),
+            ([Mi0].as_slice(), [Mi1].as_slice())
+        );
+        assert!(
+            check
+                .steps()
+                .iter()
+                .any(|step| step.contains("0E41 4650 00"))
+        );
+    }
+
+    #[test]
+    fn both_interfaces_on_winusb_are_ready_and_reported() {
+        let check = Check::new(&[
+            binding(PodxtLive, Other),
+            binding(Mi0, WinUsb),
+            binding(Mi1, WinUsb),
+        ]);
+        assert!(check.ready() && check.steps().is_empty());
+        assert_eq!(
+            check.summary(),
+            "Every connection the app uses has the WinUSB driver: PODxt Live interface 0, PODxt Live interface 1."
+        );
+    }
+
+    #[test]
+    fn wrong_drivers_get_zadig_steps_per_interface_and_variax() {
+        let check = Check::new(&[
+            binding(PodxtLive, Other),
+            binding(Mi0, WinUsb),
+            binding(Mi1, Line6PodxtLive),
             binding(DriverNode::VariaxUsbInterface, DriverService::None),
-        ];
+        ]);
+        assert_eq!(check.needs_winusb, [Mi1, DriverNode::VariaxUsbInterface]);
         assert_eq!(
-            pending(&bindings),
-            [
-                DriverNode::PodxtLiveInterface1,
-                DriverNode::VariaxUsbInterface
-            ]
+            check.summary(),
+            "WinUSB is still needed for: PODxt Live interface 1, Variax USB Interface. Already on WinUSB: PODxt Live interface 0."
         );
-        assert_eq!(
-            summary(&bindings),
-            "WinUSB is still needed for: PODxt Live interface 1, Variax USB Interface."
-        );
-    }
-
-    #[test]
-    fn whole_device_line6_driver_needs_the_parent_node() {
-        let bindings = [binding(
-            DriverNode::PodxtLive,
-            DriverService::Line6PodxtLive,
-        )];
-        assert_eq!(pending(&bindings), [DriverNode::PodxtLive]);
-        let steps = setup_steps(&pending(&bindings));
-        assert!(steps[2].contains("USB ID reads 0E41 4650 (PODxt Live)"));
+        let steps = check.steps();
+        assert!(steps.iter().any(|step| step.contains("0E41 4650 01")));
+        assert!(steps.iter().any(|step| step.contains("0E41 534D")));
         assert!(steps.last().unwrap().starts_with("Close Zadig."));
-    }
-
-    #[test]
-    fn post_setup_check_reports_ready_or_absent() {
-        let ready = [
-            binding(DriverNode::PodxtLive, DriverService::Other),
-            binding(DriverNode::PodxtLiveInterface0, DriverService::WinUsb),
-            binding(DriverNode::PodxtLiveInterface1, DriverService::WinUsb),
-        ];
-        assert!(pending(&ready).is_empty());
+        assert!(!Check::new(&[]).present());
         assert_eq!(
-            summary(&ready),
-            "Every connection the app uses has the WinUSB driver."
+            Check::new(&[]).summary(),
+            "No supported Line 6 USB device is present."
         );
-        assert_eq!(summary(&[]), "No supported Line 6 USB device is present.");
     }
 
     #[test]

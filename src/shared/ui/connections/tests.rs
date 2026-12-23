@@ -1203,6 +1203,7 @@ fn driver_setup_keeps_the_restore_guide_once_every_connection_has_winusb() {
     let needed = DriverSetup {
         summary: "WinUSB is still needed for: Variax USB Interface.".into(),
         steps: vec!["1".into()],
+        zadig: true,
         message: None,
     };
     let ctx = egui::Context::default();
@@ -1215,6 +1216,7 @@ fn driver_setup_keeps_the_restore_guide_once_every_connection_has_winusb() {
     let ready = DriverSetup {
         summary: "Every connection the app uses has the WinUSB driver.".into(),
         steps: Vec::new(),
+        zadig: false,
         message: None,
     };
     let ctx = egui::Context::default();

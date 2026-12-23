@@ -201,6 +201,8 @@ impl Row {
 pub struct DriverSetup {
     pub summary: String,
     pub steps: Vec<String>,
+    /// Whether Open Zadig can help: a listed connection lacks WinUSB.
+    pub zadig: bool,
     pub message: Option<String>,
 }
 

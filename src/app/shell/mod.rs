@@ -2667,16 +2667,15 @@ fn driver_setup_view(
     bindings: &[variax_workbench::windows_driver_status::DriverBinding],
 ) -> Option<connections::DriverSetup> {
     use variax_workbench::windows_driver_setup as setup;
-    if bindings.is_empty() {
+    let check = setup::Check::new(bindings);
+    if !check.present() {
         return None;
     }
     setup::record_check(operation, bindings);
     Some(connections::DriverSetup {
-        summary: setup::summary(bindings),
-        steps: match setup::pending(bindings).as_slice() {
-            [] => Vec::new(),
-            pending => setup::setup_steps(pending),
-        },
+        summary: check.summary(),
+        steps: check.steps(),
+        zadig: check.can_open_zadig(),
         message: None,
     })
 }
@@ -2699,7 +2698,14 @@ mod driver_setup_tests {
             needed.summary,
             "WinUSB is still needed for: Variax USB Interface."
         );
+        assert!(needed.zadig);
         assert!(needed.steps.iter().any(|step| step.contains("0E41 534D")));
+        let parent = DriverBinding {
+            node: DriverNode::PodxtLive,
+            service: DriverService::Line6PodxtLive,
+        };
+        let whole = driver_setup_view(&operation, &[parent]).unwrap();
+        assert!(!whole.zadig && whole.steps[0].starts_with("Open Device Manager"));
 
         let mut connections = connections::Connections::default();
         connections.set_windows_driver_setup(Some(needed));
@@ -2707,10 +2713,10 @@ mod driver_setup_tests {
 
         binding.service = DriverService::WinUsb;
         let ready = driver_setup_view(&operation, &[binding]).unwrap();
-        assert!(ready.steps.is_empty());
+        assert!(ready.steps.is_empty() && !ready.zadig);
         assert_eq!(
             ready.summary,
-            "Every connection the app uses has the WinUSB driver."
+            "Every connection the app uses has the WinUSB driver: Variax USB Interface."
         );
     }
 }

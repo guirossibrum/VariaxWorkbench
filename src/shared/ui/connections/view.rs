@@ -562,7 +562,7 @@ pub(super) fn driver_setup(ui: &mut egui::Ui, setup: &super::DriverSetup) -> Opt
                 for (number, step) in setup.steps.iter().enumerate() {
                     ui.label(format!("{}. {step}", number + 1));
                 }
-                if ui.button("Open Zadig").clicked() {
+                if setup.zadig && ui.button("Open Zadig").clicked() {
                     chosen = Some(Action::OpenZadig);
                 }
             });
