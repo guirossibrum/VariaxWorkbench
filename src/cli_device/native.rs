@@ -20,10 +20,10 @@ pub(super) use macos::mac_inventory;
 mod windows;
 #[cfg(target_os = "windows")]
 use windows as adapter;
+#[cfg(target_os = "windows")]
+pub(super) use windows::StringVolumeCancellation;
 #[cfg(all(target_os = "windows", not(feature = "test-support")))]
 pub(super) use windows::windows_inventory;
-#[cfg(target_os = "windows")]
-pub(super) use windows::{StringVolumeCancellation, wait_for_string_volume_input};
 
 pub(super) struct Native;
 pub(super) static STOP: AtomicBool = AtomicBool::new(false);

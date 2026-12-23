@@ -486,13 +486,33 @@ fn run_editor(
     mut run: impl FnMut(&mut EditorDialog<'_, '_, Fake>, [f32; 6]) -> Result<(), String>,
 ) -> Result<(), String> {
     finish(&mut script);
+    // The standalone interface sends the same guitar messages and omits
+    // the two PODxt bridge messages.
+    let mut standalone_script = script.clone();
+    standalone_script.retain(|(request, _)| {
+        !matches!(request.as_slice(), [0xf0, 0, 1, 0x0c, 3, 0x23, 0 | 1, 0xf7])
+    });
+    assert_eq!(standalone_script.len() + 2, script.len());
     let mut outcome = Ok(());
     for route in [
         RouteClass::LinuxVariaxViaPodxtUsb,
+        RouteClass::LinuxVariaxUsbInterface,
         RouteClass::MacVariaxViaPodxtUsb,
+        RouteClass::MacVariaxUsbInterface,
+        RouteClass::WindowsVariaxUsbInterface,
         RouteClass::WindowsVariaxViaPodxtUsb,
     ] {
-        let mut fake = Fake::from_bytes(Path::VariaxViaPodxt, script.clone());
+        let messages = if matches!(
+            route,
+            RouteClass::LinuxVariaxUsbInterface
+                | RouteClass::MacVariaxUsbInterface
+                | RouteClass::WindowsVariaxUsbInterface
+        ) {
+            &standalone_script
+        } else {
+            &script
+        };
+        let mut fake = Fake::from_bytes(Path::VariaxViaPodxt, messages.clone());
         fake.route = route;
         let mut log = Quiet;
         let mut session = Session::new(fake, &AllowAll, &mut log);

@@ -167,39 +167,3 @@ impl Drop for StringVolumeCancellation {
         unsafe { SetConsoleCtrlHandler(Some(cancel_string_volume), 0) };
     }
 }
-
-pub(in crate::cli_device) fn wait_for_string_volume_input(
-    stopping: &dyn Fn() -> bool,
-) -> Result<(), String> {
-    use std::{
-        io::{self, BufRead},
-        sync::mpsc::{self, RecvTimeoutError},
-        time::Duration,
-    };
-
-    if stopping() {
-        return Ok(());
-    }
-    let (send, receive) = mpsc::channel();
-    // The one-shot CLI can exit with stdin still blocked after Ctrl+C. The
-    // thread reading stdin never owns the rig lease or performs device I/O.
-    std::thread::Builder::new()
-        .spawn(move || {
-            let result = io::stdin().lock().fill_buf().map(|_| ());
-            let _ = send.send(result);
-        })
-        .map_err(|error| format!("Cannot wait for String Volume Setup input: {error}"))?;
-    while !stopping() {
-        match receive.recv_timeout(Duration::from_millis(100)) {
-            Ok(result) => {
-                return result
-                    .map_err(|error| format!("Cannot read String Volume Setup input: {error}"));
-            }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => {
-                return Err("String Volume Setup input stopped.".into());
-            }
-        }
-    }
-    Ok(())
-}

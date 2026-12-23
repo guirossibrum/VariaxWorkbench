@@ -19,7 +19,7 @@ pub(super) mod stream;
 #[cfg(any(
     test,
     target_os = "linux",
-    all(feature = "usb", any(target_os = "macos", windows))
+    all(feature = "usb", any(target_os = "macos", target_os = "windows"))
 ))]
 pub(super) mod string_volume;
 #[cfg(feature = "usb")]

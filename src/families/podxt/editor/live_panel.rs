@@ -93,14 +93,19 @@ pub(super) struct LivePanel {
     test_patch_capture: Option<Arc<Mutex<Vec<podxt::TonePayload>>>>,
     resume_live: bool,
     reconnect_source: Option<detection::DeviceKey>,
-    reconnect_read_pending: bool,
+    attachment_read: Option<PodxtAction>,
     reconnect_identity_in_progress: bool,
     reveal_playing: bool,
     live_since: Option<Instant>,
     linux_program_seen: Option<Instant>,
     linux_follow_due: Option<(Instant, Location, CommandLog)>,
     follow_notices: VecDeque<(Instant, podxt::FollowNotice)>,
-    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    #[cfg(any(
+        test,
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, feature = "usb")
+    ))]
     follow_read: Option<follow::NotificationRead>,
     store: store::StorePanel,
     locker: locker::Locker,
@@ -319,7 +324,14 @@ fn editor_transport_available() -> bool {
     platform_available()
 }
 
-#[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
+#[cfg(any(
+    test,
+    not(any(
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, feature = "usb")
+    ))
+))]
 fn platform_read(
     _device: &detection::DeviceKey,
     _command: ReadCommand,
@@ -455,18 +467,27 @@ impl LivePanel {
             if previous_device.is_some() {
                 self.reconnect_source = previous_device.clone();
             }
-            self.reconnect_read_pending = false;
+            self.attachment_read = None;
         } else if let Some(source) = previous_device.as_ref().or(self.reconnect_source.as_ref()) {
-            self.reconnect_read_pending = key.is_some_and(|key| {
-                source != key
-                    && (source.same_session_route(key)
-                        || verified.is_some_and(tabs::DeviceTab::reuses_session_library))
-            });
+            self.attachment_read = key
+                .is_some_and(|key| {
+                    source != key
+                        && (source.same_session_route(key)
+                            || verified.is_some_and(tabs::DeviceTab::reuses_session_library))
+                })
+                .then_some(PodxtAction::ReadReconnectTone);
             self.reconnect_source = None;
         }
         let interrupted_wait =
             self.sync_active && self.worker.is_none() && self.patch_job.is_none();
-        self.initial_refresh = self.device.is_some();
+        let scoped_windows = key.is_some_and(|key| {
+            key.attachment.routes.podxt_identity
+                == line6_devices::session::RouteClass::WindowsPodxtUsb
+        });
+        if scoped_windows && self.attachment_read.is_none() {
+            self.attachment_read = Some(PodxtAction::ReadStartupTone);
+        }
+        self.initial_refresh = self.device.is_some() && !scoped_windows;
         self.initial_program_ready = None;
         self.sync_result = interrupted_wait
             .then(|| SyncUpdate::Finished(Err("Device verification was lost.".into())));
@@ -551,7 +572,12 @@ impl LivePanel {
     }
 
     pub(super) fn menu_busy(&self) -> bool {
-        #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+        #[cfg(any(
+            test,
+            target_os = "linux",
+            target_os = "macos",
+            all(windows, feature = "usb")
+        ))]
         if self.follow_read.is_some() {
             return true;
         }
@@ -572,11 +598,21 @@ impl LivePanel {
             && !self.patch_prompt
             && !self.locker.busy()
             && {
-                #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+                #[cfg(any(
+                    test,
+                    target_os = "linux",
+                    target_os = "macos",
+                    all(windows, feature = "usb")
+                ))]
                 {
                     self.follow_read.is_none()
                 }
-                #[cfg(not(any(test, target_os = "linux", target_os = "macos")))]
+                #[cfg(not(any(
+                    test,
+                    target_os = "linux",
+                    target_os = "macos",
+                    all(windows, feature = "usb")
+                )))]
                 {
                     true
                 }
@@ -685,7 +721,12 @@ impl LivePanel {
         self.stop_patch();
         self.patch_prompt = false;
         self.locker.cancel();
-        #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+        #[cfg(any(
+            test,
+            target_os = "linux",
+            target_os = "macos",
+            all(windows, feature = "usb")
+        ))]
         if let Some(read) = &self.follow_read {
             read.cancel();
         }
@@ -746,7 +787,12 @@ impl LivePanel {
         if self.locker.busy() {
             return std::task::Poll::Pending;
         }
-        #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+        #[cfg(any(
+            test,
+            target_os = "linux",
+            target_os = "macos",
+            all(windows, feature = "usb")
+        ))]
         if self
             .follow_read
             .as_ref()
@@ -757,7 +803,12 @@ impl LivePanel {
         let std::task::Poll::Ready(follow_release) = self.follow.poll_close() else {
             return std::task::Poll::Pending;
         };
-        #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+        #[cfg(any(
+            test,
+            target_os = "linux",
+            target_os = "macos",
+            all(windows, feature = "usb")
+        ))]
         if let Some(mut read) = self.follow_read.take() {
             let result = read.finish_close();
             let result = match follow_release {
@@ -1119,7 +1170,8 @@ impl LivePanel {
     }
 
     fn admitted(&self, command: ReadCommand) -> bool {
-        let available = platform_available();
+        let available =
+            platform_available() || command == ReadCommand::Tuner && editor_transport_available();
         #[cfg(all(test, target_os = "linux"))]
         let available = available
             || self.test_ordered_bank
@@ -1321,7 +1373,12 @@ impl LivePanel {
         self.save_ingress.set_follow_repaint(None);
         self.follow_notices.clear();
         self.tuner.device_notice(false);
-        #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+        #[cfg(any(
+            test,
+            target_os = "linux",
+            target_os = "macos",
+            all(windows, feature = "usb")
+        ))]
         if let Some(read) = &self.follow_read {
             read.cancel();
         }
@@ -1484,7 +1541,12 @@ impl LivePanel {
                 self.follow_notices.append(&mut incoming);
             }
         }
-        #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+        #[cfg(any(
+            test,
+            target_os = "linux",
+            target_os = "macos",
+            all(windows, feature = "usb")
+        ))]
         if let Some(read) = &mut self.follow_read {
             let Some((result, mut notices)) = read.poll(ctx) else {
                 return;
@@ -1514,7 +1576,12 @@ impl LivePanel {
             self.follow.pause();
         } else {
             while let Some(&(at, notice)) = self.follow_notices.front() {
-                #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+                #[cfg(any(
+                    test,
+                    target_os = "linux",
+                    target_os = "macos",
+                    all(windows, feature = "usb")
+                ))]
                 if follow::notification_reads_approved()
                     && let Some((delay, request)) = notice.read()
                 {
@@ -1570,7 +1637,12 @@ impl LivePanel {
                 self.select_physical_channel(target, ctx, log);
             }
         }
-        #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+        #[cfg(any(
+            test,
+            target_os = "linux",
+            target_os = "macos",
+            all(windows, feature = "usb")
+        ))]
         if eligible
             && self.tuner.pending_device_open()
             && self.can_open_tuner()
@@ -1611,7 +1683,12 @@ impl LivePanel {
         }
     }
 
-    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    #[cfg(any(
+        test,
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, feature = "usb")
+    ))]
     fn try_start_follow_read(&mut self, request: podxt::FollowRead, ctx: &egui::Context) -> bool {
         let Some(device) = self.device.clone() else {
             return false;
@@ -1643,7 +1720,7 @@ impl LivePanel {
     }
 
     pub(super) fn poll(&mut self, ctx: &egui::Context) {
-        if self.reconnect_read_pending
+        if self.attachment_read == Some(PodxtAction::ReadReconnectTone)
             && self.editor.has_pending()
             && !self.busy()
             && let (Some(channel), Some(tone), Some(packs)) = (
@@ -1658,13 +1735,12 @@ impl LivePanel {
                 packs,
             });
         }
-        if self.reconnect_read_pending
-            && !self.reconnect_identity_in_progress
+        if !self.reconnect_identity_in_progress
             && self.can_refresh_current()
+            && let Some(action) = self.attachment_read.take()
         {
-            self.reconnect_read_pending = false;
             self.resume_live = true;
-            let log = self.editor.command_log(PodxtAction::ReadReconnectTone);
+            let log = self.editor.command_log(action);
             self.refresh_current_logged(ctx, log);
         }
         if !self.editor.background_send() && !self.direct_busy() {
@@ -1682,7 +1758,12 @@ impl LivePanel {
             self.direct_context = Some(ctx.clone());
             self.poll_direct(ctx);
         }
-        #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+        #[cfg(any(
+            test,
+            target_os = "linux",
+            target_os = "macos",
+            all(windows, feature = "usb")
+        ))]
         if self.follow_read.is_some() {
             return;
         }
@@ -2286,11 +2367,21 @@ impl LivePanel {
     }
 
     fn no_follow_read(&self) -> bool {
-        #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+        #[cfg(any(
+            test,
+            target_os = "linux",
+            target_os = "macos",
+            all(windows, feature = "usb")
+        ))]
         {
             self.follow_read.is_none()
         }
-        #[cfg(not(any(test, target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(
+            test,
+            target_os = "linux",
+            target_os = "macos",
+            all(windows, feature = "usb")
+        )))]
         {
             true
         }
@@ -3188,7 +3279,12 @@ impl LivePanel {
 
     fn poll_locker(&mut self, ctx: &egui::Context) {
         if self.locker.queued() {
-            #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+            #[cfg(any(
+                test,
+                target_os = "linux",
+                target_os = "macos",
+                all(windows, feature = "usb")
+            ))]
             if !self.follow.pause_for_notification(ctx) {
                 let _ = self
                     .follow

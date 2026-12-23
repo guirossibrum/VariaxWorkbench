@@ -2026,6 +2026,7 @@ mod tests {
                 fake: Fake::new(Path::PodxtMidi, script),
                 on_write_count: if disconnected { 3 } else { usize::MAX },
             };
+            fake.fake.route = crate::session::RouteClass::WindowsPodxtUsb;
             if off_fails {
                 fake.fake.fail_at.push(off_index);
             }
@@ -2113,6 +2114,7 @@ mod tests {
                 ),
             ],
         );
+        fake.route = crate::session::RouteClass::WindowsPodxtUsb;
         let mut log = Quiet;
         let mut session = Session::new(&mut fake, &ReadsOnly { stored: false }, &mut log);
         let mut updates = Vec::new();

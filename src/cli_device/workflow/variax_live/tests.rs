@@ -310,6 +310,112 @@ fn full_then_difference_preserves_the_unsaved_draft() {
 }
 
 #[test]
+fn alternate_tuning_toggle_transcript_on_each_cli_route() {
+    use crate::edit::TUNING;
+
+    let temp = tempfile::tempdir().unwrap();
+    let source = Rendering::load(&temp.path().join("preferences")).unwrap();
+    let trace = Trace::begin(Endpoint::Variax);
+    let routes = [
+        RouteClass::LinuxVariaxViaPodxtUsb,
+        RouteClass::LinuxVariaxViaPodxtRawMidi,
+        RouteClass::MacVariaxViaPodxtUsb,
+        RouteClass::MacVariaxViaPodxtInterrupt,
+        RouteClass::WindowsVariaxViaPodxtUsb,
+        RouteClass::LinuxVariaxUsbInterface,
+        RouteClass::MacVariaxUsbInterface,
+        RouteClass::WindowsVariaxUsbInterface,
+    ];
+    for enabled in [true, false] {
+        let mut document = fixture();
+        document
+            .apply(|preset| preset.set_enabled(TUNING, !enabled))
+            .unwrap();
+        let before = document.preset().clone();
+        document
+            .apply(|preset| preset.set_enabled(TUNING, enabled))
+            .unwrap();
+        let muted = render(document.preset(), &source.models, true).unwrap();
+        let final_image = render(document.preset(), &source.models, false).unwrap();
+        assert_ne!(muted, final_image);
+
+        for route in routes {
+            for changed_words in [true, false] {
+                let standalone = route.is_variax_usb_interface();
+                let mut bridges = inventory(&["8-2.1"]);
+                bridges[0].standalone_variax = standalone;
+                let location = bridges[0].location.as_mut().unwrap();
+                location.standalone_variax = standalone;
+
+                // Choose a tracked image with exactly one changed word or
+                // no changed words relative to the muted transition image.
+                let mut baseline_image = muted;
+                if changed_words {
+                    baseline_image[0] ^= 1;
+                }
+                procedures::set_firmware_checksum(&mut baseline_image);
+                let mut buffers = Buffers {
+                    current: Some(Baseline {
+                        location: location.clone(),
+                        slot: document.selection(),
+                        model: before.clone(),
+                        image: Box::new(baseline_image),
+                        tone_sent: false,
+                    }),
+                    audition: None,
+                };
+
+                let mut steps = vec![identity(guitar_reply())];
+                if !standalone {
+                    steps.push((vec![0xf0, 0, 1, 0x0c, 3, 0x23, 1, 0xf7], None));
+                }
+                steps.push((vec![0xf0, 0, 1, 0x0c, 7, 0, 0x2a, 1, 0xf7], None));
+                if changed_words {
+                    let payload = [0x3b, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+                        .into_iter()
+                        .chain(nibbles(&muted[..3]))
+                        .collect();
+                    steps.extend([
+                        (header(0)[..6].to_vec(), None),
+                        (payload, None),
+                        (vec![0xf7], None),
+                    ]);
+                }
+                steps.extend(upload_packets(&final_image));
+                steps.push((vec![0xf0, 0, 1, 0x0c, 7, 0, 0x2a, 0, 0xf7], None));
+                if !standalone {
+                    steps.push((vec![0xf0, 0, 1, 0x0c, 3, 0x23, 0, 0xf7], None));
+                }
+
+                let rig = Fake {
+                    script: steps.into(),
+                    guitar_route: Some(route),
+                    ..Fake::default()
+                };
+                run(
+                    (None, Mode::Automatic),
+                    &document,
+                    &mut buffers,
+                    &trace,
+                    || Ok(bridges),
+                    &rig,
+                    |model, previous, tone| {
+                        assert!(tone.is_none());
+                        prepare_rendered(&source, model, previous)
+                            .map(|program| Send::Program(Box::new(program)))
+                    },
+                )
+                .unwrap_or_else(|error| {
+                    panic!("{route:?}, enabled={enabled}, diff={changed_words}: {error}")
+                });
+                assert_eq!(*buffers.current.unwrap().image, final_image);
+                assert_eq!(rig.releases.get(), if standalone { 2 } else { 3 });
+            }
+        }
+    }
+}
+
+#[test]
 fn bad_guitar_identity_and_ambiguous_or_wrong_family_targets_never_send() {
     let source = Rendering::load(std::path::Path::new("unused-preferences-path")).unwrap();
     let document = fixture();

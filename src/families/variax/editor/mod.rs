@@ -49,7 +49,7 @@ mod slot_transfers;
 mod startup_library;
 #[cfg(all(
     feature = "usb",
-    any(target_os = "linux", target_os = "macos", windows, test)
+    any(target_os = "linux", target_os = "macos", target_os = "windows", test)
 ))]
 mod string_volume;
 use slot_files::SlotReplacement;
@@ -178,7 +178,7 @@ pub(super) struct VariaxEditor {
     device_sync: device_sync::DeviceSync,
     #[cfg(all(
         feature = "usb",
-        any(target_os = "linux", target_os = "macos", windows, test)
+        any(target_os = "linux", target_os = "macos", target_os = "windows", test)
     ))]
     string_volume: string_volume::Setup,
     catalog: Vec<ModelArt>,
@@ -331,7 +331,7 @@ impl VariaxEditor {
             device_sync: Default::default(),
             #[cfg(all(
                 feature = "usb",
-                any(target_os = "linux", target_os = "macos", windows, test)
+                any(target_os = "linux", target_os = "macos", target_os = "windows", test)
             ))]
             string_volume: Default::default(),
             catalog: load_catalog(),
@@ -520,7 +520,7 @@ impl VariaxEditor {
         }
         #[cfg(all(
             feature = "usb",
-            any(target_os = "linux", target_os = "macos", windows, test)
+            any(target_os = "linux", target_os = "macos", target_os = "windows", test)
         ))]
         if self.string_volume.active() {
             return true;
@@ -545,11 +545,21 @@ impl VariaxEditor {
                 && !self.live_edit.restoring_history()
                 && !self.live_edit.busy()
                 && {
-                    #[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
+                    #[cfg(any(
+                        target_os = "linux",
+                        target_os = "macos",
+                        target_os = "windows",
+                        test
+                    ))]
                     {
                         !self.string_volume.active()
                     }
-                    #[cfg(not(any(target_os = "linux", target_os = "macos", windows, test)))]
+                    #[cfg(not(any(
+                        target_os = "linux",
+                        target_os = "macos",
+                        target_os = "windows",
+                        test
+                    )))]
                     {
                         true
                     }
@@ -1073,7 +1083,7 @@ impl VariaxEditor {
             );
             #[cfg(all(
                 feature = "usb",
-                any(target_os = "linux", target_os = "macos", windows, test)
+                any(target_os = "linux", target_os = "macos", target_os = "windows", test)
             ))]
             self.string_volume.observe(attachment.clone());
             self.device_sync.observe(attachment);
@@ -1092,7 +1102,7 @@ impl VariaxEditor {
         }
         #[cfg(all(
             feature = "usb",
-            any(target_os = "linux", target_os = "macos", windows, test)
+            any(target_os = "linux", target_os = "macos", target_os = "windows", test)
         ))]
         if self.string_volume.active() {
             return true;
@@ -2620,7 +2630,7 @@ impl FamilyTab for VariaxEditor {
         }
         #[cfg(all(
             feature = "usb",
-            any(target_os = "linux", target_os = "macos", windows, test)
+            any(target_os = "linux", target_os = "macos", target_os = "windows", test)
         ))]
         self.poll_string_volume(ctx);
         #[cfg(test)]
@@ -2681,7 +2691,7 @@ impl FamilyTab for VariaxEditor {
         }
         #[cfg(all(
             feature = "usb",
-            any(target_os = "linux", target_os = "macos", windows, test)
+            any(target_os = "linux", target_os = "macos", target_os = "windows", test)
         ))]
         self.string_volume_dialog(ctx);
     }
@@ -2726,7 +2736,7 @@ impl FamilyTab for VariaxEditor {
         }
         #[cfg(all(
             feature = "usb",
-            any(target_os = "linux", target_os = "macos", windows, test)
+            any(target_os = "linux", target_os = "macos", target_os = "windows", test)
         ))]
         self.string_volume.cancel();
     }
@@ -2762,7 +2772,12 @@ impl FamilyTab for VariaxEditor {
                     }
                     self.backup_bundle_button(ui, services);
                     self.edit_buffer_actions(ui);
-                    #[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
+                    #[cfg(any(
+                        target_os = "linux",
+                        target_os = "macos",
+                        target_os = "windows",
+                        test
+                    ))]
                     self.string_volume_button(ui);
                 });
                 diagnostics::button(&menu.response, Command::OpenGuitarMenu);
