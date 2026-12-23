@@ -152,12 +152,12 @@ pub const CANCEL_LIMIT: &str = "Close stops the step before it starts. Once Yes 
 /// The app's one request, kept separate from the kernel driver's own startup.
 pub const APP_REQUEST_VERSUS_LINUX: &str = "The app sends one identity request. After the driver is given back, Linux's own snd-usb-variax startup can send that same kind of question by itself. That later traffic is Linux, not a second request from this app.";
 pub const STEP_TWO_PREFLIGHT: &str = "Step 2 is offered only after this session's step 1 shows one PODxt Live, snd-usb-pod on interface 0, and snd-usb-variax on interface 1.";
-const MAC_STEP_TWO_PREFLIGHT: &str =
+const DIRECT_STEP_TWO_PREFLIGHT: &str =
     "Step 2 uses the one PODxt Live attachment selected by this session's step 1.";
 
 pub fn step_two_preflight() -> &'static str {
-    if crate::macos_usb_available() {
-        MAC_STEP_TWO_PREFLIGHT
+    if crate::macos_usb_available() || windows_podxt_check_available() {
+        DIRECT_STEP_TWO_PREFLIGHT
     } else {
         STEP_TWO_PREFLIGHT
     }
@@ -855,7 +855,7 @@ impl Recognition {
                         device.sysfs_name
                     );
                 }
-                if crate::macos_usb_available() {
+                if matches!(collector, UsbCollector::MacOs | UsbCollector::Windows) {
                     return format!(
                         "PODxt Live found at {}. USB recognition only.",
                         device.sysfs_name
@@ -1035,6 +1035,15 @@ pub trait ProbeBackend {
     }
     fn identification_ready(&self, device: &UsbDevice) -> bool {
         expected_driver_binding(device)
+    }
+    fn podxt_only(&self) -> bool {
+        false
+    }
+    fn identify_podxt(&mut self) -> Result<CanonicalIdentity, IdentifyError> {
+        Err(IdentifyError::Locked)
+    }
+    fn read_podxt_settings(&mut self) -> Result<String, String> {
+        Err(host_refusal())
     }
     fn identify(&mut self) -> Result<IdentityPair, IdentifyError>;
     fn identity_open_error(&self) -> Option<&str> {
@@ -1241,6 +1250,15 @@ impl ProbeBackend for SimulatedRig {
 }
 
 mod native;
+#[cfg(all(feature = "usb", any(test, windows)))]
+mod podxt_check;
+
+pub fn windows_podxt_check_available() -> bool {
+    #[cfg(all(windows, feature = "usb", not(test)))]
+    return !line6_devices::transport::usb::WINDOWS_PODXT_LIVE_USB_LOCKED;
+    #[cfg(not(all(windows, feature = "usb", not(test))))]
+    false
+}
 
 /// "This computer": step 1 reads OS metadata. Step 2 calls the identity-only
 /// USB path when this binary includes `usb` and gate G2 is open. A test
@@ -1273,7 +1291,7 @@ impl<S: OsMetadataSource> HostRig<S> {
     #[cfg(all(
         not(test),
         feature = "usb",
-        any(target_os = "linux", target_os = "macos")
+        any(target_os = "linux", target_os = "macos", windows)
     ))]
     pub(crate) fn with_cancellation(mut self, cancelled: &'static AtomicBool) -> Self {
         self.cancelled = Some(cancelled);
@@ -1301,20 +1319,20 @@ impl<S: OsMetadataSource> HostRig<S> {
 #[cfg(all(
     not(test),
     feature = "usb",
-    any(target_os = "linux", target_os = "macos")
+    any(target_os = "linux", target_os = "macos", windows)
 ))]
 pub(crate) struct CheckAttachment {
     pub path: String,
     pub address: u8,
     pub standalone_variax: bool,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub registry_id: u64,
 }
 
 #[cfg(all(
     not(test),
     feature = "usb",
-    any(target_os = "linux", target_os = "macos")
+    any(target_os = "linux", target_os = "macos", windows)
 ))]
 impl<S: OsMetadataSource> HostRig<S> {
     #[cfg(target_os = "linux")]
@@ -1355,6 +1373,31 @@ impl<S: OsMetadataSource> ProbeBackend for HostRig<S> {
 
     fn identification_ready(&self, device: &UsbDevice) -> bool {
         self.connection.identification_ready(device)
+    }
+
+    #[cfg(all(windows, feature = "usb", not(test)))]
+    fn podxt_only(&self) -> bool {
+        self.connection.podxt.is_some()
+    }
+
+    #[cfg(all(windows, feature = "usb", not(test)))]
+    fn identify_podxt(&mut self) -> Result<CanonicalIdentity, IdentifyError> {
+        self.calls.identity_requests += 1;
+        let inactive = AtomicBool::new(false);
+        self.connection
+            .identify_podxt(self.cancelled.unwrap_or(&inactive))
+    }
+
+    #[cfg(all(windows, feature = "usb", not(test)))]
+    fn read_podxt_settings(&mut self) -> Result<String, String> {
+        self.calls.settings_reads += 1;
+        if !live_stage_available(Stage::SettingsRead) {
+            return Err(host_refusal());
+        }
+        self.connection.read_podxt_settings(|| {
+            self.cancelled
+                .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
+        })
     }
 
     fn identify(&mut self) -> Result<IdentityPair, IdentifyError> {
@@ -1565,6 +1608,24 @@ impl ProbeBackend for RigBackend {
         }
     }
 
+    fn podxt_only(&self) -> bool {
+        matches!(self, Self::ThisComputer(rig) if rig.podxt_only())
+    }
+
+    fn identify_podxt(&mut self) -> Result<CanonicalIdentity, IdentifyError> {
+        match self {
+            Self::ThisComputer(rig) => rig.identify_podxt(),
+            Self::Simulated(_) => Err(IdentifyError::Locked),
+        }
+    }
+
+    fn read_podxt_settings(&mut self) -> Result<String, String> {
+        match self {
+            Self::ThisComputer(rig) => rig.read_podxt_settings(),
+            Self::Simulated(_) => Err(host_refusal()),
+        }
+    }
+
     fn identify(&mut self) -> Result<IdentityPair, IdentifyError> {
         match self {
             Self::Simulated(rig) => rig.identify(),
@@ -1616,6 +1677,23 @@ impl ProbeBackend for RigBackend {
 pub struct Reading {
     pub body_model: i32,
     pub string1_tuning: i32,
+}
+
+fn podxt_identity_detail(stop: &IdentifyStop) -> String {
+    let detail = if stop.failure == IdentityFailure::TimedOut {
+        "No PODxt Live identity answered on USB interface 0.".into()
+    } else if let Some(notice) = stop.firmware_notice {
+        notice.message()
+    } else {
+        stop.failure.sentence().into()
+    };
+    if stop.release_failed {
+        format!(
+            "{detail} PODxt Live USB interface 0 release failed. Reconnect it before trying again."
+        )
+    } else {
+        detail
+    }
 }
 
 fn identity_detail(stop: &IdentifyStop) -> String {
@@ -1775,7 +1853,8 @@ impl<B: ProbeBackend> ProbeSession<B> {
     /// Step 2 is offered only when this backend can run it and this session's
     /// step 1 just passed the expected driver binding.
     fn may_offer(&self, stage: Stage) -> bool {
-        if !self.backend.can_run(stage) {
+        if !self.backend.can_run(stage) || stage == Stage::ChangeCheck && self.backend.podxt_only()
+        {
             return false;
         }
         if stage == Stage::Identification && !self.g1_expected_binding {
@@ -1808,11 +1887,13 @@ impl<B: ProbeBackend> ProbeSession<B> {
         }
         if stage == Stage::Identification && !self.g1_expected_binding {
             self.statuses[index] = StageStatus::Stopped;
-            self.details[index] = Some(if crate::macos_usb_available() {
-                format!("{MAC_STEP_TWO_PREFLIGHT} Nothing was sent.")
-            } else {
-                "Step 2 needs a fresh step 1 pass for one PODxt Live with snd-usb-pod on interface 0 and snd-usb-variax on interface 1. Nothing was sent.".into()
-            });
+            self.details[index] = Some(
+                if crate::macos_usb_available() || windows_podxt_check_available() {
+                    format!("{DIRECT_STEP_TWO_PREFLIGHT} Nothing was sent.")
+                } else {
+                    "Step 2 needs a fresh step 1 pass for one PODxt Live with snd-usb-pod on interface 0 and snd-usb-variax on interface 1. Nothing was sent.".into()
+                },
+            );
             self.stop = Some((stage, StopReason::Failed));
             return;
         }
@@ -1874,6 +1955,23 @@ impl<B: ProbeBackend> ProbeSession<B> {
                     Err(summary)
                 }
             }
+            Stage::Identification if self.backend.podxt_only() => {
+                match self.backend.identify_podxt() {
+                    Ok(bridge) => {
+                        self.remember_identity(Some(bridge), None, None);
+                        Ok(format!(
+                            "PODxt Live firmware {}. USB interface released.",
+                            bridge.version
+                        ))
+                    }
+                    Err(IdentifyError::Locked) => Err(host_refusal()),
+                    Err(IdentifyError::Failed(stop)) => {
+                        self.remember_identity(stop.bridge, None, Some(stop));
+                        Err(podxt_identity_detail(&stop))
+                    }
+                }
+            }
+            Stage::SettingsRead if self.backend.podxt_only() => self.backend.read_podxt_settings(),
             Stage::Identification => match self.backend.identify() {
                 Ok(pair) => {
                     self.remember_identity(
@@ -1983,6 +2081,40 @@ impl<B: ProbeBackend> ProbeSession<B> {
             ));
         }
         lines.join("\n")
+    }
+
+    pub fn stage_action(&self, stage: Stage) -> &'static str {
+        match (self.backend.podxt_only(), stage) {
+            (true, Stage::Identification) => {
+                "Send one PODxt Live identity request on the selected USB attachment, then release the interface."
+            }
+            (true, Stage::SettingsRead) => {
+                "Verify the PODxt Live identity and read its current tone, then release the interface."
+            }
+            (_, Stage::UsbRecognition)
+                if self.mode() == ProbeMode::ThisComputer && windows_podxt_check_available() =>
+            {
+                "Look for a PODxt Live in the Windows USB inventory. This sends nothing to the device."
+            }
+            _ => stage.action(),
+        }
+    }
+
+    pub fn stage_risk(&self, stage: Stage) -> &'static str {
+        match (self.backend.podxt_only(), stage) {
+            (true, Stage::Identification | Stage::SettingsRead) => {
+                "This read briefly claims the PODxt Live MIDI interface. It changes no settings and stores nothing."
+            }
+            _ => stage.risk(),
+        }
+    }
+
+    pub fn stage_yes_label(&self, mode: ProbeMode, stage: Stage) -> &'static str {
+        match (self.backend.podxt_only(), stage) {
+            (true, Stage::Identification) => "Yes, send one PODxt Live identity request",
+            (true, Stage::SettingsRead) => "Yes, read the PODxt Live current tone",
+            _ => consent_yes_label(mode, stage),
+        }
     }
 
     /// Stages 1–2 only, from fixed tokens. Saving it does not run a stage.
@@ -2104,7 +2236,8 @@ pub fn live_stage_available(stage: Stage) -> bool {
     match HOST_PODXT_MIDI_ROUTE.capabilities().podxt_midi {
         Some(PodxtMidi::Alsa) => {}
         Some(PodxtMidi::UsbInterface0) if !cfg!(test) => {}
-        _ if !cfg!(test) && crate::windows_usb_available() => {}
+        _ if !cfg!(test) && (crate::windows_usb_available() || windows_podxt_check_available()) => {
+        }
         _ => return false,
     }
     // Step 3 has its own Device check gate. Step 4 has no host procedure.
@@ -2214,6 +2347,9 @@ pub fn reports_panel_note() -> &'static str {
             "Steps 1–2 report (schema 2). Its identities are the ones this check decoded. This build offers step 1."
         }
         OpenGates::G1AndG2 => "Steps 1–2 report (schema 2). This build offers steps 1 and 2.",
+        OpenGates::G1ThroughG3 if windows_podxt_check_available() => {
+            "Steps 1–2 report (schema 2). Step 3 reads the current tone when a PODxt Live was verified."
+        }
         OpenGates::G1ThroughG3 => {
             "Steps 1–2 report (schema 2). Its identities are the ones this check decoded. This build offers steps 1–3. Step 3 reads the Variax and the PODxt Live. Step 4 is not offered."
         }
@@ -2225,6 +2361,9 @@ pub fn reports_panel_note() -> &'static str {
 
 pub fn this_computer_label() -> &'static str {
     use crate::probe_report::OpenGates;
+    if windows_podxt_check_available() {
+        return "This computer — check the Windows USB attachment, identify the PODxt Live and read its current tone.";
+    }
     if crate::macos_usb_available() {
         match open_gates() {
             OpenGates::G1ThroughG3 => {

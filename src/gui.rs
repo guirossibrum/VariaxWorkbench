@@ -8,7 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 use variax_workbench::device_probe::{
-    self, Consent, HostRig, LinuxSysfs, ProbeMode, ProbeSession, RigBackend, Stage, StageStatus,
+    self, Consent, HostRig, LinuxSysfs, ProbeBackend, ProbeMode, ProbeSession, RigBackend, Stage,
+    StageStatus,
 };
 use variax_workbench::firmware_notice::{Device as FirmwareDevice, FirmwareNotice};
 use variax_workbench::hardware_gates;
@@ -409,6 +410,8 @@ fn tone_offered() -> bool {
 fn device_check_platform_notice() -> Option<&'static str> {
     if cfg!(all(test, target_os = "macos")) {
         Some(variax_workbench::MAC_CONNECTION_UNAVAILABLE)
+    } else if device_probe::windows_podxt_check_available() {
+        None
     } else {
         variax_workbench::offline_device_notice()
     }
@@ -1635,10 +1638,12 @@ impl Workbench {
             if let Some(stage) = app.device_check().awaiting() {
                 ui.heading(format!("Step {}: {}", stage.number(), stage.title()));
                 ui.strong("What it does");
-                ui.label(stage.action());
+                let action = app.device_check().stage_action(stage);
+                let risk = app.device_check().stage_risk(stage);
+                ui.label(action);
                 ui.strong("Risk");
-                ui.label(stage.risk());
-                visible.push_str(&format!("\n{}\n{}", stage.action(), stage.risk()));
+                ui.label(risk);
+                visible.push_str(&format!("\n{action}\n{risk}"));
                 ui.add_space(6.0);
                 ui.push_id(stage.number(), |ui| {
                     ui.horizontal(|ui| {
@@ -1674,9 +1679,13 @@ impl Workbench {
                         {
                             answer = Some(Consent::No);
                         }
-                        let yes = device_probe::consent_yes_label(ProbeMode::ThisComputer, stage);
+                        let yes = app
+                            .device_check()
+                            .stage_yes_label(ProbeMode::ThisComputer, stage);
                         visible.push_str(yes);
-                        let enabled = (stage != Stage::SettingsRead || !variax_backup_blocked)
+                        let enabled = (stage != Stage::SettingsRead
+                            || app.device_check().backend().podxt_only()
+                            || !variax_backup_blocked)
                             && app.backup_rx.is_none()
                             && app.tone_rx.is_none();
                         ui.add_enabled_ui(enabled, |ui| {
