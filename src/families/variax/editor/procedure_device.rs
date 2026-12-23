@@ -230,6 +230,7 @@ fn run_scoped_sync_session<L: line6_devices::session::Link, T>(
     cancel: &AtomicBool,
     policy: variax_workbench::variax_device_sync::Action,
     variax_500: bool,
+    bank_names_only: bool,
     execute: impl FnOnce(&mut Session<'_, L>) -> Result<T, String>,
     finish: impl FnOnce(L) -> Result<(), String>,
 ) -> Result<T, String> {
@@ -239,7 +240,7 @@ fn run_scoped_sync_session<L: line6_devices::session::Link, T>(
     let result = check_cancel(cancel)
         .and_then(|()| {
             procedures::identify_checked(&mut session, |identity| {
-                policy.check_identity(identity, Some(variax_500))
+                policy.check_identity(identity, Some(variax_500), bank_names_only)
             })
         })
         .and_then(|_| check_cancel(cancel))
@@ -279,10 +280,11 @@ mod scoped {
         attachment: &Attachment,
         cancel: &AtomicBool,
         policy: Action,
+        bank_names_only: bool,
         execute: impl FnOnce(&mut Session<'_, UsbInterfaceLink<&DeviceLock>>) -> Result<T, String>,
     ) -> Result<T, String> {
         let rig = lock(cancel, policy)?;
-        session_on(&rig, attachment, cancel, policy, execute)
+        session_on(&rig, attachment, cancel, policy, bank_names_only, execute)
     }
 
     fn session_on<T>(
@@ -290,6 +292,7 @@ mod scoped {
         attachment: &Attachment,
         cancel: &AtomicBool,
         policy: Action,
+        bank_names_only: bool,
         execute: impl FnOnce(&mut Session<'_, UsbInterfaceLink<&DeviceLock>>) -> Result<T, String>,
     ) -> Result<T, String> {
         check_cancel(cancel)?;
@@ -299,6 +302,7 @@ mod scoped {
             cancel,
             policy,
             attachment.variax_500,
+            bank_names_only,
             execute,
             |mut link| link.finish(),
         )
@@ -317,7 +321,8 @@ mod scoped {
         let result = (|| {
             let images =
                 prepare_editor_stores(action, preferences, &batch, || check_cancel(cancel))?;
-            session(attachment, cancel, action, |session| {
+            let bank_names_only = batch.models.is_empty() && !batch.banks.is_empty();
+            session(attachment, cancel, action, bank_names_only, |session| {
                 report = sync_with_playback(
                     session,
                     Batch {

@@ -294,6 +294,10 @@ impl VariaxEditor {
     }
 
     pub(super) fn sync_ready(&self, action: Action) -> bool {
+        self.sync_ready_for(action, false)
+    }
+
+    fn sync_ready_for(&self, action: Action, bank_names_only: bool) -> bool {
         self.has_current_guitar_library()
             && self.sync_permitted(action)
             && self
@@ -301,7 +305,12 @@ impl VariaxEditor {
                 .attachment
                 .as_ref()
                 .is_some_and(|attachment| {
-                    if attachment.variax_500 && !action.permits_500() {
+                    let admits_500 = if bank_names_only && action != Action::Sync {
+                        action.permits_500_bank_names()
+                    } else {
+                        action.permits_500()
+                    };
+                    if attachment.variax_500 && !admits_500 {
                         return false;
                     }
                     match attachment.route_class().capabilities().library_sync {
@@ -416,8 +425,9 @@ impl VariaxEditor {
     }
 
     fn sync_rows_ready(&self, action: Action, rows: &[Row]) -> bool {
+        let bank_names_only = rows.iter().all(|row| matches!(row, Row::Bank(_)));
         !rows.is_empty()
-            && self.sync_ready(action)
+            && self.sync_ready_for(action, bank_names_only)
             && self
                 .device_sync
                 .attachment
@@ -425,6 +435,7 @@ impl VariaxEditor {
                 .is_none_or(|attachment| {
                     !attachment.variax_500
                         || action == Action::Sync
+                        || bank_names_only
                         || matches!(rows, [Row::Model(_)])
                 })
             && !(action.writes()

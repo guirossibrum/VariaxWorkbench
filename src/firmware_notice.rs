@@ -104,7 +104,9 @@ impl FirmwareNotice {
     pub fn variax_500_editor_library_allowed(self) -> bool {
         use crate::variax_device_sync::Action;
         self.read_only_profile
-            && (Action::WriteSelected.permits_500() || Action::Sync.permits_500())
+            && (Action::WriteSelected.permits_500()
+                || Action::Sync.permits_500()
+                || Action::ReadUnmodified.permits_500_bank_names())
     }
 
     pub fn device(self) -> Device {
