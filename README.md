@@ -9,6 +9,8 @@ Offline alpha packages are available to build for Windows and macOS. A
 contributor tested Variax 500 reads through the Windows Variax USB Interface.
 One macOS owner session completed library sync. [Product vision](docs/product-vision.md)
 
+[New contributor? Start here](CONTRIBUTING.md#start-here).
+
 ## Rig 1 status
 
 Rig 1 is a Variax 600 connected by VDI to a PODxt Live on Linux.

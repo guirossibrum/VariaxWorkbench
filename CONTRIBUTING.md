@@ -3,37 +3,122 @@
 Thank you for helping. This guide is for anyone outside the maintainer team
 who wants to report a problem, suggest a change, or send code.
 
-`master` is the main branch of this repository. It holds the current,
-tested state of the app, and every contribution is merged into it. All
-pull requests target `master`.
+## Start here
 
-Read the [code guidelines](CODE_GUIDELINES.md) before writing code. They
-explain how the code is organised, the ten rules, the review levels and the
-regression test rules that every pull request must follow.
+Read these in order before choosing where to make a change.
 
-## Before you start
+1. [README](README.md), including the [safety notice](README.md#safety).
+2. The rest of this guide, starting with [reporting a bug or suggesting a change](#report-a-bug-or-suggest-a-change).
+3. [Code guidelines](CODE_GUIDELINES.md).
+4. [Product vision](docs/product-vision.md).
+5. [Family architecture](docs/guides/architecture-families.md).
+6. [App design](docs/design/app-design.md).
+7. [Platform parity](docs/reference/platform-parity.md).
+8. [Hardware gates](docs/hardware-gates.md) and the [current switch state](docs/switch-state.md).
+9. [CLI coverage](docs/cli-coverage.md).
 
-- **Safety.** Variax Workbench is experimental software. Trying a build on
-  your own equipment is your choice and at your own risk, as the
-  [README safety notice](README.md#safety) says.
-- **Release 1.0 copies the original apps.** Until 1.0, the app matches
-  Line 6 Edit 3.06 for the PODxt Live and Variax Workbench 1.75 for the
-  Variax 300/600. Only the USB connection, drivers and operating-system
-  integration may differ. Other changes to behaviour wait for after 1.0
-  unless the project owner decides otherwise.
-- **Commit only what the app uses.** Artwork and model data the app needs
-  are in the repository under `assets/`, each recorded in a `SOURCES.md`.
-  Never attach or commit decompiled code, disassembly, Ghidra projects,
-  firmware, installers, complete extractions or USB captures from Line 6
-  software. Keep them in the folders `.gitignore` excludes, such as
-  `analysis/`. A pull request that contains any of it is closed. See
-  [What goes into the repository](CODE_GUIDELINES.md#what-goes-into-the-repository-and-what-stays-out).
+For rebuilding the offline reverse-engineering analysis, see the
+[rebuild guide tracking issue #704](https://github.com/guirossibrum/VariaxWorkbench/issues/704).
+
+You can contribute through GitHub issues and pull requests. `AGENTS.md`,
+`docs/parallel-work.md` and AC are for the maintainer's AI lanes.
+
+### How the app is designed
+
+- One Rust app shares its code across Linux, macOS and Windows.
+- Shared code owns formats, protocol exchanges, retry rules and editor workflows.
+- Thin native connection adapters discover devices, select endpoints, open
+  connections, handle I/O and release connections.
+- Each device belongs to a family. Protocol modules live under
+  [the device crate's family modules](crates/line6-devices/src/family/),
+  editors under [the app's family modules](src/families/), and model data
+  under [assets](assets/).
+- Every device operation goes through its hardware gate and per-path switch.
+  Only the project owner changes gate or switch settings.
+- Every app action has a CLI equivalent through the typed action registry.
+
+### Build a family tab
+
+The [shared shell](src/app/shell/) owns the window, tabs, menus, Home, status
+bar and connection window. Each family has its own tab or editor. Follow the
+original app's layout and workflow using Workbench's styling. Use Workbench
+1.75 for Variax 300/600, Line 6 Edit 3.06 with POD Farm 2 art for PODxt Live,
+Workbench HD for Tyler Variax, and Spider V Remote for Spider V. When no
+existing editor fits, give the new family a tab of its own.
+
+Reuse [shared UI components](src/shared/ui/) and shell features such as editor
+headers, status and close controls, unsaved-change prompts and Sync presentation.
+Use the [app design](docs/design/app-design.md) for type, colour, spacing,
+components and keyboard behaviour. Follow the [family and tab contract](docs/guides/architecture-families.md#family-and-tab-contract)
+and get the owner's layout approval before building a new family tab.
+Use typed action helpers for widgets so each action has a CLI equivalent
+and a session log entry, as checked by the [GUI source guard](docs/cli-coverage.md#gui-source-guard).
+
+### Contribute across operating systems
+
+- Match the original Line 6 app first. For release 1.0 the references are
+  Line 6 Edit 3.06 for PODxt Live and Variax Workbench 1.75 for Variax 300/600.
+  Record any owner-approved departure in the
+  [approved deviations register](docs/original-parity-audit.md#approved-deviations-from-the-originals).
+- Implement each workflow once in shared code. Keep native connection code
+  in the platform adapters.
+- Run development tests offline with fake transports only.
+- State what works natively on Linux, macOS and Windows and update the
+  matching [platform parity row](docs/reference/platform-parity.md).
+  Keep unsupported connection routes visible and label them unsupported.
+- Keep vendor files and raw reverse-engineered material out of commits.
+  Follow the [repository material rules](CODE_GUIDELINES.md#what-goes-into-the-repository-and-what-stays-out).
+- Run the [code guideline checks](CODE_GUIDELINES.md#checks-before-every-pull-request)
+  before opening a pull request.
+
+### Coding best practices
+
+[The ten rules](CODE_GUIDELINES.md#the-ten-rules) apply to every contribution.
+
+1. Match the original editors for release 1.0.
+2. Share one implementation when families do the same thing.
+3. Keep OS-specific code in native adapters.
+4. Send every device message through a session and its gate.
+5. Keep automated tests off real devices.
+6. Give every user action a CLI equivalent.
+7. Log typed events and keep private data out.
+8. Route coefficient calculations through the shared math boundary.
+9. Protect user files and save new copies atomically without overwriting.
+10. Commit only material the app uses.
+
+Follow the [code guidelines](CODE_GUIDELINES.md#where-new-code-goes) for focused
+modules, existing helpers, dead code, clear names and comments that explain why.
+Add a [regression test](CODE_GUIDELINES.md#regression-tests) for every bug fix.
+Run [format, Clippy and full offline checks](CODE_GUIDELINES.md#checks-before-every-pull-request).
+Open one [small pull request per issue](CODE_GUIDELINES.md#contribution-paths)
+and follow the [review level](CODE_GUIDELINES.md#review-levels) for the modules you touch.
+
+### If you have other hardware
+
+The maintainer tests on a Variax 600 and a PODxt Live. Under the owner's
+December 1, 2026 decision, paths for other hardware ship open and labelled
+untested on hardware after their changes merge and pass offline acceptance.
+Writes and stores still follow the device's parity decisions. Check the
+[current switch state](docs/switch-state.md) for the specific path.
+
+When a test build and [test card](docs/test-cards/) are available for your
+device, follow the card under the [safety notice](README.md#safety).
+Report which steps you tried and export a redacted session log from
+Diagnostics. See [session logs](docs/session-log.md). A failure is tracked
+in a new issue.
+
+### Where to start by device family
+
+| Family | Documentation | Design | Code | GitHub issues |
+| --- | --- | --- | --- | --- |
+| Workbench HD / JTV | [Platform parity](docs/reference/platform-parity.md#workbench-hd-and-tyler-variax), [wire transactions](docs/reference/jtv-wire-transactions.md) | [Workbench HD](docs/design/workbench-hd-design.md) | [Protocol](crates/line6-devices/src/family/workbench_hd/), [editor](src/families/workbench_hd/) | [Backend #31](https://github.com/guirossibrum/VariaxWorkbench/issues/31), [identity #578](https://github.com/guirossibrum/VariaxWorkbench/issues/578), [read route #560](https://github.com/guirossibrum/VariaxWorkbench/issues/560), [send and store #604](https://github.com/guirossibrum/VariaxWorkbench/issues/604), [wire timing #505](https://github.com/guirossibrum/VariaxWorkbench/issues/505) |
+| Variax 500/700 | [Platform parity](docs/reference/platform-parity.md#variax-500700) | [Variax editor](docs/design/app-design.md#variax) | [Protocol](crates/line6-devices/src/family/variax/), [editor](src/families/variax/) | See the issues linked from the parity rows |
+| Variax Bass | [Family research](docs/research/variax-bass.md) | [Variax editor reference](docs/design/app-design.md#variax) | [Shared Variax protocol](crates/line6-devices/src/family/variax/), [Variax editor](src/families/variax/) | [Workbench #620](https://github.com/guirossibrum/VariaxWorkbench/issues/620) |
+| Spider V30 | [Tab plan](docs/research/spider-v30-tab-plan.md) | [Spider V30](docs/design/spider-v30-design.md) | [Protocol](crates/line6-devices/src/family/spider_v/) | [Tab scope #311](https://github.com/guirossibrum/VariaxWorkbench/issues/311), [hardware test plan #700](https://github.com/guirossibrum/VariaxWorkbench/issues/700) |
+| POD X3 | [Control matrix](docs/reference/pod-x3-control-matrix.md) | [Shared app design](docs/design/app-design.md) | [Protocol](crates/line6-devices/src/family/pod_x3/) | [Family tab #479](https://github.com/guirossibrum/VariaxWorkbench/issues/479) |
+| POD HD500X | [Platform parity](docs/reference/platform-parity.md#pod-hd500x) | [POD HD500X](docs/design/app-design.md#pod-hd500x) | [Editor and reference code](src/families/hd500x/) | [Backend #32](https://github.com/guirossibrum/VariaxWorkbench/issues/32) |
 
 ## Report a bug or suggest a change
-
-AC agents other than the Gatekeeper do not open issues, here or before
-submitting code; they recommend new issues through AC instead ("New issues"
-in the AC guide, `~/.local/share/ac-dispatch/current/AC.md`).
 
 1. Search the open issues first. If one matches, add to it.
 2. Choose the relevant form in the [issue template chooser](https://github.com/guirossibrum/VariaxWorkbench/issues/new/choose).
@@ -67,7 +152,7 @@ maintainer team pushes to this repository.
    in the right layer, and add the
    [regression tests](CODE_GUIDELINES.md#regression-tests) it needs.
    Tests must never open a real device.
-4. **Run the checks** below and fix every warning.
+4. **Run the [required checks](CODE_GUIDELINES.md#checks-before-every-pull-request)** and fix every warning.
 5. **Rebase on current `master`** so the pull request merges cleanly.
 6. **Open the pull request against `master`.** Link the issue, and state:
    - what changed;
@@ -85,54 +170,16 @@ maintainer team pushes to this repository.
    commits kept. The issue stays open while required hardware or other
    acceptance checks are pending.
 
-### Keep pull requests reviewable
+### Session log
 
-- One issue per pull request. A pull request that fixes two things is split
-  before review.
-- Small enough to review in one sitting. Agree a large change on the issue
-  first and split it into steps.
-- Restructuring across many files is planned on its issue and merged as a
-  whole, never piece by piece.
-
-### Session log (audit) rules
-
-Code that a user or a device can reach must leave a record in the session
-log, so problems on real hardware can be diagnosed afterwards. In short:
-
-- Every user action logs one typed event with its result, at TRACE.
-- Every device operation logs its sends, replies, timeouts, retries, gate
-  refusals and checked release, under one operation ID. Milestones use INFO,
-  safe failures WARN, user-visible failures ERROR.
-- Logging never adds device requests, and never records preset names, file
-  paths, typed text or other user data.
-- New events go into the typed vocabulary and are covered by a test.
-
-The levels, the full list of what must be logged, and the rules are in
-[Session log (audit) rules](CODE_GUIDELINES.md#session-log-audit-rules).
-**These rules apply until release 1.0 and will change for V1**: public V1
-packages record only ERROR and CRITICAL by default, and the audit rules will
-be revised then.
+Instrument reachable actions and device operations using the
+[session log rules](CODE_GUIDELINES.md#session-log-audit-rules).
 
 ### Changes that need the project owner's decision first
 
 - Opening or closing a gate or switch constant.
 - Adding an operating-system branch (`target_os`) in device workflow code.
 - Any departure from the original app's behaviour, messages or sound.
-
-## Checks before every pull request
-
-Run these from the repository root:
-
-```sh
-cargo fmt --all -- --check
-cargo clippy --all-features --all-targets -- -D warnings
-cargo test --all-features
-cargo check --no-default-features --features gui --all-targets
-```
-
-Run `cargo clippy` and `cargo test` the same way in `crates/line6-devices`
-and `tools/variax-probe`. Maintainers also run the packaging tests and a
-native macOS check of the binaries and tests before merging.
 
 ## Questions
 
