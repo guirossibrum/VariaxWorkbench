@@ -1,7 +1,7 @@
 //! Native exact-generation USB operations for the macOS Device Check.
 use super::super::{
     BackendCalls, Gate, IdentifyError, IdentityFailure, IdentityPair, PODXT_LIVE_USB, Recognition,
-    UsbDevice, hardware_gates, host_refusal,
+    UsbCollector, UsbDevice, hardware_gates, host_refusal,
 };
 use line6_devices::transport::usb::macos_inventory::ObservedPodxt;
 use std::sync::atomic::AtomicBool;
@@ -28,7 +28,7 @@ impl Connection {
         &mut self,
         _reader: &dyn super::super::OsMetadataSource,
         calls: &mut BackendCalls,
-    ) -> Result<Recognition, String> {
+    ) -> Result<(Recognition, UsbCollector), String> {
         use line6_devices::{device_lock::DeviceLock, transport::usb::macos_inventory};
 
         self.standalone = None;
@@ -83,6 +83,7 @@ impl Connection {
                 _ => Ok(Recognition::Several(devices.len())),
             }
         })
+        .map(|recognition| (recognition, UsbCollector::MacOs))
     }
 
     pub(in crate::device_probe) fn check_attachment(

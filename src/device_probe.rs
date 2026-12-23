@@ -371,6 +371,10 @@ impl std::fmt::Display for MetadataError {
 /// Read-only view of what the OS already holds. Implementations must not send
 /// a USB request, open a device node or change a driver binding.
 pub trait OsMetadataSource {
+    fn collector(&self) -> UsbCollector {
+        UsbCollector::Unspecified
+    }
+
     fn usb_devices(&self) -> Result<Vec<UsbDevice>, MetadataError>;
     fn sound_cards(&self) -> Result<Vec<SoundCard>, MetadataError>;
     fn usb_address(&self, _path: &str) -> Option<u8> {
@@ -688,6 +692,14 @@ fn locked_error(error: String) -> MetadataError {
 }
 
 impl OsMetadataSource for LinuxSysfs {
+    fn collector(&self) -> UsbCollector {
+        if cfg!(target_os = "linux") {
+            UsbCollector::Linux
+        } else {
+            UsbCollector::Unspecified
+        }
+    }
+
     fn usb_address(&self, path: &str) -> Option<u8> {
         self.usb_device_address(path)
     }
@@ -801,12 +813,37 @@ pub enum Recognition {
     Unreadable(String),
 }
 
+/// The source of the USB list used during recognition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UsbCollector {
+    Linux,
+    MacOs,
+    Windows,
+    Unspecified,
+}
+
+impl UsbCollector {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Linux => "Linux USB collector",
+            Self::MacOs => "macOS USB collector",
+            Self::Windows => "Windows USB collector",
+            Self::Unspecified => "USB metadata source",
+        }
+    }
+}
+
 impl Recognition {
     pub const fn passed(&self) -> bool {
         matches!(self, Self::Recognised { .. })
     }
 
     pub fn summary(&self) -> String {
+        self.summary_from(UsbCollector::Unspecified)
+    }
+
+    fn summary_from(&self, collector: UsbCollector) -> String {
+        let source = collector.label();
         match self {
             Self::Recognised {
                 device,
@@ -853,20 +890,14 @@ impl Recognition {
                     },
                 )
             }
-            Self::Absent if crate::macos_usb_available() => {
-                "macOS did not list a PODxt Live. Check its USB cable and power.".into()
-            }
             Self::Absent => {
-                "No PODxt Live is listed by Linux. Check the USB cable and power.".into()
+                format!("The {source} did not list a PODxt Live. Check its USB cable and power.")
             }
             Self::Several(count) => format!(
                 "{count} PODxt Live devices are listed. Connect only one so the check cannot pick the wrong device."
             ),
-            Self::Malformed(reason) => {
-                format!("Linux's device information could not be read safely: {reason}.")
-            }
-            Self::Unreadable(reason) => {
-                format!("Linux's device information is unavailable: {reason}.")
+            Self::Malformed(reason) | Self::Unreadable(reason) => {
+                format!("Device information from the {source} could not be read: {reason}.")
             }
         }
     }
@@ -998,8 +1029,9 @@ pub trait ProbeBackend {
     /// is never offered for consent.
     fn can_run(&self, stage: Stage) -> bool;
     fn os_metadata(&mut self) -> &dyn OsMetadataSource;
-    fn recognise_usb(&mut self) -> Result<Recognition, String> {
-        Ok(recognise(self.os_metadata()))
+    fn recognise_usb(&mut self) -> Result<(Recognition, UsbCollector), String> {
+        let reader = self.os_metadata();
+        Ok((recognise(reader), reader.collector()))
     }
     fn identification_ready(&self, device: &UsbDevice) -> bool {
         expected_driver_binding(device)
@@ -1317,7 +1349,7 @@ impl<S: OsMetadataSource> ProbeBackend for HostRig<S> {
         &self.reader
     }
 
-    fn recognise_usb(&mut self) -> Result<Recognition, String> {
+    fn recognise_usb(&mut self) -> Result<(Recognition, UsbCollector), String> {
         self.connection.recognise(&self.reader, &mut self.calls)
     }
 
@@ -1526,7 +1558,7 @@ impl ProbeBackend for RigBackend {
         }
     }
 
-    fn recognise_usb(&mut self) -> Result<Recognition, String> {
+    fn recognise_usb(&mut self) -> Result<(Recognition, UsbCollector), String> {
         match self {
             Self::Simulated(rig) => rig.recognise_usb(),
             Self::ThisComputer(rig) => rig.recognise_usb(),
@@ -1822,8 +1854,8 @@ impl<B: ProbeBackend> ProbeSession<B> {
     fn run(&mut self, stage: Stage) -> Result<String, String> {
         match stage {
             Stage::UsbRecognition => {
-                let recognition = self.backend.recognise_usb()?;
-                let summary = recognition.summary();
+                let (recognition, collector) = self.backend.recognise_usb()?;
+                let summary = recognition.summary_from(collector);
                 let binding = match &recognition {
                     Recognition::Recognised { device, .. } => {
                         self.backend.identification_ready(device)
@@ -2061,12 +2093,11 @@ impl<B: ProbeBackend> ProbeSession<B> {
 
 /// Whether the live form of a stage can run in this build.
 ///
-/// Step 1 is offered on Linux while G1 is open. Step 2 is offered on Linux
-/// only when G2 is open and this binary includes `usb`. The `gui` feature
-/// alone does not offer step 2. While G2 is locked, step 2 stays off even
-/// though it is listed in [`LIVE_STAGES`]. Step 3 reads the Variax and the
-/// PODxt Live when `usb` is on. Step 4 is not offered. Other platforms do
-/// not offer a real reader.
+/// Step 1 requires an open G1 and a supported host route: ALSA metadata,
+/// macOS direct USB, or the Windows USB fallback. Test builds offer only the
+/// ALSA path with injected metadata. Step 2 also requires an open G2 and the
+/// `usb` feature. Step 3 requires both earlier stages and its own open gate.
+/// Step 4 has no host procedure.
 pub fn live_stage_available(stage: Stage) -> bool {
     use line6_devices::{session::PodxtMidi, transport::HOST_PODXT_MIDI_ROUTE};
 
@@ -2428,6 +2459,52 @@ mod tests {
         let summary = recognition.summary();
         assert!(summary.contains("0e41:4650"));
         assert!(summary.contains("interface 1 driver snd-usb-variax"));
+    }
+
+    #[test]
+    fn usb_recognition_messages_name_the_collector_that_ran() {
+        for (collector, label) in [
+            (UsbCollector::Linux, "Linux USB collector"),
+            (UsbCollector::MacOs, "macOS USB collector"),
+            (UsbCollector::Windows, "Windows USB collector"),
+            (UsbCollector::Unspecified, "USB metadata source"),
+        ] {
+            let absence = Recognition::Absent.summary_from(collector);
+            assert_eq!(
+                absence,
+                format!("The {label} did not list a PODxt Live. Check its USB cable and power.")
+            );
+            for failure in [
+                Recognition::Malformed("fixture error".into()),
+                Recognition::Unreadable("fixture error".into()),
+            ] {
+                let summary = failure.summary_from(collector);
+                assert_eq!(
+                    summary,
+                    format!(
+                        "Device information from the {label} could not be read: fixture error."
+                    )
+                );
+            }
+        }
+        assert!(!Recognition::Absent.summary().contains("Linux"));
+    }
+
+    #[test]
+    fn usb_recognition_uses_the_injected_host_collectors_label() {
+        let root = fake_tree();
+        let mut rig = HostRig::new(injected_reader(root.path()));
+        let (recognition, collector) = rig.recognise_usb().unwrap();
+        assert_eq!(recognition, Recognition::Absent);
+        assert_eq!(
+            recognition.summary_from(collector).contains("Linux"),
+            cfg!(target_os = "linux")
+        );
+
+        let mut simulated = SimulatedRig::new(Scenario::NothingConnected);
+        let (recognition, collector) = simulated.recognise_usb().unwrap();
+        assert_eq!(recognition, Recognition::Absent);
+        assert_eq!(collector, UsbCollector::Unspecified);
     }
 
     #[test]
