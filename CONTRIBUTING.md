@@ -17,6 +17,9 @@ Read these in order before choosing where to make a change.
 8. [Hardware gates](docs/hardware-gates.md) and the [current switch state](docs/switch-state.md).
 9. [CLI coverage](docs/cli-coverage.md).
 
+For rebuilding the offline reverse-engineering analysis, see the
+[rebuild guide tracking issue #704](https://github.com/guirossibrum/VariaxWorkbench/issues/704).
+
 You can contribute through GitHub issues and pull requests. `AGENTS.md`,
 `docs/parallel-work.md` and AC are for the maintainer's AI lanes.
 
@@ -31,7 +34,7 @@ You can contribute through GitHub issues and pull requests. `AGENTS.md`,
   editors under [the app's family modules](src/families/), and model data
   under [assets](assets/).
 - Every device operation goes through its hardware gate and per-path switch.
-  New hardware paths start closed.
+  Only the project owner changes gate or switch settings.
 - Every app action has a CLI equivalent through the typed action registry.
 
 ### Build a family tab
@@ -92,11 +95,14 @@ and follow the [review level](CODE_GUIDELINES.md#review-levels) for the modules 
 
 ### If you have other hardware
 
-The maintainer tests on a Variax 600 and a PODxt Live. New hardware paths for
-devices such as JTV, Variax 500/700, Variax Bass, POD X3, HD500X and Spider V
-can merge with their switches closed and their status marked untested on
-hardware. When a test build and [test card](docs/test-cards/) are available
-for your device, follow the card under the [safety notice](README.md#safety).
+The maintainer tests on a Variax 600 and a PODxt Live. Under the owner's
+December 1, 2026 decision, paths for other hardware ship open and labelled
+untested on hardware after their changes merge and pass offline acceptance.
+Writes and stores still follow the device's parity decisions. Check the
+[current switch state](docs/switch-state.md) for the specific path.
+
+When a test build and [test card](docs/test-cards/) are available for your
+device, follow the card under the [safety notice](README.md#safety).
 Report which steps you tried and export a redacted session log from
 Diagnostics. See [session logs](docs/session-log.md). A failure is tracked
 in a new issue.
