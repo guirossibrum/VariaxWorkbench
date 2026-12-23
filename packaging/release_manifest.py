@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 from zipfile import BadZipFile, ZipFile
 
 from log_default import verify_executable, verify_report
@@ -164,7 +165,7 @@ def verify(directory, revision, build_number=None):
 
 
 def verify_owner_delivery(directory, revision, build_number, run_id=None, *,
-                          require_cli=True, owner_math="pinned"):
+                          require_guides, require_cli=True, owner_math="pinned"):
     linux = directory / "linux"
     artwork = linux / "assets/ui"
     artwork_files = [list(artwork.glob(f"{group}/*.png")) for group in ("shell", "pod-farm")]
@@ -180,6 +181,8 @@ def verify_owner_delivery(directory, revision, build_number, run_id=None, *,
     }
     if require_cli:
         files["linux"].append(linux / "variax-workbench")
+    if require_guides:
+        files["linux"].extend(linux / name for name in ("owner-checks.sh", "switch-state.md"))
     checksums = (directory / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
     actual_checksums = []
     for name, expected in (("REVISION", revision), ("BUILD_NUMBER", build_number)):
@@ -314,9 +317,15 @@ def main():
                 if not isinstance(files, dict):
                     raise ValueError("invalid saved Linux release file list")
                 require_cli = "variax-workbench" in files
+            # Match the private owner build's guide check at the pinned revision.
+            source = Path(__file__).resolve().parent.parent
+            guide = subprocess.run(
+                ["git", "-C", str(source), "ls-tree", args.revision, "--", "scripts/owner-checks.sh"],
+                check=True, capture_output=True,
+            )
             manifest = verify_owner_delivery(
                 args.directory, args.revision, build_number, args.owner_delivery,
-                require_cli=require_cli, owner_math=owner_math,
+                require_guides=bool(guide.stdout), require_cli=require_cli, owner_math=owner_math,
             )
             name = "release-manifest.json"
         else:
@@ -331,6 +340,8 @@ def main():
             write_manifest(manifest_path, manifest)
         if args.print_owner_dmg_digest:
             print(manifest["platforms"]["macos"]["files"][OWNER_DMG])
+    except subprocess.CalledProcessError:
+        parser.exit(1, f"Could not inspect pinned source revision {args.revision}\n")
     except (BadZipFile, OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
 

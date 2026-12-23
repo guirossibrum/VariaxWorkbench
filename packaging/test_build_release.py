@@ -461,6 +461,20 @@ printf '%s\n' "$checksum"
         self.assert_calls("private")
 
     def test_local_set_keeps_the_original_pin_without_actions(self):
+        guide_source = self.repo / "scripts/owner-checks.sh"
+        guide_source.parent.mkdir()
+        guide_source.write_text("#!/bin/bash\n", encoding="utf-8")
+        self.git("add", "scripts/owner-checks.sh")
+        # The pinned fixture ships the guide while HEAD still predates it.
+        tree = self.git("write-tree")
+        self.revision = self.git("-c", "commit.gpgsign=false", "commit-tree", tree, "-m", "add owner guide")
+        self.git("update-ref", "refs/heads/owner-pin", self.revision)
+        self.env["TEST_REVISION"] = self.revision
+        self.make_private_pair()
+        guides = ("owner-checks.sh", "switch-state.md")
+        for name in guides:
+            (self.private_pair / "linux" / name).write_bytes(b"owner guide fixture")
+        self.write_pair_checksums()
         self.make_gnu_package()
         self.record_gnu_package()
         self.git("remote", "remove", "origin")
@@ -473,6 +487,9 @@ printf '%s\n' "$checksum"
         self.assertEqual((manifest["revision"], manifest["build_number"]), (self.revision, 1))
         self.assertEqual(set(manifest["platforms"]), {"linux", "macos", "windows"})
         self.assertEqual({item["default_log_level"] for item in manifest["platforms"].values()}, {"TRACE"})
+        for name in guides:
+            self.assertEqual(manifest["platforms"]["linux"]["files"][name],
+                             sha256(delivery / "linux" / name))
         windows = manifest["platforms"]["windows"]
         self.assertEqual(windows["targets"], [GNU_TARGET])
         self.assertEqual(windows["build_origin"], GNU_BUILD_ORIGIN)
@@ -490,14 +507,28 @@ printf '%s\n' "$checksum"
         self.assertEqual(downloaded, self.expected_download())
         self.assertEqual(sha256(downloaded), manifest["platforms"]["macos"]["files"][DMG])
         self.assertIn(f"Mac DMG verified at test-mac:{downloaded}", result.stdout)
-        recheck = subprocess.run(
-            # The copy pins the synthetic Zadig files, like the release command.
-            ["python3", str(self.repo / "packaging/release_manifest.py"), self.revision, str(delivery),
-             "--check-local-owner-delivery"],
-            env={**self.env, "VARIAX_BUILD_NUMBER": "1"}, text=True, capture_output=True,
-            check=False, timeout=10,
-        )
-        self.assertEqual(recheck.returncode, 0, recheck.stderr)
+        # The copied verifier pins the synthetic Zadig files.
+        recheck = [
+            "python3", str(self.repo / "packaging/release_manifest.py"), self.revision, str(delivery),
+            "--check-local-owner-delivery",
+        ]
+        env = {**self.env, "VARIAX_BUILD_NUMBER": "1"}
+        result = subprocess.run(recheck, env=env, text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        manifest_path = delivery / "release-manifest.json"
+        for name in guides:
+            (delivery / "linux" / name).unlink()
+            del manifest["platforms"]["linux"]["files"][name]
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        checksums = delivery / "SHA256SUMS"
+        checksums.write_text("".join(
+            line for line in checksums.read_text(encoding="utf-8").splitlines(keepends=True)
+            if not any(line.endswith(f"  linux/{name}\n") for name in guides)
+        ), encoding="utf-8")
+        result = subprocess.run(recheck, env=env, text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("missing or invalid owner-checks.sh", result.stderr)
 
     def test_ssh_failure_allows_transfer_only_retry_from_outside_git(self):
         self.make_gnu_package()
