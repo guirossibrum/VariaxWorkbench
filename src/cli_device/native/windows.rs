@@ -1,13 +1,37 @@
-//! Native CLI routes for Windows: only the standalone Variax USB Interface
-//! through libusb and WinUSB. Windows has no PODxt Live route.
+//! Native CLI routes for Windows through libusb and WinUSB.
 
 use super::{DeviceLock, Failure, Link, Location, ProductProfile, Trace};
 
-const NO_PODXT_ROUTE: &str = "Windows has no PODxt Live route.";
+const NO_PODXT_ROUTE: &str = "This PODxt Live operation is unavailable on Windows.";
 
-pub(super) fn attachment_present(_location: &Location) -> Result<bool, String> {
-    // Standalone Variax USB Interfaces are matched before the adapter.
-    Ok(false)
+pub(super) fn attachment_present(location: &Location) -> Result<bool, String> {
+    use line6_devices::transport::usb::podxt_windows;
+    Ok(podxt_windows::attachments()?.iter().any(|found| {
+        found.path == location.path
+            && found.address == location.address
+            && found.epoch == location.registry_id
+    }))
+}
+
+pub(super) fn open_startup_tone<T>(
+    rig: &DeviceLock,
+    location: &Location,
+    trace: &Trace,
+    stopping: impl Fn() -> bool,
+    read: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    use super::{check_stop, open_failure};
+    use line6_devices::transport::usb::podxt_windows::{self, Attachment};
+    let expected = Attachment {
+        path: location.path.clone(),
+        address: location.address,
+        epoch: location.registry_id,
+    };
+    let link = podxt_windows::open(rig, &expected, podxt_windows::Interface::PodxtMidi, || {
+        check_stop(&stopping)
+    })
+    .map_err(|error| open_failure(error, stopping()))?;
+    super::super::workflow::checked_link(link, trace, read, |mut link| link.finish())
 }
 
 pub(super) fn open_link<T>(
@@ -35,13 +59,18 @@ pub(super) fn with_podxt_live<T>(
 #[cfg(not(feature = "test-support"))]
 pub(in crate::cli_device) fn windows_inventory() -> Result<Vec<super::super::Bridge>, String> {
     use crate::hardware_gates::{Gate, run_if_unlocked, run_windows_variax_interface};
+    use line6_devices::transport::usb::podxt_windows;
     let attachments = run_windows_variax_interface(|| {
         run_if_unlocked(
             Gate::OsDiscovery,
             line6_devices::transport::usb::variax_interface::attachments,
         )
-    })?;
-    Ok(attachments
+    });
+    let attachments = match attachments {
+        Err(error) if podxt_windows::WINDOWS_PODXT_LIVE_USB_LOCKED => return Err(error),
+        result => result.unwrap_or_default(),
+    };
+    let mut inventory: Vec<_> = attachments
         .into_iter()
         .filter_map(|attachment| {
             Some(super::super::Bridge {
@@ -56,5 +85,24 @@ pub(in crate::cli_device) fn windows_inventory() -> Result<Vec<super::super::Bri
                 detail: None,
             })
         })
-        .collect())
+        .collect();
+    if !podxt_windows::WINDOWS_PODXT_LIVE_USB_LOCKED {
+        let attachments = run_if_unlocked(Gate::OsDiscovery, podxt_windows::attachments)?;
+        inventory.extend(
+            attachments
+                .into_iter()
+                .map(|attachment| super::super::Bridge {
+                    standalone_variax: false,
+                    id: attachment.path.clone(),
+                    location: Some(Location {
+                        standalone_variax: false,
+                        path: attachment.path,
+                        address: attachment.address,
+                        registry_id: attachment.epoch,
+                    }),
+                    detail: None,
+                }),
+        );
+    }
+    Ok(inventory)
 }

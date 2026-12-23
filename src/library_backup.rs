@@ -106,7 +106,7 @@ pub fn run_full_variax(
             ))]
             {
                 let _ = (root, attachment, standalone, cancelled, progress, saved);
-                Err("this build does not open a device for a backup; nothing was sent".into())
+                Err(crate::LIBRARY_BACKUP_UNAVAILABLE.into())
             }
         })
     })
@@ -261,7 +261,7 @@ fn run_if_supported(
     ))]
     {
         let _ = (which, root, standalone, progress, saved);
-        Err("this build does not open a device for a backup; nothing was sent".into())
+        Err(crate::LIBRARY_BACKUP_UNAVAILABLE.into())
     }
     #[cfg(all(
         not(test),
@@ -269,7 +269,7 @@ fn run_if_supported(
     ))]
     {
         if !offered_for(which) {
-            return Err("this build does not open a device for a backup; nothing was sent".into());
+            return Err(crate::LIBRARY_BACKUP_UNAVAILABLE.into());
         }
         let rig =
             line6_devices::device_lock::DeviceLock::acquire().map_err(|error| error.to_string())?;

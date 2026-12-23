@@ -486,6 +486,14 @@ fn button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
     )
 }
 
+pub(super) const fn real_mode_title(device_route_compiled: bool) -> &'static str {
+    if device_route_compiled {
+        "Real rig"
+    } else {
+        "This computer"
+    }
+}
+
 impl Wizard {
     fn reply(&mut self, reply: Reply) {
         if matches!(reply, Reply::Accept(true))
@@ -643,13 +651,7 @@ impl Wizard {
             });
     }
 
-    const REAL_MODE_TITLE: &str = if cfg!(target_os = "windows") {
-        "This computer"
-    } else if cfg!(target_os = "macos") && !crate::macos_usb_available() {
-        "This Mac"
-    } else {
-        "Real rig"
-    };
+    const REAL_MODE_TITLE: &str = real_mode_title(super::port::DEVICE_ROUTE_COMPILED);
 
     fn progress_panel(&mut self, ui: &mut egui::Ui) {
         ui.label(RichText::new("Rig Check").size(TITLE).strong().color(TEXT));
@@ -903,18 +905,10 @@ impl Wizard {
                     .strong()
                     .color(TEXT),
             );
-            let description = if cfg!(target_os = "windows") {
-                concat!(
-                    "Practice uses simulated devices. This computer runs computer-only checks. ",
-                    "The Windows connection isn't available in this version yet."
-                )
-            } else if cfg!(target_os = "macos") && !crate::macos_usb_available() {
-                concat!(
-                    "Practice uses simulated devices. This Mac runs computer-only checks. ",
-                    "The Mac connection isn't available in this version yet"
-                )
-            } else {
+            let description = if super::port::DEVICE_ROUTE_COMPILED {
                 "Practice uses simulated devices. Real rig uses the connected PODxt Live and Variax. Each device step waits for you to choose Run."
+            } else {
+                "Practice uses simulated devices. This computer runs computer-only checks."
             };
             ui.label(RichText::new(description).size(BODY).color(TEXT));
             ui.add_space(SPACE_16);

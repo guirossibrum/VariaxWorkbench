@@ -24,6 +24,10 @@ pub(super) fn targets_interface(spec: InterfaceSpec) -> bool {
 }
 
 pub(super) fn check_open(spec: InterfaceSpec, locked: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    if (spec.vendor, spec.product) == (SPEC.vendor, SPEC.product) {
+        return Err("Use the verified Windows PODxt Live attachment opener.".into());
+    }
     if !targets_interface(spec) {
         return Ok(());
     }

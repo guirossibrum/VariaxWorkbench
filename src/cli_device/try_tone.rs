@@ -33,10 +33,7 @@ pub(super) fn run(args: &[OsString], trace: &Operation) -> Result<(), CommandErr
     )))]
     run_with(args, trace, |_, _, _| {
         super::require_native_devices().map_err(|error| (Disposition::Blocked, error.detail))?;
-        Err((
-            Disposition::Blocked,
-            "this build does not open a device for a tone check; nothing was sent".into(),
-        ))
+        Err((Disposition::Blocked, crate::TONE_CHECK_UNAVAILABLE.into()))
     })
 }
 

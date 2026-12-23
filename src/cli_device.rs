@@ -923,7 +923,7 @@ const DECLARED_ROUTES: [RouteClass; 3] = [
 #[cfg(target_os = "windows")]
 const DECLARED_ROUTES: [RouteClass; 3] = [
     RouteClass::WindowsVariaxUsbInterface,
-    RouteClass::Unspecified,
+    RouteClass::WindowsPodxtUsb,
     RouteClass::Unspecified,
 ];
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -952,6 +952,7 @@ fn route_label(route: RouteClass) -> &'static str {
             "Windows Variax USB Interface through WinUSB (hardware untested)"
         }
         RouteClass::Unspecified => "no route on this system",
+        RouteClass::WindowsPodxtUsb => "Windows PODxt Live through WinUSB (hardware untested)",
         RouteClass::MacPodxtInterrupt => "macOS USB interface 0",
         RouteClass::MacVariaxViaPodxtUsb => "macOS USB interface 1 via PODxt Live",
         RouteClass::LinuxPodxtRawMidi => "Linux ALSA raw MIDI via PODxt Live USB",
@@ -1686,7 +1687,7 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
                         trace.podxt_action(diagnostic_action(*command), Disposition::Blocked);
                         trace.finished(false);
                         if request.yes {
-                            "Live reads are unavailable in this build."
+                            crate::LIVE_READS_UNAVAILABLE
                         } else {
                             CONSENT
                         }

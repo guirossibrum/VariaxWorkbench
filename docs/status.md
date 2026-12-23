@@ -36,6 +36,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 - The shared Workbench, Rig Check and UI gallery shell uses the app's dark theme for light and dark system settings. An offline egui regression test checks panel and text colors for both settings. Native Windows light-mode screenshot acceptance is pending. [#651](https://github.com/guirossibrum/VariaxWorkbench/issues/651)
 
+- Windows GNU all-target Clippy covers both the release and USB feature profiles. The USB check compiles the shared ordered PODxt and CLI fake-transport fixtures. [#653](https://github.com/guirossibrum/VariaxWorkbench/issues/653)
+
 - Windows release builds of Variax Workbench and Rig Check use eframe’s Direct3D 12 renderer and Windows GUI subsystem. Startup failures show the reason and log folder in a message box and record the failure in the session log. Offline checks cover message text, GNU cross-build and PE headers/imports. Native Windows VM acceptance is pending. [#649](https://github.com/guirossibrum/VariaxWorkbench/issues/649)
 
 - The Windows ZIP ships the pinned, unchanged Zadig 2.9 with its GPLv3 license. The connection window and `diagnostics windows-driver-setup` list the connections that still need WinUSB, give the Zadig steps and the way back to the Line 6 driver, open the bundled Zadig after checking its SHA-256, and recheck the binding. The guided setup is untested on Windows hardware. [#646](https://github.com/guirossibrum/VariaxWorkbench/issues/646) · [Switch state](switch-state.md)
@@ -95,6 +97,7 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
   read success, failure, staged edits and waiting for identity checks through
   repeated re-enumeration. This is not hardware verification
   ([#575](https://github.com/guirossibrum/VariaxWorkbench/issues/575)).
+- Windows PODxt Live WinUSB discovery, identity and editor current-tone read use the shared PODxt procedures with a checked attachment epoch and interface release. The editor read has a CLI equivalent through `device download podxt --startup-tone`. The route requires the [switch](switch-state.md) and remains untested on Windows hardware ([#642](https://github.com/guirossibrum/VariaxWorkbench/issues/642)).
 - PODxt USB and Variax cable returns use the same disconnected, reconnecting and connected display. The connection window closes after a verified recovery and keeps actionable identity, sync and prolonged disconnect errors visible. A verified same-model return keeps the current edit tab and library and resumes live editing. Routine reuse details stay in the log. Offline macOS and Linux replug fixtures cover the presentation. Native notification sources feed the shared reconnect flow. Offline fixtures cover a burst between passive inventory polls for macOS registry, Linux topology and Windows instance identities. Owner macOS and Linux checks remain pending ([#636](https://github.com/guirossibrum/VariaxWorkbench/issues/636), [#561](https://github.com/guirossibrum/VariaxWorkbench/issues/561)).
 - PODxt save-notification TRACE records correlate observer arrival and bookkeeping completion with selection, recall echoes and baseline; offline fakes cover completed, outstanding, partial and absent notices. The trace does not establish physical store completion ([#555](https://github.com/guirossibrum/VariaxWorkbench/issues/555)).
 - Diagnostics and backup folder reveal share a desktop opener that reports completion while the folder window is still open. Offline fake-launcher tests cover a launcher that stays alive, an early exit error, and a start error ([#637](https://github.com/guirossibrum/VariaxWorkbench/issues/637)).
@@ -446,6 +449,7 @@ Connections and startup:
   ([#585](https://github.com/guirossibrum/VariaxWorkbench/issues/585)).
 
 Other:
+- Rig Check uses its compiled device routes to select the real-mode start notice and title. Offline tests exercise the Linux raw MIDI, macOS USB, relayed USB and computer-only cases ([#654](https://github.com/guirossibrum/VariaxWorkbench/issues/654)).
 - A finished Rig Check reports whether any device steps ran if the final rig check was skipped. **Start new** on the finished screen returns to mode choice and starts a separate report after mode selection. Offline Practice report and headless GUI tests cover these paths ([#634](https://github.com/guirossibrum/VariaxWorkbench/issues/634)).
 
 - Rig Check catalogue 1.7 records each step's evidence source and failure

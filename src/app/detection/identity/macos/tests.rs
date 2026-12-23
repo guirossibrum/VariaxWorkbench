@@ -249,6 +249,30 @@ fn startup_matches_the_successful_rig_check_request_sequence() {
 }
 
 #[test]
+fn windows_podxt_startup_verifies_identity_and_requires_checked_release() {
+    let rig = Rig {
+        pod_route: Some(RouteClass::WindowsPodxtUsb),
+        fail_finish: Some(Interface::Podxt),
+        ..Default::default()
+    };
+    assert!(matches!(
+        rig.run(JobKind::Initial),
+        Outcome::PodIdentityReleaseFailed
+    ));
+    assert!(
+        rig.events
+            .borrow()
+            .iter()
+            .any(|event| matches!(event, Event::Identity(Interface::Podxt, _)))
+    );
+    assert!(
+        !rig.events
+            .borrow()
+            .contains(&Event::Open(Interface::Variax))
+    );
+}
+
+#[test]
 fn pod_startup_classifies_only_empty_receive_as_silence_after_release() {
     for fail_finish in [None, Some(Interface::Podxt)] {
         let rig = Rig {

@@ -410,7 +410,7 @@ fn parse_tone_channel(text: &str) -> Result<String, String> {
     #[cfg(not(feature = "usb"))]
     {
         let _ = text;
-        Err("this build does not open a device for a tone check; nothing was sent".into())
+        Err(variax_workbench::TONE_CHECK_UNAVAILABLE.into())
     }
 }
 
@@ -1355,8 +1355,7 @@ impl Workbench {
         {
             let _ = root;
             invocation.record(DeviceCheckAuxEvent::WorkerAdmission, Disposition::Blocked);
-            self.device_check_notice =
-                "this build does not open a device for a backup; nothing was sent".into();
+            self.device_check_notice = variax_workbench::LIBRARY_BACKUP_UNAVAILABLE.into();
         }
     }
 
@@ -1425,8 +1424,7 @@ impl Workbench {
         #[cfg(any(test, not(feature = "usb")))]
         {
             invocation.record(DeviceCheckAuxEvent::WorkerAdmission, Disposition::Blocked);
-            self.device_check_notice =
-                "this build does not open a device for a tone check; nothing was sent".into();
+            self.device_check_notice = variax_workbench::TONE_CHECK_UNAVAILABLE.into();
         }
     }
 

@@ -604,7 +604,6 @@ fn edit_buffer_matches_on_linux_and_macos_after_both_metadata_spans_and_release(
         )
         .unwrap();
         backend.assert_finished(2);
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let capture = {
             use crate::cli_device::download::{DownloadTerminal, finish_completed};
             let root = tempfile::tempdir().unwrap();
@@ -637,8 +636,6 @@ fn edit_buffer_matches_on_linux_and_macos_after_both_metadata_spans_and_release(
             backend.assert_finished(2);
             completed.capture
         };
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        let capture = result.download;
         crate::preset::PresetFile::parse(capture.unwrap().bytes).unwrap()
     };
     let linux = read_on(RouteClass::LinuxVariaxViaPodxtUsb);
@@ -664,7 +661,6 @@ fn edit_buffer_refuses_an_unsupported_open_route_before_guitar_requests() {
     backend.assert_finished(2);
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn standalone_download_uses_the_shared_decision_for_the_verified_attachment() {
     use crate::cli_device::startup_backup;
@@ -709,7 +705,6 @@ fn standalone_download_uses_the_shared_decision_for_the_verified_attachment() {
     backend.assert_finished(1);
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn session_download_resolves_script_choices_without_consuming_input_or_losing_capture() {
     use crate::cli_device::{
@@ -827,7 +822,6 @@ fn session_download_resolves_script_choices_without_consuming_input_or_losing_ca
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn injected_command_uses_real_consent_download_and_backup_orchestration() {
     use crate::cli_device::download::DownloadTerminal;
@@ -1036,7 +1030,6 @@ fn injected_command_uses_real_consent_download_and_backup_orchestration() {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn injected_command_distinguishes_cancellation_from_ordinary_read_failure() {
     use crate::{cli_device::download::DownloadTerminal, cli_output::ExecutionFailure};
@@ -1119,7 +1112,6 @@ fn injected_command_distinguishes_cancellation_from_ordinary_read_failure() {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn injected_clean_cancellation_after_reply_does_not_quarantine_resource() {
     use crate::{

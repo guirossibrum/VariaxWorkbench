@@ -123,15 +123,19 @@ pub const MAC_CONNECTION_UNAVAILABLE: &str =
 pub const WINDOWS_CONNECTION_UNAVAILABLE: &str =
     "The Windows connection isn't available in this version yet.";
 
+pub const TONE_CHECK_UNAVAILABLE: &str =
+    "this build does not open a device for a tone check; nothing was sent";
+pub const LIBRARY_BACKUP_UNAVAILABLE: &str =
+    "this build does not open a device for a backup; nothing was sent";
+pub const PODXT_USB_UNAVAILABLE: &str = "PODxt USB is unavailable in this build.";
+pub const PODXT_LIVE_READS_UNAVAILABLE: &str = "PODxt Live reads are unavailable in this build.";
+pub const LIVE_READS_UNAVAILABLE: &str = "Live reads are unavailable in this build.";
+pub const PODXT_LIBRARY_DOWNLOAD_UNAVAILABLE: &str =
+    "PODxt library download is unavailable in this build.";
+
 /// The ordinary USB profile on macOS. Test builds use injected transports.
 pub const fn macos_usb_available() -> bool {
     cfg!(all(target_os = "macos", feature = "usb", not(test)))
-}
-
-/// The superseded identity-only Rig Check path stays disabled while its
-/// consumer switches to the ordinary USB profile.
-pub const fn macos_owner_test_enabled() -> bool {
-    false
 }
 
 /// The standalone Variax USB Interface route on Windows (libusb with WinUSB).

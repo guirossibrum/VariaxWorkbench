@@ -98,6 +98,8 @@ in the same coordination cycle.
   offline merge checks on that exact merge in the Gatekeeper's own worktree
   (`ac open worktree COMMIT`), record them with `ac check integration`, and push only when `origin/master` still
   equals the pinned base. Verify the integrated commit on `origin/master`.
+  For changes affecting Windows builds, the offline merge checks include
+  `scripts/check.sh windows`, which must pass for both Clippy profiles.
 - [ ] Update each linked GitHub issue with its merge and verification. Close
   each issue once its acceptance criteria are verified. Record any remaining
   criteria on the issue and update the ledgers as applicable.

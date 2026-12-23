@@ -8,7 +8,7 @@ use linux_guitar_watch::LinuxGuitarWatch;
 #[cfg(all(feature = "usb", target_os = "macos", not(test)))]
 mod macos_ordered;
 mod notice;
-#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
 pub(in crate::editor) mod ordered;
 #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
 mod ordered_native;
@@ -284,6 +284,8 @@ struct WindowsUsbPresence {
     /// WinUSB, keyed by their bus/port path.
     #[cfg(feature = "usb")]
     variax: std::cell::RefCell<BTreeMap<String, (u8, u64)>>,
+    #[cfg(feature = "usb")]
+    podxt: std::cell::RefCell<BTreeMap<String, (u8, u64)>>,
 }
 
 #[cfg(all(target_os = "windows", not(test)))]
@@ -320,25 +322,28 @@ impl PresenceSource for WindowsUsbPresence {
         })
         .map_err(MetadataError::Unreadable)?;
         #[cfg(feature = "usb")]
-        self.add_winusb_variax(&mut devices);
+        {
+            self.add_winusb_variax(&mut devices);
+            self.add_winusb_podxt(&mut devices);
+        }
         Ok(devices)
     }
 
     fn usb_address(&self, _path: &str) -> Option<u8> {
         #[cfg(feature = "usb")]
-        return self.variax.borrow().get(_path).map(|&(address, _)| address);
+        return self.winusb_location(_path).map(|(address, _)| address);
         #[cfg(not(feature = "usb"))]
         None
     }
 
     #[cfg(feature = "usb")]
     fn usb_registry_id(&self, path: &str) -> Option<u64> {
-        self.variax.borrow().get(path).map(|&(_, epoch)| epoch)
+        self.winusb_location(path).map(|(_, epoch)| epoch)
     }
 
     fn usb_open_candidate(&self, _path: &str) -> bool {
         #[cfg(feature = "usb")]
-        return self.variax.borrow().contains_key(_path);
+        return self.winusb_location(_path).is_some();
         #[cfg(not(feature = "usb"))]
         false
     }
@@ -346,6 +351,42 @@ impl PresenceSource for WindowsUsbPresence {
 
 #[cfg(all(target_os = "windows", feature = "usb", not(test)))]
 impl WindowsUsbPresence {
+    fn winusb_location(&self, path: &str) -> Option<(u8, u64)> {
+        self.variax
+            .borrow()
+            .get(path)
+            .copied()
+            .or_else(|| self.podxt.borrow().get(path).copied())
+    }
+
+    fn add_winusb_podxt(&self, devices: &mut Vec<UsbDevice>) {
+        use line6_devices::transport::usb::podxt_windows;
+        use variax_workbench::hardware_gates::{Gate, run_if_unlocked};
+        let mut podxt = self.podxt.borrow_mut();
+        podxt.clear();
+        let Ok(attachments) = run_if_unlocked(Gate::OsDiscovery, podxt_windows::attachments) else {
+            return;
+        };
+        if attachments.is_empty() {
+            return;
+        }
+        devices.retain(|device| (device.vendor_id, device.product_id) != (0x0e41, 0x4650));
+        for attachment in attachments {
+            podxt.insert(
+                attachment.path.clone(),
+                (attachment.address, attachment.epoch),
+            );
+            devices.push(UsbDevice {
+                sysfs_name: attachment.path,
+                vendor_id: 0x0e41,
+                product_id: 0x4650,
+                product: None,
+                bcd_device: None,
+                interfaces: Vec::new(),
+            });
+        }
+    }
+
     /// Replace the passive Variax USB Interface entries with the exact libusb
     /// attachments while the Windows route switch is open. A closed switch or
     /// an unreadable libusb list leaves the passive entries untouched.
@@ -1605,7 +1646,7 @@ impl DetectionService {
                 self.apply_linux_notices(&key, notices, None);
             }
         }
-        #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+        #[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
         {
             let presence: Vec<_> = self
                 .attachments

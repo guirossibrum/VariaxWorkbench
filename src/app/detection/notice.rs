@@ -37,7 +37,7 @@ pub(crate) struct PodxtSaveIngress {
     receiver_gap: Mutex<ReceiverGap>,
     #[cfg(test)]
     trace_override: Mutex<Option<variax_workbench::session_log::Operation>>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
     pub ordered: super::ordered::Dispatch,
 }
 
@@ -61,7 +61,7 @@ impl Default for PodxtSaveIngress {
             receiver_gap: Mutex::default(),
             #[cfg(test)]
             trace_override: Mutex::default(),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(test, target_os = "linux", target_os = "macos"))]
             ordered: super::ordered::Dispatch::default(),
         }
     }
@@ -200,7 +200,7 @@ impl PodxtSaveIngress {
                 state.gap(window);
             }
         }
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(test, target_os = "linux", target_os = "macos"))]
         self.ordered.clear();
     }
 

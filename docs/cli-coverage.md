@@ -1026,7 +1026,7 @@ variax-workbench device download podxt --refresh --yes --output refreshed.l6b
   the same family cleanup and checked-release path
   ([#568](https://github.com/guirossibrum/VariaxWorkbench/issues/568)).
 - The PODxt editor reads the playing tone and its channel and packs with
-  `--startup-tone`. The PODxt editor's initial refresh is `--startup-refresh`,
+  `--startup-tone`. On Windows this uses the [WinUSB route switch](switch-state.md) ([#642](https://github.com/guirossibrum/VariaxWorkbench/issues/642)), with hardware verification pending. The PODxt editor's initial refresh is `--startup-refresh`,
   and its manual refresh is `--refresh`. Both refresh modes read installed
   packs and all 299 stored tones and setups. The initial mode selects the
   playing channel from the post-refresh globals and reads the working buffer

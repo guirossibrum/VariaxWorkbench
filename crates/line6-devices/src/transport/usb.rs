@@ -19,6 +19,13 @@ pub mod macos;
 #[cfg(any(target_os = "macos", test))]
 pub mod macos_inventory;
 mod podxt;
+
+// Switch path: Windows PODxt Live USB through WinUSB
+/// Owner decision 2026-12-22 (#642): add the Windows route behind a closed switch.
+pub const WINDOWS_PODXT_LIVE_USB_LOCKED: bool = true;
+
+#[cfg(any(test, windows))]
+pub mod podxt_windows;
 pub mod variax_interface;
 #[cfg(any(test, windows))]
 mod variax_windows;
@@ -288,16 +295,13 @@ impl<Rig> UsbInterfaceLink<Rig> {
             }
         })?;
         // WinUSB has no kernel driver to detach: libusb can only open the
-        // device when WinUSB is its function driver. Only the standalone
-        // Variax USB Interface is offered on this route.
+        // device when WinUSB is its function driver.
         #[cfg(target_os = "windows")]
         observe_usb(self.route, Boundary::UsbDriverCheck, || {
-            if self.route.is_variax_usb_interface() {
-                Ok(())
+            if self.windows_epoch.is_some() {
+                self.check_windows_epoch()
             } else {
-                Err(String::from(
-                    "Only the Variax USB Interface is supported through WinUSB on Windows.",
-                ))
+                Err(String::from("Use a verified WinUSB attachment."))
             }
         })?;
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -854,11 +858,8 @@ impl<Rig> UsbInterfaceLink<Rig> {
 
     #[cfg(windows)]
     fn check_windows_epoch(&self) -> Result<(), String> {
-        if self.route == RouteClass::WindowsVariaxUsbInterface {
-            variax_windows::check(
-                self.windows_epoch
-                    .ok_or("The WinUSB link has no attachment epoch.")?,
-            )?;
+        if let Some(token) = self.windows_epoch {
+            variax_windows::check(token)?;
         }
         Ok(())
     }

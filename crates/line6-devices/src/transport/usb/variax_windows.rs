@@ -5,7 +5,7 @@ use crate::attachment_key::WINUSB_TOKEN_TAG;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 const MAX_EPOCH: u32 = u32::MAX >> 1;
-const CHANGED: &str = "The Windows Variax USB Interface attachment changed.";
+const CHANGED: &str = "The Windows USB attachment changed.";
 #[cfg(windows)]
 static EPOCH: Epoch = Epoch(AtomicU32::new(1));
 
@@ -107,7 +107,7 @@ mod native {
         EPOCH.current()
     }
 
-    pub(in super::super) fn selection(epoch: u32, devinst: u32) -> Option<u64> {
+    pub(in super::super) fn selection(epoch: u32, devinst: u32, product: u16) -> Option<u64> {
         let mut id = [0u16; 200]; // MAX_DEVICE_ID_LEN
         // SAFETY: The buffer is writable and its length is expressed in UTF-16 units.
         if unsafe { CM_Get_Device_IDW(devinst, id.as_mut_ptr(), id.len() as u32, 0) } != CR_SUCCESS
@@ -117,7 +117,7 @@ mod native {
         let length = id.iter().position(|&ch| ch == 0)?;
         let instance = String::from_utf16(&id[..length]).ok()?;
         let observed = crate::transport::windows_inventory::classify_instance(&instance)?;
-        if observed.product != super::super::variax_interface::USB_ID.1 {
+        if observed.product != product {
             return None;
         }
         let mut present = 0;
@@ -141,7 +141,7 @@ pub(super) fn begin() -> Result<u32, String> {
 }
 
 #[cfg(all(windows, any(test, feature = "test-support")))]
-pub(super) fn selection(_: u32, _: u32) -> Option<u64> {
+pub(super) fn selection(_: u32, _: u32, _: u16) -> Option<u64> {
     None
 }
 

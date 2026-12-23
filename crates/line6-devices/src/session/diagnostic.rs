@@ -23,6 +23,8 @@ pub enum RouteClass {
     MacPodxtInterrupt,
     MacVariaxViaPodxtInterrupt,
     WindowsWinMm,
+    WindowsPodxtUsb,
+    WindowsVariaxViaPodxtUsb,
     LinuxVariaxUsbInterface,
     MacVariaxUsbInterface,
     /// Standalone Variax USB Interface through libusb and the WinUSB driver.

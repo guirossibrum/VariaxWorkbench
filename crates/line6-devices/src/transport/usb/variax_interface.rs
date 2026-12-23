@@ -57,6 +57,7 @@ fn attachment(device: &Device<GlobalContext>, #[cfg(windows)] epoch: u32) -> Opt
     let registry_id = Some(super::variax_windows::selection(
         epoch,
         device.winusb_devinst(),
+        USB_ID.1,
     )?);
     #[cfg(not(any(target_os = "macos", windows)))]
     let registry_id = None;

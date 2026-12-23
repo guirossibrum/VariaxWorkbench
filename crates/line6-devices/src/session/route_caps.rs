@@ -109,6 +109,15 @@ impl RouteClass {
                 podxt_identity_orphan_resend: true,
                 ..RouteCaps::UNSUPPORTED
             },
+            Self::WindowsPodxtUsb => RouteCaps {
+                podxt_midi: Some(PodxtMidi::UsbInterface0),
+                podxt_read_visible_after_close: true,
+                ..RouteCaps::UNSUPPORTED
+            },
+            Self::WindowsVariaxViaPodxtUsb => RouteCaps {
+                working_buffer_read: true,
+                ..RouteCaps::UNSUPPORTED
+            },
             Self::MacPodxtInterrupt => RouteCaps {
                 podxt_follow: Some(PodxtFollowMode::OrderedIngress),
                 podxt_midi: Some(PodxtMidi::UsbInterface0),
