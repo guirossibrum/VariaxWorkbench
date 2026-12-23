@@ -24,14 +24,16 @@ Stop before writing if the identity, firmware, backup count, verification, chose
 1. Edit one test position in the editor with a small, recognizable change. Do not edit another position.
 2. Choose **Write to device** for that position. Verify the confirmation names the exact bank and position, then confirm the overwrite.
 3. Wait for completion. Use **Read unmodified from device** for that same position. Confirm the editor now shows the stored model and the modified marker clears.
-4. Restore the original model for this position from the full backup using the editor's supported restore workflow. Re-read the position and confirm it matches the original backup before continuing.
+4. Restore the original model from the backup. In the editor choose **New Variax file → Open backup folder as .vwb…**, select the verified backup folder, and let Workbench create the backup library file. Keep the edited test library open separately. In the backup library, use **Copy** on the original test position. Return to the edited test library and use **Paste** on the same position. Confirm the intended position is marked modified, then choose **Write to device** for that position and confirm the named overwrite.
+5. In the edited test library, choose **Read unmodified from device** for the restored position. Compare its model with the original position in the opened backup library and confirm the modified marker is clear before continuing.
 
 ## Sync a bank name and preset
 
 1. In the second approved test position, make one small, recognizable preset change. Rename that position's bank to a temporary name that you recorded.
 2. Choose **Sync**. Confirm the review lists only the intended bank name and preset. Continue with **Write selected to Variax** and confirm the overwrite.
 3. After Sync completes, read the test preset and bank name back. Confirm both saved values and that only the intended rows were included.
-4. Restore the original bank name and preset from the verified full backup. Read both back and confirm restoration.
+4. Restore both values from the backup library. In the backup library, copy the original test preset. Return to the edited test library and paste it into the same position. In the backup library, note the original bank name. Rename that bank in the edited test library to the recorded original name. Confirm Sync lists only that bank name and preset, then confirm **Write selected to Variax**.
+5. After Sync completes, choose **Read unmodified from device** for the preset. Compare it with the opened backup library and confirm its modified marker clears. Read the bank name from the device using the bank-name read action, then compare the displayed name with the original name recorded from the backup library. Finish only after both match.
 
 Stop after any unexpected target, missing acknowledgement, incomplete read, cleanup warning, device disconnect or uncertain result. Do not repeat a store to resolve an uncertain outcome.
 
