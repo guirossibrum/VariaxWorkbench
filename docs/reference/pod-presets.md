@@ -60,8 +60,11 @@ The librarian splice test adds 23 save-and-reopen cells across `.l6c` and
 bytes and the opaque bundle chunk after duplicate, remove, reorder, and folder
 add, rename, move and delete, including fixed-bank reorder and unlock. It also
 checks three locked membership refusals and nine mixed-target bundle refusals.
-The Rust splice checks follow the whole-span behavior described below. The Java
-oracle above covers editor file operations. Librarian prompts and action order
+The Rust splice checks follow the whole-span behavior described below. The
+original Java reader also reopens 23 CLI librarian outputs from separate
+three-bank fixtures. It verifies bundle type, folder and preset order, names,
+counts and PODxt Live target IDs for seven operations per collection extension
+and nine for fixed-bank `.vwb`, including reorder and unlock. Librarian prompts and action order
 are tracked by [#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573).
 
 ## Bundle browser save and close (#611)

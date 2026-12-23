@@ -20,6 +20,74 @@ def run(*args, cwd=None, env=None):
     return result.stdout
 
 
+def bundle_projection(fixed, banks):
+    kind = "fixed" if fixed else "collection"
+    lines = [f"bundle\t{kind}\t{len(banks)} banks"]
+    for bank, (name, tones) in enumerate(banks):
+        lines.append(f"bank\t{bank}\t{name}\t{len(tones)} presets")
+        for slot, tone in enumerate(tones):
+            lines.append(f"preset\t{bank}\t{slot}\t{tone}\t0003000a")
+    return "\n".join(lines) + "\n"
+
+
+def verify_librarian(binary, reader, root, env, label, source, fixed):
+    original = source.read_bytes()
+    banks = [
+        ("Reference 🎸 0", []),
+        ("Reference 🎸 1", ["Preset 1:0", "Preset 1:1"]),
+        ("Reference 🎸 2", ["Preset 2:0", "Preset 2:1", "Preset 2:2"]),
+    ]
+    assert run(*reader, source) == bundle_projection(fixed, banks)
+    current = source
+    count = 0
+
+    def check(row, output):
+        nonlocal current, count
+        assert run(*reader, output) == bundle_projection(fixed, banks), f"{label}: {row}"
+        current = output
+        count += 1
+
+    def session_edit(row, *commands):
+        output = root / f"{label}-{row}{source.suffix}"
+        script = root / f"{label}-{row}.txt"
+        script.write_text("\n".join([
+            f"open podxt {current}", *commands, f"save-as {output}", "quit", "",
+        ]))
+        run(binary, "session", script, cwd=root, env=env)
+        check(row, output)
+
+    def library_edit(row, action, *args):
+        output = root / f"{label}-{row}{source.suffix}"
+        run(binary, "podxt", "library", action, current, output, *args, env=env)
+        check(row, output)
+
+    tones = banks[1][1]
+    if fixed:
+        tones.reverse()
+        session_edit("fixed-reorder", "podxt select 2:2", "podxt move 1")
+        fixed = False
+        library_edit("unlock", "unlock", "--confirm")
+
+    tones.insert(1, tones[0])
+    session_edit("duplicate", "podxt select 2:1", "podxt duplicate")
+    tones.pop(0)
+    session_edit("remove", "podxt select 2:1", "podxt remove --confirm")
+    tones.reverse()
+    session_edit("reorder", "podxt select 2:2", "podxt move 1")
+
+    banks.append(("New", []))
+    library_edit("add-folder", "add-folder", "New")
+    banks[-1] = ("Renamed", [])
+    library_edit("rename-folder", "rename", "4", "Renamed")
+    banks.insert(0, banks.pop())
+    library_edit("move-folder", "move", "4", "1")
+    banks.pop(0)
+    library_edit("delete-folder", "delete", "1", "--confirm")
+
+    assert source.read_bytes() == original
+    print(f"PASS {label}: original Java reader matches {count} librarian projections")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("binary", type=Path)
@@ -35,8 +103,14 @@ def main():
         root = Path(temporary)
         env = os.environ.copy()
         env.update({"XDG_DATA_HOME": str(root / "data"), "XDG_CONFIG_HOME": str(root / "config"), "XDG_CACHE_HOME": str(root / "cache")})
+        draft = root / "draft.l6t"
         tone = root / "source.l6t"
-        run(binary, "podxt", "new-tone", tone, "Matrix Tone", env=env)
+        run(binary, "podxt", "new-tone", draft, "Matrix Tone", env=env)
+        # Establish the baseline after the normal editor-open repairs so the
+        # rename probe compares two files with the same normalized fields.
+        script = root / "normalize.txt"
+        script.write_text(f"open podxt {draft}\nsave-as {tone}\nquit\n")
+        run(binary, "session", script, cwd=root, env=env)
         raw = tone.read_bytes() + chunk(b"XTRA", b"unknown-data")
         tone.write_bytes(raw[:4] + (len(raw) - 8).to_bytes(4, "big") + raw[8:])
         base_preset = run(*java, preset, tone)
@@ -54,6 +128,8 @@ def main():
         for label, source, is_bundle in cases:
             initial = source.read_bytes()
             reader = [*java, bundle, "inspect"] if is_bundle else [*java, preset]
+            if is_bundle:
+                verify_librarian(binary, reader, root, env, label, source, label == "fixed-vwb")
             odd_bytes = initial + chunk(b"XODD", b"xyz")
             odd_bytes = odd_bytes[:4] + (len(odd_bytes) - 8).to_bytes(4, "big") + odd_bytes[8:]
             odd = root / f"{label}-odd.bin"
