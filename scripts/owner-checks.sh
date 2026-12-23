@@ -97,11 +97,14 @@ cli_check() {
     shift 4
     if ! available "$switches"; then return; fi
     if [[ "$dry_run" == 1 ]]; then result planned "$prompt"; return; fi
-    if [[ "$rig_ready" == 0 ]]; then
-        result skipped 'Rig unconfirmed or a previous CLI operation failed.'
-        return
+    if [[ "$1" == device ]]; then
+        if [[ "$rig_ready" == 0 ]]; then
+            result skipped 'Rig unconfirmed or a previous CLI operation failed.'
+            return
+        fi
+        prompt="Close the desktop editor first. $prompt"
     fi
-    if ! ask "Close the desktop editor first. $prompt"; then
+    if ! ask "$prompt"; then
         result skipped 'No go-ahead.'
         return
     fi
@@ -109,8 +112,12 @@ cli_check() {
         result observed 'CLI completed successfully.'
     else
         status=$?
-        result owner-flagged "CLI exited with status $status. Further device checks stopped."
-        rig_ready=0
+        if [[ "$1" == device ]]; then
+            result owner-flagged "CLI exited with status $status. Further device checks stopped."
+            rig_ready=0
+        else
+            result owner-flagged "CLI exited with status $status."
+        fi
         failed=1
     fi
 }
@@ -250,12 +257,15 @@ owner_check '#342 #411' 'Close and Quit prompts in offline tabs' '' offline \
     'Open disposable copies in both offline editors and make unsaved edits. Check Cancel on Close and Save As to fresh files on Quit. Verify the modified labels and which tabs close.'
 owner_check '#342 #411' 'Close and Quit prompts in live tabs' "$read_switches DIRECT_EDIT_LOCKED VARIAX_LIVE_EDIT_SEND_LOCKED G6_EDIT_BUFFER_WRITE_LOCKED" change \
     'Use expendable working sounds. Check that a dirty live tab prompts on both Close and Quit. Cancel first, then use Save As to fresh local files when offered. Reload the original working sounds afterward.'
+cli_check '#320 #387 #598' 'List local Workbench session logs' '' \
+    'List local Workbench session logs in the terminal?' \
+    diagnostics logs
 owner_check '#320 #387 #598' 'Open, export and review a session log' '' offline \
-    'Use Help → Diagnostics to open the log folder and export a fresh copy. Inspect the copy for action, connection and failure records from checks you actually ran. Verify normal idle time and bulk reads do not swamp the useful events. Skip if the session has no evidence for one of these observations.'
+    'Use Help → Help → Diagnostics… to open the log folder and export a fresh copy. Inspect the copy for action, connection and failure records from checks you actually ran. Verify normal idle time and bulk reads do not swamp the useful events. Skip if the session has no evidence for one of these observations.'
 owner_check '#512' 'First backup offer for both families' "$read_switches G5_DEVICE_CHECK_BACKUP_LOCKED" observe \
     'Use a first-run session where the offer is available. Confirm one dialog lists both verified families. Proceed only if you agree to back up the selected families. Select backups to a fresh directory and check progress, per-family results, counts and folder. In a separate eligible session choose Skip and verify it is remembered. Keep existing backups and preferences intact. Skip if either starting state is unavailable.'
 
-report 'Coverage limits | #320 #387 #598: CLI diagnostics can list and export a completed log; desktop folder opening, active-log export and reviewing content are owner observations.'
+report 'Coverage limits | #320 #387 #598: The CLI lists local sessions and can export a completed log; desktop folder opening, active-log export and reviewing content are owner observations.'
 report 'Coverage limits | #512: CLI startup-backup options do not reproduce the first-run dialog, progress or remembered Skip; GUI behavior remains tracked on #512.'
 report 'skipped | #209 | Native package approval and startup | Final-release acceptance is outside this Linux/macOS owner USB run.'
 report 'skipped | #98 #118 | In-app recording | Retired under #702.'

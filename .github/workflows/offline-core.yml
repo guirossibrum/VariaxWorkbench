@@ -78,7 +78,8 @@ jobs:
           grep -F 'planned | #280 |' "$RUNNER_TEMP/owner-check-plan.txt"
           grep -F 'planned | #306 | Read the current PODxt Live tone' "$RUNNER_TEMP/owner-check-plan.txt"
           grep -F '| #438 | Save an FX setup' "$RUNNER_TEMP/owner-check-plan.txt"
-          grep -F 'planned | #320 #387 #598 |' "$RUNNER_TEMP/owner-check-plan.txt"
+          grep -F 'planned | #320 #387 #598 | List local Workbench session logs' "$RUNNER_TEMP/owner-check-plan.txt"
+          grep -F 'Help → Help → Diagnostics…' "$RUNNER_TEMP/owner-check-plan.txt"
           grep -F 'planned | #512 |' "$RUNNER_TEMP/owner-check-plan.txt"
       - name: Coefficient math boundary
         run: python scripts/check_coefficient_math.py
