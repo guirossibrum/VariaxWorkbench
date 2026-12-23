@@ -120,6 +120,8 @@ behaviour, a comment or the issue names the original class or method and
 describes the behaviour in your own words. Nothing is copied or translated
 line by line, and no copy protection or licence check is bypassed.
 
+Follow the [offline analysis guide](docs/guides/offline-analysis.md) to rebuild the local reference files.
+
 ### What goes into the repository and what stays out
 
 **In the repository: what the app needs to build and run.** The artwork,

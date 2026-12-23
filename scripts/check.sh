@@ -36,7 +36,16 @@ step() {
         exit 1
     fi
 }
+check_private_paths() {
+    local tracked
+    tracked=$(git ls-files -- .tools/ vendor/ analysis/ assets/original-ui/ backups/) || return
+    if [[ -n $tracked ]]; then
+        printf 'Private analysis paths are tracked:\n%s\n' "$tracked" >&2
+        return 1
+    fi
+}
 cd "$repo"
+step private-paths check_private_paths
 step fmt cargo fmt --all -- --check
 if [[ $mode == quick || $mode == portable ]]; then
     features=(--all-features)

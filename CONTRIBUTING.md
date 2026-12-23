@@ -29,6 +29,8 @@ regression test rules that every pull request must follow.
   `analysis/`. A pull request that contains any of it is closed. See
   [What goes into the repository](CODE_GUIDELINES.md#what-goes-into-the-repository-and-what-stays-out).
 
+For original Line 6 reference work, follow the [offline analysis guide](docs/guides/offline-analysis.md).
+
 ## Report a bug or suggest a change
 
 AC agents other than the Gatekeeper do not open issues, here or before
