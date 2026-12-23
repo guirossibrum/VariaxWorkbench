@@ -266,9 +266,12 @@ fn verify_follow_link<L: Link>(
     }
     let packets = session.packets_in;
     // Like discovery and refresh, let the identity exchange resend once on
-    // the already-armed link after complete silence. Only opted-in routes
-    // need this policy during Follow setup.
-    let silence_delay = session.link.route_caps().variax_identity_silence;
+    // the already-armed link after complete silence. Linux uses the existing
+    // reply window and resends immediately, with no added settling delay.
+    let silence_delay = match session.link.route_class() {
+        crate::session::RouteClass::LinuxVariaxViaPodxtUsb => Some(Duration::ZERO),
+        _ => session.link.route_caps().variax_identity_silence,
+    };
     let stopping = silence_delay.map(|_| &cancelled as &dyn Fn() -> bool);
     let exchange =
         super::identify_exchange(session, silence_delay, silence_delay.is_some(), stopping);

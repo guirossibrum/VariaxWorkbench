@@ -5397,6 +5397,7 @@ fn verified_binding_does_not_replace_guitar_proof_lost_by_follow() {
     // A real Follow worker reports this only after its identity attempt
     // and checked release have finished. The binding can still be healthy.
     let trace = variax_workbench::session_log::Operation::with_log(&log, Endpoint::Variax);
+    let before_miss = Instant::now();
     app.apply_device_event(
         tab,
         DeviceEvent::FollowIdentityMiss(key.clone(), FollowIdentityMiss::Silent, trace),
@@ -5406,12 +5407,41 @@ fn verified_binding_does_not_replace_guitar_proof_lost_by_follow() {
     assert!(!has_label(&lost.shapes, "Sync failed"));
     assert!(entries(&app)[1].2.verified_attachment().is_none());
 
+    let interval = Duration::from_secs(3);
+    let early = before_miss + interval - Duration::from_millis(1);
+    let mut retry_at = Instant::now() + interval;
+    let refresh = |app: &mut Workbench, now| {
+        app.detection
+            .as_mut()
+            .unwrap()
+            .refresh_at(Scan::Automatic, registry::DEVICE_PROFILES, now)
+            .unwrap()
+    };
+    for early in [early, retry_at + interval - Duration::from_millis(1)] {
+        let completed = source.0.borrow().completed.len();
+        source.finish(parent.clone(), SimulatedGuitar::Silent);
+        refresh(&mut app, early);
+        assert_eq!(source.0.borrow().completed.len(), completed);
+        let devices = refresh(&mut app, retry_at);
+        assert_eq!(source.0.borrow().completed.len(), completed + 1);
+        assert_eq!(devices[1].support, DeviceSupport::PresenceUncertain);
+        assert!(
+            devices[0]
+                .guitar_status
+                .as_deref()
+                .unwrap()
+                .contains("checking again")
+        );
+        assert_eq!(
+            source.0.borrow().completed.last().unwrap().kind,
+            PollLinuxGuitar
+        );
+        retry_at += interval;
+    }
+
     source.guitar(parent.clone());
-    due(&mut app);
-    assert_eq!(
-        source.0.borrow().completed.last().unwrap().kind,
-        PollLinuxGuitar
-    );
+    refresh(&mut app, retry_at);
+    tick(&ctx, &mut app);
     let restored = frame(&ctx, &mut app, vec![]);
     assert_eq!(entries(&app)[1].2.device.key, key);
     assert!(entries(&app)[1].2.verified_attachment().is_some());
@@ -5430,16 +5460,16 @@ fn verified_binding_does_not_replace_guitar_proof_lost_by_follow() {
         .map(|line| serde_json::from_str(line).unwrap())
         .filter(|record: &serde_json::Value| record["category"] == "timed_check")
         .collect();
-    assert_eq!(timed.len(), 4);
-    for (records, purpose) in timed
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .zip(["attachment_presence", "variax_identity"])
-    {
+    assert_eq!(timed.len(), 8);
+    for (records, (purpose, outcome)) in timed.as_chunks::<2>().0.iter().zip([
+        ("attachment_presence", "verified"),
+        ("variax_identity", "unverified"),
+        ("variax_identity", "unverified"),
+        ("variax_identity", "verified"),
+    ]) {
         assert!(records.iter().all(|record| record["purpose"] == purpose));
         assert_eq!(records[0]["outcome"], "started");
-        assert_eq!(records[1]["outcome"], "verified");
+        assert_eq!(records[1]["outcome"], outcome);
         assert_eq!(records[0]["operation"], records[1]["operation"]);
     }
     let records = connection_records(&text);
