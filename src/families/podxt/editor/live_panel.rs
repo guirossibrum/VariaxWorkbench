@@ -1170,8 +1170,11 @@ impl LivePanel {
     }
 
     fn admitted(&self, command: ReadCommand) -> bool {
-        let available =
-            platform_available() || command == ReadCommand::Tuner && editor_transport_available();
+        let available = platform_available()
+            || matches!(
+                command,
+                ReadCommand::Tuner | ReadCommand::Refresh { initial: false }
+            ) && editor_transport_available();
         #[cfg(all(test, target_os = "linux"))]
         let available = available
             || self.test_ordered_bank
@@ -1183,6 +1186,10 @@ impl LivePanel {
             && !hardware_gates::is_locked(Gate::OsDiscovery)
             && !hardware_gates::is_locked(Gate::CurrentSettingsRead)
             && (!requires_library(command) || !hardware_gates::is_locked(Gate::FullBackupRead))
+    }
+
+    fn locker_admitted(&self) -> bool {
+        self.admitted(ReadCommand::Refresh { initial: false })
     }
 
     fn refresh_command(&self) -> ReadCommand {
@@ -3324,7 +3331,7 @@ impl LivePanel {
         if self.busy()
             || !self.device_ready()
             || self.editor.has_pending()
-            || !self.admitted(ReadCommand::Library)
+            || !self.locker_admitted()
         {
             self.locker.blocked(log);
             return;
@@ -3372,7 +3379,7 @@ impl LivePanel {
         let attachment = self
             .device
             .as_ref()
-            .filter(|_| idle && ready && self.admitted(ReadCommand::Library));
+            .filter(|_| idle && ready && self.locker_admitted());
         let actions = self.locker.show(
             ui,
             services,

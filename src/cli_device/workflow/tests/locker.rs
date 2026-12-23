@@ -131,6 +131,12 @@ fn script(fake: &Fake, entries: &[(Slot, &str)], reply: Option<Vec<u8>>) {
 
 #[test]
 fn sync_acknowledges_one_ordered_block_then_reselects_the_current_stored_patch() {
+    for route in [RouteClass::LinuxPodxtRawMidi, RouteClass::WindowsPodxtUsb] {
+        check_sync_transcript(route);
+    }
+}
+
+fn check_sync_transcript(route: RouteClass) {
     use crate::session_log::{SessionLog, Severity};
     let root = tempfile::tempdir().unwrap();
     let backup = store::backup(root.path());
@@ -138,7 +144,10 @@ fn sync_acknowledges_one_ordered_block_then_reselects_the_current_stored_patch()
         SessionLog::open_lossless_for_test(Some(root.path().into()), Severity::Trace);
     let trace = Trace::with_log(&log, Endpoint::Podxt);
     let mut locker = Locker::default();
-    let fake = Fake::default();
+    let fake = Fake {
+        pod_route: Some(route),
+        ..Fake::default()
+    };
     queue(&mut locker, &trace, &backup);
     assert!(command(&mut locker, &trace, &["prepare", "1B"]).is_err());
     cmd(&mut locker, &trace, &["prepare", "batch"]);
