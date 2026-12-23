@@ -19,6 +19,14 @@ class LinuxPackageTests(unittest.TestCase):
             for name in ("assets/ui/shell", "assets/ui/pod-farm", "packaging", "bin"):
                 (root / name).mkdir(parents=True)
             (root / "assets/ui/SOURCES.md").touch()
+            owner_files = {
+                "scripts/owner-checks.sh": 0o755,
+                "docs/switch-state.md": 0o644,
+            }
+            for name in owner_files:
+                source = root / name
+                source.parent.mkdir(exist_ok=True)
+                shutil.copyfile(REPO / name, source)
             shutil.copyfile(REPO / "packaging/log_default.py", root / "packaging/log_default.py")
             tools = {
                 "uname": "echo Linux",
@@ -75,6 +83,13 @@ done
                     self.assertTrue(cli.is_file())
                     self.assertEqual(cli.stat().st_mode & 0o777, 0o755)
                     self.assertEqual(cli.read_bytes(), (target / "release/variax-workbench").read_bytes())
+                    for name, mode in owner_files.items():
+                        packaged = output / Path(name).name
+                        if profile == "owner-usb":
+                            self.assertEqual(packaged.read_bytes(), (root / name).read_bytes())
+                            self.assertEqual(packaged.stat().st_mode & 0o777, mode)
+                        else:
+                            self.assertFalse(packaged.exists())
                     report = (output / "verification.txt").read_text(encoding="utf-8").splitlines()
                     self.assertIn(f"Profile {profile} ({features})", report)
                     self.assertIn(f"Math profile {math_profile}", report)
