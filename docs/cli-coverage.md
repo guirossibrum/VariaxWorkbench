@@ -897,6 +897,13 @@ fresh. The first physical CLI check is pending.
 
 ### Device reads
 
+PODxt Live Device CLI commands use WinUSB interface 0 on Windows for
+identity, reads, downloads, backup, diagnostics, Follow, Tuner, tone audition,
+edits, stores and the retained editor session. They use the shared procedures,
+consent and session logging. Access is gated by the closed
+[WinUSB route switch](switch-state.md). Windows hardware verification is
+pending ([#666](https://github.com/guirossibrum/VariaxWorkbench/issues/666)).
+
 Device library backups default to `Documents/Rig Check/backup/`. Use
 `--output BACKUP_ROOT` for a different parent folder.
 
@@ -1027,7 +1034,7 @@ variax-workbench device download podxt --refresh --yes --output refreshed.l6b
   the same family cleanup and checked-release path
   ([#568](https://github.com/guirossibrum/VariaxWorkbench/issues/568)).
 - The PODxt editor reads the playing tone and its channel and packs with
-  `--startup-tone`. On Windows this uses the [WinUSB route switch](switch-state.md) ([#642](https://github.com/guirossibrum/VariaxWorkbench/issues/642)), with hardware verification pending. The PODxt editor's initial refresh is `--startup-refresh`,
+  `--startup-tone`. The PODxt editor's initial refresh is `--startup-refresh`,
   and its manual refresh is `--refresh`. Both refresh modes read installed
   packs and all 299 stored tones and setups. The initial mode selects the
   playing channel from the post-refresh globals and reads the working buffer

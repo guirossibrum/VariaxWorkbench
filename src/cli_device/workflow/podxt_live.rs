@@ -434,7 +434,7 @@ impl Drop for StopOnDrop<'_> {
 }
 
 /// Hold a caller-owned native link and its lease through the entire callback.
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(all(not(test), target_os = "linux"))]
 pub(in crate::cli_device) fn with_owned_link<L, T>(
     attachment: AttachmentKey,
     link: L,
@@ -459,7 +459,6 @@ where
 }
 
 /// Open a native link on the receiver worker, preserving non-Send transfer ownership.
-#[cfg_attr(target_os = "windows", allow(dead_code))]
 pub(in crate::cli_device) fn with_link_factory<L, T>(
     attachment: AttachmentKey,
     open: impl FnOnce() -> Result<L, Failure> + Send,
