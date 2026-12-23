@@ -192,6 +192,8 @@ impl Workbench {
             defaults,
             tabs: Tabs::default(),
             connections: connections::Connections::default(),
+            #[cfg(target_os = "windows")]
+            windows_driver_status: None,
             startup_connection: false,
             connection_inventory: ConnectionInventory::default(),
             detection,
@@ -1324,6 +1326,8 @@ impl Workbench {
         }
         self.poll_connection_sync(ctx);
         self.poll_read_for_close(ctx);
+        #[cfg(target_os = "windows")]
+        self.refresh_windows_driver_status(ctx);
         for entry in &mut self.tabs.entries {
             let pending = entry
                 .device
@@ -1940,6 +1944,52 @@ impl Workbench {
             self.shell_button(ShellAction::OfflineMenu, "", Disposition::Accepted);
         }
         self.detect_button(ui, start_panel);
+    }
+
+    #[cfg(target_os = "windows")]
+    fn refresh_windows_driver_status(&mut self, ctx: &egui::Context) {
+        use variax_workbench::{
+            hardware_gates::WINDOWS_DRIVER_STATUS_LOCKED, windows_driver_status,
+        };
+        if WINDOWS_DRIVER_STATUS_LOCKED
+            || !(self.startup_connection || self.connections.progress_visible())
+        {
+            self.windows_driver_status = None;
+            return;
+        }
+        let now = Instant::now();
+        let interval = std::time::Duration::from_secs(2);
+        if let Some((checked, _)) = &self.windows_driver_status {
+            let elapsed = now.duration_since(*checked);
+            if elapsed < interval {
+                ctx.request_repaint_after(interval - elapsed);
+                return;
+            }
+        }
+        let result = windows_driver_status::read();
+        if self
+            .windows_driver_status
+            .as_ref()
+            .map(|(_, result)| result)
+            != Some(&result)
+        {
+            let rows = match &result {
+                Ok(bindings) => {
+                    windows_driver_status::record(
+                        &Operation::begin(variax_workbench::session_log::Endpoint::Workbench),
+                        bindings,
+                    );
+                    bindings
+                        .iter()
+                        .map(windows_driver_status::describe)
+                        .collect()
+                }
+                Err(message) => vec![message.clone()],
+            };
+            self.connections.set_windows_driver_status(rows);
+        }
+        self.windows_driver_status = Some((now, result));
+        ctx.request_repaint_after(interval);
     }
 
     fn connection_window(&mut self, ctx: &egui::Context) {

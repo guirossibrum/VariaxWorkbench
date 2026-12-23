@@ -1085,6 +1085,10 @@ impl Serialize for BulkCounts {
 #[derive(Clone, Copy, Serialize)]
 #[serde(tag = "category", rename_all = "snake_case")]
 enum Event {
+    WindowsDriverBinding {
+        node: &'static str,
+        service: &'static str,
+    },
     PodxtEarlyIdentity {
         family: u16,
         member: u16,
@@ -1361,6 +1365,13 @@ impl Operation {
         event: rig_check::Event,
     ) {
         self.record(severity, Event::RigCheck { phase, step, event });
+    }
+
+    pub(crate) fn windows_driver_binding(&self, node: &'static str, service: &'static str) {
+        self.record(
+            Severity::Info,
+            Event::WindowsDriverBinding { node, service },
+        );
     }
 
     pub fn save_replacement(&self, decision: SaveReplacement) {

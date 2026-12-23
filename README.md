@@ -160,7 +160,7 @@ Earlier captures from floating windows using test presets with device discovery 
   the Variax 600 and PODxt Live. Passive USB discovery also lists other Line 6
   products as unsupported. The Variax 500 read-only profile offers identity,
   current preset read and library backup on Linux, macOS and Windows.
-  Windows requires the WinUSB driver installed with Zadig.
+  On Windows, the Variax USB Interface needs the WinUSB driver.
   Startup downloads verified device libraries
   automatically. A verified paired relay can find a guitar connected later,
   download its library, and reuse that library after a verified return in the

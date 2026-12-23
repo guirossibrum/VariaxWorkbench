@@ -577,6 +577,9 @@ fn show_rows(
     for diagnostic in &connections.diagnostics {
         ui.label(RichText::new(diagnostic).color(theme::DANGER));
     }
+    for binding in &connections.windows_driver_status {
+        ui.label(binding);
+    }
     let can_open_editor = startup && !connections.startup_sync_pending();
     let recovery_popup = !grouped
         && !startup

@@ -534,6 +534,11 @@ struct Workbench {
     device_check_visible: String,
     tabs: Tabs,
     connections: Connections,
+    #[cfg(target_os = "windows")]
+    windows_driver_status: Option<(
+        Instant,
+        Result<Vec<variax_workbench::windows_driver_status::DriverBinding>, String>,
+    )>,
     startup_connection: bool,
     connection_inventory: shell::ConnectionInventory,
     detection: Option<DetectionService>,

@@ -16,7 +16,6 @@ pub mod usb;
 ))]
 pub mod winmm;
 
-#[cfg(any(test, target_os = "windows"))]
 pub mod windows_inventory;
 
 /// Also visible to probe executables linked by a Cargo integration harness.

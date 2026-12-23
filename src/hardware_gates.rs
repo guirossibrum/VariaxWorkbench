@@ -170,7 +170,7 @@ impl line6_devices::gate::GatePolicy for VariaxPresetSelectPolicy {
 }
 // Switch path: Windows Variax USB Interface through WinUSB
 /// Owner decision 2026-12-22 (#262): "open both #639 switches on `master`."
-/// The Windows Variax USB Interface uses the WinUSB driver installed with Zadig.
+/// The Windows Variax USB Interface needs the WinUSB driver.
 pub const WINDOWS_VARIAX_USB_INTERFACE_LOCKED: bool = false;
 pub const WINDOWS_VARIAX_USB_INTERFACE_LOCK_REASON: &str =
     "The Windows Variax USB Interface route is closed pending its first owner rig test.";
@@ -184,6 +184,10 @@ pub fn run_windows_variax_interface<T>(
     }
     run()
 }
+
+// Switch path: Windows USB driver status
+/// The passive driver diagnostic is untested on Windows hardware (#645).
+pub const WINDOWS_DRIVER_STATUS_LOCKED: bool = true;
 
 // Switch path: Variax checked CLI slot recall
 /// Checked CLI recall still requires native slot evidence and extra reads
