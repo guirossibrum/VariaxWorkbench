@@ -225,6 +225,7 @@ fn run<B: Backend>(
                 detail: notice.message(),
             });
         }
+        let expected_500 = admitted.read_only;
         #[cfg(feature = "usb")]
         if !location.standalone_variax {
             backend.before_variax_reopen();
@@ -252,7 +253,14 @@ fn run<B: Backend>(
                 let mut log = trace.clone();
                 let mut session = Session::new(link, &BufferWrite, &mut log);
                 session.log_packets = false;
-                send_buffer(&mut session, &program, previous.as_ref(), trace, &stopping)
+                send_buffer(
+                    &mut session,
+                    &program,
+                    previous.as_ref(),
+                    expected_500,
+                    trace,
+                    &stopping,
+                )
             })
         })?;
         if stopping() {
@@ -298,13 +306,23 @@ fn send_buffer<L: Link>(
     session: &mut Session<L>,
     program: &Send,
     previous: Option<&Previous>,
+    expected_500: bool,
     trace: &Trace,
     stopping: &dyn Fn() -> bool,
 ) -> Result<Image, Failure> {
     if stopping() {
         return Err(Failure::cancelled());
     }
-    procedures::identify(session).map_err(|error| {
+    procedures::identify_checked(session, |identity| {
+        if expected_500 {
+            procedures::is_variax_500_read_only_identity(identity)
+                .then_some(())
+                .ok_or_else(|| "Expected Variax 500/700 firmware 3.10 on this attachment.".into())
+        } else {
+            procedures::check_identity(identity)
+        }
+    })
+    .map_err(|error| {
         if stopping() {
             Failure::cancelled()
         } else {

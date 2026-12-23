@@ -25,7 +25,11 @@ pub(super) mod stream;
 pub(super) mod string_volume;
 #[cfg(feature = "usb")]
 pub(super) mod try_tone;
-#[cfg(any(test, target_os = "linux", all(windows, feature = "usb")))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    all(any(target_os = "macos", windows), feature = "usb")
+))]
 pub(super) mod variax_live;
 #[cfg(any(
     test,

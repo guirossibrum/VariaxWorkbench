@@ -45,6 +45,7 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 - The offline Variax library browser test opens an aliased home and uses the canonical paths returned by the browser. It checks navigation, non-overwriting rename and refusal to trash a file from another directory ([#675](https://github.com/guirossibrum/VariaxWorkbench/issues/675)).
 
 - Five offline Variax stream replay tests require the pinned-glibc or host-standard editor math profile. The portable-only profile skips those five because it refuses rendered edits and still runs the other stream tests ([#674](https://github.com/guirossibrum/VariaxWorkbench/issues/674)).
+- The Variax 500/700 CLI live-edit send rechecks the admitted family on the editor connection. Offline coverage also exercises Write selected, Sync and String Volume admission. The CLI edit and store paths are untested on 500/700 hardware. [#683](https://github.com/guirossibrum/VariaxWorkbench/issues/683) · [Switch state](switch-state.md)
 - Variax 500/700 firmware 3.10 uses the shared working-buffer editor procedure. Fake transports exercise a full program, tone CC 79 and difference spans on three standalone USB Interface routes and two PODxt Live relay routes. They also reject the wrong member and firmware before opening the editor session. Physical editing remains untested. See [#677](https://github.com/guirossibrum/VariaxWorkbench/issues/677), [switch state](switch-state.md) and [cross-platform CLI work](https://github.com/guirossibrum/VariaxWorkbench/issues/683).
 
 

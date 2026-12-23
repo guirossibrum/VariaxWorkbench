@@ -17,7 +17,11 @@ const CONSENT: &str = "Live editing is declined by default. Supply --yes for dev
 
 #[derive(Default)]
 pub struct VariaxLiveEdit {
-    #[cfg(all(not(test), feature = "usb", any(target_os = "linux", windows)))]
+    #[cfg(all(
+        not(test),
+        feature = "usb",
+        any(target_os = "linux", target_os = "macos", windows)
+    ))]
     buffers: super::workflow::variax_live::Buffers,
 }
 
@@ -98,7 +102,11 @@ pub(super) fn request(options: &[String], mode: Mode) -> Result<Request<'_>, Str
 
 impl VariaxLiveEdit {
     pub fn selection_changed(&mut self) {
-        #[cfg(all(not(test), feature = "usb", any(target_os = "linux", windows)))]
+        #[cfg(all(
+            not(test),
+            feature = "usb",
+            any(target_os = "linux", target_os = "macos", windows)
+        ))]
         self.buffers.selection_changed();
     }
 
@@ -207,8 +215,19 @@ impl VariaxLiveEdit {
                         Disposition::Cancelled,
                     );
                 }
+                #[cfg(target_os = "macos")]
+                if !matches!(mode, Mode::Automatic) {
+                    record(Disposition::Blocked);
+                    return Err(
+                        "This Variax working-buffer command is unavailable on macOS.".into(),
+                    );
+                }
                 record(Disposition::Accepted);
-                #[cfg(all(not(test), feature = "usb", any(target_os = "linux", windows)))]
+                #[cfg(all(
+                    not(test),
+                    feature = "usb",
+                    any(target_os = "linux", target_os = "macos", windows)
+                ))]
                 {
                     super::workflow::variax_live::run_native(
                         (unit, mode),
@@ -217,7 +236,11 @@ impl VariaxLiveEdit {
                         operation,
                     )
                 }
-                #[cfg(not(all(not(test), feature = "usb", any(target_os = "linux", windows))))]
+                #[cfg(not(all(
+                    not(test),
+                    feature = "usb",
+                    any(target_os = "linux", target_os = "macos", windows)
+                )))]
                 {
                     let _ = (unit, document);
                     record(Disposition::Blocked);
