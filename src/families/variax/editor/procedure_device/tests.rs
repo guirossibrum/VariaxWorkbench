@@ -916,6 +916,83 @@ fn mac_library_route_reads_saved_metadata_and_refuses_stores_without_backup() {
 }
 
 #[test]
+fn scoped_sync_standalone_transcript_and_release_match_on_linux_and_windows() {
+    use line6_devices::session::LibrarySyncMode;
+    use std::cell::Cell;
+    use variax_workbench::variax_device_sync::{Action, Batch, sync_with_playback};
+
+    for route in [
+        RouteClass::LinuxVariaxUsbInterface,
+        RouteClass::WindowsVariaxUsbInterface,
+    ] {
+        assert_eq!(
+            route.capabilities().library_sync,
+            Some(LibrarySyncMode::Scoped)
+        );
+        for release_fails in [false, true] {
+            let mut wire = Wire {
+                route: Some(route),
+                ..Wire::default()
+            };
+            wire.reply(
+                &line6_devices::identity::REQUEST,
+                &variax_workbench::identity_stage::guitar_reply(),
+            );
+            let models = [target(0), target(1)];
+            let stores = [image(1), image(2)];
+            wire.wrapped(&[0x2a, 1]);
+            wire.wrapped(&[0x4c, 1]);
+            wire.store(14, &stores[0], ACK);
+            wire.store(13, &stores[1], ACK);
+            wire.wrapped(&[0x4c, 0]);
+            wire.wrapped(&[0x2a, 0]);
+
+            let released = Cell::new(false);
+            let report = run_scoped_sync_session(
+                &mut wire,
+                &AtomicBool::new(false),
+                Action::Sync,
+                |session| {
+                    let report = sync_with_playback(
+                        session,
+                        Batch {
+                            models: &models,
+                            banks: &[],
+                            stores: Some(&stores),
+                        },
+                        None,
+                        || false,
+                        |_| {},
+                    );
+                    assert!(report.error.is_none(), "{route:?}: {:?}", report.error);
+                    assert_eq!(report.verified.len(), 2);
+                    Ok(report)
+                },
+                |wire| {
+                    assert!(wire.expected.is_empty() && wire.inbox.is_empty());
+                    assert_eq!(wire.store_delays, [Duration::from_millis(100); 2]);
+                    released.set(true);
+                    if release_fails {
+                        Err("Fake checked release failed.".into())
+                    } else {
+                        Ok(())
+                    }
+                },
+            );
+            assert!(released.get());
+            if release_fails {
+                assert_eq!(
+                    report.err().as_deref(),
+                    Some("Fake checked release failed.")
+                );
+            } else {
+                assert!(report.is_ok());
+            }
+        }
+    }
+}
+
+#[test]
 fn mac_held_library_writes_match_scoped_ack_only_bytes() {
     use variax_workbench::variax_device_sync::{Batch, sync_connected};
 
