@@ -6,7 +6,11 @@ use super::super::{
 
 #[derive(Default)]
 pub(in crate::device_probe) struct Connection {
-    #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
+    #[cfg(all(
+        feature = "usb",
+        any(target_os = "linux", target_os = "windows"),
+        not(test)
+    ))]
     pub(in crate::device_probe) standalone:
         Option<line6_devices::transport::usb::variax_interface::Attachment>,
     #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
@@ -62,6 +66,34 @@ impl Connection {
             self.standalone = None;
             self.paired = None;
         }
+        #[cfg(all(feature = "usb", target_os = "windows", not(test)))]
+        if crate::windows_usb_available() {
+            self.standalone = None;
+            calls.os_reads += 1;
+            return super::super::hardware_gates::run_if_unlocked(
+                super::super::Gate::OsDiscovery,
+                || {
+                    let attachments = super::super::hardware_gates::run_windows_variax_interface(
+                        line6_devices::transport::usb::variax_interface::attachments,
+                    )?;
+                    let recognition =
+                        super::super::recognise_standalone(attachments.iter().map(|attachment| {
+                            UsbDevice {
+                                sysfs_name: attachment.path.clone(),
+                                vendor_id: super::super::VARIAX_USB_INTERFACE.0,
+                                product_id: super::super::VARIAX_USB_INTERFACE.1,
+                                product: Some("Variax USB Interface".into()),
+                                bcd_device: None,
+                                interfaces: Vec::new(),
+                            }
+                        }));
+                    if recognition.passed() {
+                        self.standalone = attachments.into_iter().next();
+                    }
+                    Ok(recognition)
+                },
+            );
+        }
         // Follow has to give interface 1 back before checking its binding.
         let _rig = self
             .lock_recognition
@@ -107,7 +139,11 @@ impl Connection {
     }
 
     pub(in crate::device_probe) fn identification_ready(&self, device: &UsbDevice) -> bool {
-        #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
+        #[cfg(all(
+            feature = "usb",
+            any(target_os = "linux", target_os = "windows"),
+            not(test)
+        ))]
         if (device.vendor_id, device.product_id) == super::super::VARIAX_USB_INTERFACE {
             return self.standalone.is_some();
         }
@@ -123,7 +159,11 @@ impl Connection {
         &mut self,
         cancelled: &std::sync::atomic::AtomicBool,
     ) -> Result<super::super::IdentityPair, super::super::IdentifyError> {
-        #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
+        #[cfg(all(
+            feature = "usb",
+            any(target_os = "linux", target_os = "windows"),
+            not(test)
+        ))]
         if let Some(direct) = &self.standalone {
             return super::super::identify_standalone_for_check(direct, cancelled);
         }

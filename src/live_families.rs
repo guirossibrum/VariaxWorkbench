@@ -147,9 +147,13 @@ fn read_variax_on(
 ) -> Result<(PresetMetadata, String), String> {
     let (identity, metadata) = read_variax_metadata(link, log, None)?;
     let family = family::Family::Variax;
+    let model = if variax::procedures::is_variax_500_read_only_identity(&identity) {
+        "Variax 500 (read-only)"
+    } else {
+        family.member_name(identity.member)
+    };
     let text = format!(
-        "Variax: {} firmware {}. Preset {}. Body model {}. First-string tuning {}.",
-        family.member_name(identity.member),
+        "Variax: {model} firmware {}. Preset {}. Body model {}. First-string tuning {}.",
         identity.version_text(),
         metadata.name,
         integer(&metadata, "body_model")?,
@@ -186,7 +190,7 @@ pub(crate) fn read_variax_metadata(
                 variax::procedures::check_read_identity(identity)
             },
         ),
-        None => variax::read_current(&mut session),
+        None => variax::read_current_checked(&mut session, variax::procedures::check_read_identity),
     }?;
     let metadata = PresetMetadata::from_replies(&preset.replies[0], &preset.replies[1])?;
     Ok((preset.identified.identity, metadata))
@@ -478,11 +482,8 @@ mod logging_tests {
 
     #[test]
     fn variax_step_three_logs_existing_orphan_retry_read_timeout_and_checked_release() {
-        // Synthetic identity with the Variax 600 member and made-up firmware.
-        let identity = vec![
-            0xf0, 0x7e, 0x7f, 0x06, 0x02, 0x00, 0x01, 0x0c, 0x07, 0x00, 0x04, 0x00, 0x31, 0x32,
-            0x30, 0x33, 0xf7,
-        ];
+        let mut identity = crate::identity_stage::guitar_reply();
+        identity[10] = 0;
         let mut metadata = vec![0xf0, 0, 1, 0x0c, 7, 4, 0x3c];
         for word in b"HiddenPreset".as_chunks::<3>().0 {
             let value = u32::from_be_bytes([0, word[0], word[1], word[2]]);

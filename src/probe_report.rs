@@ -5,8 +5,8 @@
 //! path, serial number, preset name, hostname or username.
 
 use crate::identity_stage::{
-    BRIDGE_PRODUCT, BRIDGE_VERSION, CanonicalIdentity, GUITAR_PRODUCT, GUITAR_VERSION,
-    IdentityFailure, IdentityRole,
+    BRIDGE_PRODUCT, BRIDGE_VERSION, CanonicalIdentity, GUITAR_500_PRODUCT, GUITAR_PRODUCT,
+    GUITAR_VERSION, IdentityFailure, IdentityRole,
 };
 use std::io::Write;
 use std::path::Path;
@@ -58,6 +58,7 @@ pub enum ReportIdentity {
     None,
     PodxtLive301,
     Variax600310,
+    Variax500310,
 }
 
 impl ReportIdentity {
@@ -72,6 +73,7 @@ impl ReportIdentity {
         match (role, product_id, version) {
             (IdentityRole::Bridge, BRIDGE_PRODUCT, BRIDGE_VERSION) => Self::PodxtLive301,
             (IdentityRole::Guitar, GUITAR_PRODUCT, GUITAR_VERSION) => Self::Variax600310,
+            (IdentityRole::Guitar, GUITAR_500_PRODUCT, GUITAR_VERSION) => Self::Variax500310,
             _ => Self::None,
         }
     }
@@ -81,6 +83,7 @@ impl ReportIdentity {
             Self::None => "",
             Self::PodxtLive301 => "bridge=podxt-live-3.01",
             Self::Variax600310 => "guitar=variax-600-3.10",
+            Self::Variax500310 => "guitar=variax-500-3.10",
         }
     }
 }
@@ -181,6 +184,7 @@ const TOKENS: &[&str] = &[
     "bridge=podxt-live-3.01",
     "guitar=none",
     "guitar=variax-600-3.10",
+    "guitar=variax-500-3.10",
 ];
 
 fn decision_token(decision: ReportDecision) -> &'static str {
@@ -219,7 +223,7 @@ fn cleanup_token(cleanup: ReportCleanup) -> &'static str {
 fn identity_token(kind: ReportIdentity, bridge: bool) -> &'static str {
     match kind {
         ReportIdentity::PodxtLive301 if bridge => kind.token(),
-        ReportIdentity::Variax600310 if !bridge => kind.token(),
+        ReportIdentity::Variax600310 | ReportIdentity::Variax500310 if !bridge => kind.token(),
         _ => {
             if bridge {
                 "bridge=none"

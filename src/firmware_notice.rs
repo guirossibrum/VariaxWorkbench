@@ -119,7 +119,7 @@ impl FirmwareNotice {
         if self.read_only_profile {
             let firmware = self.reported_version().unwrap_or_default();
             return format!(
-                "Variax 500 firmware {firmware} recognized with the read-only test profile. Identity, current preset read and library backup are available: variax-workbench device status variax, device read-current variax and device backup variax --full. Edits, sends and stores stay unavailable for this guitar."
+                "Variax 500 firmware {firmware} recognized with the read-only profile. Use Device Check for identity, current preset read and library backup. CLI commands: variax-workbench device status variax, device read-current variax and device backup variax --full. Edits, sends and stores stay unavailable for this guitar."
             );
         }
         let (model, verified) = match self.device {

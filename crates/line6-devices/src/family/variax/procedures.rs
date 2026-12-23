@@ -72,11 +72,10 @@ pub type Image = [u8; PROGRAM_BYTES];
 pub type FullBuffer = [u32; BUFFER_WORDS as usize];
 
 // Switch path: Variax 500 read-only device profile
-/// A scoped Windows test profile (#262) admits the exact Variax 500 identity
-/// observed on owner-supplied hardware to identity, current preset read and
-/// library backup. Edits, sends and stores keep the 300/600 check. Closed
-/// until the owner accepts its first hardware run.
-pub const APPROVED_VARIAX_500_READ_ONLY: bool = false;
+/// Owner decision 2026-12-22 (#262): "open both #639 switches on `master`."
+/// The exact Variax 500 identity admits identity, current preset read and
+/// library backup. Edits, sends and stores keep the 300/600 check.
+pub const APPROVED_VARIAX_500_READ_ONLY: bool = true;
 
 /// Line 6 family 7, member 0, firmware 3.10: the Variax 500 identity reported
 /// in the #262 Windows run.

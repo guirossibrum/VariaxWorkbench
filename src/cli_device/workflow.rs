@@ -563,14 +563,14 @@ pub(super) fn run<B: Backend>(
                 if request.action.is_backup() {
                     if request.action == Action::FullBackup {
                         let identified = backend.verify_guitar(&lease, location, &operation)?;
-                        read_only_profile.set(identified.read_only);
                         publish_read_identity(&mut row, identified, None)?;
                     }
                     worker_started.set(true);
                     record_backup(DeviceCheckAuxEvent::WorkerStarted, Disposition::Accepted);
                     let result = backup::run(
                         backend, &lease, location, selection, &operation, request, &mut row,
-                    );
+                    )
+                    .map(|read_only| read_only_profile.set(read_only));
                     if backend.stopping() {
                         record_backup(DeviceCheckAuxEvent::StopRequested, Disposition::Accepted);
                     }
@@ -800,6 +800,7 @@ fn publish_read_identity(
 /// Clear the notice of an identity admitted to the read-only actions only.
 fn admitted_for_read(mut identity: Evidence) -> Evidence {
     if identity.read_only {
+        identity.model = "Variax 500";
         identity.firmware = identity
             .firmware
             .map(|firmware| format!("{firmware} (read-only test profile)"));
@@ -854,7 +855,7 @@ fn read_current_on(
         Err(error) => {
             if let Some(identity) = reported {
                 let evidence = Evidence::from_identity(&identity, Family::Variax);
-                if evidence.notice.is_some() {
+                if evidence.notice.is_some() && !evidence.read_only {
                     return Ok((evidence, None));
                 }
             }

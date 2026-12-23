@@ -883,20 +883,14 @@ impl Workbench {
         if choice == BackupChoice::WorkbenchHd {
             return false;
         }
-        self.firmware_unverified(FirmwareDevice::Podxt)
-            || (choice != BackupChoice::Podxt && self.firmware_unverified(FirmwareDevice::Variax))
+        self.firmware_notices().any(|notice| match notice.device() {
+            FirmwareDevice::Podxt => true,
+            FirmwareDevice::Variax => choice != BackupChoice::Podxt && !notice.read_only_profile(),
+        })
     }
 
     fn verified_backup_guitar(&self) -> Option<&detection::DeviceKey> {
-        let mut guitars = self.tabs.entries.iter().filter_map(|entry| {
-            let tab = entry.device.as_ref()?;
-            (tab.device.key.family_id == "variax" && tab.verified_attachment().is_some())
-                .then_some(&tab.device.key)
-        });
-        match (guitars.next(), guitars.next()) {
-            (Some(key), None) => Some(key),
-            _ => None,
-        }
+        self.verified_backup_device(BackupChoice::Variax)
     }
 
     fn start_backup(&mut self, ctx: &egui::Context, choice: BackupChoice, choose_folder: bool) {
@@ -978,7 +972,13 @@ impl Workbench {
             .iter()
             .filter_map(|entry| entry.device.as_ref())
             .filter(|tab| {
-                tab.device.key.family_id == choice.family() && tab.verified_attachment().is_some()
+                tab.device.key.family_id == choice.family()
+                    && (tab.verified_attachment().is_some()
+                        || (choice.family() == "variax"
+                            && tab.device.key.attachment.usb_location().is_some()
+                            && tab
+                                .guitar_firmware_notice()
+                                .is_some_and(|notice| notice.read_only_profile())))
             });
         match (verified.next(), verified.next()) {
             (Some(tab), None) => Some(&tab.device.key),
@@ -1287,18 +1287,24 @@ impl Workbench {
                     BackupChoice::Podxt => {
                         library_backup::run(Which::Podxt, &root, None, progress, saved)
                     }
-                    BackupChoice::VariaxFull => {
-                        let observed = target
-                            .as_ref()
-                            .and_then(|key| key.attachment.usb_location());
-                        observed
-                            .ok_or_else(|| "No verified Variax attachment.".to_owned())
-                            .and_then(|location| {
-                                library_backup::run_full_variax(
-                                    &root, location, &cancelled, progress, saved,
-                                )
+                    BackupChoice::VariaxFull => target
+                        .as_ref()
+                        .and_then(|key| {
+                            key.attachment.usb_location().map(|(path, address)| {
+                                (key, (path, address, key.attachment.usb_registry_id()))
                             })
-                    }
+                        })
+                        .ok_or_else(|| "No verified Variax attachment.".to_owned())
+                        .and_then(|(key, location)| {
+                            library_backup::run_full_variax(
+                                &root,
+                                location,
+                                key.attachment.standalone_variax,
+                                &cancelled,
+                                progress,
+                                saved,
+                            )
+                        }),
                     BackupChoice::WorkbenchHd => Err(
                         "Workbench HD backup is unavailable until the native route is verified."
                             .into(),

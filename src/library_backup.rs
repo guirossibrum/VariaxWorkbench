@@ -58,19 +58,19 @@ fn variax_backup_route() -> RouteClass {
     }
 }
 
-/// The separate full-program Device Check extension uses the Linux route and
-/// the Windows standalone Variax USB Interface route.
+/// The full-program Device Check backup requires a supported Variax route.
 pub fn full_variax_offered() -> bool {
-    (cfg!(target_os = "linux") || crate::windows_usb_available()) && offered_for(Which::Variax)
+    (cfg!(target_os = "linux") || crate::macos_usb_available() || crate::windows_usb_available())
+        && offered_for(Which::Variax)
 }
 
-/// Address and optional registry ID of a verified standalone Variax route.
-type StandaloneVariax<'a> = (&'a str, u8, Option<u64>);
+/// Address and optional registry ID of a verified Variax attachment.
+type VariaxAttachment<'a> = (&'a str, u8, Option<u64>);
 
 pub fn run(
     which: Which,
     root: &Path,
-    standalone: Option<StandaloneVariax<'_>>,
+    standalone: Option<VariaxAttachment<'_>>,
     progress: impl FnMut(&str),
     saved: impl FnMut(&Path),
 ) -> Result<BackupResult, String> {
@@ -85,30 +85,41 @@ pub fn run(
 /// Cancellation is checked between requests and still allows switch-back and cleanup.
 pub fn run_full_variax(
     root: &Path,
-    attachment: (&str, u8),
+    attachment: VariaxAttachment<'_>,
+    standalone: bool,
     cancelled: &std::sync::atomic::AtomicBool,
     progress: impl FnMut(&str),
     saved: impl FnMut(&Path),
 ) -> Result<BackupResult, String> {
     hardware_gates::run_if_unlocked(Gate::DeviceCheckBackup, || {
         hardware_gates::run_if_unlocked(Gate::CurrentSettingsRead, || {
-            #[cfg(all(not(test), target_os = "linux"))]
+            #[cfg(all(
+                not(test),
+                any(target_os = "linux", target_os = "macos", target_os = "windows")
+            ))]
             {
-                backup_full_variax(root, attachment, cancelled, progress, saved)
+                backup_full_variax(root, attachment, standalone, cancelled, progress, saved)
             }
-            #[cfg(any(test, not(target_os = "linux")))]
+            #[cfg(any(
+                test,
+                not(any(target_os = "linux", target_os = "macos", target_os = "windows"))
+            ))]
             {
-                let _ = (root, attachment, cancelled, progress, saved);
+                let _ = (root, attachment, standalone, cancelled, progress, saved);
                 Err("this build does not open a device for a backup; nothing was sent".into())
             }
         })
     })
 }
 
-#[cfg(all(not(test), target_os = "linux"))]
+#[cfg(all(
+    not(test),
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
 fn backup_full_variax(
     root: &Path,
-    attachment: (&str, u8),
+    attachment: VariaxAttachment<'_>,
+    standalone: bool,
     cancelled: &std::sync::atomic::AtomicBool,
     progress: impl FnMut(&str),
     saved: impl FnMut(&Path),
@@ -122,13 +133,25 @@ fn backup_full_variax(
     }
     let rig = DeviceLock::acquire().map_err(|error| error.to_string())?;
     let mut folder = begin_full_variax_capture(root)?;
-    let direct = line6_devices::transport::usb::variax_interface::attachments()?
-        .into_iter()
-        .find(|found| found.path == attachment.0 && found.address == attachment.1);
-    let mut link = match if direct.is_some() {
-        crate::usb::check_variax_interface(&rig, attachment, None, stopping)
+    let (path, address, registry_id) = attachment;
+    let location = (path, address);
+    let mut link = match if standalone {
+        crate::usb::check_variax_interface(&rig, location, registry_id, stopping)
     } else {
-        crate::usb::open_variax_bridge_borrowed(&rig, attachment)
+        #[cfg(target_os = "linux")]
+        {
+            crate::usb::open_variax_bridge_borrowed(&rig, location)
+        }
+        #[cfg(target_os = "macos")]
+        {
+            registry_id
+                .ok_or_else(|| "The selected Variax attachment lacks a registry ID.".to_owned())
+                .and_then(|id| crate::usb::open_macos_variax_bridge_borrowed(&rig, id, location))
+        }
+        #[cfg(target_os = "windows")]
+        {
+            Err("Windows requires the standalone Variax USB Interface.".into())
+        }
     } {
         Ok(link) => link,
         Err(error) => {
@@ -139,8 +162,11 @@ fn backup_full_variax(
     let read = read_full_variax_on(&mut link, &mut folder, stopping, progress);
     let cleanup = link.finish();
     folder.line(match &cleanup {
-        Ok(()) if direct.is_some() => "Variax USB Interface released".to_owned(),
-        Ok(()) => "interface 1 released and given back to the kernel driver".to_owned(),
+        Ok(()) if standalone => "Variax USB Interface released".to_owned(),
+        Ok(()) if cfg!(target_os = "linux") => {
+            "interface 1 released and given back to the kernel driver".to_owned()
+        }
+        Ok(()) => "interface 1 released".to_owned(),
         Err(error) => format!("CLEANUP FAILED: {error}"),
     });
     drop(link);
@@ -225,7 +251,7 @@ pub(crate) fn full_variax_summary(
 fn run_if_supported(
     which: Which,
     root: &Path,
-    standalone: Option<StandaloneVariax<'_>>,
+    standalone: Option<VariaxAttachment<'_>>,
     progress: impl FnMut(&str),
     saved: impl FnMut(&Path),
 ) -> Result<BackupResult, String> {
@@ -418,10 +444,12 @@ pub(crate) fn backup_identity(
 ) -> BackupIdentity {
     let identity = &library.identified.identity;
     BackupIdentity {
-        device: if identity.member == 4 {
-            "Variax 300/600"
+        device: if line6_devices::family::variax::procedures::is_variax_500_read_only_identity(
+            identity,
+        ) {
+            "Variax 500"
         } else {
-            "Variax"
+            line6_devices::family::Family::Variax.member_name(identity.member)
         }
         .into(),
         firmware: identity.version_text(),
@@ -437,7 +465,7 @@ pub(crate) fn backup_identity(
 fn backup_variax(
     rig: &line6_devices::device_lock::DeviceLock,
     root: &Path,
-    standalone: Option<StandaloneVariax<'_>>,
+    standalone: Option<VariaxAttachment<'_>>,
     progress: impl FnMut(&str),
     saved: impl FnMut(&Path),
 ) -> Result<BackupResult, String> {
@@ -550,7 +578,7 @@ pub(crate) fn backup_variax_with<L: Link>(
     let cleanup_failed = std::cell::Cell::new(false);
     let checks = CaptureChecks {
         stopping: &|| false,
-        identity: &|_| Ok(()),
+        identity: &line6_devices::family::variax::procedures::check_read_identity,
         cleanup_failed: &cleanup_failed,
     };
     let mut read = |folder: &mut BackupFolder, progress: &mut _| {

@@ -66,6 +66,7 @@ pub enum Verification {
     UnverifiedWithRetry(String),
     StartingWithRetry,
     IdentityBusy,
+    ReadOnly(String),
     UnverifiedFirmware(String),
     Unsupported,
 }
@@ -77,6 +78,7 @@ enum Status {
     Connected,
     Unverified(String),
     IdentityBusy,
+    ReadOnly(String),
     UnverifiedFirmware(String),
     Unsupported,
     Waiting,
@@ -361,6 +363,7 @@ impl Connections {
                 Status::Unverified(reason)
             }
             Verification::IdentityBusy => Status::IdentityBusy,
+            Verification::ReadOnly(label) => Status::ReadOnly(label),
             Verification::UnverifiedFirmware(reason) => Status::UnverifiedFirmware(reason),
             Verification::Unsupported => Status::Unsupported,
         };

@@ -33,6 +33,7 @@ pub const BRIDGE_PRODUCT: u32 = 0x0003_000a;
 /// Variax 300/600 product, from the published 2026-11-14 identity shape.
 /// Workbench treats decimal 458756, this same id, as the 300/600.
 pub const GUITAR_PRODUCT: u32 = 0x0007_0004;
+pub const GUITAR_500_PRODUCT: u32 = 0x0007_0000;
 pub const BRIDGE_VERSION: &str = "3.01";
 pub const GUITAR_VERSION: &str = "3.10";
 
@@ -602,19 +603,39 @@ pub fn happy_script() -> ScriptedIdentity {
     ScriptedIdentity::new([guitar_reply()])
 }
 
+pub(crate) fn observed_guitar(identity: &Identity) -> Option<CanonicalIdentity> {
+    let product_id = identity.product_id();
+    let known = match product_id {
+        GUITAR_PRODUCT => identity.version_string() == GUITAR_VERSION,
+        GUITAR_500_PRODUCT => {
+            let identity = line6_devices::identity::Identity {
+                manufacturer: line6_devices::identity::LINE6,
+                family: identity.family,
+                member: identity.model,
+                version: identity.revision,
+            };
+            line6_devices::family::variax::procedures::check_read_identity(&identity).is_ok()
+        }
+        _ => false,
+    };
+    known.then_some(CanonicalIdentity {
+        role: IdentityRole::Guitar,
+        product_id,
+        version: GUITAR_VERSION,
+    })
+}
+
 fn classify(packet: &[u8]) -> Result<(CanonicalIdentity, Identity), IdentityFailure> {
     let identity = Identity::parse(packet).map_err(|_| IdentityFailure::Unknown)?;
     let version = identity.version_string();
+    if let Some(guitar) = observed_guitar(&identity) {
+        return Ok((guitar, identity));
+    }
     let canonical = match identity.product_id() {
         BRIDGE_PRODUCT if version == BRIDGE_VERSION => CanonicalIdentity {
             role: IdentityRole::Bridge,
             product_id: BRIDGE_PRODUCT,
             version: BRIDGE_VERSION,
-        },
-        GUITAR_PRODUCT if version == GUITAR_VERSION => CanonicalIdentity {
-            role: IdentityRole::Guitar,
-            product_id: GUITAR_PRODUCT,
-            version: GUITAR_VERSION,
         },
         BRIDGE_PRODUCT | GUITAR_PRODUCT => return Err(IdentityFailure::Inconsistent),
         _ => return Err(IdentityFailure::Unknown),
@@ -940,8 +961,9 @@ pub(crate) fn discovery_result(
     exchange: IdentityExchange,
 ) -> Result<DiscoveryIdentity, IdentifyError> {
     if exchange.cleanup_failure.is_none()
-        && exchange.pair.is_none()
         && let Some(reply) = exchange.unverified_reply
+        && (exchange.pair.is_none()
+            || (exchange.failure.is_none() && reply.notice.read_only_profile()))
     {
         return Ok(DiscoveryIdentity::Unverified(reply));
     }
@@ -1100,6 +1122,28 @@ mod tests {
         assert!(script.reattach_attempted);
         assert!(script.driver_claimed());
         assert!(script.detach_succeeded());
+    }
+
+    #[test]
+    fn variax_500_device_check_admits_identity_and_discovery_keeps_it_read_only() {
+        let mut reply = guitar_reply();
+        reply[10] = 0;
+        let (manual, transport) = run(ScriptedIdentity::new([reply.clone()]));
+        assert_full_cleanup(&manual, &transport);
+        let pair = exchange_result(manual).unwrap();
+        assert_eq!(pair.guitar.product_id(), GUITAR_500_PRODUCT);
+        assert_eq!(
+            crate::probe_report::ReportIdentity::from_canonical(observed_guitar(&pair.guitar)),
+            crate::probe_report::ReportIdentity::Variax500310
+        );
+
+        let mut transport = ScriptedIdentity::new([reply]);
+        let result = run_discovery_exchange(&mut transport, &AtomicBool::new(false));
+        assert_full_cleanup(&result, &transport);
+        let Ok(DiscoveryIdentity::Unverified(reply)) = discovery_result(result) else {
+            panic!("the 500 must not be identified as an editable guitar");
+        };
+        assert!(reply.notice.read_only_profile());
     }
 
     #[test]

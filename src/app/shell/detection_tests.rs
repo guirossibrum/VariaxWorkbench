@@ -1347,6 +1347,30 @@ fn unverified_guitar(revision: &[u8; 4]) -> SimulatedGuitar {
 }
 
 #[test]
+fn variax_500_read_only_identity_offers_backup_without_granting_editor_control() {
+    let (ctx, mut app, source) = fixture();
+    source.usb(true, false);
+    tick(&ctx, &mut app);
+    let parent = entries(&app)[0].2.device.key.attachment.clone();
+    let mut reply = variax_workbench::identity_stage::guitar_reply();
+    reply[10] = 0;
+    let identity = line6_devices::identity::Identity::parse(&reply).unwrap();
+    let read_only =
+        variax_workbench::identity_stage::UnverifiedGuitarReply::from_identity(&identity).unwrap();
+    source.finish(parent, SimulatedGuitar::Unverified(read_only));
+    tick(&ctx, &mut app);
+
+    let connected = entries(&app);
+    let guitar = connected[1].2;
+    assert_eq!(guitar.device.model, "Variax 500");
+    assert_eq!(guitar.status(), "Variax 500 · read-only device access");
+    assert!(guitar.verified_attachment().is_none());
+    assert_eq!(app.verified_backup_guitar(), Some(&guitar.device.key));
+    assert!(!app.backup_firmware_blocked(BackupChoice::Variax));
+    assert!(!app.backup_firmware_blocked(BackupChoice::VariaxFull));
+}
+
+#[test]
 fn unverified_guitar_firmware_warns_on_the_pod_and_opens_an_offline_guitar_tab() {
     let (ctx, mut app, source) = fixture();
     source.usb(true, false);

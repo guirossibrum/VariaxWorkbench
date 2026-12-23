@@ -1153,7 +1153,7 @@ fn sweep_identified_library<L: Link>(
         event
             .reason(Reason::UnsupportedIdentity)
             .record(session, Outcome::Rejected);
-        return Err("Full program backup requires Variax 300/600 firmware 3.10.".into());
+        return Err("Full program backup requires a Variax 300/600 or an approved Variax 500 identity with firmware 3.10.".into());
     }
     if cancelled() {
         event

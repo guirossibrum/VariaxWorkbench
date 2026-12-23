@@ -39,6 +39,7 @@ struct Fake {
     pod_script: RefCell<Option<Vec<Exchange>>>,
     store: Option<store::Scenario>,
     unverified_guitar: bool,
+    guitar_500_route: Option<RouteClass>,
     guitar_identity_read_fails: bool,
     guitar_script: RefCell<Option<Vec<Exchange>>>,
     preset_select: Option<(u8, bool)>,
@@ -210,6 +211,9 @@ impl Backend for Fake {
             (Path::PodxtMidi, steps)
         } else {
             let mut identity = crate::identity_stage::guitar_reply();
+            if self.guitar_500_route.is_some() {
+                identity[10] = 0;
+            }
             if self.unverified_guitar {
                 identity[15] = b'1';
             }
@@ -244,7 +248,11 @@ impl Backend for Fake {
             Script {
                 fake: self,
                 path,
-                route: RouteClass::Unspecified,
+                route: if profile == ProductProfile::PodxtLive {
+                    RouteClass::Unspecified
+                } else {
+                    self.guitar_500_route.unwrap_or(RouteClass::Unspecified)
+                },
                 steps: steps.into(),
                 queued: None,
                 elapsed: Duration::ZERO,
@@ -1007,4 +1015,58 @@ fn variax_500_backup_report_publishes_the_read_only_identity() {
     let closed = Evidence::from_identity_with(&variax_500, Family::Variax, false);
     let refused = publish_read_identity(&mut row, closed, None).unwrap_err();
     assert_eq!(refused.state, State::Unverified);
+}
+
+#[cfg(feature = "usb")]
+pub(super) const VARIAX_500_ROUTES: [RouteClass; 5] = [
+    RouteClass::LinuxVariaxUsbInterface,
+    RouteClass::MacVariaxUsbInterface,
+    RouteClass::LinuxVariaxViaPodxtUsb,
+    RouteClass::MacVariaxViaPodxtUsb,
+    RouteClass::WindowsVariaxUsbInterface,
+];
+
+#[cfg(feature = "usb")]
+pub(super) fn variax_route_fixture(route: RouteClass) -> Vec<Bridge> {
+    let mut bridges = fixture();
+    let standalone = route.is_variax_usb_interface();
+    bridges[0].standalone_variax = standalone;
+    bridges[0].location.as_mut().unwrap().standalone_variax = standalone;
+    bridges
+}
+
+#[cfg(feature = "usb")]
+#[test]
+fn variax_500_cli_status_and_current_read_are_available_on_all_variax_routes() {
+    for route in VARIAX_500_ROUTES {
+        for (command, read) in [
+            (W::DeviceStatus, Read::Identity),
+            (W::DeviceReadCurrent, Read::Current),
+        ] {
+            let has_settings = read == Read::Current;
+            let fake = Fake {
+                guitar_500_route: Some(route),
+                read,
+                ..Fake::default()
+            };
+            let report = invoke(command, &["variax", "--yes"], &fake, || {
+                variax_route_fixture(route)
+            });
+            let row = &report.units[0];
+            assert_eq!(row.state, State::Verified, "{route:?} {report:?}");
+            assert_eq!(row.model, "Variax 500");
+            assert_eq!(row.settings.is_some(), has_settings);
+            assert_eq!(fake.closed.get(), fake.opened.borrow().len());
+            assert!(
+                row.operations.iter().all(|action| matches!(
+                    *action,
+                    "device status"
+                        | "device read-current variax"
+                        | "device backup variax"
+                        | "device backup variax --full"
+                )),
+                "{report:?}"
+            );
+        }
+    }
 }

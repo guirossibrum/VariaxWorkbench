@@ -18,7 +18,6 @@ use crate::firmware_notice::FirmwareNotice;
 use crate::hardware_gates::{self, Gate};
 use crate::identity_stage::{
     self, CanonicalIdentity, IdentifyError, IdentifyStop, IdentityFailure, IdentityPair,
-    IdentityRole,
 };
 use crate::read_session;
 use crate::simulation::{ControlFault, VirtualControl};
@@ -905,7 +904,14 @@ pub fn recognise(source: &dyn OsMetadataSource) -> Recognition {
     }
 }
 
-#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(
+    feature = "usb",
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        all(target_os = "windows", not(test))
+    )
+))]
 fn recognise_standalone(mut devices: impl Iterator<Item = UsbDevice>) -> Recognition {
     let Some(device) = devices.next() else {
         return Recognition::Absent;
@@ -1350,7 +1356,10 @@ impl<S: OsMetadataSource> ProbeBackend for HostRig<S> {
                 self.cancelled
                     .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
             };
-            #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+            #[cfg(all(
+                not(test),
+                any(target_os = "linux", target_os = "macos", target_os = "windows")
+            ))]
             if let Some(direct) = &self.connection.standalone {
                 return hardware_gates::run_if_unlocked(Gate::CurrentSettingsRead, || {
                     hardware_gates::run_if_unlocked(Gate::DeviceCheckCurrentSettingsRead, || {
@@ -1402,7 +1411,7 @@ impl<S: OsMetadataSource> ProbeBackend for HostRig<S> {
 
 #[cfg(all(
     feature = "usb",
-    any(target_os = "linux", target_os = "macos"),
+    any(target_os = "linux", target_os = "macos", target_os = "windows"),
     not(test)
 ))]
 fn identify_standalone_for_check(
@@ -1464,7 +1473,7 @@ fn identify_standalone_for_check(
     match result {
         Ok(_) if cleanup => Err(stopped(IdentityFailure::CleanupFailed, true, true)),
         Ok(reply) => {
-            if let Some(notice) = FirmwareNotice::variax(&reply.identity) {
+            if let Some(notice) = FirmwareNotice::variax_read(&reply.identity) {
                 let mut failed = stopped(IdentityFailure::Inconsistent, true, false);
                 if let IdentifyError::Failed(stop) = &mut failed {
                     stop.firmware_notice = Some(notice);
@@ -1575,21 +1584,6 @@ impl ProbeBackend for RigBackend {
 pub struct Reading {
     pub body_model: i32,
     pub string1_tuning: i32,
-}
-
-fn observed_guitar(identity: &crate::midi::Identity) -> Option<CanonicalIdentity> {
-    let version = identity.version_string();
-    if identity.product_id() == identity_stage::GUITAR_PRODUCT
-        && version == identity_stage::GUITAR_VERSION
-    {
-        Some(CanonicalIdentity {
-            role: IdentityRole::Guitar,
-            product_id: identity.product_id(),
-            version: identity_stage::GUITAR_VERSION,
-        })
-    } else {
-        None
-    }
 }
 
 fn identity_detail(stop: &IdentifyStop) -> String {
@@ -1850,9 +1844,18 @@ impl<B: ProbeBackend> ProbeSession<B> {
             }
             Stage::Identification => match self.backend.identify() {
                 Ok(pair) => {
-                    self.remember_identity(None, observed_guitar(&pair.guitar), None);
+                    self.remember_identity(
+                        None,
+                        identity_stage::observed_guitar(&pair.guitar),
+                        None,
+                    );
                     Ok(format!(
-                        "Variax 600 {:08x} firmware {}. PODxt Live identity was not requested.",
+                        "Variax {} {:08x} firmware {}. PODxt Live identity was not requested.",
+                        if pair.guitar.product_id() == identity_stage::GUITAR_500_PRODUCT {
+                            "500 (read-only)"
+                        } else {
+                            "600"
+                        },
                         pair.guitar.product_id(),
                         pair.guitar.version_string()
                     ))
@@ -2070,6 +2073,7 @@ pub fn live_stage_available(stage: Stage) -> bool {
     match HOST_PODXT_MIDI_ROUTE.capabilities().podxt_midi {
         Some(PodxtMidi::Alsa) => {}
         Some(PodxtMidi::UsbInterface0) if !cfg!(test) => {}
+        _ if !cfg!(test) && crate::windows_usb_available() => {}
         _ => return false,
     }
     // Step 3 has its own Device check gate. Step 4 has no host procedure.

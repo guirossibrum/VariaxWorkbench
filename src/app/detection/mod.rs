@@ -879,7 +879,7 @@ impl Bridge {
                         };
                     }
                     Guitar::Unverified(reply) => {
-                        self.guitar_attention = true;
+                        self.guitar_attention = !reply.notice.read_only_profile();
                         self.guitar_verification_uncertain = false;
                         if reply.is_variax {
                             self.remember_guitar(
@@ -890,7 +890,9 @@ impl Bridge {
                             self.guitar = None;
                         }
                         self.firmware_warning = Some(reply.notice);
-                        self.status = if mac {
+                        self.status = if reply.notice.read_only_profile() {
+                            reply.notice.message()
+                        } else if mac {
                             "Variax identity reply unverified on PODxt Live interface 1. USB release completed.".into()
                         } else {
                             "identity unverified".into()
@@ -3433,10 +3435,14 @@ impl DetectionService {
                         podxt_program: (info.id == "podxt" && attachment.open_candidate)
                             .then(|| bridge.and_then(|bridge| bridge.podxt_program))
                             .flatten(),
-                        model: if attachment.key.standalone_variax {
-                            "Variax USB Interface"
-                        } else {
-                            info.title
+                        model: match support {
+                            DeviceSupport::UnverifiedGuitarFirmware(notice)
+                                if notice.read_only_profile() =>
+                            {
+                                "Variax 500"
+                            }
+                            _ if attachment.key.standalone_variax => "Variax USB Interface",
+                            _ => info.title,
                         },
                         support,
                         guitar_status: status,
