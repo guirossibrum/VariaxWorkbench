@@ -8,7 +8,7 @@ use crate::session::{
 };
 use std::time::Duration;
 mod current;
-pub use current::{ReadFailure, read_current};
+pub use current::{CurrentReply, ReadFailure, open_librarian, read_current};
 
 pub const IDENTITY_PATH: Path = Path::new("spider-v30-identity");
 pub const USB_ID: (u16, u16) = Member::V30.usb_id();

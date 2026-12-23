@@ -797,9 +797,11 @@ pending ([#666](https://github.com/guirossibrum/VariaxWorkbench/issues/666)).
 The Linux Spider V30 owner diagnostic runs in this order. Passive listening
 observes unsolicited MIDI for one second. Identity sends one inquiry and
 records the complete recognized reply frames with host-observed timings.
-After normal identity, the current-preset step can read one working-buffer
-body through the librarian port. Press Enter to run a step, `s` to skip it or Ctrl+C to stop and save what
-was collected. Use a fresh report filename:
+After normal identity, the current-preset step opens the librarian and
+records its status. A non-negative status allows the working-buffer read.
+The report records the read status and body. Press Enter to run a step,
+`s` to skip it or Ctrl+C to stop and save what was collected. Use a fresh
+report filename:
 
 ```sh
 variax-workbench device spider-v30-diagnostic --yes --save-report spider-v30-report.txt

@@ -1,4 +1,4 @@
-//! Single Parker librarian current-buffer read. See #708 for the port binding.
+//! Parker librarian open and current-buffer read. See #708 for the port binding.
 
 use super::{BufferedReply, IDENTITY_PATH, IdentityLink, ReadError, USB_ID};
 use crate::{
@@ -14,9 +14,12 @@ const WAIT: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(20);
 
 #[derive(Clone, Copy, Debug)]
-struct ReadCurrent;
+enum LibrarianRequest {
+    Open,
+    ReadCurrent,
+}
 
-impl Request for ReadCurrent {
+impl Request for LibrarianRequest {
     fn path(self) -> Path {
         IDENTITY_PATH
     }
@@ -26,9 +29,12 @@ impl Request for ReadCurrent {
     }
 
     fn bytes(self) -> Vec<u8> {
-        let body = [0x0b, 0, 0, 0, 4, 0, 0, 0, 0xff, 0xff, 0xff, 0xff];
+        let body: &[u8] = match self {
+            Self::Open => &[1, 0, 0, 0, 0, 0, 0, 0],
+            Self::ReadCurrent => &[0x0b, 0, 0, 0, 4, 0, 0, 0, 0xff, 0xff, 0xff, 0xff],
+        };
         let mut frame = LIBRARIAN.to_vec();
-        frame.extend([0, 0, 0, 11]);
+        frame.extend([0, 0, 0, body.len() as u8 - 1]);
         for group in body.chunks(7) {
             let mut packed = [0; 8];
             for (index, &value) in group.iter().enumerate() {
@@ -50,16 +56,42 @@ pub enum ReadFailure {
     Disconnected,
     Transport(String),
     InvalidReply,
-    DeviceStatus(i32),
 }
 
-/// Run with a verified normal-mode V30 on a checked attachment. The connection
-/// owns one outstanding request and must be released before any retry.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CurrentReply {
+    pub status: i32,
+    pub body: Vec<u8>,
+}
+
+/// Open the librarian on a verified normal-mode V30 attachment.
+pub fn open_librarian<L: IdentityLink>(
+    link: &mut L,
+    policy: &dyn GatePolicy,
+    stopping: impl Fn() -> bool,
+) -> Result<i32, ReadFailure> {
+    let reply = exchange(link, policy, stopping, LibrarianRequest::Open)?;
+    if !reply.body.is_empty() {
+        return Err(ReadFailure::InvalidReply);
+    }
+    Ok(reply.status)
+}
+
+/// Read the working buffer after a successful librarian open.
 pub fn read_current<L: IdentityLink>(
     link: &mut L,
     policy: &dyn GatePolicy,
     stopping: impl Fn() -> bool,
-) -> Result<Vec<u8>, ReadFailure> {
+) -> Result<CurrentReply, ReadFailure> {
+    exchange(link, policy, stopping, LibrarianRequest::ReadCurrent)
+}
+
+fn exchange<L: IdentityLink>(
+    link: &mut L,
+    policy: &dyn GatePolicy,
+    stopping: impl Fn() -> bool,
+    request: LibrarianRequest,
+) -> Result<CurrentReply, ReadFailure> {
     if link.usb_id() != USB_ID {
         return Err(ReadFailure::WrongAttachment);
     }
@@ -69,7 +101,7 @@ pub fn read_current<L: IdentityLink>(
     let mut quiet = Quiet;
     let mut session = Session::new(link, policy, &mut quiet);
     session.log_packets = false;
-    session.send(ReadCurrent).map_err(ReadFailure::Transport)?;
+    session.send(request).map_err(ReadFailure::Transport)?;
 
     let until = session.link.elapsed() + WAIT;
     let mut frame = [0; 256];
@@ -81,8 +113,8 @@ pub fn read_current<L: IdentityLink>(
         match session.link.read_buffered(&mut frame) {
             Ok(BufferedReply::Received(count)) => {
                 let bytes = frame.get(..count).ok_or(ReadFailure::InvalidReply)?;
-                if let Some(body) = reply.push(bytes)? {
-                    return Ok(body);
+                if let Some(reply) = reply.push(bytes)? {
+                    return Ok(reply);
                 }
             }
             Ok(BufferedReply::Empty | BufferedReply::Late) => session
@@ -103,7 +135,7 @@ struct Reply {
 }
 
 impl Reply {
-    fn push(&mut self, frame: &[u8]) -> Result<Option<Vec<u8>>, ReadFailure> {
+    fn push(&mut self, frame: &[u8]) -> Result<Option<CurrentReply>, ReadFailure> {
         if !frame.starts_with(&LIBRARIAN) {
             return Ok(None);
         }
@@ -162,10 +194,10 @@ impl Reply {
             return Ok(None);
         }
         let status = i32::from_le_bytes(payload[..4].try_into().unwrap());
-        if status < 0 {
-            return Err(ReadFailure::DeviceStatus(status));
-        }
-        Ok(Some(payload[4..].to_vec()))
+        Ok(Some(CurrentReply {
+            status,
+            body: payload[4..].to_vec(),
+        }))
     }
 }
 
@@ -176,7 +208,7 @@ mod tests {
     #[test]
     fn sends_one_current_buffer_request_to_the_librarian() {
         assert_eq!(
-            ReadCurrent.bytes(),
+            LibrarianRequest::ReadCurrent.bytes(),
             [
                 0xf0, 0, 1, 12, 0x22, 0, 0x4d, 1, 0, 0, 0, 11, 0, 0x0b, 0, 0, 0, 4, 0, 0, 0x3c, 0,
                 0x7f, 0x7f, 0x7f, 0x7f, 0, 0, 0xf7,
@@ -201,7 +233,13 @@ mod tests {
         unrelated[7] = 0;
         assert_eq!(reply.push(&unrelated), Ok(None));
         assert_eq!(reply.push(HEADER), Ok(None));
-        assert_eq!(reply.push(BODY), Ok(Some(vec![0x83, 0, 1])));
+        assert_eq!(
+            reply.push(BODY),
+            Ok(Some(CurrentReply {
+                status: 0,
+                body: vec![0x83, 0, 1]
+            }))
+        );
 
         let mut reply = Reply::default();
         assert_eq!(reply.push(BODY), Err(ReadFailure::InvalidReply));
