@@ -17,9 +17,12 @@ pub(in crate::cli_device) fn run_native(
     use variax::string_levels;
 
     let mut bridges = discover(trace, system_inventory).map_err(admission_error)?;
-    if cfg!(target_os = "macos") {
-        bridges.retain(|bridge| !bridge.standalone_variax);
-    }
+    bridges.retain(|bridge| {
+        crate::string_volume::route_supported(crate::cli_device::declared_route(
+            ProductProfile::Variax600,
+            bridge.standalone_variax,
+        ))
+    });
     let candidates = list(&bridges).units;
     let index = select_units(Some(DeviceFamily::VariaxWorkbench), unit, &candidates)
         .map_err(admission_error)?[0];
@@ -124,13 +127,20 @@ fn wait_for_close(
     message: std::fmt::Arguments<'_>,
     stopping: &dyn Fn() -> bool,
 ) -> Result<(), String> {
-    use std::io::{self, BufRead, Write};
-    use std::os::fd::AsRawFd;
+    use std::io::{self, Write};
     writeln!(
         io::stderr().lock(),
         "{message} Press Enter or Ctrl+C to close and restore."
     )
     .map_err(|error| format!("Cannot show String Volume Setup prompt: {error}"))?;
+    wait_for_close_input(stopping)
+}
+
+#[cfg(all(not(test), unix))]
+fn wait_for_close_input(stopping: &dyn Fn() -> bool) -> Result<(), String> {
+    use std::io::{self, BufRead};
+    use std::os::fd::AsRawFd;
+
     let input = io::stdin();
     let mut input = input.lock();
     let mut poll = libc::pollfd {
@@ -161,6 +171,36 @@ fn wait_for_close(
                     return Err(format!("Cannot read String Volume Setup input: {error}"));
                 }
             },
+        }
+    }
+    Ok(())
+}
+
+#[cfg(all(not(test), windows))]
+fn wait_for_close_input(stopping: &dyn Fn() -> bool) -> Result<(), String> {
+    use std::sync::mpsc::{self, RecvTimeoutError};
+    use std::time::Duration;
+
+    // The reader owns only stdin. The caller retains the device and can restore
+    // its levels and release it after Ctrl+C even while stdin is blocked.
+    let (sender, receiver) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("string-volume-input".into())
+        .spawn(move || {
+            let result = std::io::stdin().read_line(&mut String::new());
+            let _ = sender.send(result);
+        })
+        .map_err(|error| format!("Cannot wait for String Volume Setup input: {error}"))?;
+    while !stopping() {
+        match receiver.recv_timeout(Duration::from_millis(100)) {
+            Ok(Ok(_)) => return Ok(()),
+            Ok(Err(error)) => {
+                return Err(format!("Cannot read String Volume Setup input: {error}"));
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err("String Volume Setup input stopped unexpectedly.".into());
+            }
         }
     }
     Ok(())

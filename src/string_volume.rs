@@ -6,6 +6,7 @@ use line6_devices::{
         Levels, StoreRequestSent,
     },
     gate::{GatePolicy, Operation},
+    session::RouteClass,
 };
 use std::{
     path::{Path, PathBuf},
@@ -23,6 +24,19 @@ const EDIT_GATES: [Gate; 5] = [
     Gate::FullBackupRead,
     Gate::EditBufferWrite,
 ];
+
+pub fn route_supported(route: RouteClass) -> bool {
+    match route {
+        RouteClass::LinuxVariaxViaPodxtUsb
+        | RouteClass::LinuxVariaxUsbInterface
+        | RouteClass::MacVariaxViaPodxtUsb
+        | RouteClass::MacVariaxUsbInterface => true,
+        RouteClass::WindowsVariaxUsbInterface => {
+            !crate::hardware_gates::WINDOWS_VARIAX_USB_INTERFACE_LOCKED
+        }
+        _ => false,
+    }
+}
 
 pub fn editing_approved() -> bool {
     APPROVED_STRING_LEVEL_READ
@@ -125,4 +139,24 @@ pub fn backup_name() -> Result<String, String> {
         line6_devices::backup::utc(time.as_secs()).0,
         time.subsec_nanos()
     ))
+}
+
+#[cfg(test)]
+#[test]
+fn string_volume_routes_match_editor_and_cli_scope() {
+    use RouteClass::*;
+    for route in [
+        LinuxVariaxViaPodxtUsb,
+        LinuxVariaxUsbInterface,
+        MacVariaxViaPodxtUsb,
+        MacVariaxUsbInterface,
+    ] {
+        assert!(route_supported(route), "{route:?}");
+    }
+    assert_eq!(
+        route_supported(WindowsVariaxUsbInterface),
+        !crate::hardware_gates::WINDOWS_VARIAX_USB_INTERFACE_LOCKED
+    );
+    assert!(!route_supported(WindowsVariaxViaPodxtUsb));
+    assert!(!route_supported(Unspecified));
 }

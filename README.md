@@ -107,7 +107,9 @@ Earlier captures from floating windows using test presets with device discovery 
   browses local files, opens multiple bundle and collection windows, and moves
   or copies groups of banks and models. Use Edit for multi-step Undo, Redo
   and Revert to original. A connected restore updates the guitar working
-  buffer before the editor shows the restored model.
+  buffer before the editor shows the restored model. String Volume Setup is
+  available through the standalone Variax USB Interface on Linux, macOS and
+  Windows. The macOS and Windows standalone paths are untested on hardware.
   New tabs start with your
   latest complete download, factory presets from a selected firmware archive,
   or an empty editor. A verified Variax 3.10 archive also supplies a read-only
