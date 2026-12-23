@@ -30,6 +30,14 @@ pub enum Gate {
     StoreRestore,
 }
 
+// Switch path: Spider V30 diagnostic passive MIDI listening
+// Switch reason: awaiting owner authorization for #700.
+pub const SPIDER_V30_DIAGNOSTIC_PASSIVE_LOCKED: bool = true;
+
+// Switch path: Spider V30 diagnostic identity capture
+// Switch reason: awaiting owner authorization for #700.
+pub const SPIDER_V30_DIAGNOSTIC_IDENTITY_LOCKED: bool = true;
+
 // Switch path: G1 OS discovery
 /// Open: owner's direct permission for G1 (g1.md section 5, #125).
 pub const G1_OS_DISCOVERY_LOCKED: bool = false;

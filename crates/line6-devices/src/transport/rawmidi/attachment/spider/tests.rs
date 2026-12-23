@@ -257,3 +257,21 @@ fn synthetic_sysfs_selects_only_the_unique_v30_and_its_midi_node() {
     .unwrap();
     assert_eq!((path.as_str(), address), ("3-2", 12));
 }
+
+#[test]
+fn passive_read_observes_short_midi_without_an_inquiry() {
+    let fake = ready([Ok(record(3, &[0xb0, 7, 63]))]);
+    let sends = fake.sends.clone();
+    let closes = fake.closes.clone();
+    let mut link = SpiderLink::new(Member::V30, fake);
+    let mut bytes = [0; 20];
+    assert_eq!(link.read_buffered(&mut bytes), Ok(BufferedReply::Empty));
+    assert_eq!(
+        link.read_buffered(&mut bytes),
+        Ok(BufferedReply::Received(3))
+    );
+    assert_eq!(&bytes[..3], &[0xb0, 7, 63]);
+    assert_eq!(sends.get(), 0);
+    link.release_checked().unwrap();
+    assert_eq!(closes.get(), 1);
+}

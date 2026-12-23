@@ -104,6 +104,7 @@ pub enum BufferedReply {
 #[derive(Debug, PartialEq, Eq)]
 pub enum ReadError {
     Disconnected,
+    InvalidFrame(String),
     Transport(String),
 }
 
@@ -193,10 +194,28 @@ pub fn identify_member(
     log: &mut dyn Log,
     stop_requested: impl Fn() -> bool,
 ) -> IdentityReport {
-    let route = link.route_class();
+    let mut link = link;
+    let result = observe_identity(member, &mut link, policy, log, stop_requested, |_, _| {});
+    let release = observe_boundary(link.route_class(), Stage::Release, || {
+        link.release_checked()
+    });
+    IdentityReport { result, release }
+}
+
+/// Run the existing inquiry without releasing the caller's link. The observer
+/// receives complete frames from both reply windows, before interpretation.
+pub fn observe_identity<L: IdentityLink>(
+    member: Member,
+    link: &mut L,
+    policy: &dyn GatePolicy,
+    log: &mut dyn Log,
+    stop_requested: impl Fn() -> bool,
+    mut received: impl FnMut(Duration, &[u8]),
+) -> IdentityResult {
+    let start = link.elapsed();
     let mut session = Session::new(link, policy, log);
-    let start = session.link.elapsed();
-    let result = exchange(member, &mut session, &stop_requested).unwrap_or_else(|error| error);
+    let result = exchange(member, &mut session, &stop_requested, start, &mut received)
+        .unwrap_or_else(|error| error);
     let outcome = match result {
         IdentityResult::Normal { .. } => Outcome::Reply,
         IdentityResult::Timeout => Outcome::Timeout,
@@ -210,14 +229,27 @@ pub fn identify_member(
         None,
         Some(session.link.elapsed().saturating_sub(start)),
     );
-    let release = observe_boundary(route, Stage::Release, || session.link.release_checked());
-    IdentityReport { result, release }
+    result
+}
+
+impl<L: IdentityLink> IdentityLink for &mut L {
+    fn usb_id(&self) -> (u16, u16) {
+        (**self).usb_id()
+    }
+    fn read_buffered(&mut self, buffer: &mut [u8]) -> Result<BufferedReply, ReadError> {
+        (**self).read_buffered(buffer)
+    }
+    fn release_checked(&mut self) -> Result<(), String> {
+        (**self).release_checked()
+    }
 }
 
 fn exchange<L: IdentityLink>(
     member: Member,
     session: &mut Session<'_, L>,
     stop_requested: &impl Fn() -> bool,
+    start: Duration,
+    received: &mut impl FnMut(Duration, &[u8]),
 ) -> Result<IdentityResult, IdentityResult> {
     let (vendor, product) = session.link.usb_id();
     if (vendor, product) != member.usb_id() {
@@ -236,6 +268,9 @@ fn exchange<L: IdentityLink>(
             Duration::from_millis(200),
             &mut first,
         )?;
+        if !frame.is_empty() {
+            received(session.link.elapsed().saturating_sub(start), frame);
+        }
         let valid = matches!(frame, [_, 0x7e, _, 6, 2, ..] if frame.len() == 17);
         if valid || identity::is_complete_reply(frame) {
             if frame.get(5..8) != Some(&identity::LINE6) {
@@ -244,7 +279,7 @@ fn exchange<L: IdentityLink>(
             }
             if valid {
                 session.observe_reply_class(Outcome::Reply, ReplyKind::Identity);
-                return detail(member, session, stop_requested);
+                return detail(member, session, stop_requested, start, received);
             }
         }
         observe_miss(session, frame);
@@ -256,6 +291,8 @@ fn detail<L: IdentityLink>(
     member: Member,
     session: &mut Session<'_, L>,
     stop_requested: &impl Fn() -> bool,
+    start: Duration,
+    received: &mut impl FnMut(Duration, &[u8]),
 ) -> Result<IdentityResult, IdentityResult> {
     let mut buffer = [0; 128];
     let mut miss = IdentityResult::Timeout;
@@ -266,6 +303,9 @@ fn detail<L: IdentityLink>(
             Duration::from_millis(100),
             &mut buffer,
         )?;
+        if !frame.is_empty() {
+            received(session.link.elapsed().saturating_sub(start), frame);
+        }
         if frame.len() < 12 || frame[8..10] != [6, 2] {
             observe_miss(session, frame);
             continue;
@@ -318,7 +358,9 @@ fn poll<'a, L: IdentityLink>(
         }),
         Ok(BufferedReply::Late) => Err(IdentityResult::LateReply),
         Err(ReadError::Disconnected) => Err(IdentityResult::Disconnected),
-        Err(ReadError::Transport(error)) => Err(IdentityResult::Transport(error)),
+        Err(ReadError::InvalidFrame(error) | ReadError::Transport(error)) => {
+            Err(IdentityResult::Transport(error))
+        }
     }
 }
 

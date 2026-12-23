@@ -232,6 +232,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
                 | W::DevicePodxtDiagnostic
                 | W::DeviceStringVolume
                 | W::DeviceVariaxConnectTest
+                | W::DeviceSpiderDiagnostic
                 | W::DeviceCheck
                 | W::DeviceTryCurrentTone
                 | W::DeviceDownload

@@ -34,6 +34,7 @@ pub mod bass;
 mod check;
 mod connect_test;
 mod download;
+mod spider_diagnostic;
 mod startup_backup;
 mod string_volume;
 pub use string_volume::print_help as print_string_volume_help;
@@ -1457,6 +1458,9 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
         W::DeviceBassReadCurrent | W::DeviceBassReadSlot | W::DeviceBassReadAll
     ) {
         return bass::run(command, args);
+    }
+    if command == W::DeviceSpiderDiagnostic {
+        return spider_diagnostic::run(args);
     }
     if command == W::DeviceVariaxConnectTest {
         return connect_test::run(args);
