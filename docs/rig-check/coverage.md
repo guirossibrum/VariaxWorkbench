@@ -14,7 +14,9 @@ exercise full program payloads.
 | Variax Write to device (including Paste staged for Sync) | `43`, 100 ms, one `61`, one acknowledgement wait and verified reload | 5.1, 5.3 |
 | Variax Read unmodified / Sync revert | The editor selects the preset and reads two metadata spans, following Workbench 1.75. The diagnostic selects a preset, compares a full program with the backup and verifies the return. | 3.5 |
 | Variax Sync batch store | Two verified slot writes with the same shared store-and-reload operation, then verified return | 5.4 |
-| Variax bank-name and String Volume stores | Workbench bank-name `6C` and String Volume OK `56` enabled by #461 | Rig Check steps tracked in [#684](https://github.com/guirossibrum/VariaxWorkbench/issues/684) |
+| Variax bank-name store | Writes the selected bank’s original name once with `6C` and verifies it with `6D` | 5.5 |
+| Variax String Volume preview and RAM restore | Verifies a six-word RAM backup, previews with `54`, then restores and checks the original six words with `57` | 4.9 |
+| Variax String Volume persistent store and DSP bypass | `56` store and `4C` bypass and restore | Separate starting-state research in [#688](https://github.com/guirossibrum/VariaxWorkbench/issues/688) |
 | Variax Refresh library and Device Check Variax backup | Shared selection and return sweep, split metadata, twelve `6D` bank names and optional 35-chunk full programs | 3.4 |
 | Variax identity, settings read and unverified-firmware evidence | Universal identity with bridge retry, two metadata blocks, or the separately gated evidence read | 3.1, 3.2, 3.7 |
 | Variax Follow volume, tone, selector and VDI status | Shared Follow session and decoded CC 7, CC 79, program changes and connection notices | 6.1, 7.1, 7.2 |

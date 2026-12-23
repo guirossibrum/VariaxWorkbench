@@ -61,6 +61,8 @@ pub struct Faults {
     pub interface_busy: bool,
     /// This user may not open the PODxt Live.
     pub permission_denied: bool,
+    pub wrong_string_level_readback: bool,
+    pub wrong_bank_name_readback: bool,
 }
 
 /// What the simulated person does when a guided step asks.
@@ -94,6 +96,10 @@ pub struct VariaxModel {
     pub connected: bool,
     pub stores: usize,
     pub working_uploads: usize,
+    pub bank_names: [[u8; 18]; 12],
+    pub bank_name_stores: usize,
+    pub string_levels: [u32; 6],
+    pub string_level_writes: usize,
 }
 
 struct Queued {
@@ -317,6 +323,18 @@ impl SimRig {
                 connected: !faults.variax_silent,
                 stores: 0,
                 working_uploads: 0,
+                bank_names: std::array::from_fn(|bank| {
+                    let mut field = [0; 18];
+                    let name = Preset::new(bank as u8, 0)
+                        .expect("bank index")
+                        .bank_name()
+                        .as_bytes();
+                    field[..name.len()].copy_from_slice(name);
+                    field
+                }),
+                bank_name_stores: 0,
+                string_levels: [0x100000, 0x200000, 0x300000, 0x400000, 0x500000, 0x600000],
+                string_level_writes: 0,
             },
             faults,
             podxt_out: VecDeque::new(),
@@ -580,14 +598,40 @@ impl SimRig {
             }
             [0xf0, 0, 1, 0x0c, 7, 0, 0x6d, 0xf7] => {
                 let mut reply = vec![0xf0, 0, 1, 0x0c, 7, 4, 0x6d];
-                let name = self
+                let bank = self
                     .variax
                     .selected
-                    .map_or("Practice", |preset| preset.bank_name());
-                reply.extend(name.bytes());
-                reply.resize(25, 0);
+                    .map_or(0, |preset| usize::from(preset.bank()));
+                let mut field = self.variax.bank_names[bank];
+                if self.faults.wrong_bank_name_readback && self.variax.bank_name_stores != 0 {
+                    field[0] = b'!';
+                }
+                reply.extend(field);
                 reply.push(0xf7);
                 self.reply_variax(&reply);
+            }
+            [0xf0, 0, 1, 0x0c, 7, 0, 0x6c, field @ .., 0xf7] if field.len() == 18 => {
+                if let Some(preset) = self.variax.selected {
+                    self.variax.bank_names[usize::from(preset.bank())].copy_from_slice(field);
+                    self.variax.bank_name_stores += 1;
+                }
+            }
+            [0xf0, 0, 1, 0x0c, 7, 0, 0x57, 0xf7] => {
+                let mut reply = vec![0xf0, 0, 1, 0x0c, 7, 4, 0x57];
+                let mut levels = self.variax.string_levels;
+                if self.faults.wrong_string_level_readback && self.variax.string_level_writes == 1 {
+                    levels[0] ^= 1;
+                }
+                for word in levels {
+                    reply.extend((0..6).map(|shift| ((word >> (shift * 4)) & 15) as u8));
+                }
+                reply.push(0xf7);
+                self.reply_variax(&reply);
+            }
+            [0xf0, 0, 1, 0x0c, 7, 0, 0x54, field @ .., 0xf7] if field.len() == 36 => {
+                self.variax.string_levels =
+                    std::array::from_fn(|i| nibbles(&field[i * 6..i * 6 + 6]));
+                self.variax.string_level_writes += 1;
             }
             [0xf0, 0, 1, 0x0c, 7, 0, 0x3b, runs @ .., 0xf7] => {
                 let mut runs = runs;

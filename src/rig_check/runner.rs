@@ -954,7 +954,7 @@ impl<'a> Runner<'a> {
                 "Live edit checks and stores are unavailable in the stopped-guard recovery.".into(),
             ));
         }
-        if step.risk == Risk::Save {
+        if step.risk == Risk::Save || step.id == catalogue::STRING_VOLUME_PREVIEW {
             let own_bytes = self.run.step(super::variax_save::OWN_BYTES_STEP);
             if own_bytes.reused && own_bytes.save_phase == Some(SavePhase::PreSend) {
                 return Some(Outcome::SkippedNeeds(

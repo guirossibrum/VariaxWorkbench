@@ -711,7 +711,12 @@ mod tests {
                 .unwrap()
                 .count()
         };
-        assert_eq!(count("variax-library"), 61);
+        assert_eq!(count("variax-library"), 73);
+        assert!(
+            dir.path()
+                .join("evidence/variax-string-levels/string-levels-ram.bin")
+                .exists()
+        );
         assert_eq!(count("podxt-library/tones"), 128);
         assert!(
             dir.path()
@@ -719,7 +724,7 @@ mod tests {
                 .exists()
         );
         let text = std::fs::read_to_string(&sink.path).unwrap();
-        assert!(text.contains("Saved 60 programs to the evidence folder"));
+        assert!(text.contains("Saved 60 programs and 12 bank names to the evidence folder"));
         assert!(
             !text.contains("evidence/variax-library/"),
             "files stay out of the report"

@@ -285,6 +285,12 @@ pub(super) fn load_variax(
     } else {
         return Err("No starting Variax preset in the checkpoint.".into());
     }
+    data.variax_bank_names = (0..12)
+        .filter_map(|bank| {
+            let file = crate::rig_check::variax_globals::bank_backup_name(bank);
+            folder.file(&file).ok().map(|reply| (bank, reply.to_vec()))
+        })
+        .collect();
     data.variax_library = library;
     data.variax_backup_folder = Some(folder.name.clone());
     Ok(folder)

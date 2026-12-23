@@ -386,18 +386,26 @@ pub fn with_temporary_edit<L: Link, T>(
     backup_name: &str,
     run: impl FnOnce(&mut Edit<'_, '_, L>) -> Result<T, String>,
 ) -> Result<T, String> {
-    if !APPROVED_STRING_LEVEL_READ || !APPROVED_STRING_LEVEL_EDIT {
-        return Err("Variax string-level editing requires enabled read and edit paths.".into());
-    }
-    edit_on(session, backup_root, backup_name, run)
+    with_temporary_edit_checked(
+        session,
+        backup_root,
+        backup_name,
+        procedures::check_identity,
+        run,
+    )
 }
 
-fn edit_on<L: Link, T>(
+/// Use the same RAM backup and recovery with the caller's admitted identity profile.
+pub fn with_temporary_edit_checked<L: Link, T>(
     session: &mut Session<L>,
     backup_root: &FilePath,
     backup_name: &str,
+    check_identity: impl FnOnce(&crate::identity::Identity) -> Result<(), String>,
     run: impl FnOnce(&mut Edit<'_, '_, L>) -> Result<T, String>,
 ) -> Result<T, String> {
+    if !APPROVED_STRING_LEVEL_READ || !APPROVED_STRING_LEVEL_EDIT {
+        return Err("Variax string-level editing requires enabled read and edit paths.".into());
+    }
     check_policy(session, &[Operation::VariaxIdentity, READ, EDIT])?;
     let mut components = FilePath::new(backup_name).components();
     if !matches!(components.next(), Some(Component::Normal(name)) if name == backup_name)
@@ -405,20 +413,19 @@ fn edit_on<L: Link, T>(
     {
         return Err("String-level backup name must be one directory name.".into());
     }
-    let identity = procedures::identify(session)?;
+    let identity = procedures::identify_checked(session, check_identity)?;
     with_bridged_read_session(session, BRIDGE_SETTLE, |session| {
         let original = read_active(session)?;
         let mut backup = BackupFolder::create(backup_root, backup_name)?;
         backup.file(BACKUP_FILE, &original.backup_bytes())?;
         backup.record(format!(
-            "Variax 300/600 {}: six global string levels read from RAM (0x57).",
+            "Variax {}: six global string levels read from RAM (0x57).",
             identity.identity.version_text()
         ));
         backup.set_restore_note("This is a RAM snapshot. Restore its six exact words using the approved RAM path. Flash persistence requires a separate owner procedure.");
         let backup = backup.finish(true)?;
         session.note(format!(
-            "Saved Variax string-level RAM backup to {}.",
-            backup.display()
+            "Saved Variax string-level RAM backup in {backup_name}."
         ));
         let mut edit = Edit {
             session,

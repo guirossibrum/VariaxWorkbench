@@ -46,7 +46,7 @@ impl Fixture {
     }
 
     fn stop_after(&mut self, step: StepId, legacy: bool) {
-        for id in order(legacy)
+        for id in order(legacy, false)
             .into_iter()
             .skip_while(|id| *id != step)
             .skip(1)
@@ -66,12 +66,22 @@ impl Fixture {
             // checksums from the machine-readable list.
             run.catalogue_version = "1.5";
             run.git_commit = Some(LEGACY_BUILD);
+            let legacy_order = order(true, true);
+            run.steps.retain(|record| legacy_order.contains(&record.id));
             run.steps
-                .sort_by_key(|record| order(true).iter().position(|id| *id == record.id));
+                .sort_by_key(|record| legacy_order.iter().position(|id| *id == record.id));
             for step in &mut run.steps {
                 step.checksums
                     .retain(|(label, _)| !label.ends_with(" manifest"));
             }
+        }
+        if run.catalogue_version != CATALOGUE_VERSION {
+            run.steps.retain(|record| {
+                !matches!(
+                    record.id,
+                    catalogue::STRING_VOLUME_PREVIEW | catalogue::BANK_NAME_STORE
+                )
+            });
         }
         self.sink.update(&run).unwrap();
         let name = self.sink.path.file_name().unwrap().to_str().unwrap();

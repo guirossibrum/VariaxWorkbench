@@ -203,7 +203,7 @@ fn policy_and_identity_refuse_before_level_messages() {
     ] {
         let mut session = Session::new(Fake::from_bytes(path, vec![]), policy, &mut log);
         assert!(read_on(&mut session).is_err());
-        assert!(edit_on(&mut session, tmp.path(), "levels", |_| Ok(())).is_err());
+        assert!(with_temporary_edit(&mut session, tmp.path(), "levels", |_| Ok(())).is_err());
     }
     let mut wrong = VARIAX_600;
     wrong[12..16].copy_from_slice(b"0307");
@@ -214,7 +214,7 @@ fn policy_and_identity_refuse_before_level_messages() {
         &mut log,
     );
     assert!(
-        edit_on(&mut session, tmp.path(), "levels", |_| Ok(()))
+        with_temporary_edit(&mut session, tmp.path(), "levels", |_| Ok(()))
             .unwrap_err()
             .contains("3.10")
     );

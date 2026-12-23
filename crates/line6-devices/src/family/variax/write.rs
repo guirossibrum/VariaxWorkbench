@@ -883,13 +883,20 @@ pub fn read_editor_bank_name<L: Link>(
     session: &mut Session<L>,
     bank: u8,
 ) -> Result<String, String> {
+    Ok(read_editor_bank_name_reply(session, bank)?.name)
+}
+
+fn read_editor_bank_name_reply<L: Link>(
+    session: &mut Session<L>,
+    bank: u8,
+) -> Result<super::BankName, String> {
     if !session.allows(Operation::VariaxBankNameRead) {
         return Err("Reading the Variax bank name requires VariaxBankNameRead.".into());
     }
     let location = Preset::new(bank, 0).ok_or("Invalid Variax bank.")?;
     WriteRequest(Operation::VariaxPresetSwitch, Message::SelectBank(location)).send(session)?;
     session.link.pause(BANK_SELECT_SETTLE);
-    Ok(read_current_bank_name(session)?.name)
+    read_current_bank_name(session)
 }
 
 /// Workbench 1.75 L6VariaxPatchManager.SendBankName inside an open patch block.
@@ -904,6 +911,40 @@ pub fn store_editor_bank_name<L: Link>(
     let location = Preset::new(bank, 0).ok_or("Invalid Variax bank.")?;
     let bytes = name_field(name, 0)?;
     send_bank_name(session, location, &bytes)
+}
+
+/// Verify and rewrite the bank's exact saved field inside a diagnostic patch block.
+pub fn store_own_editor_bank_name<L: Link>(
+    session: &mut Session<L>,
+    bank: u8,
+    backup_reply: &[u8],
+    stopping: impl FnOnce() -> bool,
+    before_store: impl FnOnce(),
+) -> Result<(), String> {
+    if let Some(reason) = bank_name_store_refusal() {
+        return Err(reason.into());
+    }
+    let saved = super::BankName::from_reply(backup_reply.to_vec())?;
+    let field = 7..7 + NAME_SIZE;
+    let expected: [u8; NAME_SIZE] = saved.reply[field.clone()]
+        .try_into()
+        .expect("validated field");
+    if read_editor_bank_name_reply(session, bank)?.reply[field.clone()] != expected {
+        return Err("The current bank name differs from the backup. Nothing was saved.".into());
+    }
+    let location = Preset::new(bank, 0).ok_or("Invalid Variax bank.")?;
+    WriteRequest(G7, Message::SelectBank(location)).send(session)?;
+    session.link.pause(BANK_SELECT_SETTLE);
+    if stopping() {
+        return Err("Cancelled before sending the bank name.".into());
+    }
+    before_store();
+    WriteRequest(G7, Message::BankName(&expected)).send(session)?;
+    session.link.pause(BANK_WRITE_SETTLE);
+    if read_current_bank_name(session)?.reply[field] != expected {
+        return Err("Bank-name read-back differs from the original backup.".into());
+    }
+    Ok(())
 }
 
 fn send_bank_name<L: Link>(

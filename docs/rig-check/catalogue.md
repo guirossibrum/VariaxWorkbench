@@ -1,6 +1,6 @@
 # Rig Check test catalogue
 
-**Catalogue version: 1.7 (2026-12-09).** Every report quotes this version.
+**Catalogue version: 1.8 (2026-12-23).** Every report quotes this version.
 Epic [#243](https://github.com/guirossibrum/VariaxWorkbench/issues/243) ·
 catalogue [#244](https://github.com/guirossibrum/VariaxWorkbench/issues/244).
 
@@ -193,10 +193,12 @@ or historical run as a community hardware result.
 | 4.6 | PODxt Live: send the playing tone's own bytes | 2.5, 2.6 | G6 | Live | [#222](https://github.com/guirossibrum/VariaxWorkbench/issues/222) tone-send sequence, Mac continuation | STOP |
 | 4.7 | PODxt Live: recall another channel and return | 2.5, 2.6 | G6 | Live | [#246](https://github.com/guirossibrum/VariaxWorkbench/issues/246) shared recall procedure, Mac continuation | STOP |
 | 4.8 | PODxt Live: tuner on, read, then off | 2.6 | G3 | Live | [#246](https://github.com/guirossibrum/VariaxWorkbench/issues/246) shared tuner procedure, Mac continuation | STOP |
+| 4.9 | Variax: preview and restore String Volume | 3.1, 2.1 | G1, G2, G3, G5, G6 | Live | [#684](https://github.com/guirossibrum/VariaxWorkbench/issues/684) exact RAM backup and restore | STOP |
 | 5.1 | Variax: save a preset's own bytes back to its slot | 3.4, 4.2, 2.1 | G7 | Save | [#177](https://github.com/guirossibrum/VariaxWorkbench/issues/177), [#238](https://github.com/guirossibrum/VariaxWorkbench/issues/238) 4c, [store card](../test-cards/reso5-store-test-card.md) | STOP |
 | 5.2 | PODxt Live: save a channel's own bytes back to it | 2.5, 4.1 | G7 | Save | [#222](https://github.com/guirossibrum/VariaxWorkbench/issues/222) standalone stage B pending, [store card](../test-cards/podxt-store-test-card.md), Mac continuation passed | STOP |
 | 5.3 | Variax: save a temporary output trim and restore it | 5.1, 4.4, 2.1 | G7 | Save | [#238](https://github.com/guirossibrum/VariaxWorkbench/issues/238) 4b/4c | STOP |
 | 5.4 | Variax: Sync two presets' own bytes | 5.1, 3.4, 2.1 | G7 | Save | [#205](https://github.com/guirossibrum/VariaxWorkbench/issues/205) editor Sync, Mac diagnostic pass | STOP |
+| 5.5 | Variax: save the bank's own name | 3.4, 2.1 | G1, G2, G3, G5, G7 | Save | [#684](https://github.com/guirossibrum/VariaxWorkbench/issues/684) verified bank-name backup and read-back | STOP |
 | 6.1 | VDI cable unplug and replug noticed | 3.1, 2.1 | G2 | Live | [#235](https://github.com/guirossibrum/VariaxWorkbench/issues/235) Linux reattachment, Mac continuation for guided VDI | STOP |
 | 6.2 | Rig back to its starting state and connections released | – | G1, G3, G6 | Read (switches back if needed) | [#239](https://github.com/guirossibrum/VariaxWorkbench/issues/239) Linux driver release, [#238](https://github.com/guirossibrum/VariaxWorkbench/issues/238) return, Mac continuation | STOP |
 | 7.1 | Turn the Variax selector to a named preset | 3.4, 2.1 | G3 | Live | [#202](https://github.com/guirossibrum/VariaxWorkbench/issues/202) Follow, [#238](https://github.com/guirossibrum/VariaxWorkbench/issues/238) | STOP |
@@ -212,7 +214,9 @@ or historical run as a community hardware result.
 
 **Run order.** Computer, identity, reads and guided checks come first.
 Step 2.1 precedes the guitar interface check and every Variax step. These
-are followed by live steps 4.1–4.8, saves 5.1–5.4, then the closing guard 6.2.
+are followed by live steps 4.1–4.8, saves 5.1–5.4, String Volume preview
+and RAM restore (4.9), the bank-name save (5.5), and the closing guard (6.2).
+See the [switch inventory](../switch-state.md) for step availability.
 The conditional evidence branch 3.7 can end the normal sequence after 3.1.
 Every applicable earlier step must pass before a save is offered. A failure
 also closes any remaining live edits. See [coverage](coverage.md).
