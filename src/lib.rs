@@ -195,6 +195,8 @@ pub mod session_log;
 mod shared;
 pub mod windows_driver_setup;
 pub mod windows_driver_status;
+#[cfg(any(all(windows, feature = "gui"), all(test, feature = "gui")))]
+pub mod windows_startup;
 pub use shared::history::{History, HistoryAction};
 pub use shared::session_patch;
 pub mod shell_inspection;

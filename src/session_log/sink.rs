@@ -339,9 +339,13 @@ impl SessionLog {
     }
 
     pub fn gui_startup_failed(&self) {
+        self.record_gui_startup_failure(Endpoint::Workbench);
+    }
+
+    pub fn record_gui_startup_failure(&self, endpoint: Endpoint) {
         self.record(
             Severity::Critical,
-            Endpoint::Workbench,
+            endpoint,
             None,
             None,
             Event::GuiStartupFailed,

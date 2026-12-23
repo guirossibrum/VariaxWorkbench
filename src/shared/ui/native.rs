@@ -65,7 +65,12 @@ fn native_options(
     wayland: bool,
 ) -> eframe::NativeOptions {
     eframe::NativeOptions {
+        #[cfg(not(windows))]
         renderer: eframe::Renderer::Glow,
+        #[cfg(windows)]
+        renderer: eframe::Renderer::Wgpu,
+        #[cfg(windows)]
+        wgpu_options: windows_wgpu_options(),
         // Glow swaps on the event-loop thread. A Wayland workspace can stop sending
         // frame callbacks while that thread still needs to dispatch compositor pings.
         // Keep egui's input, worker and timer-driven repaints with swap interval zero.
@@ -83,6 +88,22 @@ fn native_options(
             })),
             _ => None,
         },
+        ..Default::default()
+    }
+}
+
+#[cfg(windows)]
+fn windows_wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
+    eframe::egui_wgpu::WgpuConfiguration {
+        wgpu_setup: eframe::egui_wgpu::WgpuSetupCreateNew {
+            // DXGI also enumerates WARP when a hardware adapter is unavailable.
+            instance_descriptor: wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::DX12,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+        .into(),
         ..Default::default()
     }
 }

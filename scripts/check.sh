@@ -19,8 +19,8 @@ esac
 mode=${1:-}; shift || true
 case "$mode" in
     quick) (( $# > 0 )) || { echo 'quick requires at least one test filter' >&2; exit 2; } ;;
-    full) (( $# == 0 )) || { echo 'full takes no arguments' >&2; exit 2; } ;;
-    *) echo 'Usage: scripts/check.sh quick TEST_FILTER... | full' >&2; exit 2 ;;
+    full|windows) (( $# == 0 )) || { echo "$mode takes no arguments" >&2; exit 2; } ;;
+    *) echo 'Usage: scripts/check.sh quick TEST_FILTER... | full | windows' >&2; exit 2 ;;
 esac
 log=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/variax-check.XXXXXXXX")
 trap 'rm -f -- "$log"' EXIT
@@ -40,6 +40,14 @@ cd "$repo"
 step fmt cargo fmt --all -- --check
 if [[ $mode == quick ]]; then
     for filter in "$@"; do step "test $filter" cargo test --offline --all-features "$filter"; done
+    exit
+fi
+if [[ $mode == windows ]]; then
+    export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
+    export RUSTFLAGS='-C target-feature=+crt-static'
+    target=(--offline --locked --target x86_64-pc-windows-gnu --no-default-features --features gui,portable-math)
+    step windows-clippy cargo clippy "${target[@]}" --all-targets -- -D warnings
+    step windows-build cargo build "${target[@]}" --release --bin variax-workbench-gui --bin rig-check --bin variax-workbench
     exit
 fi
 step clippy cargo clippy --offline --all-features --all-targets -- -D warnings
