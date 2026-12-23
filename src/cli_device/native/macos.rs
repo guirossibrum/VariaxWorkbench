@@ -48,6 +48,40 @@ pub(super) fn open_link<T>(
     checked_link(link, trace, read, |mut link| link.finish())
 }
 
+pub(super) fn open_variax_editor_link<T>(
+    rig: &DeviceLock,
+    location: &Location,
+    trace: &Trace,
+    stopping: impl Fn() -> bool,
+    run: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    use crate::hardware_gates::{Gate, run_if_unlocked};
+    use line6_devices::transport::usb::variax_editor;
+    let link = run_if_unlocked(Gate::OsDiscovery, || {
+        run_if_unlocked(Gate::IdentityRequest, || {
+            Ok(variax_editor::open_checked(
+                rig,
+                &location.path,
+                location.address,
+                Some(location.registry_id),
+                || check_stop(&stopping),
+            ))
+        })
+    })
+    .map_err(|error| open_failure(error, stopping()))?
+    .map_err(|error| {
+        if error.cleanup_uncertain {
+            Failure {
+                state: super::super::State::CleanupFailed,
+                detail: error.message,
+            }
+        } else {
+            open_failure(error.message, stopping())
+        }
+    })?;
+    checked_link(link, trace, run, |mut link| link.finish())
+}
+
 /// Run the shared retained Live session on the exact macOS interrupt route.
 pub(super) fn with_podxt_live<T>(
     rig: &std::sync::Arc<DeviceLock>,

@@ -262,15 +262,17 @@ fn transaction_with_post<L: Link, T, E: From<String> + std::fmt::Display>(
     post: impl FnOnce(&mut Session<L>) -> Result<(), E>,
 ) -> Result<T, E> {
     if session.link.path() != Path::VariaxViaPodxt || !session.allows(operation) {
-        return Err(format!(
-            "Variax transaction requires the PODxt Live bridge and {operation:?}."
-        )
-        .into());
+        return Err(
+            format!("Variax transaction requires a guitar USB link and {operation:?}.").into(),
+        );
     }
     let send = |session: &mut Session<L>, message| WriteRequest(operation, message).send(session);
+    let owns_bridge = owns_connection && !session.link.route_class().is_variax_usb_interface();
     let result = (|| {
-        if owns_connection {
+        if owns_bridge {
             send(session, Message::Bridge(true))?;
+        }
+        if owns_connection {
             send(session, Message::Session(true))?;
             session.link.pause(SESSION_SETTLE);
         }
@@ -293,12 +295,11 @@ fn transaction_with_post<L: Link, T, E: From<String> + std::fmt::Display>(
         }
         Ok(value)
     });
-    if owns_connection {
-        for message in [Message::Session(false), Message::Bridge(false)] {
-            if let Err(error) = send(session, message) {
-                cleanup.push(format!("{message:?}: {error}"));
-            }
-        }
+    if owns_connection && let Err(error) = send(session, Message::Session(false)) {
+        cleanup.push(format!("Session(false): {error}"));
+    }
+    if owns_bridge && let Err(error) = send(session, Message::Bridge(false)) {
+        cleanup.push(format!("Bridge(false): {error}"));
     }
     if cleanup.is_empty() {
         return result;

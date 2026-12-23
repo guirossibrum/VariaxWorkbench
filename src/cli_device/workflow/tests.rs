@@ -1041,7 +1041,6 @@ pub(super) const VARIAX_500_ROUTES: [RouteClass; 5] = [
     RouteClass::WindowsVariaxUsbInterface,
 ];
 
-#[cfg(feature = "usb")]
 pub(super) fn variax_route_fixture(route: RouteClass) -> Vec<Bridge> {
     let mut bridges = fixture();
     let standalone = route.is_variax_usb_interface();
