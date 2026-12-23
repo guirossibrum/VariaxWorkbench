@@ -97,7 +97,8 @@ Earlier captures from floating windows using test presets with device discovery 
   saved PODxt slots. PODxt stores and Locker Sync, Variax session live editing,
   and Variax Write and Sync share the desktop's switches. On macOS, Variax Write,
   Sync, Read unmodified and Revert support PODxt Live VDI and the standalone
-  Variax USB Interface. Hardware verification is pending.
+  Variax USB Interface. On Windows, those commands support the standalone
+  interface through WinUSB. Hardware verification is pending.
   [Device reads](docs/cli-coverage.md#device-reads) ·
   [Live edits](docs/cli-coverage.md#live-edits) ·
   [Device stores and Variax library actions](docs/cli-coverage.md#stores) ·

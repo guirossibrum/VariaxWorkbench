@@ -316,7 +316,7 @@ pub(super) struct ResultRow {
 
 pub fn print_help() -> Result<(), CommandError> {
     outputln!(
-        "{CONSENT}\nOn macOS, use a PODxt Live VDI connection or a standalone Variax USB Interface.\nUse --slot BANK SLOT with zero-based indices (bank 0–11, slot 0–4). Use --bank BANK to select a bank name independently. Repeat either flag to select several rows. Use --unit ID from 'device list' when several guitars match. Ctrl+C stops remaining work and releases the route."
+        "{CONSENT}\nOn macOS, use a PODxt Live VDI connection or a standalone Variax USB Interface. On Windows, the standalone interface uses WinUSB.\nUse --slot BANK SLOT with zero-based indices (bank 0–11, slot 0–4). Use --bank BANK to select a bank name independently. Repeat either flag to select several rows. Use --unit ID from 'device list' when several guitars match. Ctrl+C stops remaining work and releases the route."
     )?;
     Ok(())
 }

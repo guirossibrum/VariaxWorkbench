@@ -216,14 +216,6 @@ pub(super) trait Backend {
         self.with_link(lease, location, ProductProfile::Variax600, trace, read)
     }
 
-    #[cfg(all(
-        feature = "usb",
-        any(target_os = "linux", target_os = "macos", target_os = "windows")
-    ))]
-    fn variax_library_writes_unavailable(&self, _location: &Location) -> bool {
-        false
-    }
-
     fn with_podxt_workbench_link<T>(
         &self,
         lease: &Self::Lease,
@@ -732,14 +724,6 @@ pub(super) fn run<B: Backend>(
             });
             let outcome = match result {
                 Ok(()) => {
-                    #[cfg(all(
-                        feature = "usb",
-                        any(target_os = "linux", target_os = "macos", target_os = "windows")
-                    ))]
-                    let variax_library_writes_unavailable =
-                        bridge.location.as_ref().is_some_and(|location| {
-                            backend.variax_library_writes_unavailable(location)
-                        });
                     row.state = State::Verified;
                     row.operations.push("device status");
                     if cfg!(feature = "usb") && !is_locked(Gate::CurrentSettingsRead) {
@@ -764,7 +748,7 @@ pub(super) fn run<B: Backend>(
                         feature = "usb",
                         any(target_os = "linux", target_os = "macos", target_os = "windows")
                     ))]
-                    if !is_pod && !read_only_profile.get() && !variax_library_writes_unavailable {
+                    if !is_pod && !read_only_profile.get() {
                         use crate::variax_device_sync::Action as SyncAction;
                         for (action, commands) in [
                             (
