@@ -25,6 +25,10 @@ cargo build --offline --locked --release --no-default-features --features "$feat
     --bin variax-workbench-gui --bin variax-workbench
 install -m 755 "$CARGO_TARGET_DIR/release/variax-workbench-gui" "$output/"
 install -m 755 "$CARGO_TARGET_DIR/release/variax-workbench" "$output/"
+if [[ "$profile" == owner-usb ]]; then
+    install -m 755 scripts/owner-checks.sh "$output/"
+    install -m 644 docs/switch-state.md "$output/"
+fi
 mkdir -p "$output/assets/ui"
 cp -R assets/ui/{shell,pod-farm,SOURCES.md} "$output/assets/ui/"
 printf 'Commit %s\nProfile %s (%s)\n%s\nTarget %s\n' \

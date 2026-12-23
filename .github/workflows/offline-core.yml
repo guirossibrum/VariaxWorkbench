@@ -39,6 +39,7 @@ on:
       - "scripts/x87_instruction_reference.c"
       - "scripts/coefficient_oracle.py"
       - "packaging/**"
+      - "scripts/owner-checks.sh"
       - "scripts/package_linux.py"
       - "scripts/test_linux_package.py"
       - "scripts/verify_linux_package.py"
@@ -67,6 +68,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Owner guide offline smoke check
+        run: |
+          bash -n scripts/owner-checks.sh
+          bash scripts/owner-checks.sh --help
+          bash scripts/owner-checks.sh --dry-run > "$RUNNER_TEMP/owner-check-plan.txt"
+          grep -F 'planned | #399 #435' "$RUNNER_TEMP/owner-check-plan.txt"
       - name: Coefficient math boundary
         run: python scripts/check_coefficient_math.py
       - name: Synthetic research setup guards

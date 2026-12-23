@@ -108,6 +108,10 @@ make_app() {
     make_icon "$here/$icon" "$app/Contents/Resources/AppIcon.icns"
     if [[ "$binary" == variax-workbench-gui ]]; then
         python3 "$here/package.py" artwork "$app"
+        if [[ "$profile" == owner-usb ]]; then
+            install -m 755 scripts/owner-checks.sh "$app/Contents/Resources/"
+            install -m 644 docs/switch-state.md "$app/Contents/Resources/"
+        fi
         codesign --sign - --force "$app/Contents/MacOS/variax-workbench"
     fi
     python3 "$here/package.py" plist "$app/Contents/Info.plist" "$name" "$binary" "$identifier" "$version"
@@ -149,6 +153,12 @@ hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$image"
 mounted=yes
 [[ "$(readlink "$mount/Applications")" == /Applications ]]
 cmp "$here/How to open.txt" "$mount/How to open.txt"
+if [[ "$profile" == owner-usb ]]; then
+    owner_resources="$mount/Variax Workbench.app/Contents/Resources"
+    test -x "$owner_resources/owner-checks.sh"
+    cmp scripts/owner-checks.sh "$owner_resources/owner-checks.sh"
+    cmp docs/switch-state.md "$owner_resources/switch-state.md"
+fi
 cmp "$here/background.png" "$mount/.background.png"
 [[ -s "$mount/.DS_Store" ]]
 codesign --verify --deep --strict "$mount/Variax Workbench.app"
