@@ -117,10 +117,17 @@ pub fn check_identity(identity: &Identity) -> Result<(), String> {
 /// Verify the guitar on this link. Retry an orphan tail immediately or a
 /// wholly silent exchange after two seconds, at most once in either case.
 pub fn identify<L: Link>(session: &mut Session<L>) -> Result<Identified, String> {
+    identify_checked(session, check_identity)
+}
+
+pub fn identify_checked<L: Link>(
+    session: &mut Session<L>,
+    check: impl FnOnce(&Identity) -> Result<(), String>,
+) -> Result<Identified, String> {
     let device = identify_reported(session)?;
     Trace::Preflight.event().result(
         session,
-        check_identity(&device.identity),
+        check(&device.identity),
         Reason::UnsupportedIdentity,
     )?;
     Ok(device)

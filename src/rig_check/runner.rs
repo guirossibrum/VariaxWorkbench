@@ -1007,6 +1007,13 @@ impl<'a> Runner<'a> {
                     && self.data.variax_verified == Some(false)
                     && let Some(identity) = &self.data.variax_identity
                 {
+                    if line6_devices::family::variax::procedures::is_variax_500_read_only_identity(
+                        identity,
+                    ) && let Err(reason) =
+                        super::procedures::check_variax_identity(identity, self.run.mode)
+                    {
+                        return Some(Outcome::NotAuthorized(reason));
+                    }
                     return Some(Outcome::SkippedNotApplicable(format!(
                         "Not applicable: Variax firmware {} isn't the tested version",
                         identity.version_text()

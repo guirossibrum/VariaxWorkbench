@@ -503,8 +503,9 @@ pub fn knobs(ctx: &mut Ctx<'_>) -> Result<(), String> {
         "volume (CC 7) and tone (CC 79) sweeps",
         &[UserAction::SweepVariaxKnobs],
         |ctx| {
+            let check_identity = super::procedures::variax_identity_check(ctx);
             with_variax(ctx, VARIAX_LISTEN, |session, _| {
-                variax::procedures::identify(session)
+                variax::procedures::identify_checked(session, check_identity)
             })?;
             Ok(None)
         },

@@ -32,8 +32,9 @@ pub const VARIAX_LIVE: &[Operation] = &[
 fn audition(ctx: &mut Ctx<'_>, words: &Program, label: &str) -> Result<Program, String> {
     let name = program_name(words);
     let bytes = packed(words);
+    let check_identity = super::procedures::variax_identity_check(ctx);
     let read = with_variax_progress(ctx, VARIAX_LIVE, |session, stopping, progress| {
-        shared_variax::identify(session)?;
+        shared_variax::identify_checked(session, check_identity)?;
         let program = write::Program::new(&name, &bytes)?;
         shared_variax::send_buffer(session, BufferEdit::Full(&program), stopping)?;
         variax_full_read(session, stopping, progress, label)
@@ -380,13 +381,21 @@ pub(super) fn edit_images(
 
     let models = super::engine_check::model_library(ctx.data.engine_folder.as_deref())
         .map_err(|error| format!("{NOT_APPLICABLE}{MODEL_DATA_NEEDED}. {error}"))?;
-    render_edits(&models, original, edit)
+    let product = ctx
+        .data
+        .variax_identity
+        .as_ref()
+        .map_or(0x0007_0004, |identity| {
+            (u32::from(identity.family) << 16) | u32::from(identity.member)
+        });
+    render_edits(&models, original, edit, product)
 }
 
 fn render_edits(
     models: &crate::host::ModelLibrary,
     original: &Program,
     edit: AuditionEdit,
+    product: u32,
 ) -> Result<(shared_variax::Image, Option<shared_variax::Image>), String> {
     use crate::{
         PresetMetadata, edit as field,
@@ -400,7 +409,7 @@ fn render_edits(
             .try_into()
             .expect("settings size"),
     )?;
-    let mut preset = PresetFile::from_metadata(&metadata, 0x0007_0004, 0x0310_0000)?;
+    let mut preset = PresetFile::from_metadata(&metadata, product, 0x0310_0000)?;
     let render = |preset: &PresetFile, muted| -> Result<shared_variax::Image, String> {
         let parameters = HostParameters::from_preset(preset)?;
         let settings = parameters.map(HostOptions {
@@ -518,8 +527,9 @@ fn variant(ctx: &mut Ctx<'_>, edit: AuditionEdit, question: &str) -> Result<(), 
     let mut attempted = false;
     let mut preflight = None;
     let mut comparison = None;
+    let check_identity = super::procedures::variax_identity_check(ctx);
     let mut sent = with_variax_progress(ctx, VARIAX_LIVE, |session, stopping, progress| {
-        shared_variax::identify(session)?;
+        shared_variax::identify_checked(session, check_identity)?;
         let baseline =
             variax_full_read(session, stopping, progress, "Checking the starting program")?.words;
         preflight = Some(baseline);
@@ -822,11 +832,13 @@ mod tests {
         let models = crate::rig_check::engine_check::model_library(Some(&root)).unwrap();
         let bundled = crate::rig_check::engine_check::model_library(None).unwrap();
         for edit in [super::AuditionEdit::Trim, super::AuditionEdit::Tuning] {
-            let (next, muted) = super::render_edits(&models, &words, edit).unwrap();
-            assert_eq!(
-                super::render_edits(&bundled, &words, edit).unwrap(),
-                (next, muted),
-            );
+            let (next, muted) = super::render_edits(&models, &words, edit, 0x0007_0004).unwrap();
+            for product in [0x0007_0004, 0x0007_0000] {
+                assert_eq!(
+                    super::render_edits(&bundled, &words, edit, product).unwrap(),
+                    (next, muted),
+                );
+            }
             write::Program::new(&name, &next).unwrap();
             if let Some(muted) = muted {
                 assert_ne!(next, muted);

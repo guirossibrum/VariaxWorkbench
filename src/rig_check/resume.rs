@@ -723,7 +723,7 @@ fn check_guitar_identity(ctx: &mut Ctx<'_>) -> Result<(), String> {
     let current = procedures::with_variax(ctx, procedures::VARIAX_IDENTITY, |session, _| {
         variax::identify_reported(session)
     })?;
-    variax::check_identity(&current.identity)?;
+    procedures::check_variax_identity(&current.identity, ctx.mode)?;
     if Some(&current.identity) != ctx.data.variax_identity.as_ref() {
         return Err("The current Variax identity differs from the report.".into());
     }
@@ -1305,7 +1305,7 @@ pub fn open(path: &Path) -> Result<Plan, String> {
     }
     if run.step(GUITAR_ID).outcome.passed() && retain_pass(GUITAR_ID) {
         let identity = identity_from_record(run.step(GUITAR_ID))?;
-        variax::check_identity(&identity)?;
+        procedures::check_variax_identity(&identity, mode)?;
         plan.restored.variax_identity = Some(identity);
         plan.restored.variax_verified = Some(true);
     }

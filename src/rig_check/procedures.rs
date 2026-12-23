@@ -13,6 +13,7 @@ use super::runner::{Ctx, Progress};
 use line6_devices::family::podxt::{self, EditBuffer, Location};
 use line6_devices::family::variax::{Preset, procedures as variax};
 use line6_devices::gate::{GatePolicy, Operation};
+use line6_devices::identity::Identity;
 use line6_devices::midi::{Assembler, Event};
 use line6_devices::session::{Link, Log, POLL, Session};
 use std::cell::RefCell;
@@ -182,6 +183,34 @@ pub fn podxt_read_stored<L: Link>(
             location.label()
         )
     })
+}
+
+pub(super) fn check_variax_identity(identity: &Identity, mode: Mode) -> Result<(), String> {
+    if !variax::is_variax_500_read_only_identity(identity) {
+        return variax::check_identity(identity);
+    }
+    // Practice uses only the simulated port. Real runs always honor the switch.
+    if mode == Mode::Real && approvals::VARIAX_500_RIG_CHECK_LOCKED {
+        return Err("Variax 500/700 Rig Check device steps are unavailable in this build.".into());
+    }
+    Ok(())
+}
+
+/// Bind a new identity exchange to its starting family and firmware before
+/// any edit, store or recovery traffic. Without a starting identity keep the
+/// original 300/600 requirement.
+pub(super) fn variax_identity_check(
+    ctx: &Ctx<'_>,
+) -> impl Fn(&Identity) -> Result<(), String> + use<> {
+    let expected = ctx.data.variax_identity.clone();
+    let mode = ctx.mode;
+    move |identity| match &expected {
+        Some(expected) if expected != identity => {
+            Err("The Variax identity changed since step 3.1. Start a new run.".into())
+        }
+        Some(_) => check_variax_identity(identity, mode),
+        None => variax::check_identity(identity),
+    }
 }
 
 /// Run `body` on a gated session over the guitar interface.

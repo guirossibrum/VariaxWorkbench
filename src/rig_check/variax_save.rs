@@ -69,8 +69,9 @@ fn store_progress(progress: &dyn Fn(Progress), wait: StoreWait<'_>) {
 }
 
 fn check_save_identity(ctx: &mut Ctx<'_>) -> Result<(), String> {
+    let check_identity = super::procedures::variax_identity_check(ctx);
     let identity = with_variax_progress(ctx, VARIAX_IDENTITY, |session, stopping, _| {
-        shared_variax::identify_for_save_preflight(session, stopping)
+        shared_variax::identify_for_save_preflight(session, stopping, check_identity)
     });
     let identity = match identity {
         Err(reason)
@@ -100,8 +101,9 @@ fn check_save_identity(ctx: &mut Ctx<'_>) -> Result<(), String> {
     for line in cleanup {
         ctx.rec.note(line);
     }
+    let check_identity = super::procedures::variax_identity_check(ctx);
     let retry = with_variax_progress(ctx, VARIAX_IDENTITY, |session, stopping, _| {
-        shared_variax::identify_after_save_preflight_reopen(session, stopping)
+        shared_variax::identify_after_save_preflight_reopen(session, stopping, check_identity)
     });
     diagnostics::result(Procedure::SaveReopen, &retry);
     if retry
@@ -216,8 +218,9 @@ pub fn save_own_bytes(ctx: &mut Ctx<'_>) -> Result<(), String> {
     let program = write::Program::new(&name, &bytes)?;
     // Recheck after the typed notice. The one reclaim budget belongs only to
     // the earlier read-only preflight.
+    let check_identity = super::procedures::variax_identity_check(ctx);
     with_variax_progress(ctx, VARIAX_IDENTITY, |session, stopping, _| {
-        match shared_variax::identify_for_save_preflight(session, stopping)? {
+        match shared_variax::identify_for_save_preflight(session, stopping, check_identity)? {
             SaveIdentity::Verified => Ok(()),
             SaveIdentity::SilenceThenOrphan => {
                 Err("Could not verify Variax identity after the save confirmation.".into())
@@ -464,8 +467,9 @@ fn saved_program(ctx: &Ctx<'_>, preset: Preset) -> Result<Program, String> {
 }
 
 fn preflight(ctx: &mut Ctx<'_>, preset: Preset, expected: &Program) -> Result<(), String> {
+    let check_identity = super::procedures::variax_identity_check(ctx);
     let actual = with_variax_progress(ctx, VARIAX_SAVE, |session, stopping, progress| {
-        shared_variax::identify(session)?;
+        shared_variax::identify_checked(session, check_identity)?;
         variax_read_preset(
             session,
             preset,
@@ -548,8 +552,9 @@ fn save_image(
     let program = write::Program::new(name, bytes)?;
     let mut stored = [0; super::practice::PROGRAM_WORDS];
     let mut replies = 0;
+    let check_identity = super::procedures::variax_identity_check(ctx);
     let outcome = with_variax_progress(ctx, VARIAX_SAVE, |session, stopping, progress| {
-        shared_variax::identify(session)?;
+        shared_variax::identify_checked(session, check_identity)?;
         progress(Progress::action(format!(
             "Sending {} to the guitar",
             preset_label(target)
