@@ -85,7 +85,7 @@ that need an offer. **Back up** creates a dated folder for each selected
 family in `Documents/Rig Check/backup/`. Use **Back up to another folder…**
 to choose a different parent. Device Check uses the same default and lets
 you choose another folder. Its report picker starts in
-`Documents/Rig Check/report/device-check/`.
+`Documents/Variax Workbench/report/device-check/`.
 
 If the backup is deleted or no longer verifies, the family is offered again
 on a later launch. A backup outside the default folder counts if Workbench

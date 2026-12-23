@@ -687,7 +687,7 @@ quit --discard --confirm
     assert_eq!(path.join("recovery").read_dir().unwrap().count(), 0);
     if DEFAULT_LEVEL == Severity::Trace {
         let logs: String = path
-            .join("app-data/test-home/Documents/Rig Check/log")
+            .join("app-data/test-home/Documents/Variax Workbench/log")
             .read_dir()
             .unwrap()
             .map(Result::unwrap)

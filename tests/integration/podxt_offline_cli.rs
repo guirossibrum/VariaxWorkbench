@@ -877,7 +877,7 @@ fn explicit_live_conversion_logs_redacted_file_action_and_outcome() {
     .unwrap();
     success(run());
     refusal(run(), "Private-output.l6t");
-    let logs = temp.path().join("test-home/Documents/Rig Check/log");
+    let logs = temp.path().join("test-home/Documents/Variax Workbench/log");
     let log: String = fs::read_dir(logs)
         .unwrap()
         .map(Result::unwrap)

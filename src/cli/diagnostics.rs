@@ -123,19 +123,27 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
                 outputln!("{}", folder.display())?;
             } else {
                 let mut files = listed_logs(&folder)?;
-                if root.is_none()
-                    && let Some(legacy) = session_log::default_data_root()
-                        .as_deref()
-                        .map(session_log::legacy_log_folder)
-                    && legacy != folder
-                {
-                    files.extend(listed_logs(&legacy)?);
+                if root.is_none() {
+                    for previous in [
+                        output_paths::previous_documents_log(),
+                        session_log::default_data_root()
+                            .as_deref()
+                            .map(session_log::legacy_log_folder),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    {
+                        if previous != folder {
+                            files.extend(listed_logs(&previous)?);
+                        }
+                    }
                 }
                 files.sort_by(|left, right| {
                     left.file_name()
                         .cmp(&right.file_name())
                         .then(left.cmp(right))
                 });
+                files.dedup();
                 for file in files {
                     outputln!("{}", file.display())?;
                 }

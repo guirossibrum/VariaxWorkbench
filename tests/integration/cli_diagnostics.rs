@@ -101,7 +101,7 @@ fn reports_version_build_and_registry_help_in_core_and_gui_profiles() {
 #[test]
 fn resolves_the_log_folder_and_lists_only_generated_session_files() {
     let data = tempfile::tempdir().unwrap();
-    let folder = data.path().join("test-home/Documents/Rig Check/log");
+    let folder = data.path().join("test-home/Documents/Variax Workbench/log");
     let output = success(&mut diagnostics(data.path(), "status"));
     assert!(output.contains("Session logging is inactive."));
     assert!(output.contains(&format!(
@@ -132,6 +132,27 @@ fn resolves_the_log_folder_and_lists_only_generated_session_files() {
         old_path.to_str().unwrap()
     );
     assert!(!folder.exists());
+
+    let previous = data.path().join("test-home/Documents/Rig Check/log");
+    let (previous_log, guard) = writer(&previous, Severity::Trace);
+    drop(guard);
+    let (current_log, guard) = writer(&folder, Severity::Trace);
+    drop(guard);
+    let mut expected = [
+        old_path,
+        previous_log.status().path.unwrap(),
+        current_log.status().path.unwrap(),
+    ];
+    expected.sort_by(|left, right| {
+        left.file_name()
+            .cmp(&right.file_name())
+            .then(left.cmp(right))
+    });
+    let output = success(&mut diagnostics(data.path(), "logs"));
+    assert_eq!(
+        output.lines().map(Path::new).collect::<Vec<_>>(),
+        expected.each_ref().map(|path| path.as_path())
+    );
 
     let explicit = data.path().join("explicit");
     let folder = explicit.join("logs");

@@ -86,7 +86,7 @@ fn spawned_cli_resolves_and_writes_logs_inside_the_fixture() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    let folder = root.join("test-home/Documents/Rig Check/log");
+    let folder = root.join("test-home/Documents/Variax Workbench/log");
     let reported = std::str::from_utf8(&output.stdout).unwrap().trim_end();
     assert_eq!(Path::new(reported), folder);
     assert!(!folder.exists());

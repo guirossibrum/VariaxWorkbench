@@ -272,7 +272,7 @@ fn success(output: Output) -> String {
 }
 
 fn session_logs(dir: &Path) -> Vec<String> {
-    dir.join("app-data/test-home/Documents/Rig Check/log")
+    dir.join("app-data/test-home/Documents/Variax Workbench/log")
         .read_dir()
         .unwrap()
         .map(Result::unwrap)
