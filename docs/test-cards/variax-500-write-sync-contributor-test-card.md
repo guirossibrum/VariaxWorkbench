@@ -8,9 +8,9 @@ In your own checkout, change only these local constants from `true` to `false`:
 
 - `VARIAX_500_WRITE_SELECTED_LOCKED` in `src/hardware_gates.rs` enables Write selected to device and the 500 editor library binding.
 - `VARIAX_500_SYNC_LOCKED` in `src/hardware_gates.rs` enables Sync to device.
-- `VARIAX_500_BANK_NAMES_LOCKED` in `src/hardware_gates.rs` enables the bank-name read used to verify the restored Sync bank name.
+- `VARIAX_500_BANK_NAMES_LOCKED` in `src/hardware_gates.rs` enables the bank-name read used to verify the restored Sync bank name. It also enables the separate **Write bank name to device** action.
 
-Keep the shipped switch values unchanged. Do not open any other switch or hardware gate. Build the Windows USB application locally with the normal release build. Connect only the Variax USB Interface to the Variax, install WinUSB for that interface, and do not use PODxt VDI for this card.
+Keep the shipped switch values unchanged. Do not open any other switch or hardware gate. Do not use **Write bank name to device** during this card. Change bank names only through the specified Sync flow. Build the Windows USB application locally with the normal release build. Connect only the Variax USB Interface to the Variax, install WinUSB for that interface, and do not use PODxt VDI for this card.
 
 ## Back up and choose test slots
 
