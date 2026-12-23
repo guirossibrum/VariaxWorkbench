@@ -1212,18 +1212,18 @@ fn control_position(label: &str, value: Option<u8>) -> String {
 }
 
 impl VariaxEditor {
-    #[cfg(test)]
+    #[cfg(all(test, feature = "usb", target_os = "linux"))]
     pub(in crate::editor) fn test_open_download_and_enable_follow(&mut self) {
         self.open_download();
         self.follow.use_held_fixture(true);
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "usb", target_os = "linux"))]
     pub(in crate::editor) fn test_follow_is_enabled(&self) -> bool {
         !self.follow.opted_out
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "usb", target_os = "linux"))]
     pub(in crate::editor) fn test_deliver_follow_midi(&mut self, bytes: Vec<u8>) -> bool {
         if self.follow.attachment.is_none() {
             return false;

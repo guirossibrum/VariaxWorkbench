@@ -2042,7 +2042,7 @@ impl LivePanel {
         self.editor.draft(slot)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     fn channel_draft_is_imported(&self, slot: Location) -> bool {
         self.editor.draft_is_imported(slot)
     }

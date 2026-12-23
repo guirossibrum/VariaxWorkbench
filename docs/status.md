@@ -34,6 +34,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 - The shared Workbench, Rig Check and UI gallery shell uses the app's dark theme for light and dark system settings. An offline egui regression test checks panel and text colors for both settings. Native Windows light-mode screenshot acceptance is pending. [#651](https://github.com/guirossibrum/VariaxWorkbench/issues/651)
 
+- Windows GNU all-target Clippy covers both the release and USB feature profiles. The USB check compiles the shared ordered PODxt and CLI fake-transport fixtures. [#653](https://github.com/guirossibrum/VariaxWorkbench/issues/653)
+
 - Windows release builds of Variax Workbench and Rig Check use eframe’s Direct3D 12 renderer and Windows GUI subsystem. Startup failures show the reason and log folder in a message box and record the failure in the session log. Offline checks cover message text, GNU cross-build and PE headers/imports. Native Windows VM acceptance is pending. [#649](https://github.com/guirossibrum/VariaxWorkbench/issues/649)
 
 - The Windows ZIP ships the pinned, unchanged Zadig 2.9 with its GPLv3 license. The connection window and `diagnostics windows-driver-setup` list the connections that still need WinUSB, give the Zadig steps and the way back to the Line 6 driver, open the bundled Zadig after checking its SHA-256, and recheck the binding. The guided setup is untested on Windows hardware. [#646](https://github.com/guirossibrum/VariaxWorkbench/issues/646) · [Switch state](switch-state.md)

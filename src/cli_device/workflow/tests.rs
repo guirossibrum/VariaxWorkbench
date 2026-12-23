@@ -18,7 +18,10 @@ type Exchange = (Vec<u8>, Option<Vec<u8>>);
 
 mod podxt_diagnostics;
 mod podxt_edits;
-#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(
+    feature = "usb",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
 mod podxt_retained;
 mod podxt_review;
 mod podxt_sessions;
@@ -783,7 +786,10 @@ fn parser_rejects_bad_or_duplicate_selectors_before_workflow() {
     }
 }
 
-#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(
+    feature = "usb",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
 mod captures;
 
 #[test]
