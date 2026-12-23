@@ -144,7 +144,6 @@ impl Check {
         let mut steps: Vec<String> = Vec::new();
         if self.whole_device {
             steps.extend(WHOLE_DEVICE_STEPS.iter().map(|step| step.to_string()));
-            return steps;
         }
         if !self.missing.is_empty() {
             steps.push("Unplug the PODxt Live and plug it in again, then wait until this window lists both PODxt Live interfaces.".into());
@@ -300,6 +299,24 @@ mod tests {
                 .iter()
                 .any(|step| step.contains("0E41 4650 00"))
         );
+    }
+
+    #[test]
+    fn parent_only_podxt_beside_a_variax_still_gets_the_variax_zadig_steps() {
+        let check = Check::new(&[
+            binding(PodxtLive, Line6PodxtLive),
+            binding(DriverNode::VariaxUsbInterface, DriverService::None),
+        ]);
+        assert!(check.whole_device && check.can_open_zadig() && !check.ready());
+        let steps = check.steps();
+        assert!(steps[0].starts_with("Open Device Manager and find the PODxt Live."));
+        assert!(
+            steps
+                .iter()
+                .any(|step| step.contains("0E41 534D (Variax USB Interface)"))
+        );
+        assert!(!steps.iter().any(|step| step.contains("0E41 4650")));
+        assert!(steps.last().unwrap().starts_with("Close Zadig."));
     }
 
     #[test]
