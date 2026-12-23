@@ -1,14 +1,53 @@
 use super::super::TraceOperation;
-use super::{RunOnLink, checked_release, run_owned_link, verified_usb_location};
+use super::{
+    ReadCommand, ReadUpdate, RunOnLink, checked_release, podxt, run_owned_link,
+    verified_usb_location, with_session,
+};
 use crate::editor::detection;
 use line6_devices::{
-    device_lock::DeviceLock,
+    device_lock::{DeviceLock, wait_for_edit_lock},
+    session::RouteClass,
     transport::usb::{
         UsbInterfaceLink,
         podxt_windows::{self, Attachment, Interface},
     },
 };
 use std::sync::atomic::{AtomicBool, Ordering};
+
+pub(in super::super) const SCOPED_ROUTE: RouteClass = RouteClass::WindowsPodxtUsb;
+
+pub(in super::super) fn platform_read(
+    device: &detection::DeviceKey,
+    command: ReadCommand,
+    stop: &AtomicBool,
+    reply_pending: &AtomicBool,
+    _: Option<&AtomicBool>,
+    (operation, cleanup_failed): (&TraceOperation, &mut bool),
+    publish: impl FnMut(ReadUpdate),
+) -> Result<(), String> {
+    if command != ReadCommand::Tuner {
+        return Err(variax_workbench::PODXT_LIVE_READS_UNAVAILABLE.into());
+    }
+    let cancelled = || stop.load(Ordering::Acquire);
+    operation.observe_device(|| {
+        with_session(
+            cancelled,
+            reply_pending,
+            || wait_for_edit_lock(cancelled, DeviceLock::acquire, std::thread::sleep),
+            |rig, run| {
+                let link = open_platform(device, rig, cancelled)?;
+                let (result, release) = run_owned_link(link, reply_pending, run, |mut link| {
+                    checked_release(Some(operation), || link.finish())
+                });
+                *cleanup_failed = release.is_err();
+                after_release(result, release)
+            },
+            variax_workbench::device_stream::PodxtEditorReadPolicy(command),
+            Some(operation.clone()),
+            |session| podxt::tuner_on_verified_session(session, cancelled, publish, |_| {}),
+        )
+    })
+}
 
 pub(in super::super) fn open_platform<'rig>(
     device: &detection::DeviceKey,
@@ -45,6 +84,10 @@ pub(in super::super) fn with_platform_link<T>(
     let (result, release) = run_owned_link(link, reply_pending, run, |mut link| {
         checked_release(log, || link.finish())
     });
+    after_release(result, release)
+}
+
+fn after_release<T>(result: Result<T, String>, release: Result<(), String>) -> Result<T, String> {
     match (result, release) {
         (result, Ok(())) => result,
         (Ok(_), Err(error)) => Err(format!("Device release failed: {error}")),
