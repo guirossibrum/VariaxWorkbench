@@ -1223,8 +1223,12 @@ The editor command has no debounce, difference ACK wait
 or program read-back. To audition a draft after a physical selection, select
 its destination with `variax select BANK SLOT` and submit `variax live-edit`.
 
-Use `--unit ID` from `device list` when several Variax units match. The
-supported Linux USB route verifies the PODxt Live bridge and the guitar.
+Use `--unit ID` from `device list` when several Variax units match. USB live
+edit uses the shared editor routes on Linux, macOS and Windows. On a relay it
+verifies both the PODxt Live and the guitar. The Variax 500/700 live-edit,
+Write selected, Sync and String Volume commands each use their family
+switch. See the [switch page](switch-state.md) for availability and
+[#683](https://github.com/guirossibrum/VariaxWorkbench/issues/683) for offline coverage.
 The command checks the desktop's recorded backup. Program sends use the
 shared rendering profile and optional Workbench reference.
 `--yes` allows device access and `--confirm` authorizes the working-buffer

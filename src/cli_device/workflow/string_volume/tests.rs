@@ -211,6 +211,7 @@ struct FakeWindowsVdi {
     cancelled: Cell<bool>,
     store: bool,
     fail_release: bool,
+    variax_500: bool,
 }
 
 impl Backend for FakeWindowsVdi {
@@ -278,6 +279,12 @@ impl Backend for FakeWindowsVdi {
             (&[0xf0, 0, 1, 0x0c, 7, 0, 0x2a, 0, 0xf7][..], None),
             (&[0xf0, 0, 1, 0x0c, 3, 0x23, 0, 0xf7][..], None),
         ]);
+        if self.variax_500 {
+            let mut reply = crate::identity_stage::guitar_reply();
+            reply[10] = 0;
+            script[0].1 = Some(reply);
+            script.truncate(1);
+        }
         let mut link = ScriptedLink::new(
             Path::VariaxViaPodxt,
             script
@@ -360,6 +367,7 @@ fn windows_vdi_string_volume_cli_checks_consent_selection_and_release() {
             cancelled: Cell::new(false),
             store: mode == "store",
             fail_release,
+            variax_500: false,
         };
         let mut args = vec![mode];
         if backend.store {
@@ -418,4 +426,55 @@ fn windows_vdi_string_volume_cli_checks_consent_selection_and_release() {
         assert_eq!(backend.released.get(), opens);
     }
     assert_eq!(discoveries, 5, "no discovery without confirmation");
+}
+
+#[test]
+fn variax_500_string_volume_refuses_before_preview_or_store_with_its_switch_closed() {
+    if !crate::hardware_gates::VARIAX_500_STRING_VOLUME_LOCKED {
+        return;
+    }
+
+    for store in [false, true] {
+        let backend = FakeWindowsVdi {
+            opened: Cell::new(0),
+            released: Cell::new(0),
+            cancelled: Cell::new(false),
+            store,
+            fail_release: false,
+            variax_500: true,
+        };
+        let error = run_with_backend(
+            Setup {
+                evidence: None,
+                values: Some([0.5; 6]),
+                store,
+                unit: None,
+            },
+            &Trace::begin(Endpoint::Variax),
+            &backend,
+            || {
+                Ok(vec![Bridge {
+                    id: "8-2.2".into(),
+                    standalone_variax: false,
+                    location: Some(Location {
+                        path: "8-2.2".into(),
+                        address: 7,
+                        standalone_variax: false,
+                    }),
+                    detail: None,
+                }])
+            },
+            |_| true,
+            || Ok(()),
+            |_, _| panic!("closed String Volume Setup must not begin"),
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .detail
+                .contains("Variax 500/700 String Volume Setup is disabled")
+        );
+        assert_eq!(backend.opened.get(), 1);
+        assert_eq!(backend.released.get(), 1);
+    }
 }

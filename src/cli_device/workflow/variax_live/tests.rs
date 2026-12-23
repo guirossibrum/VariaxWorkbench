@@ -921,12 +921,20 @@ fn check_intervening_send(intervening: Mode, fail_release: bool) {
 #[test]
 fn variax_500_automatic_edits_manual_sends_and_audition_stop_before_upload_on_all_routes() {
     let document = fixture();
-    for route in VARIAX_500_ROUTES {
+    for route in VARIAX_500_ROUTES
+        .into_iter()
+        .chain([RouteClass::WindowsVariaxViaPodxtUsb])
+    {
         for mode in [
             Mode::Automatic,
             Mode::Manual,
             Mode::Audition { restore: false },
         ] {
+            if matches!(mode, Mode::Automatic)
+                && !crate::hardware_gates::VARIAX_500_LIVE_EDIT_LOCKED
+            {
+                continue;
+            }
             let fake = Fake {
                 guitar_500_route: Some(route),
                 ..Fake::default()
@@ -949,6 +957,63 @@ fn variax_500_automatic_edits_manual_sends_and_audition_stop_before_upload_on_al
             };
             assert_eq!(fake.opened.borrow().len(), opens);
             assert_eq!(fake.releases.get(), opens);
+        }
+    }
+}
+
+#[cfg(feature = "usb")]
+#[test]
+fn variax_live_rechecks_the_admitted_family_before_upload_on_each_route() {
+    let document = fixture();
+    let model = document.preset();
+    let source = Rendering::load(std::path::Path::new("unused-preferences-path")).unwrap();
+    let program = Send::Program(Box::new(prepare_rendered(&source, model, None).unwrap()));
+    let final_image = render(model, &source.models, false).unwrap();
+    let trace = Trace::begin(Endpoint::Variax);
+
+    for route in VARIAX_500_ROUTES
+        .into_iter()
+        .chain([RouteClass::WindowsVariaxViaPodxtUsb])
+    {
+        for (expected_500, member, version, accepted) in [
+            (true, 0, b"0310", true),
+            (true, 0, b"0309", false),
+            (true, 4, b"0310", false),
+            (false, 0, b"0310", false),
+        ] {
+            let mut reply = guitar_reply();
+            reply[10] = member;
+            reply[12..16].copy_from_slice(version);
+            let mut steps = vec![identity(reply)];
+            if accepted {
+                start(&mut steps);
+                steps.extend(upload_packets(&final_image));
+                finish(&mut steps);
+                if route.is_variax_usb_interface() {
+                    steps.remove(1);
+                    steps.pop();
+                }
+            }
+            let rig = Fake {
+                guitar_route: Some(route),
+                script: steps.into(),
+                ..Fake::default()
+            };
+            let inventory = variax_route_fixture(route);
+            let location = inventory[0].location.as_ref().unwrap();
+            let result = rig.with_variax_editor_link(&(), location, &trace, |link| {
+                let mut log = trace.clone();
+                let mut session = Session::new(link, &BufferWrite, &mut log);
+                send_buffer(&mut session, &program, None, expected_500, &trace, &|| {
+                    false
+                })
+            });
+            if accepted {
+                assert_eq!(result.unwrap(), final_image, "{route:?}");
+            } else {
+                assert_eq!(result.unwrap_err().state, State::Unverified, "{route:?}");
+            }
+            assert_eq!(rig.releases.get(), 1);
         }
     }
 }

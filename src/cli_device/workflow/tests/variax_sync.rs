@@ -930,7 +930,10 @@ fn variax_500_refuses_write_and_sync_before_mutating_the_guitar_on_all_routes() 
         if request.action.permits_500() {
             continue;
         }
-        for route in VARIAX_500_ROUTES {
+        for route in VARIAX_500_ROUTES
+            .into_iter()
+            .chain([RouteClass::WindowsVariaxViaPodxtUsb])
+        {
             let fake = Fake {
                 guitar_500_route: Some(route),
                 ..Fake::default()

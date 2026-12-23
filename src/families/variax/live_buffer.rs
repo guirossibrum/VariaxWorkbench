@@ -246,7 +246,13 @@ pub(crate) fn prepare_rendered(
 }
 
 impl PreparedSend {
-    #[cfg(any(test, all(feature = "usb", any(target_os = "linux", windows))))]
+    #[cfg(any(
+        test,
+        all(
+            feature = "usb",
+            any(target_os = "linux", target_os = "macos", windows)
+        )
+    ))]
     pub(crate) fn retained(model: &PresetFile, mut image: Image) -> Result<Self, String> {
         // A 0x3b difference leaves the old checksum in the device buffer.
         // A full 0x43 upload requires the checksum for the retained contents.
