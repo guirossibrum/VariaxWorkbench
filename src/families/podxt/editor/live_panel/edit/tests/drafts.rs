@@ -609,7 +609,10 @@ fn reconnect_read_waits_for_identity_across_reenumeration() {
         tab.device.podxt_identity_in_progress = true;
         f.panel.set_device(Some(tab));
         f.panel.poll(&f.ctx);
-        assert!(f.panel.reconnect_read_pending);
+        assert_eq!(
+            f.panel.attachment_read,
+            Some(PodxtAction::ReadReconnectTone)
+        );
         assert!(f.panel.editor.worker.is_none());
         f.panel.set_device(None);
     }
@@ -618,7 +621,10 @@ fn reconnect_read_waits_for_identity_across_reenumeration() {
     tab.device.podxt_identity_in_progress = true;
     f.panel.set_device(Some(tab));
     f.panel.poll(&f.ctx);
-    assert!(f.panel.reconnect_read_pending);
+    assert_eq!(
+        f.panel.attachment_read,
+        Some(PodxtAction::ReadReconnectTone)
+    );
     assert!(f.panel.editor.worker.is_none());
     tab.device.podxt_identity_in_progress = false;
     f.panel.set_device(Some(tab));
@@ -627,7 +633,7 @@ fn reconnect_read_waits_for_identity_across_reenumeration() {
         f.finish();
     }
     assert!(!f.panel.playing_unverified());
-    assert!(!f.panel.reconnect_read_pending);
+    assert!(f.panel.attachment_read.is_none());
     assert_eq!(
         f.panel.snapshot.tone.as_ref().unwrap().name(),
         "Read Live Tone"
@@ -677,7 +683,7 @@ fn reconnect_reads_once_and_keeps_the_previous_playing_draft() {
         } else {
             assert_eq!(f.panel.editor.draft_counts(), (0, 0));
         }
-        assert!(!f.panel.reconnect_read_pending);
+        assert!(f.panel.attachment_read.is_none());
         f.panel.poll(&f.ctx);
         assert!(!f.panel.editor.busy());
     }
@@ -707,7 +713,7 @@ fn failed_reconnect_read_keeps_the_playing_tone_locked() {
         f.finish();
     }
     assert!(f.panel.playing_unverified());
-    assert!(!f.panel.reconnect_read_pending);
+    assert!(f.panel.attachment_read.is_none());
     assert!(!f.panel.editor.recall_ready());
     f.panel.poll(&f.ctx);
     assert!(!f.panel.editor.busy());

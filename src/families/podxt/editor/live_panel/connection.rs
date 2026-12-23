@@ -1,8 +1,15 @@
 //! PODxt editor sessions and their native link boundaries.
 
-use super::{PENDING_REPLY, podxt};
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
-use super::{ReadCommand, ReadUpdate, requires_library};
+use super::requires_library;
+use super::{PENDING_REPLY, podxt};
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
+use super::{ReadCommand, ReadUpdate};
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 use line6_devices::session::RouteCaps;
 pub(super) use line6_devices::{
@@ -37,7 +44,10 @@ pub(super) use macos::{
 #[cfg(all(not(test), windows, feature = "usb"))]
 mod windows;
 #[cfg(all(not(test), windows, feature = "usb"))]
-pub(super) use windows::{open_platform, with_platform_link};
+pub(super) use windows::{
+    SCOPED_ROUTE, open_platform, platform_read, with_platform_link,
+    with_platform_link as with_verified_platform_link,
+};
 
 #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
 mod native;

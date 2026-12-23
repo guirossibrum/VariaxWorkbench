@@ -84,7 +84,12 @@ impl Tuner {
         self.pending_device_open = !DEVICE_TUNER_AUTO_OPEN_LOCKED && active && !self.is_open();
     }
 
-    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    #[cfg(any(
+        test,
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, feature = "usb")
+    ))]
     pub(super) fn pending_device_open(&self) -> bool {
         self.pending_device_open
     }
