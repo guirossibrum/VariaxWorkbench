@@ -462,7 +462,7 @@ fn run_try_supported(mut progress: impl FnMut(&str)) -> Result<String, String> {
     #[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
     {
         let _ = &mut progress;
-        Err("this build does not open a device for a tone check; nothing was sent".into())
+        Err(crate::TONE_CHECK_UNAVAILABLE.into())
     }
     #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
     {
@@ -492,7 +492,7 @@ fn run_channel_supported(
     #[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
     {
         let _ = (location, &mut progress);
-        Err("this build does not open a device for a tone check; nothing was sent".into())
+        Err(crate::TONE_CHECK_UNAVAILABLE.into())
     }
     #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
     {
@@ -968,7 +968,7 @@ pub fn with_workbench_link<T>(
     {
         use line6_devices::transport::usb::{UsbInterfaceLink, macos};
         if !workbench_link_available() {
-            return Err("PODxt USB is unavailable in this build.".into());
+            return Err(crate::PODXT_USB_UNAVAILABLE.into());
         }
         let selected;
         let (path, address) = match attachment {
@@ -1048,7 +1048,7 @@ pub fn with_verified_workbench_link_for_download<T>(
     use line6_devices::transport::usb::macos;
 
     if !workbench_link_available() {
-        return Err("PODxt USB is unavailable in this build.".into());
+        return Err(crate::PODXT_USB_UNAVAILABLE.into());
     }
     let expected = macos::Attachment {
         path: path.into(),

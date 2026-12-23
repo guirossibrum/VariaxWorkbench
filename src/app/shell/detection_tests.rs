@@ -2482,7 +2482,7 @@ fn connection_window_updates_after_startup_and_keeps_the_open_editor() {
     #[cfg(feature = "usb")]
     assert!(has_label(
         &verified.shapes,
-        "PODxt library download is unavailable in this build."
+        variax_workbench::PODXT_LIBRARY_DOWNLOAD_UNAVAILABLE
     ));
     #[cfg(not(feature = "usb"))]
     assert!(has_label(

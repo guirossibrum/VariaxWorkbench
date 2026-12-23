@@ -1686,7 +1686,7 @@ fn run_device(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Comman
                         trace.podxt_action(diagnostic_action(*command), Disposition::Blocked);
                         trace.finished(false);
                         if request.yes {
-                            "Live reads are unavailable in this build."
+                            crate::LIVE_READS_UNAVAILABLE
                         } else {
                             CONSENT
                         }
