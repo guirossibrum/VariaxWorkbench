@@ -32,7 +32,7 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
-- The shared Variax writer gives an identified 500/700 a 500 ms quiet interval after a full program upload. Fake clocks cover startup, held edits, preset stores and bank-task playback, including cleanup after cancellation. The 300/600 timing is unchanged. The interval remains untested on hardware. [#696](https://github.com/guirossibrum/VariaxWorkbench/issues/696)
+- The shared Variax writer gives an identified 500/700 a 500 ms quiet interval after a full program upload. Fake clocks cover startup, held edits, preset stores and bank-task playback, including cleanup after cancellation or ambiguous final-chunk delivery. The 300/600 timing is unchanged. The interval remains untested on hardware. [#696](https://github.com/guirossibrum/VariaxWorkbench/issues/696)
 
 - Variax 500/700 editor and CLI bank-name actions use the shared 18-character read and write procedure at the exact 3.10 identity. Fake transports cover the program-change pause, name request and reply, and the post-store pause on the five admitted route classes. Physical reads and stores remain untested. [#680](https://github.com/guirossibrum/VariaxWorkbench/issues/680) · [Switch state](switch-state.md)
 

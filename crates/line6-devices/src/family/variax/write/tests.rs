@@ -1611,6 +1611,67 @@ mod editor_library {
     }
 
     #[test]
+    fn ambiguous_final_upload_chunk_waits_before_termination_and_release() {
+        use crate::identity::{REQUEST, tests::VARIAX_600};
+        use crate::session::RouteClass;
+
+        let image = packed("Draft");
+        let program = Program::new("Draft", &image).unwrap();
+        for (variax_500, terminator_fails) in [(true, false), (true, true), (false, false)] {
+            let mut identity = VARIAX_600;
+            identity[10] = if variax_500 { 0 } else { 4 };
+            identity[12..16].copy_from_slice(b"0310");
+            let mut script = vec![(REQUEST.to_vec(), packets(&identity))];
+            script.extend(start(false).into_iter().skip(1));
+            let first_chunk = script.len();
+            play_buffer(&mut script, &program);
+            let last_chunk = script.len() - 1;
+            append(&mut script, &[0xf7]);
+            append(&mut script, SESSION_OFF);
+            let mut link = Fake::from_bytes(Path::VariaxViaPodxt, script);
+            link.route = RouteClass::WindowsVariaxUsbInterface;
+            // Fake records bytes reaching the device before reporting failure.
+            link.fail_at.push(last_chunk);
+            if terminator_fails {
+                link.fail_at.push(last_chunk + 1);
+            }
+            let mut quiet = Quiet;
+            let mut session = Session::new(link, &AllowAll, &mut quiet);
+            let error = crate::family::variax::with_editor_connection_for(
+                &mut session,
+                || false,
+                || panic!("cleanup"),
+                |_| panic!("identity"),
+                variax_500,
+                |session| edit_editor_connected(session, Edit::Full(&program), || false),
+            )
+            .unwrap_err();
+            assert!(error.contains("simulated write failure"));
+            assert_eq!(error.contains("termination also failed"), terminator_fails);
+            let link = session.link;
+            assert_eq!(
+                link.writes[first_chunk..=last_chunk].concat(),
+                full(&program)
+            );
+            let quiet_time = if variax_500 {
+                VARIAX_500_UPLOAD_QUIET
+            } else {
+                Duration::ZERO
+            };
+            assert_eq!(
+                link.write_times[last_chunk + 1] - link.write_times[last_chunk],
+                quiet_time
+            );
+            assert_eq!(
+                link.write_times[last_chunk + 2] - link.write_times[last_chunk + 1],
+                quiet_time
+            );
+            assert!(link.elapsed() >= link.write_times[last_chunk + 2]);
+            link.assert_finished();
+        }
+    }
+
+    #[test]
     fn variax_500_bank_task_playback_waits_before_session_off() {
         use crate::identity::{REQUEST, tests::VARIAX_600};
 

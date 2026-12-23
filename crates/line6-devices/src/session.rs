@@ -579,7 +579,7 @@ impl<'a, L: Link> Session<'a, L> {
         chunk_size: usize,
         separate_header_len: Option<usize>,
         mut check_stop: impl FnMut() -> Result<(), &'static str>,
-        write: fn(&mut L, &[u8]) -> Result<(), String>,
+        mut write: impl FnMut(&mut L, &[u8]) -> Result<(), String>,
     ) -> Result<(), String> {
         let (started, bytes) = self.begin_send(request, Some((chunk_size, separate_header_len)))?;
         self.note_send(&bytes);

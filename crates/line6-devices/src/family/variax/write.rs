@@ -227,10 +227,21 @@ impl WriteRequest<'_> {
             _ => Reason::SendFailed,
         };
         event.record(session, Outcome::Started);
-        let full = matches!(self.1, Message::Full(_));
+        let variax_500 = session.variax_500_identified;
         let result = match self.1 {
             Message::Bridge(_) | Message::Tone(_) | Message::SelectBank(_) => session.send(self),
-            Message::Full(_) => session.stream_sysex(self, BRIDGE_CHUNK, None, check_stop, write),
+            Message::Full(_) => {
+                session.stream_sysex(self, BRIDGE_CHUNK, None, check_stop, |link, bytes| {
+                    let result = write(link, bytes);
+                    // A failed write can still have delivered bytes. Wait before
+                    // stream termination or any other cleanup. Also wait after a
+                    // terminator sent to finish a partial or ambiguous upload.
+                    if variax_500 && (bytes.ends_with(&[0xf7]) || result.is_err()) {
+                        link.pause(VARIAX_500_UPLOAD_QUIET);
+                    }
+                    result
+                })
+            }
             _ => session.stream_sysex(
                 self,
                 BRIDGE_CHUNK,
@@ -239,13 +250,7 @@ impl WriteRequest<'_> {
                 write,
             ),
         };
-        let result = event.sent(session, result, failure);
-        // Wait on the open link before any caller can send or release it,
-        // including cleanup after cancellation during the quiet interval.
-        if full && result.is_ok() && session.variax_500_identified {
-            session.link.pause(VARIAX_500_UPLOAD_QUIET);
-        }
-        result
+        event.sent(session, result, failure)
     }
 }
 
