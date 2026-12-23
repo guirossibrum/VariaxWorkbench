@@ -31,7 +31,20 @@ impl<'rig> Standalone<'rig> {
         }
         let discover = || run_if_unlocked(Gate::OsDiscovery, variax_interface::attachments);
         #[cfg(windows)]
-        let attachments = crate::hardware_gates::run_windows_variax_interface(discover)?;
+        let attachments = crate::hardware_gates::run_windows_variax_interface(|| {
+            let podxt_present = run_if_unlocked(
+                Gate::OsDiscovery,
+                line6_devices::transport::windows_inventory::inventory,
+            )
+            .map(|devices| {
+                devices
+                    .iter()
+                    .any(|device| device.product == crate::device_probe::PODXT_LIVE_USB.1)
+            });
+            // A locked or unbound PODxt WinUSB route does not supply a
+            // complete inventory. Confirm absence through passive USB metadata.
+            super::super::super::connection::select_windows_standalone(podxt_present, discover)
+        })?;
         #[cfg(not(windows))]
         let attachments = discover()?;
         match attachments.len() {

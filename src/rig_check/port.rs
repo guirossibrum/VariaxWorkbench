@@ -220,29 +220,6 @@ impl PracticePort {
 
 impl RigPort for PracticePort {
     #[cfg(test)]
-    fn direct_usb(&self) -> bool {
-        self.windows_standalone && !self.standalone
-    }
-
-    #[cfg(test)]
-    fn direct_usb_inventory(&mut self) -> Result<UsbView, String> {
-        Ok(UsbView {
-            inventory_available: true,
-            ..UsbView::default()
-        })
-    }
-
-    #[cfg(test)]
-    fn direct_usb_host_devices(&self) -> Vec<super::computer::Line> {
-        Vec::new()
-    }
-
-    #[cfg(test)]
-    fn variax_supported(&self) -> bool {
-        !self.direct_usb()
-    }
-
-    #[cfg(test)]
     fn standalone_variax_available(&self) -> bool {
         self.windows_standalone
     }
@@ -250,7 +227,9 @@ impl RigPort for PracticePort {
     fn select_standalone_variax(&mut self, _step: StepId) -> Result<bool, String> {
         #[cfg(test)]
         if self.windows_standalone {
-            self.standalone = true;
+            let podxt_present = !self.rig.borrow().faults.podxt_absent;
+            self.standalone =
+                super::connection::select_windows_standalone(Ok(podxt_present), || Ok(true))?;
         }
         Ok(self.standalone)
     }
@@ -326,10 +305,10 @@ impl RigPort for PracticePort {
 
     fn system(&self) -> Box<dyn FileSource + '_> {
         let rig = self.rig.borrow();
-        Box::new(linux::synthetic_machine(
-            !rig.faults.podxt_absent,
-            rig.driver_bound,
-        ))
+        let podxt_listed = !rig.faults.podxt_absent;
+        #[cfg(test)]
+        let podxt_listed = podxt_listed && !self.windows_standalone;
+        Box::new(linux::synthetic_machine(podxt_listed, rig.driver_bound))
     }
 
     fn libusb(&self) -> String {
