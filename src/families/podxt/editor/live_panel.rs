@@ -312,7 +312,7 @@ fn platform_read(
     (_operation, _cleanup_failed): (&variax_workbench::session_log::Operation, &mut bool),
     _publish: impl FnMut(ReadUpdate),
 ) -> Result<(), String> {
-    Err("PODxt Live reads are unavailable in this build.".into())
+    Err(variax_workbench::PODXT_LIVE_READS_UNAVAILABLE.into())
 }
 
 // PODxt direct editing has no Windows route; the Windows USB route only
@@ -1168,7 +1168,7 @@ impl LivePanel {
         }
         if !self.admitted(self.refresh_command()) {
             return SyncAdmission::Unavailable(
-                "PODxt library download is unavailable in this build.",
+                variax_workbench::PODXT_LIBRARY_DOWNLOAD_UNAVAILABLE,
             );
         }
         SyncAdmission::Ready(
@@ -3435,7 +3435,7 @@ impl LivePanel {
         } else if self.device.is_none() {
             ui.weak("Live reads require automatic PODxt Live 3.01 identity.");
         } else if !platform_available() {
-            ui.weak("Live reads are unavailable in this build.");
+            ui.weak(variax_workbench::LIVE_READS_UNAVAILABLE);
         }
         if let Some(worker) = &self.worker {
             if worker.stop.load(Ordering::Acquire) {
