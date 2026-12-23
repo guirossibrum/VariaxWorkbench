@@ -106,6 +106,7 @@ pub(super) fn with_podxt_live<T>(
         generation: GENERATION.fetch_add(1, Ordering::Relaxed),
         registry_id: None,
         standalone_variax: false,
+        routes: line6_devices::attachment_key::AttachmentRoutes::LINUX_PODXT,
     };
     super::super::workflow::podxt_live::with_owned_link(
         attachment,

@@ -1500,6 +1500,7 @@ mod tests {
                 address: Some(2),
                 generation: 3,
                 standalone_variax: false,
+                routes: Default::default(),
                 registry_id: None,
             };
             let ingress = Arc::new(PodxtSaveIngress::default());
@@ -1675,6 +1676,7 @@ mod tests {
                 address: Some(2),
                 generation: 1,
                 standalone_variax: false,
+                routes: Default::default(),
                 registry_id: None,
             };
             let ingress = Arc::new(PodxtSaveIngress::default());
@@ -1754,6 +1756,7 @@ mod tests {
             address: Some(2),
             generation: 3,
             standalone_variax: false,
+            routes: Default::default(),
             registry_id: None,
         };
         let first = Dispatch::default();
@@ -1771,6 +1774,7 @@ mod tests {
             address: Some(2),
             generation: 3,
             standalone_variax: false,
+            routes: Default::default(),
             registry_id: None,
         };
         assert!(
@@ -1884,6 +1888,7 @@ mod tests {
             generation: 1,
             registry_id: None,
             standalone_variax: false,
+            routes: Default::default(),
         };
         let ingress = Arc::new(PodxtSaveIngress::default());
         let saves = ingress.begin();
@@ -1927,6 +1932,7 @@ mod tests {
                 generation: 1,
                 registry_id: None,
                 standalone_variax: false,
+                routes: Default::default(),
             };
             let ingress = Arc::new(PodxtSaveIngress::default());
             let (ready, wait_ready) = mpsc::channel();
@@ -2042,6 +2048,7 @@ mod tests {
                 address: Some(2),
                 generation,
                 standalone_variax: false,
+                routes: Default::default(),
                 registry_id: None,
             };
             assert!(!dispatch.ready(&key));
@@ -2145,6 +2152,7 @@ mod tests {
             address: Some(2),
             generation: 3,
             standalone_variax: false,
+            routes: Default::default(),
             registry_id: None,
         };
         let replacement = AttachmentKey {
@@ -2248,6 +2256,7 @@ mod shared_tests {
                 address: Some(3),
                 generation: 1,
                 standalone_variax: false,
+                routes: Default::default(),
                 registry_id: Some(17),
             };
             let ingress = Arc::<crate::editor::detection::PodxtSaveIngress>::default();
@@ -2320,6 +2329,7 @@ mod shared_tests {
                 address: Some(10),
                 generation: 17,
                 standalone_variax: false,
+                routes: Default::default(),
                 registry_id: None,
             };
             let replacement = AttachmentKey {
@@ -2458,6 +2468,7 @@ mod admission_observation_tests {
             address: Some(42),
             generation: 1,
             standalone_variax: false,
+            routes: Default::default(),
             registry_id: None,
         };
         assert!(

@@ -32,6 +32,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- The session log and Variax editor use the adapter route recorded on the attachment. Offline fixtures cover a Windows PODxt attachment without a registry ID and editor routing independent of registry IDs. [#656](https://github.com/guirossibrum/VariaxWorkbench/issues/656)
+
 - The shared Workbench, Rig Check and UI gallery shell uses the app's dark theme for light and dark system settings. An offline egui regression test checks panel and text colors for both settings. Native Windows light-mode screenshot acceptance is pending. [#651](https://github.com/guirossibrum/VariaxWorkbench/issues/651)
 
 - Windows release builds of Variax Workbench and Rig Check use eframe’s Direct3D 12 renderer and Windows GUI subsystem. Startup failures show the reason and log folder in a message box and record the failure in the session log. Offline checks cover message text, GNU cross-build and PE headers/imports. Native Windows VM acceptance is pending. [#649](https://github.com/guirossibrum/VariaxWorkbench/issues/649)

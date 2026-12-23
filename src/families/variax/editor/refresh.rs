@@ -1950,6 +1950,13 @@ pub(super) mod tests {
     }
 
     impl detection::PresenceSource for VerifiedRig {
+        fn attachment_routes(
+            &self,
+            device: &variax_workbench::device_probe::UsbDevice,
+        ) -> variax_workbench::attachment_key::AttachmentRoutes {
+            detection::fixture_routes(self.registry_id, device)
+        }
+
         fn metadata(&self) -> &dyn OsMetadataSource {
             &self.metadata
         }

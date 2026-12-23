@@ -127,6 +127,7 @@ fn verified_identity_reads_once_and_rejects_a_stale_attachment() {
         generation: 1,
         registry_id: None,
         standalone_variax: false,
+        routes: Default::default(),
     };
     let replacement = crate::attachment_key::AttachmentKey {
         generation: 2,

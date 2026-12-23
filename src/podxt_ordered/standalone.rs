@@ -381,6 +381,7 @@ mod tests {
             generation: 1,
             registry_id: None,
             standalone_variax: false,
+            routes: Default::default(),
         };
         let closed = Arc::new(AtomicBool::new(false));
         let (ready, wait_ready) = mpsc::channel();
@@ -506,6 +507,7 @@ mod tests {
             generation: 1,
             registry_id: None,
             standalone_variax: false,
+            routes: Default::default(),
         };
         assert!(!ingress.ordered.ready(&original));
         let proof = verified(&original);
@@ -564,6 +566,7 @@ mod tests {
             generation: 1,
             registry_id: None,
             standalone_variax: false,
+            routes: Default::default(),
         };
         let proof = verified(&attachment);
         let closes = AtomicUsize::new(0);
@@ -632,6 +635,7 @@ mod tests {
             generation: 1,
             registry_id: None,
             standalone_variax: false,
+            routes: Default::default(),
         };
         let proof = verified(&attachment);
         let (ready, wait_ready) = mpsc::channel();

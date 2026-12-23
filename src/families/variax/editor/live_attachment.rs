@@ -20,24 +20,7 @@ impl Attachment {
     }
 
     pub(super) fn route_class(&self) -> line6_devices::session::RouteClass {
-        use line6_devices::session::RouteClass;
-
-        if self.key.attachment.standalone_variax {
-            return if cfg!(windows) {
-                RouteClass::WindowsVariaxUsbInterface
-            } else if self.key.attachment.usb_registry_id().is_some() {
-                RouteClass::MacVariaxUsbInterface
-            } else {
-                RouteClass::LinuxVariaxUsbInterface
-            };
-        }
-        if self.key.attachment.usb_registry_id().is_some() {
-            RouteClass::MacVariaxViaPodxtUsb
-        } else if cfg!(target_os = "linux") {
-            RouteClass::LinuxVariaxViaPodxtUsb
-        } else {
-            RouteClass::Unspecified
-        }
+        self.key.attachment.routes.variax
     }
 
     pub(super) fn current_for_companion(&self) -> bool {
@@ -183,3 +166,31 @@ impl Eq for Attachment {}
     any(target_os = "linux", target_os = "macos", target_os = "windows")
 ))]
 pub(super) use line6_devices::transport::usb::variax_editor::OpenFailure;
+
+#[cfg(test)]
+mod tests {
+    use super::Attachment;
+    use crate::editor::variax_panel::refresh::tests::{
+        verified_rig_with_registry_id, verified_tab_for,
+    };
+    use line6_devices::session::RouteClass;
+    use variax_workbench::session_log::ConnectionRoute;
+
+    #[test]
+    fn editor_reads_route_from_attachment_without_registry_id() {
+        let mut tab = verified_tab_for(&mut verified_rig_with_registry_id(None));
+        assert_eq!(tab.device.key.attachment.usb_registry_id(), None);
+        for (route, expected) in [
+            (RouteClass::Unspecified, ConnectionRoute::Unspecified),
+            (
+                RouteClass::MacVariaxViaPodxtUsb,
+                ConnectionRoute::MacVariaxViaPodxtUsb,
+            ),
+        ] {
+            tab.device.key.attachment.routes.variax = route;
+            let attachment = Attachment::verified(&tab).unwrap();
+            assert_eq!(attachment.route_class(), route);
+            assert_eq!(attachment.diagnostic_route(), expected);
+        }
+    }
+}
