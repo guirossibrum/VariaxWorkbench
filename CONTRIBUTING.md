@@ -128,16 +128,30 @@ For original Line 6 reference work, follow the [offline analysis guide](docs/gui
    Include the build, operating system, and device context. Say which
    details you could not verify.
 
-   - The build number (bottom right of the app window) and your operating
-     system.
+   - Your operating system and the build number (see below).
    - The devices, their firmware versions, and how they connect. For an
      offline issue, say that no device was involved.
-   - Any useful screenshots or a redacted session log, if available
-     (Help → Help → Diagnostics, export a copy; see [log locations](docs/session-log.md)).
+   - Any useful screenshots and the session log, if available.
 3. If you know what the original Line 6 app does in the same situation, say
    so.
 4. Ideas that change the original behaviour are welcome. They are labelled
    for after release 1.0 unless the project owner decides otherwise.
+
+### Session log (for bug reports)
+
+On Linux, macOS and Windows, Workbench writes each desktop session to
+`Documents/Variax Workbench/log/` in `workbench-session-*.jsonl` files.
+The CLI command `diagnostics logs` lists current logs and older sessions
+still under `Documents/Rig Check/log/`. Owner and development builds record
+full TRACE detail. Public packages (`VARIAX_LOG_PROFILE=v1`) record errors
+and any linked recovery.
+
+Go to **Help → Help → Diagnostics…**. Use **Open log folder** to find the
+files or **Export session log…** to save all parts of the current session
+as one file. Attach that `.jsonl` and include the build number from the
+bottom-right corner of the app. The shareable log records typed actions and
+outcomes and omits edited preset values, file paths and recovery files.
+See the [session log reference](docs/session-log.md) for details.
 
 ## Submit code
 
