@@ -40,18 +40,18 @@ The shared electric 500/700 read-only profile has bounded fake factory and edita
 | Function | Linux | macOS | Windows |
 | --- | --- | --- | --- |
 | Connect and identify | **offline only** shared identity, [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **offline only** shared identity, [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262) |
-| Current read | **missing** native path (fake slot reads exist), [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **missing** native path (fake slot reads exist), [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262) |
-| Library backup | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) |
-| Live editing | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) |
-| Write to device | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) |
-| Sync | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) |
-| Bank names | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) |
-| String Volume Setup | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) |
-| Rig Check | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) |
-| Device Check | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) |
+| Current read | **missing** native path (fake slot reads exist), **NEW** | **missing** native path (fake slot reads exist), **NEW** | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262) |
+| Library backup | **missing** **NEW** | **missing** **NEW** | **missing** **NEW** |
+| Live editing | **missing** **NEW** | **missing** **NEW** | **missing** **NEW** |
+| Write to device | **missing** **NEW** | **missing** **NEW** | **missing** **NEW** |
+| Sync | **missing** **NEW** | **missing** **NEW** | **missing** **NEW** |
+| Bank names | **missing** **NEW** | **missing** **NEW** | **missing** **NEW** |
+| String Volume Setup | **missing** **NEW** | **missing** **NEW** | **missing** **NEW** |
+| Rig Check | **missing** **NEW** | **missing** **NEW** | **missing** **NEW** |
+| Device Check | **missing** **NEW** | **missing** **NEW** | **missing** **NEW** |
 | File actions | **offline only** targeted preset inspection and renderer proxies, [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **offline only** targeted preset inspection and renderer proxies, [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **offline only** targeted preset inspection and renderer proxies, [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) |
-| Reconnect | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) |
-| Device CLI | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **missing** [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262) |
+| Reconnect | **missing** **NEW** | **missing** **NEW** | **missing** **NEW** |
+| Device CLI | **missing** **NEW** | **missing** **NEW** | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262) |
 
 ## Variax Bass
 
@@ -147,7 +147,7 @@ Variax 300/600 route on USB interface 1. Linux uses scoped library Sync and macO
 | --- | --- | --- | --- |
 | Connect and identify | **missing** guitar identity, passive interface info available, [#578](https://github.com/guirossibrum/VariaxWorkbench/issues/578) | **missing** guitar identity, passive interface info available, [#578](https://github.com/guirossibrum/VariaxWorkbench/issues/578) | **missing** guitar identity, passive interface info available, [#578](https://github.com/guirossibrum/VariaxWorkbench/issues/578) |
 | Current read | **missing** native route, [#560](https://github.com/guirossibrum/VariaxWorkbench/issues/560) | **missing** native route, [#560](https://github.com/guirossibrum/VariaxWorkbench/issues/560) | **missing** native route, [#560](https://github.com/guirossibrum/VariaxWorkbench/issues/560) |
-| Library backup | **missing** [#536](https://github.com/guirossibrum/VariaxWorkbench/issues/536) | **missing** [#536](https://github.com/guirossibrum/VariaxWorkbench/issues/536) | **missing** [#536](https://github.com/guirossibrum/VariaxWorkbench/issues/536) |
+| Library backup | **missing** [#560](https://github.com/guirossibrum/VariaxWorkbench/issues/560) | **missing** [#560](https://github.com/guirossibrum/VariaxWorkbench/issues/560) | **missing** [#560](https://github.com/guirossibrum/VariaxWorkbench/issues/560) |
 | Live editing | **missing** [#604](https://github.com/guirossibrum/VariaxWorkbench/issues/604) | **missing** [#604](https://github.com/guirossibrum/VariaxWorkbench/issues/604) | **missing** [#604](https://github.com/guirossibrum/VariaxWorkbench/issues/604) |
 | Write to device | **missing** [#604](https://github.com/guirossibrum/VariaxWorkbench/issues/604) | **missing** [#604](https://github.com/guirossibrum/VariaxWorkbench/issues/604) | **missing** [#604](https://github.com/guirossibrum/VariaxWorkbench/issues/604) |
 | Sync | **missing** [#604](https://github.com/guirossibrum/VariaxWorkbench/issues/604) | **missing** [#604](https://github.com/guirossibrum/VariaxWorkbench/issues/604) | **missing** [#604](https://github.com/guirossibrum/VariaxWorkbench/issues/604) |
