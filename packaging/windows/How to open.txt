@@ -13,4 +13,8 @@ In Rig Check, choose Practice for a simulated rig or This computer for
 the Windows, USB inventory, offline engine and audio inventory checks.
 The Windows connection isn't available in this version yet.
 
+The PODxt Live and the Variax USB Interface need the WinUSB driver on
+Windows. The zadig folder holds Zadig 2.9, a free driver installer
+(GNU GPL version 3, see zadig\SOURCES.md), included unchanged.
+
 Rig Check reports are saved under %LOCALAPPDATA%\Rig Check\reports.

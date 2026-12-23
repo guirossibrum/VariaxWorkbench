@@ -292,6 +292,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
                 W::Version
                 | W::LogDefaultLevel
                 | W::WindowsDriverStatus
+                | W::WindowsDriverSetup
                 | W::DiagnosticsStatus
                 | W::LogFolder
                 | W::LogList

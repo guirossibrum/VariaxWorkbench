@@ -32,6 +32,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- The Windows ZIP ships the pinned, unchanged Zadig 2.9 with its GPLv3 license. The connection window and `diagnostics windows-driver-setup` list the connections that still need WinUSB, give the Zadig steps and the way back to the Line 6 driver, open the bundled Zadig after checking its SHA-256, and recheck the binding. The guided setup is untested on Windows hardware. [#646](https://github.com/guirossibrum/VariaxWorkbench/issues/646) · [Switch state](switch-state.md)
+
 - The passive Windows driver diagnostic reports the driver service for the PODxt Live parent and its present USB interfaces and the Variax USB Interface. The connection window, session log and `diagnostics windows-driver-status` report the same binding categories. Driver status is untested on Windows hardware. [#645](https://github.com/guirossibrum/VariaxWorkbench/issues/645) · [Switch state](switch-state.md)
 
 - A contributor tested reads on a Variax 500 through the Windows standalone Variax USB Interface. The route needs the WinUSB driver. Offline tests cover rejection of a stale Windows attachment after removal and return at the same USB coordinates. Write to device and Sync for the Variax 300/600 are untested on Windows hardware. The Variax 500 profile offers identity, current preset read and library backup for family 7, member 0, firmware 3.10. [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262) · [#639](https://github.com/guirossibrum/VariaxWorkbench/pull/639) · [Switch state](switch-state.md)

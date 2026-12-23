@@ -223,6 +223,10 @@ gui_inventory! {
       workbench(W::LogFolder) => [
         OpenLogFolder,
       ];
+      workbench(W::WindowsDriverSetup) => [
+        OpenZadig,
+        ShowDriverRestore,
+      ];
       workbench(W::ExportSessionLog) => [
         ExportSessionLog,
       ];

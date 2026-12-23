@@ -6,11 +6,13 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from log_default import REPORT_PREFIX
 from release_manifest import OWNER_DMG, PINNED_MATH_PROFILE, PROFILES, TARGET_MARKERS, record, sha256, verify
+from windows import package as windows_package
 from windows.package import APPS, GNU_BUILD_ORIGIN, GNU_TARGET, GNU_VERIFICATION, build_zip
-from windows.pe_fixture import executable
+from windows.pe_fixture import executable, zadig_fixture
 
 
 RUN_ID = "12345"
@@ -46,6 +48,16 @@ class ReleaseCommandTests(unittest.TestCase):
             shutil.copyfile(SCRIPTS / script, packaging / script)
         (packaging / "windows").mkdir()
         shutil.copyfile(SCRIPTS / "windows/package.py", packaging / "windows/package.py")
+        # Pin synthetic Zadig bytes, here and in the copy the release command imports.
+        self.zadig, pins = zadig_fixture(windows_package)
+        copied = packaging / "windows/package.py"
+        text = copied.read_text(encoding="utf-8")
+        for name, (digest, _) in windows_package.ZADIG_FILES.items():
+            text = text.replace(digest, pins[name][0])
+        copied.write_text(text, encoding="utf-8")
+        pinned = patch.dict(windows_package.ZADIG_FILES, pins)
+        pinned.start()
+        self.addCleanup(pinned.stop)
         (packaging / "build-windows-gnu.py").write_text(
             """import os
 from pathlib import Path
@@ -273,7 +285,7 @@ printf '%s\n' "$checksum"
             f"Release target: {target}", PROFILES["windows"],
             f"Build origin: {GNU_BUILD_ORIGIN}", f"Verification: {GNU_VERIFICATION}", REPORT_PREFIX + "TRACE",
             "rustc 1.99.1 (aaaaaaaaa 2026-10-13)", f"commit-hash: {RUSTC_COMMIT}",
-        )))
+        )), self.zadig)
         (self.gnu / "windows-verification.txt").write_text(report, encoding="utf-8")
 
     def record_gnu_package(self):
@@ -480,7 +492,8 @@ printf '%s\n' "$checksum"
         self.assertEqual(sha256(downloaded), manifest["platforms"]["macos"]["files"][DMG])
         self.assertIn(f"Mac DMG verified at test-mac:{downloaded}", result.stdout)
         recheck = subprocess.run(
-            ["python3", str(SCRIPTS / "release_manifest.py"), self.revision, str(delivery),
+            # The copy pins the synthetic Zadig files, like the release command.
+            ["python3", str(self.repo / "packaging/release_manifest.py"), self.revision, str(delivery),
              "--check-local-owner-delivery"],
             env={**self.env, "VARIAX_BUILD_NUMBER": "1"}, text=True, capture_output=True,
             check=False, timeout=10,

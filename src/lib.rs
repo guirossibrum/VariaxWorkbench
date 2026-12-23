@@ -193,6 +193,7 @@ pub mod rig;
 pub mod rig_check;
 pub mod session_log;
 mod shared;
+pub mod windows_driver_setup;
 pub mod windows_driver_status;
 pub use shared::history::{History, HistoryAction};
 pub use shared::session_patch;

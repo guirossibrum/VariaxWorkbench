@@ -37,7 +37,7 @@ pub use connection_diagnostics::{
     ConnectionCardState, PresenceLogger, RouteResource, RouteUse, TimedCheckOutcome,
     TimedCheckPurpose,
 };
-pub use diagnostics::{export_error, open_folder, status_message};
+pub use diagnostics::{export_error, open_folder, open_program, status_message};
 pub use hd500x::{
     Hd500xChoices, Hd500xDefaultGroup, Hd500xEdit, Hd500xField, Hd500xFileCommand, Hd500xFilePhase,
     Hd500xIntent, Hd500xParameter, Hd500xSurface, Hd500xValue,
@@ -421,6 +421,8 @@ pub enum ShellAction {
     HideLibrarian,
     Diagnostics,
     OpenLogFolder,
+    OpenZadig,
+    ShowDriverRestore,
     ExportSessionLog,
     DetectDevices,
     ConfirmDetection,
@@ -1089,6 +1091,10 @@ enum Event {
         node: &'static str,
         service: &'static str,
     },
+    WindowsDriverSetup {
+        step: &'static str,
+        outcome: &'static str,
+    },
     PodxtEarlyIdentity {
         family: u16,
         member: u16,
@@ -1372,6 +1378,10 @@ impl Operation {
             Severity::Info,
             Event::WindowsDriverBinding { node, service },
         );
+    }
+
+    pub(crate) fn windows_driver_setup(&self, step: &'static str, outcome: &'static str) {
+        self.record(Severity::Info, Event::WindowsDriverSetup { step, outcome });
     }
 
     pub fn save_replacement(&self, decision: SaveReplacement) {

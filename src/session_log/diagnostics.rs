@@ -30,6 +30,16 @@ pub fn open_folder(folder: &Path) -> io::Result<()> {
     open_desktop_path(&folder)
 }
 
+/// Opens a bundled program through the desktop shell, which honours its
+/// manifest (Windows shows the elevation prompt Zadig asks for).
+pub fn open_program(program: &Path) -> io::Result<()> {
+    let program = std::path::absolute(program)?;
+    if !program.metadata()?.is_file() {
+        return Err(io::Error::other("The selected path is not a file."));
+    }
+    open_desktop_path(&program)
+}
+
 #[cfg(not(target_os = "windows"))]
 fn open_desktop_path(path: &Path) -> io::Result<()> {
     use std::process::{Command, Stdio};

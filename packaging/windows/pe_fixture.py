@@ -25,3 +25,12 @@ def executable(dll=b"Kernel32.dll", *, delay=None, machine=0x8664, signed=False)
         struct.pack_into("<II", data, 0x240, 1, 0x1140)
         data[0x340:0x340 + len(delay)] = delay
     return bytes(data)
+
+
+def zadig_fixture(package):
+    """Synthetic Zadig files and the pins that match them, for patch.dict."""
+    import hashlib
+    files = {name: f"synthetic {name}".encode() for name in package.ZADIG_FILES}
+    pins = {name: (hashlib.sha256(data).hexdigest(), url)
+            for (name, data), (_, url) in zip(files.items(), package.ZADIG_FILES.values())}
+    return files, pins

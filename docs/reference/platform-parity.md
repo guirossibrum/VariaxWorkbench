@@ -15,7 +15,7 @@ Evidence comes from [RouteCaps](../../crates/line6-devices/src/session/route_cap
 
 ## Variax 300/600
 
-Standalone Line 6 Variax USB Interface. Windows uses WinUSB with the Zadig-installed driver. Built-in installation is tracked in [#645](https://github.com/guirossibrum/VariaxWorkbench/issues/645). The 300/600 Windows paths, including Write to device and Sync, are untested on hardware.
+Standalone Line 6 Variax USB Interface. Windows uses the WinUSB driver. The Windows ZIP ships the pinned Zadig 2.9 to install it, and the guided setup in the connection window is [#646](https://github.com/guirossibrum/VariaxWorkbench/issues/646) ([switch state](../switch-state.md)). The 300/600 Windows paths, including Write to device and Sync, are untested on hardware.
 
 | Function | Linux | macOS | Windows |
 | --- | --- | --- | --- |

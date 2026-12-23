@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 
 from log_default import REPORT_PREFIX, verify_executable
 from release_manifest import record, write_manifest
-from windows.package import APPS, GNU_BUILD_ORIGIN, GNU_TARGET, GNU_VERIFICATION, build_zip, compiler_commit
+from windows.package import APPS, GNU_BUILD_ORIGIN, GNU_TARGET, GNU_VERIFICATION, build_zip, compiler_commit, fetch_zadig
 
 FEATURES = "gui,portable-math"
 PINNED_TOOLCHAIN = "1.99.1"
@@ -45,6 +45,8 @@ def build(revision, build_number, output):
             f"pinned Rust {PINNED_TOOLCHAIN} compiler {pinned_commit}"
         )
     target_dir.mkdir(parents=True, exist_ok=True)
+    # The pinned Zadig download is shared by every build on this checkout.
+    zadig = fetch_zadig(common_git_dir.parent / "target/shared-builds/zadig")
     env = dict(
         os.environ, CARGO_NET_OFFLINE="true", CARGO_TARGET_DIR=str(target_dir),
         CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="x86_64-w64-mingw32-gcc",
@@ -92,7 +94,7 @@ def build(revision, build_number, output):
             build_info += "\n" + REPORT_PREFIX + level
             verification = build_zip(
                 archive, binary_dir,
-                source / "packaging/windows/How to open.txt", build_info,
+                source / "packaging/windows/How to open.txt", build_info, zadig,
             )
         (stage / "windows-verification.txt").write_text(verification, encoding="utf-8")
         write_manifest(stage / "manifest.json", record(
