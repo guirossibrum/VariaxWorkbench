@@ -2,11 +2,14 @@
 
 GitHub issues and the [project board](https://github.com/users/guirossibrum/projects/17) track priorities and dependencies.
 
-- [ ] Variax Bass 705 contributor validation for active-buffer, one-slot and
-  all-slot reads. Report the tested route and exported Workbench session log on
-  [#620](https://github.com/guirossibrum/VariaxWorkbench/issues/620). See the
-  [read-only test procedure](research/variax-bass.md#workbench-read-only-testing).
-  Bass 700 reply and name evidence remain pending.
+- [x] Variax Bass 705 CLI validation for active-buffer, one-slot and all-slot
+  reads is confirmed on hardware (firmware 2.01, Windows 11, standalone Variax
+  USB Interface with WinUSB); all 48 checksums passed and factory slots 58–6F
+  matched the 2.01 .vxf blocks. See the contributor report on
+  [#694](https://github.com/guirossibrum/VariaxWorkbench/issues/694) and
+  identity/name tracking in [#620](https://github.com/guirossibrum/VariaxWorkbench/issues/620)
+  and [#621](https://github.com/guirossibrum/VariaxWorkbench/pull/621). The
+  Bass GUI read path and all Bass write/Sync paths remain untested on hardware.
 
 ## Pending implementation or validation
 
