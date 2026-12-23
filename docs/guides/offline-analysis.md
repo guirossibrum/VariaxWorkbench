@@ -160,24 +160,48 @@ across device families.
    `--private-output analysis/jtv-506/disassembly` to
    `scripts/map_jtv_disassembly.py`. Save peer command output under
    `analysis/jtv-507/` if you need a local copy.
-3. Export the private CPU load image into a fresh output location. For the
-   default location below, start with no existing image. The
-   [handler emulation guide](../research/jtv-handler-emulation.md) gives the
-   emulator commands and documents the run output in `analysis/jtv-506/runs/`.
-   Some recorded effects require private supplements. The
-   [program-math replay](../research/jtv-program-math.md) specifies its
-   separate pinned math input and writes the private words under
-   `analysis/reports/504-jtv-math/`.
+3. From the repository root, run the static checks below. Set `hd_win` to
+   the extracted Windows app directory (`Workbench HD/`). The last check reads
+   the installer-supplied asset files and compares generated metadata with the
+   committed report. These commands require only the named Line 6 archives,
+   the committed references and Python. They write no reports to disk.
 
 ```sh
 jtv=vendor/installers/TylerVariax_2.23.vxf
 python3 scripts/map_jtv_container.py "$jtv" --check research/jtv-223-container.json
 python3 scripts/map_jtv_dispatch.py "$jtv" --check research/jtv-223-dispatch.json
 python3 scripts/map_jtv_programs.py "$jtv" --check research/jtv-223-programs.json
-python3 scripts/export_jtv_handler_image.py "$jtv"
+python3 scripts/map_jtv_history.py "$jtv" --check research/jtv-223-opcode-history.json
+python3 scripts/map_jtv_factory_crosscheck.py "$jtv" "$hd_win/res/FactoryPresets.bun" \
+  --assets "$hd_win/res/WB2Base.ast" --check research/jtv-223-host-assets.json
 ```
 
-The load image is `analysis/jtv-506/jtv-223-image.bin` in the main checkout.
+### Additional inputs for emulation and native math
+
+- **Handler emulation.** Export the CPU load image with
+  `python3 scripts/export_jtv_handler_image.py "$jtv"`. Start with no existing
+  image at the default destination, `analysis/jtv-506/jtv-223-image.bin` in the
+  main checkout. Obtain the [upstream DSP56300 source](https://github.com/xemu-project/dsp56300/tree/aab3649fc452daf03da8b5e36fdc0c308d874101)
+  at the exact revision in the [handler emulation recipe](../research/jtv-handler-emulation.md#reproduction).
+  That recipe gives the tool directory, build and run commands, and the
+  checked-in memory-switch patch required by the later fixture. New effects
+  go to `analysis/jtv-506/runs/`. Old effects in `iter2/` and `iter4/` are
+  records of past runs. The optional `host-render-43-program0` case needs
+  the historical private 1,092-word file named by `JTV_HOST_PROGRAM`. There
+  is no documented public regeneration path for that seed. Leave the variable
+  unset to run the remaining transcript cases.
+- **Program math.** The [program-math replay](../research/jtv-program-math.md#reproduction)
+  takes the verified Line 6 inputs, Unicorn 2.1.4 and the exact `__TEXT` bytes
+  of `/usr/lib/system/libsystem_m.dylib` from the macOS 27.2.1 build 26B131
+  Rosetta cache subfile `dyld_shared_cache_x86_64.06`, at unslid address
+  `0x7ffe1e566000`. The extracted bytes must hash to
+  `782b42c65919bc3b3de7878ad50ba5ea4a718378ade8efabe93f3b19c2ed2b72`.
+  No verified public acquisition and extraction recipe for that exact slice
+  is recorded. If you have a lawfully obtained matching slice, keep it under
+  `analysis/extracted/reference-data/`, pass it as `--apple-libm` in that
+  recipe and keep the private words under `analysis/reports/504-jtv-math/`.
+  The static checks above are available without this input.
+
 Use the resulting offline observations alongside the
 [JTV capabilities](../reference/jtv-capabilities.md) and
 [wire transactions](../reference/jtv-wire-transactions.md).
