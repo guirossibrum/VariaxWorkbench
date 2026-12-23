@@ -1,7 +1,10 @@
 //! Desktop bindings for the shared ordered PODxt receiver.
 
+pub(in crate::editor) use variax_workbench::podxt_ordered::AfterExchange;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(in crate::editor) use variax_workbench::podxt_ordered::{
-    AfterExchange, ChannelGeneration, Companion, ReceiverClose, RetainedCompletion,
+    ChannelGeneration, Companion, ReceiverClose, RetainedCompletion,
 };
 
 pub(in crate::editor) type Dispatch =
@@ -10,7 +13,7 @@ pub(in crate::editor) type Dispatch =
 pub(super) type Receiver<'a> =
     variax_workbench::podxt_ordered::ReceiverFor<'a, super::PodxtSaveIngress>;
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 pub(in crate::editor) use variax_workbench::podxt_ordered::{
     run_fixture, run_fixture_with_companion, run_fixture_with_idle,
 };

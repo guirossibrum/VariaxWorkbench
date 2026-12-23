@@ -983,7 +983,6 @@ fn full_variax_backup_requires_its_settings_gate_and_a_supported_family() {
 
 mod downloads;
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn cli_offers_once_a_family_verifies_and_only_remembers_an_explicit_choice() {
     use crate::cli_device::startup_backup;
@@ -1059,7 +1058,6 @@ fn cli_offers_once_a_family_verifies_and_only_remembers_an_explicit_choice() {
     );
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn cli_startup_backup_saves_a_verified_receipt_after_checked_identity_and_release() {
     use crate::cli_device::startup_backup;
@@ -1127,7 +1125,6 @@ fn cli_startup_backup_saves_a_verified_receipt_after_checked_identity_and_releas
     assert!(!crate::startup_backup_decided(root, "podxt"));
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn cli_startup_backup_asks_for_each_verified_family_and_never_before_verification() {
     use crate::cli_device::startup_backup;
@@ -1173,7 +1170,6 @@ fn cli_startup_backup_asks_for_each_verified_family_and_never_before_verificatio
     assert!(crate::startup_backup_decided(root, "podxt"));
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn tuner_resolves_skip_or_defer_on_its_only_verified_link() {
     use crate::cli_device::{startup_backup, workflow::stream::Event};
@@ -1261,7 +1257,6 @@ fn tuner_resolves_skip_or_defer_on_its_only_verified_link() {
     backend.assert_finished(3);
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn tuner_starts_accepted_backup_after_release_and_resumes_the_original_attachment() {
     use crate::cli_device::{startup_backup, workflow::stream::Event};
@@ -1340,7 +1335,6 @@ fn tuner_starts_accepted_backup_after_release_and_resumes_the_original_attachmen
     backend.assert_finished(3);
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn unverified_status_leaves_an_explicit_startup_skip_unrecorded() {
     use crate::{
@@ -1379,7 +1373,6 @@ fn unverified_status_leaves_an_explicit_startup_skip_unrecorded() {
     assert!(!rows.contains(r#""phase":"startup_choice""#));
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn podxt_one_shot_commands_require_consent_and_complete_accepted_backups() {
     use super::{
@@ -1504,7 +1497,6 @@ fn podxt_one_shot_commands_require_consent_and_complete_accepted_backups() {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn one_shot_commands_withhold_offer_on_failed_release_and_variax_selection() {
     use crate::cli_device::startup_backup;
@@ -1563,7 +1555,6 @@ fn one_shot_commands_withhold_offer_on_failed_release_and_variax_selection() {
     assert!(!crate::startup_backup_decided(root.path(), "variax"));
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn edit_stage_and_stores_offer_only_after_proven_success() {
     use crate::cli_device::startup_backup;
@@ -1638,7 +1629,6 @@ fn edit_stage_and_stores_offer_only_after_proven_success() {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn try_tone_offers_only_after_verified_restore_and_release() {
     use crate::cli_device::try_tone;
@@ -1674,7 +1664,6 @@ fn try_tone_offers_only_after_verified_restore_and_release() {
     );
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EditBackupCase {
     Accept,
@@ -1685,14 +1674,12 @@ enum EditBackupCase {
     MissingConsent,
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 impl EditBackupCase {
     fn action_succeeds(self) -> bool {
         matches!(self, Self::Accept | Self::Skip | Self::Defer)
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn edit_backup_inventory(case: EditBackupCase) -> Result<Vec<Bridge>, String> {
     assert_ne!(
         case,
@@ -1707,7 +1694,6 @@ fn edit_backup_inventory(case: EditBackupCase) -> Result<Vec<Bridge>, String> {
     Ok(bridges)
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn exercise_edit_backup(
     command: W,
     positionals: &[&str],
@@ -1800,7 +1786,6 @@ fn exercise_edit_backup(
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn explicit_selection_backup_preserves_the_sent_result_and_exact_attachment() {
     use crate::cli_device::startup_backup;

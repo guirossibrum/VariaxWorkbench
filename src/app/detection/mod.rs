@@ -8,7 +8,7 @@ use linux_guitar_watch::LinuxGuitarWatch;
 #[cfg(all(feature = "usb", target_os = "macos", not(test)))]
 mod macos_ordered;
 mod notice;
-#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
 pub(in crate::editor) mod ordered;
 #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
 mod ordered_native;
@@ -1567,7 +1567,7 @@ impl DetectionService {
                 self.apply_linux_notices(&key, notices, None);
             }
         }
-        #[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+        #[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
         {
             let presence: Vec<_> = self
                 .attachments

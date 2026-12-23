@@ -45,9 +45,11 @@ fi
 if [[ $mode == windows ]]; then
     export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
     export RUSTFLAGS='-C target-feature=+crt-static'
-    target=(--offline --locked --target x86_64-pc-windows-gnu --no-default-features --features gui,portable-math)
-    step windows-clippy cargo clippy "${target[@]}" --all-targets -- -D warnings
-    step windows-build cargo build "${target[@]}" --release --bin variax-workbench-gui --bin rig-check --bin variax-workbench
+    target=(--offline --locked --target x86_64-pc-windows-gnu --no-default-features)
+    offline_profile=(--features gui,portable-math)
+    step windows-clippy cargo clippy "${target[@]}" "${offline_profile[@]}" --all-targets -- -D warnings
+    step windows-usb-clippy cargo clippy "${target[@]}" --features gui,portable-math,usb --all-targets -- -D warnings
+    step windows-build cargo build "${target[@]}" "${offline_profile[@]}" --release --bin variax-workbench-gui --bin rig-check --bin variax-workbench
     exit
 fi
 step clippy cargo clippy --offline --all-features --all-targets -- -D warnings
