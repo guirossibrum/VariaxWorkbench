@@ -803,6 +803,10 @@ fn every_stream_event_matches_schema_one() {
 }
 
 #[test]
+#[cfg_attr(
+    all(feature = "portable-math", not(feature = "pinned-math")),
+    ignore = "Rendered Variax replay requires pinned-glibc-corpus-v1 or host-std-v1"
+)]
 fn variax_follow_replays_only_the_settled_draft_before_publishing_the_slot() {
     use crate::{preset::PresetFile, variax_live_buffer::prepare_send};
 
@@ -888,6 +892,10 @@ fn variax_follow_replays_only_the_settled_draft_before_publishing_the_slot() {
 }
 
 #[test]
+#[cfg_attr(
+    all(feature = "portable-math", not(feature = "pinned-math")),
+    ignore = "Rendered Variax replay requires pinned-glibc-corpus-v1 or host-std-v1"
+)]
 fn variax_follow_without_backup_downloads_library_before_draft_replay() {
     use crate::{bundle::BundleFile, document::EditorDocument, variax_live_buffer::prepare_send};
     use line6_devices::family::variax::{BankName, PresetMetadata, backup::LoadedVariax};
@@ -1055,6 +1063,10 @@ fn variax_follow_without_backup_downloads_library_before_draft_replay() {
 }
 
 #[test]
+#[cfg_attr(
+    all(feature = "portable-math", not(feature = "pinned-math")),
+    ignore = "Rendered Variax replay requires pinned-glibc-corpus-v1 or host-std-v1"
+)]
 fn variax_standalone_follow_prompts_for_both_destination_sync_states() {
     use crate::{document::EditorDocument, preset::PresetFile, variax_live_buffer::prepare_send};
 
@@ -1170,6 +1182,10 @@ fn variax_standalone_follow_prompts_for_both_destination_sync_states() {
 }
 
 #[test]
+#[cfg_attr(
+    all(feature = "portable-math", not(feature = "pinned-math")),
+    ignore = "Rendered Variax replay requires pinned-glibc-corpus-v1 or host-std-v1"
+)]
 fn dirty_standalone_cancel_keeps_selection_replays_buffer_and_logs_cancelled() {
     use crate::{document::EditorDocument, preset::PresetFile, variax_live_buffer::prepare_send};
 

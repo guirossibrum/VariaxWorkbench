@@ -406,6 +406,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        all(feature = "portable-math", not(feature = "pinned-math")),
+        ignore = "Rendered Variax replay requires pinned-glibc-corpus-v1 or host-std-v1"
+    )]
     fn standalone_cancel_keeps_and_prepares_the_unsaved_model() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("model.vwm");
