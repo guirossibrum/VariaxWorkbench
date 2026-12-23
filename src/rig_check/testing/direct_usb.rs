@@ -122,6 +122,7 @@ pub(in crate::rig_check) struct Port {
     usb: DirectUsb<FakeHandle>,
     inventory_errors: usize,
     podxt_route: RouteClass,
+    variax_route: RouteClass,
 }
 
 impl Port {
@@ -138,6 +139,7 @@ impl Port {
             usb: DirectUsb::default(),
             inventory_errors: 0,
             podxt_route: RouteClass::Unspecified,
+            variax_route: RouteClass::Unspecified,
         }
     }
 
@@ -184,7 +186,7 @@ impl Port {
                     route: if side == Interface::Podxt {
                         self.podxt_route
                     } else {
-                        RouteClass::Unspecified
+                        self.variax_route
                     },
                     scripted_reply: None,
                     bus: self.bus.clone(),
@@ -211,6 +213,7 @@ impl RigPort for Port {
 
     fn variax_supported(&self) -> bool {
         self.podxt_route != RouteClass::WindowsPodxtUsb
+            || self.variax_route.capabilities().working_buffer_read
     }
 
     fn direct_usb_inventory(&mut self) -> Result<UsbView, String> {
@@ -329,7 +332,24 @@ fn real_terminal_consent_skip_recovery_and_stop_leave_a_partial_checkpoint() {
 
 #[test]
 fn normal_catalogue_uses_the_same_cards_and_device_transcript() {
+    for (podxt, variax) in [
+        (
+            RouteClass::MacUsbInterrupt,
+            RouteClass::MacVariaxViaPodxtUsb,
+        ),
+        (
+            RouteClass::WindowsPodxtUsb,
+            RouteClass::WindowsVariaxViaPodxtUsb,
+        ),
+    ] {
+        assert_catalogue_transcript(podxt, variax);
+    }
+}
+
+fn assert_catalogue_transcript(podxt: RouteClass, variax: RouteClass) {
     let mut port = Port::new(Faults::default());
+    port.podxt_route = podxt;
+    port.variax_route = variax;
     let evidence = tempfile::tempdir().unwrap();
     let data = RunData {
         evidence_dir: Some(evidence.path().to_owned()),

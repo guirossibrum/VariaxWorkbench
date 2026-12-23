@@ -829,8 +829,9 @@ impl Bridge {
         self.show_guitar_retry() && self.can_queue_guitar_retry(mac)
     }
 
-    fn linux_poll_kind(&self) -> JobKind {
-        if !self.guitar_verification_uncertain
+    fn linux_poll_kind(&self, binding_probe: bool) -> JobKind {
+        if binding_probe
+            && !self.guitar_verification_uncertain
             && matches!(self.guitar, Some((_, GuitarIdentity::Verified(_))))
         {
             JobKind::PollLinuxBinding
@@ -3112,17 +3113,10 @@ impl DetectionService {
                                 let _ = stop;
                                 identity::identify_borrowed(rig, &operation_job, cancelled)
                             };
-                            // The PODxt companion route has no Windows adapter.
                             #[cfg(all(target_os = "windows", not(test)))]
                             let outcome = {
-                                let _ = (rig, stop, cancelled, &operation_job);
-                                Outcome::Finished {
-                                    pod_firmware: None,
-                                    guitar: Guitar::Unavailable(
-                                        "Only the Variax USB Interface is supported on Windows."
-                                            .into(),
-                                    ),
-                                }
+                                let _ = stop;
+                                identity::windows_variax_borrowed(rig, &operation_job, cancelled)
                             };
                             #[cfg(test)]
                             let outcome = {
@@ -3277,7 +3271,14 @@ impl DetectionService {
             let (attachment, bridge) = passive?;
             (now >= poll_deadline?).then(|| Job {
                 attachment: attachment.key.clone(),
-                kind: bridge.linux_poll_kind(),
+                kind: bridge.linux_poll_kind(
+                    attachment
+                        .key
+                        .routes
+                        .variax
+                        .capabilities()
+                        .kernel_driver_recovery,
+                ),
             })
         });
         #[cfg(test)]
@@ -3306,10 +3307,20 @@ impl DetectionService {
             return;
         };
         let job = queued.or_else(|| {
-            passive.map(|(attachment, _)| Job {
-                attachment: attachment.key.clone(),
-                kind: JobKind::Listen,
-            })
+            passive
+                .filter(|(attachment, _)| {
+                    attachment
+                        .key
+                        .routes
+                        .podxt_listener
+                        .capabilities()
+                        .podxt_follow
+                        .is_some()
+                })
+                .map(|(attachment, _)| Job {
+                    attachment: attachment.key.clone(),
+                    kind: JobKind::Listen,
+                })
         });
         let Some(job) = job else { return };
         if job.attachment.is_macos_attachment() {

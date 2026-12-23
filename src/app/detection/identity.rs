@@ -421,6 +421,56 @@ fn windows_podxt(
     })
 }
 
+#[cfg(all(feature = "usb", windows, not(test)))]
+pub(super) fn windows_variax_borrowed(
+    rig: &line6_devices::device_lock::DeviceLock,
+    job: &Job,
+    cancelled: &dyn Fn() -> bool,
+) -> Outcome {
+    use line6_devices::transport::usb::{UsbInterfaceLink, podxt_windows};
+    use variax_workbench::hardware_gates::{Gate, run_if_unlocked};
+
+    let (Some((path, address)), Some(epoch)) = (
+        job.attachment.usb_location(),
+        job.attachment.usb_attachment_token(),
+    ) else {
+        return Outcome::Deferred;
+    };
+    let attachment = podxt_windows::Attachment {
+        path: path.into(),
+        address,
+        epoch,
+    };
+    let result = (|| {
+        for gate in [
+            Gate::OsDiscovery,
+            Gate::IdentityRequest,
+            Gate::DeviceCheckCurrentSettingsRead,
+        ] {
+            run_if_unlocked(gate, || Ok(()))?;
+        }
+        Ok(macos::identify_guitar(
+            job.kind,
+            None,
+            cancelled,
+            || {
+                podxt_windows::open(rig, &attachment, podxt_windows::Interface::Variax, || {
+                    if cancelled() {
+                        Err(line6_devices::family::variax::IDENTITY_CANCELLED.into())
+                    } else {
+                        Ok(())
+                    }
+                })
+            },
+            UsbInterfaceLink::finish,
+        ))
+    })();
+    result.unwrap_or_else(|error| Outcome::Finished {
+        pod_firmware: None,
+        guitar: Guitar::Unavailable(error),
+    })
+}
+
 #[cfg(all(feature = "usb", any(test, target_os = "macos", target_os = "windows")))]
 mod macos;
 

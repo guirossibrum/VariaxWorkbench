@@ -2,7 +2,6 @@
 
 use crate::session::RouteClass;
 
-#[cfg(any(test, windows))]
 pub(crate) const WINUSB_TOKEN_TAG: u64 = 1 << 63;
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -50,12 +49,8 @@ impl AttachmentKey {
     }
 
     pub fn is_macos_attachment(&self) -> bool {
-        #[cfg(windows)]
-        return self
-            .registry_id
-            .is_some_and(|token| token & WINUSB_TOKEN_TAG == 0);
-        #[cfg(not(windows))]
-        self.registry_id.is_some()
+        self.registry_id
+            .is_some_and(|token| token & WINUSB_TOKEN_TAG == 0)
     }
 
     /// Registry generation of an observed macOS attachment.

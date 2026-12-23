@@ -209,6 +209,10 @@ impl Connection {
         if let Some(direct) = &self.standalone {
             return super::super::identify_standalone_for_check(direct, cancelled);
         }
+        #[cfg(all(windows, not(test)))]
+        if let Some(podxt) = &self.podxt {
+            return self.identify_vdi(podxt, cancelled);
+        }
         #[cfg(all(target_os = "linux", not(test)))]
         if self.exact {
             let (path, address) = self.paired.as_ref().ok_or_else(|| {
@@ -228,6 +232,10 @@ impl Connection {
         &self,
         stopping: impl Fn() -> bool,
     ) -> Result<crate::live_families::BothReads, String> {
+        #[cfg(all(windows, not(test)))]
+        if let Some(podxt) = &self.podxt {
+            return self.read_vdi_settings(podxt, stopping);
+        }
         #[cfg(all(target_os = "linux", not(test)))]
         if self.exact {
             let (path, address) = self

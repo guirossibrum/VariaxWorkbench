@@ -33,6 +33,75 @@ impl Connection {
         })
     }
 
+    pub(in crate::device_probe) fn identify_vdi(
+        &self,
+        attachment: &podxt_windows::Attachment,
+        cancelled: &AtomicBool,
+    ) -> Result<super::super::IdentityPair, IdentifyError> {
+        if hardware_gates::is_locked(Gate::OsDiscovery)
+            || hardware_gates::is_locked(Gate::IdentityRequest)
+        {
+            return Err(IdentifyError::Locked);
+        }
+        let rig = lock_for_identity()?;
+        crate::usb::read_claimed_identity(
+            || {
+                podxt_windows::open(&rig, attachment, Interface::Variax, || {
+                    check_cancel(|| cancelled.load(Ordering::Acquire))
+                })
+            },
+            UsbInterfaceLink::finish,
+            cancelled,
+        )
+    }
+
+    pub(in crate::device_probe) fn read_vdi_settings(
+        &self,
+        attachment: &podxt_windows::Attachment,
+        stopping: impl Fn() -> bool,
+    ) -> Result<crate::live_families::BothReads, String> {
+        use crate::{live_families, session_log::Endpoint};
+
+        for gate in [
+            Gate::OsDiscovery,
+            Gate::IdentityRequest,
+            Gate::CurrentSettingsRead,
+            Gate::DeviceCheckCurrentSettingsRead,
+        ] {
+            hardware_gates::run_if_unlocked(gate, || Ok(()))?;
+        }
+        check_cancel(&stopping)?;
+        let rig = DeviceLock::acquire().map_err(|error| error.to_string())?;
+        let open = |interface| {
+            podxt_windows::open(&rig, attachment, interface, || check_cancel(&stopping))
+        };
+        live_families::read_both_live(
+            &stopping,
+            || {
+                let trace = live_families::settings_operation(Endpoint::Variax);
+                trace.observe_device(|| {
+                    let mut link = open(Interface::Variax)?;
+                    live_families::read_variax_checked(
+                        &mut link,
+                        UsbInterfaceLink::finish,
+                        trace.clone(),
+                    )
+                })
+            },
+            || {
+                let trace = live_families::settings_operation(Endpoint::Podxt);
+                trace.observe_device(|| {
+                    let mut link = open(Interface::PodxtMidi)?;
+                    let read = live_families::read_podxt_on(&mut link);
+                    let started = std::time::Instant::now();
+                    let release = link.finish();
+                    trace.checked_release(release.is_ok(), started.elapsed());
+                    live_families::after_release(read, release)
+                })
+            },
+        )
+    }
+
     pub(in crate::device_probe) fn identify_podxt(
         &self,
         cancelled: &AtomicBool,
@@ -49,12 +118,7 @@ impl Connection {
         let stopping = || cancelled.load(Ordering::Acquire);
         let trace = podxt_check::trace();
         trace.observe_device(|| {
-            let rig = DeviceLock::acquire().map_err(|error| {
-                crate::usb::open_stopped(match error {
-                    LockError::Busy | LockError::BusyHere => IdentityFailure::RigBusy,
-                    LockError::Unavailable(_) => IdentityFailure::LockUnavailable,
-                })
-            })?;
+            let rig = lock_for_identity()?;
             let mut link = podxt_windows::open(&rig, attachment, Interface::PodxtMidi, || {
                 check_cancel(stopping)
             })
@@ -112,6 +176,15 @@ impl Connection {
             })
         })
     }
+}
+
+fn lock_for_identity() -> Result<DeviceLock, IdentifyError> {
+    DeviceLock::acquire().map_err(|error| {
+        crate::usb::open_stopped(match error {
+            LockError::Busy | LockError::BusyHere => IdentityFailure::RigBusy,
+            LockError::Unavailable(_) => IdentityFailure::LockUnavailable,
+        })
+    })
 }
 
 fn check_cancel(stopping: impl Fn() -> bool) -> Result<(), String> {
