@@ -500,6 +500,7 @@ fn run_editor(
         RouteClass::MacVariaxViaPodxtUsb,
         RouteClass::MacVariaxUsbInterface,
         RouteClass::WindowsVariaxUsbInterface,
+        RouteClass::WindowsVariaxViaPodxtUsb,
     ] {
         let messages = if matches!(
             route,
