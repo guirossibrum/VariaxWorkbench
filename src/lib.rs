@@ -75,7 +75,10 @@ pub mod device_probe;
 pub mod device_stream;
 #[doc(hidden)]
 pub mod podxt_notice;
-#[cfg(all(feature = "usb", any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(
+    feature = "usb",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
 #[doc(hidden)]
 pub mod podxt_ordered;
 #[cfg(feature = "usb")]
@@ -131,8 +134,15 @@ pub const fn macos_owner_test_enabled() -> bool {
     false
 }
 
+/// The standalone Variax USB Interface route on Windows (libusb with WinUSB).
+/// Test builds use injected transports.
+pub const fn windows_usb_available() -> bool {
+    cfg!(all(target_os = "windows", feature = "usb", not(test)))
+        && !hardware_gates::WINDOWS_VARIAX_USB_INTERFACE_LOCKED
+}
+
 pub const fn offline_device_notice() -> Option<&'static str> {
-    if cfg!(target_os = "windows") {
+    if cfg!(target_os = "windows") && !windows_usb_available() {
         Some(WINDOWS_CONNECTION_UNAVAILABLE)
     } else if cfg!(target_os = "macos") && !macos_usb_available() {
         Some(MAC_CONNECTION_UNAVAILABLE)

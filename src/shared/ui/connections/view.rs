@@ -767,6 +767,11 @@ fn row_status(ui: &mut egui::Ui, row: &Row, can_open_editor: bool) -> Option<Act
             }
             return offline_editor(ui, row);
         }
+        Status::ReadOnly(label) => {
+            status_label(ui, row, Card::Connected, "Read-only device access");
+            ui.label(label);
+            return offline_editor(ui, row);
+        }
         Status::UnverifiedFirmware(reason) => {
             status_label(
                 ui,

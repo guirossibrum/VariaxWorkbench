@@ -68,15 +68,10 @@ fn diagnostic_snapshots_use_verified_read_only_requests_and_publish_after_releas
         }
     }
     let fixture = include_str!("../../../../tests/fixtures/cli-json/podxt-diagnostic-v1.json");
-    let expected = if cfg!(target_os = "macos") {
-        fixture.replace(
-            "Linux ALSA raw MIDI via PODxt Live USB",
-            "macOS USB interface 0",
-        )
-    } else {
-        fixture.to_owned()
-    };
-    assert_eq!(reports, serde_json::from_str(&expected).unwrap());
+    assert_eq!(
+        reports,
+        serde_json::from_str(&route_fixture(fixture)).unwrap()
+    );
 }
 
 #[test]

@@ -88,7 +88,10 @@ impl Snapshot {
 enum ListenEnd {
     Busy,
     Stopped,
-    #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+    #[cfg(all(
+        not(test),
+        any(target_os = "linux", target_os = "macos", target_os = "windows")
+    ))]
     Detached,
     Yielded,
     IdentityMiss(line6_devices::family::variax::FollowIdentityMiss),
@@ -146,14 +149,14 @@ impl ObservedSlot {
 
 /// Follow and the held editor commands share one interface and release owner.
 struct WorkerConnection {
-    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    #[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
     held: Arc<super::held::Held>,
     #[cfg(test)]
     held_fixture: bool,
     reason: Mutex<Option<ConnectionReason>>,
-    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    #[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
     trace: Operation,
-    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    #[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
     route: line6_devices::session::RouteClass,
 }
 
@@ -165,7 +168,7 @@ impl WorkerConnection {
             .get_or_insert(reason);
     }
 
-    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    #[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn finish_interface(
         &self,
         fallback: ConnectionReason,
@@ -363,7 +366,7 @@ impl Follow {
         self.worker.is_some()
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos", test))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows", test))]
     pub(super) fn held(&self, attachment: &Attachment) -> Option<Arc<super::held::Held>> {
         self.worker
             .as_ref()
@@ -436,7 +439,10 @@ impl Follow {
                     .then_some(paired_follow_fixture::unavailable)
             })
         }
-        #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+        #[cfg(all(
+            not(test),
+            any(target_os = "linux", target_os = "macos", target_os = "windows")
+        ))]
         {
             use line6_devices::session::VariaxFollowMode;
 
@@ -450,7 +456,10 @@ impl Follow {
                 VariaxFollowMode::None => None,
             }
         }
-        #[cfg(all(not(any(target_os = "linux", target_os = "macos")), not(test)))]
+        #[cfg(all(
+            not(any(target_os = "linux", target_os = "macos", target_os = "windows")),
+            not(test)
+        ))]
         {
             None
         }
@@ -468,7 +477,11 @@ impl Follow {
         #[cfg(test)]
         return self.held_fixture;
         #[cfg(not(test))]
-        cfg!(any(target_os = "linux", target_os = "macos"))
+        cfg!(any(
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "windows"
+        ))
     }
 
     fn set_following(&mut self, following: bool) {
@@ -561,7 +574,7 @@ impl Follow {
         let worker_retry_allowed = retry_allowed.clone();
         let worker_progress = progress.clone();
         let connection = Arc::new(WorkerConnection {
-            #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+            #[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
             held: Arc::new(super::held::Held::new(
                 trace.clone(),
                 route,
@@ -574,9 +587,9 @@ impl Follow {
             #[cfg(test)]
             held_fixture: self.held_fixture,
             reason: Mutex::new(None),
-            #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+            #[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
             trace: trace.clone(),
-            #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+            #[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
             route: attachment.route_class(),
         });
         let worker_connection = connection.clone();
@@ -591,7 +604,12 @@ impl Follow {
                         std::thread::park_timeout(RIG_RETRY);
                         continue;
                     }
-                    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+                    #[cfg(any(
+                        test,
+                        target_os = "linux",
+                        target_os = "macos",
+                        target_os = "windows"
+                    ))]
                     let shared = {
                         let (ready, publish) = callbacks(
                             worker_progress.clone(),
@@ -610,7 +628,12 @@ impl Follow {
                             publish,
                         )
                     };
-                    #[cfg(not(any(test, target_os = "linux", target_os = "macos")))]
+                    #[cfg(not(any(
+                        test,
+                        target_os = "linux",
+                        target_os = "macos",
+                        target_os = "windows"
+                    )))]
                     let shared: Option<Result<ListenEnd, String>> = None;
                     let result = shared.unwrap_or_else(|| {
                         let (mut ready, mut publish) = callbacks(
@@ -658,7 +681,10 @@ impl Follow {
                 });
                 let disposition = match &result {
                     Ok(_) if detached => None,
-                    #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+                    #[cfg(all(
+                        not(test),
+                        any(target_os = "linux", target_os = "macos", target_os = "windows")
+                    ))]
                     Ok(ListenEnd::Detached) => None,
                     Ok(ListenEnd::IdentityMiss(_)) => None,
                     Ok(ListenEnd::Yielded) => Some(ConnectionOutcome::Yielded),
@@ -1225,7 +1251,10 @@ impl VariaxEditor {
     }
 
     pub(super) fn follow_panel(&mut self, ui: &mut egui::Ui) {
-        #[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
+        #[cfg(all(
+            any(target_os = "linux", target_os = "macos", target_os = "windows"),
+            not(test)
+        ))]
         if self.follow.attachment.is_some()
             && !self
                 .follow
@@ -1382,13 +1411,13 @@ impl VariaxEditor {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows", test))]
 struct ListenerLog<'a> {
     ready: &'a mut dyn FnMut(),
     listening: bool,
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows", test))]
 impl line6_devices::session::Log for ListenerLog<'_> {
     fn line(&mut self, line: String) {
         // The family emits this after identity, bridge enable and session on.
@@ -1400,7 +1429,7 @@ impl line6_devices::session::Log for ListenerLog<'_> {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows", test))]
 fn report_session(
     result: Result<(), String>,
     listening: bool,
@@ -1481,7 +1510,7 @@ fn callbacks(
     (ready, publish)
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn read_on_companion(
     attachment: &Attachment,
     stop: &Arc<AtomicBool>,
@@ -1547,7 +1576,10 @@ fn read_on_companion(
     }
 }
 
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(
+    not(test),
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
 fn wait_for_companion(
     _: &Attachment,
     _: &AtomicBool,
@@ -1559,7 +1591,10 @@ fn wait_for_companion(
     Ok(ListenEnd::Busy)
 }
 
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(
+    not(test),
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
 fn read_updates(
     attachment: &Attachment,
     stop: &AtomicBool,
@@ -1602,7 +1637,10 @@ fn read_updates(
     }
 }
 
-#[cfg(all(any(target_os = "linux", target_os = "macos"), not(test)))]
+#[cfg(all(
+    any(target_os = "linux", target_os = "macos", target_os = "windows"),
+    not(test)
+))]
 fn follow_on_rig(
     rig: &line6_devices::device_lock::DeviceLock,
     attachment: &Attachment,

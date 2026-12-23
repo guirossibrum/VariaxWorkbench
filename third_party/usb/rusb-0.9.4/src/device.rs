@@ -106,6 +106,12 @@ impl<T: UsbContext> Device<T> {
         Ok(id)
     }
 
+    /// Returns the ConfigMgr device node used by the vendored WinUSB enumerator.
+    #[cfg(all(target_os = "windows", feature = "vendored"))]
+    pub fn winusb_devinst(&self) -> u32 {
+        unsafe { libusb_line6_winusb_devinst(self.device.as_ptr()) }
+    }
+
     /// Reads a configuration descriptor.
     pub fn config_descriptor(&self, config_index: u8) -> crate::Result<ConfigDescriptor> {
         let mut config = mem::MaybeUninit::<*const libusb_config_descriptor>::uninit();

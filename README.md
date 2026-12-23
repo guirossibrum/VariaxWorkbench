@@ -5,9 +5,9 @@ and POD processors. The goal is to bring preset editing, libraries, backups,
 recording, and device maintenance into one app that can work offline.
 
 The first target is a Variax 600 connected by VDI to a PODxt Live on Linux.
-Offline alpha packages are available to build for Windows and macOS. The
-Windows hardware connection is untested. One macOS owner session completed
-library sync; broader macOS acceptance is still open. [Product vision](docs/product-vision.md)
+Offline alpha packages are available to build for Windows and macOS. A
+contributor tested Variax 500 reads through the Windows Variax USB Interface.
+One macOS owner session completed library sync. [Product vision](docs/product-vision.md)
 
 ## Rig 1 status
 
@@ -158,7 +158,9 @@ Earlier captures from floating windows using test presets with device discovery 
   keeps drafts and staged choices open across commands.
 - **Device connection.** Linux detection and device tabs have been tested on
   the Variax 600 and PODxt Live. Passive USB discovery also lists other Line 6
-  products as unsupported; Windows discovery is untested on hardware.
+  products as unsupported. The Variax 500 read-only profile offers identity,
+  current preset read and library backup on Linux, macOS and Windows.
+  Windows requires the WinUSB driver installed with Zadig.
   Startup downloads verified device libraries
   automatically. A verified paired relay can find a guitar connected later,
   download its library, and reuse that library after a verified return in the
@@ -226,9 +228,9 @@ Earlier captures from floating windows using test presets with device discovery 
   smaller reads.
 - Reads through the PODxt Live occasionally lose a byte. The app rejects the
   damaged reply and retries it.
-- The native Windows app and its hardware connection remain untested. One
-  macOS owner session (Build 778) completed library sync and presence checks;
-  broader macOS acceptance, including editor Write and Sync, is still open. [macOS packaging](docs/guides/macos-package.md) · [Windows packaging](docs/guides/windows-package.md)
+- Write to device and Sync on Windows are untested on hardware. One macOS
+  owner session (Build 778) completed library sync and presence checks.
+  Broader macOS acceptance, including editor Write and Sync, is still open. [macOS packaging](docs/guides/macos-package.md) · [Windows packaging](docs/guides/windows-package.md)
 - Live audio and firmware installation are unavailable.
 
 ## Safety

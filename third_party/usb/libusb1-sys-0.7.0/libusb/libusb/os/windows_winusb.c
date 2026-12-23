@@ -2272,6 +2272,12 @@ static enum libusb_transfer_status winusb_copy_transfer_data(struct usbi_transfe
 }
 
 // NB: MSVC6 does not support named initializers.
+/* The WinUSB enumerator allocates each device with SetupAPI's DevInst. */
+uint32_t API_EXPORTED libusb_line6_winusb_devinst(const libusb_device *dev)
+{
+	return (uint32_t)dev->session_data;
+}
+
 const struct windows_backend winusb_backend = {
 	winusb_init,
 	winusb_exit,

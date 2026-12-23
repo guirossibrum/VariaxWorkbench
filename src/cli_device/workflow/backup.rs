@@ -34,7 +34,7 @@ pub(super) fn run<B: Backend>(
     trace: &Trace,
     request: &Request,
     row: &mut UnitReport,
-) -> Result<(), Failure> {
+) -> Result<bool, Failure> {
     let default;
     let root = match request.output.as_deref() {
         Some(root) => root,
@@ -128,6 +128,7 @@ pub(super) fn run<B: Backend>(
         };
     }
     let mut count = 0;
+    let mut read_only = false;
     let mut summary = String::new();
     if let Some(capture) = &captured {
         count = capture.count();
@@ -155,7 +156,9 @@ pub(super) fn run<B: Backend>(
                 .detail
                 .push_str(&format!(" Saving the backup failed: {error}"));
         }
-        publish_identity(row, capture.evidence()?, None)?;
+        let evidence = capture.evidence()?;
+        read_only = evidence.read_only;
+        publish_read_identity(row, evidence, None)?;
     }
     let complete = outcome.is_ok();
     if let Err(error) = &outcome {
@@ -193,7 +196,7 @@ pub(super) fn run<B: Backend>(
     }
     row.backup.as_mut().unwrap().complete = true;
     row.detail = Some(summary);
-    Ok(())
+    Ok(read_only)
 }
 
 enum Capture {

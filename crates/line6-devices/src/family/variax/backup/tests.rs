@@ -479,8 +479,7 @@ fn saved_backup(backup: &FullLibrary, label: &str) -> std::path::PathBuf {
     saved
 }
 
-#[test]
-fn full_library_reads_exact_order_and_saves_big_endian_programs_with_settings() {
+fn full_sweep() -> Script {
     let mut script = full_start(105);
     for (index, highest) in [4, 64, 69, 74, 79, 84, 89, 94, 99, 104, 109, 59]
         .into_iter()
@@ -497,6 +496,12 @@ fn full_library_reads_exact_order_and_saves_big_endian_programs_with_settings() 
     select(&mut script, 105, 105);
     end(&mut script);
 
+    script
+}
+
+#[test]
+fn full_library_reads_exact_order_and_saves_big_endian_programs_with_settings() {
+    let script = full_sweep();
     let mut progress = 0;
     let backup = run_full(script, || false, |_| progress += 1);
     assert_eq!(progress, 60);
@@ -626,4 +631,88 @@ fn cancellation_between_chunks_reselects_the_original_and_keeps_only_completed_p
     );
     assert!(backup.programs.programs[0].1.is_ok());
     assert!(backup.programs.programs[1].1.is_err());
+}
+
+use crate::{family::variax::procedures, identity::Identity};
+
+const VARIAX_500_310: [u8; 17] = {
+    let mut reply = VARIAX_600_310;
+    reply[10] = 0;
+    reply
+};
+
+#[test]
+fn read_identity_admits_the_variax_500_profile_only_when_open() {
+    let variax_500 = Identity::parse(&VARIAX_500_310).unwrap();
+    let variax_600 = Identity::parse(&VARIAX_600_310).unwrap();
+    assert!(procedures::check_identity(&variax_500).is_err());
+    assert!(procedures::check_identity(&variax_600).is_ok());
+    assert!(procedures::check_read_identity_with(&variax_500, true).is_ok());
+    assert!(procedures::check_read_identity_with(&variax_500, false).is_err());
+    assert!(procedures::check_read_identity_with(&variax_600, false).is_ok());
+    assert!(procedures::check_read_identity(&variax_500).is_ok());
+    for (member, version) in [(0, b"0311"), (0, b"0300"), (1, b"0310"), (6, b"0201")] {
+        let mut reply = VARIAX_500_310;
+        reply[10] = member;
+        reply[12..16].copy_from_slice(version);
+        let other = Identity::parse(&reply).unwrap();
+        assert!(procedures::check_read_identity_with(&other, true).is_err());
+        assert!(!procedures::is_variax_500_read_only_identity(&other));
+    }
+}
+
+#[test]
+fn variax_500_reads_and_full_backup_use_the_same_identity_on_each_route() {
+    use crate::session::RouteClass;
+
+    for route in [
+        RouteClass::LinuxVariaxUsbInterface,
+        RouteClass::MacVariaxUsbInterface,
+        RouteClass::LinuxVariaxViaPodxtUsb,
+        RouteClass::MacVariaxViaPodxtUsb,
+        RouteClass::WindowsVariaxUsbInterface,
+    ] {
+        let with_route = |script| {
+            let mut fake = Fake::from_bytes(DevicePath::VariaxViaPodxt, script);
+            fake.route = route;
+            fake
+        };
+        let identity = || (IDENTITY.into(), packets(&VARIAX_500_310));
+        let mut quiet = Quiet;
+        let mut session = Session::new(with_route(vec![identity()]), &Policy(None), &mut quiet);
+        let found = procedures::identify_reported(&mut session).unwrap();
+        assert!(
+            procedures::check_read_identity(&found.identity).is_ok(),
+            "{route:?}"
+        );
+        session.link.assert_finished();
+
+        let mut current = vec![identity(), (SESSION_ON.into(), vec![])];
+        blocks(&mut current, &metadata(105));
+        current.push((SESSION_OFF.into(), vec![]));
+        let mut session = Session::new(with_route(current), &Policy(None), &mut quiet);
+        let current =
+            variax::read_current_checked(&mut session, procedures::check_read_identity).unwrap();
+        assert_eq!(current.identified.identity, found.identity);
+        assert_eq!(current.metadata.name, "Preset 105");
+        session.link.assert_finished();
+
+        let mut backup = full_sweep();
+        backup[0] = identity();
+        if route.is_variax_usb_interface() {
+            backup.retain(|(request, _)| request != BRIDGE_ON && request != BRIDGE_OFF);
+        }
+        let mut session = Session::new(with_route(backup), &Policy(None), &mut quiet);
+        let backup = read_full_library_in_session(&mut session, || false, |_| {}).unwrap();
+        assert!(backup.complete(), "{route:?}");
+        assert_eq!(backup.settings.identified.identity, found.identity);
+        assert_eq!(backup.programs_read(), 60);
+        session.link.assert_finished();
+
+        // The editor's preflight remains stricter than either read path.
+        let mut session = Session::new(with_route(vec![identity()]), &Policy(None), &mut quiet);
+        assert!(procedures::identify(&mut session).is_err(), "{route:?}");
+        assert_eq!(session.link.writes, [IDENTITY.to_vec()]);
+        session.link.assert_finished();
+    }
 }

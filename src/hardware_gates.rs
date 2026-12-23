@@ -168,6 +168,23 @@ impl line6_devices::gate::GatePolicy for VariaxPresetSelectPolicy {
             && !is_locked(Gate::EditBufferWrite)
     }
 }
+// Switch path: Windows Variax USB Interface through WinUSB
+/// Owner decision 2026-12-22 (#262): "open both #639 switches on `master`."
+/// The Windows Variax USB Interface uses the WinUSB driver installed with Zadig.
+pub const WINDOWS_VARIAX_USB_INTERFACE_LOCKED: bool = false;
+pub const WINDOWS_VARIAX_USB_INTERFACE_LOCK_REASON: &str =
+    "The Windows Variax USB Interface route is closed pending its first owner rig test.";
+
+/// Run a Windows Variax USB Interface step only while its switch is open.
+pub fn run_windows_variax_interface<T>(
+    run: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    if WINDOWS_VARIAX_USB_INTERFACE_LOCKED {
+        return Err(WINDOWS_VARIAX_USB_INTERFACE_LOCK_REASON.into());
+    }
+    run()
+}
+
 // Switch path: Variax checked CLI slot recall
 /// Checked CLI recall still requires native slot evidence and extra reads
 /// outside the original preset selection (#358, #389).
