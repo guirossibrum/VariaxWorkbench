@@ -1060,8 +1060,7 @@ release. Windows VDI hardware is untested. [#672](https://github.com/guirossibru
 
 The #274 Linux direct USB route is enabled for crate callers with a verified
 attachment and rig lease. Linux PODxt CLI commands use ALSA. The separate #271
-PODxt firmware-compatibility sweep stays disabled. Rig Check compares the
-captured PODxt identity offline.
+PODxt firmware-compatibility sweep stays outside Workbench.
 
 ### Follow and tuner
 
@@ -1493,8 +1492,7 @@ PODxt Live units match, and `--json` for a structured result.
 The shared #222 switch is enabled. The Tone Locker and CLI use the
 same switch, gates and backup validation. The Tone Locker path verifies PODxt
 Live identity and compares the addressed slot with its backup entry before
-dispatch. The [#222 test card](test-cards/podxt-store-test-card.md) describes the verification sequence. Rig Check's save-step prerequisites
-apply within Rig Check. Ctrl+C can cancel before dispatch. After dispatch, the
+dispatch. The [#222 test card](test-cards/podxt-store-test-card.md) describes the verification sequence. Ctrl+C can cancel before dispatch. After dispatch, the
 procedure waits for the receipt and verifies the addressed read-back before
 checked release. A missing receipt stops the transaction at seven seconds and
 reports that the slot state is unknown. Leave the rig untouched and report the
