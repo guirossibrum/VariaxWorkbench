@@ -185,7 +185,7 @@ pub(super) fn identify_on<L: Link>(
     }
 }
 
-fn identify_guitar<L: Link>(
+pub(super) fn identify_guitar<L: Link>(
     kind: JobKind,
     pod_firmware: Option<&'static str>,
     stopping: &dyn Fn() -> bool,

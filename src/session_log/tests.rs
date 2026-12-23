@@ -320,6 +320,7 @@ fn recall_facts_accept_only_bounded_control_differences() {
 use line6_devices::session::{Link, Path as LinkPath, Request};
 
 pub(crate) struct ScriptedLink {
+    pub(crate) route: line6_devices::session::RouteClass,
     path: LinkPath,
     script: std::collections::VecDeque<(Vec<u8>, Option<Vec<u8>>)>,
     reply: Option<Vec<u8>>,
@@ -332,6 +333,7 @@ impl ScriptedLink {
         script: impl IntoIterator<Item = (R, Option<Vec<u8>>)>,
     ) -> Self {
         Self {
+            route: line6_devices::session::RouteClass::Unspecified,
             path,
             script: script
                 .into_iter()
@@ -349,6 +351,10 @@ impl ScriptedLink {
 }
 
 impl Link for ScriptedLink {
+    fn route_class(&self) -> line6_devices::session::RouteClass {
+        self.route
+    }
+
     fn path(&self) -> LinkPath {
         self.path
     }

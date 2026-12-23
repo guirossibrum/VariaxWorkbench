@@ -223,16 +223,14 @@ fn read_podxt() -> Result<(String, Option<FirmwareNotice>), String> {
     any(target_os = "linux", target_os = "macos", target_os = "windows")
 ))]
 #[cfg_attr(target_os = "windows", allow(dead_code))]
-fn settings_operation(endpoint: Endpoint) -> LogOperation {
+pub(crate) fn settings_operation(endpoint: Endpoint) -> LogOperation {
     LogOperation::device_check_child(endpoint).unwrap_or_else(|| LogOperation::begin(endpoint))
 }
 
-#[cfg(all(
-    not(test),
-    any(target_os = "linux", target_os = "macos", target_os = "windows")
-))]
-#[cfg_attr(target_os = "windows", allow(dead_code))]
-fn read_podxt_on(link: &mut dyn Link) -> Result<(String, Option<FirmwareNotice>), String> {
+#[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
+pub(crate) fn read_podxt_on(
+    link: &mut dyn Link,
+) -> Result<(String, Option<FirmwareNotice>), String> {
     let tone = read_podxt_current(link, || Ok(()), |_| Ok(()))?;
     if let Some(notice) = FirmwareNotice::podxt(&tone.identity) {
         return Ok((notice.message(), Some(notice)));
@@ -260,7 +258,7 @@ pub(crate) fn read_podxt_current(
 
 #[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[cfg_attr(target_os = "windows", allow(dead_code))]
-fn read_both_live(
+pub(crate) fn read_both_live(
     stopping: impl Fn() -> bool,
     read_variax: impl FnOnce() -> Result<(PresetMetadata, String), String>,
     read_podxt: impl FnOnce() -> Result<(String, Option<FirmwareNotice>), String>,
@@ -479,6 +477,78 @@ mod logging_tests {
     use crate::session_log::{Endpoint, SessionLog, Severity, tests::ScriptedLink};
     use line6_devices::family::variax::VariaxRequest::*;
     use line6_devices::session::Path;
+
+    #[test]
+    fn device_check_current_reads_have_the_same_messages_on_linux_and_windows_vdi() {
+        use line6_devices::session::RouteClass;
+        use std::cell::Cell;
+
+        for (variax_route, podxt_route) in [
+            (
+                RouteClass::LinuxVariaxViaPodxtUsb,
+                RouteClass::LinuxPodxtRawMidi,
+            ),
+            (
+                RouteClass::WindowsVariaxViaPodxtUsb,
+                RouteClass::WindowsPodxtUsb,
+            ),
+        ] {
+            let mut metadata = vec![0xf0, 0, 1, 0x0c, 7, 4, 0x3c];
+            metadata.resize(199, 0);
+            metadata.push(0xf7);
+            let mut guitar = ScriptedLink::new(
+                Path::VariaxViaPodxt,
+                [
+                    (Identity, Some(crate::identity_stage::guitar_reply())),
+                    (SessionOn, None),
+                    (Metadata1, Some(metadata.clone())),
+                    (Metadata2, Some(metadata)),
+                    (SessionOff, None),
+                ],
+            );
+            guitar.route = variax_route;
+            let mut tone = vec![0; podxt::EDIT_BUFFER_LEN];
+            tone[..7].copy_from_slice(&[0xf0, 0, 1, 0x0c, 3, 0x74, 0x0a]);
+            tone[7..18].copy_from_slice(b"TEST PRESET");
+            tone[167] = 0xf7;
+            let mut pod = ScriptedLink::new(
+                Path::PodxtMidi,
+                [
+                    (
+                        podxt::PodxtRequest::Identity,
+                        Some(crate::identity_stage::bridge_reply()),
+                    ),
+                    (podxt::PodxtRequest::EditBuffer, Some(tone)),
+                ],
+            );
+            pod.route = podxt_route;
+            let guitar_released = Cell::new(false);
+
+            let result = read_both_live(
+                || false,
+                || {
+                    read_variax_checked(
+                        &mut guitar,
+                        |link| {
+                            link.assert_finished();
+                            guitar_released.set(true);
+                            Ok(())
+                        },
+                        LogOperation::begin(Endpoint::Variax),
+                    )
+                },
+                || {
+                    assert!(guitar_released.get());
+                    let result = read_podxt_on(&mut pod);
+                    pod.assert_finished();
+                    after_release(result, Ok(()))
+                },
+            )
+            .unwrap();
+            assert!(result.firmware_notice.is_none());
+            assert!(result.summary.contains("TEST PRESET"));
+        }
+    }
 
     #[test]
     fn variax_step_three_logs_existing_orphan_retry_read_timeout_and_checked_release() {

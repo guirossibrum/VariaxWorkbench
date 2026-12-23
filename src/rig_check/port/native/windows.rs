@@ -1,4 +1,4 @@
-//! The PODxt Live WinUSB connection used by Rig Check.
+//! PODxt Live and Variax WinUSB connections for Rig Check.
 
 use super::super::{DirectUsb, Interface, compare_recovery_attachment};
 use super::{FileSource, Link, RouteClass, UsbView, refuse_in_tests};
@@ -12,7 +12,13 @@ pub(super) const PODXT_ROUTE: RouteClass = if podxt_windows::WINDOWS_PODXT_LIVE_
 } else {
     RouteClass::WindowsPodxtUsb
 };
-pub(super) const VARIAX_ROUTE: RouteClass = RouteClass::Unspecified;
+pub(super) const VARIAX_ROUTE: RouteClass = if podxt_windows::WINDOWS_PODXT_LIVE_USB_LOCKED
+    || line6_devices::transport::usb::WINDOWS_VARIAX_VDI_LOCKED
+{
+    RouteClass::Unspecified
+} else {
+    RouteClass::WindowsVariaxViaPodxtUsb
+};
 
 #[derive(Default)]
 pub struct RigScope {
@@ -35,6 +41,17 @@ impl<'rig> Connection<'rig> {
     }
 
     pub(super) fn podxt(&mut self) -> Result<&mut dyn Link, String> {
+        self.open_direct_usb(Interface::Podxt)
+    }
+
+    pub(super) fn variax(&mut self) -> Result<&mut dyn Link, String> {
+        if !VARIAX_ROUTE.capabilities().working_buffer_read {
+            return Err("Variax over PODxt Live VDI is disabled in this Windows build.".into());
+        }
+        self.open_direct_usb(Interface::Variax)
+    }
+
+    fn open_direct_usb(&mut self, side: Interface) -> Result<&mut dyn Link, String> {
         let scope = self.scope;
         if scope.matched.get().is_none() {
             let lock = DeviceLock::acquire().map_err(|error| error.to_string())?;
@@ -48,29 +65,25 @@ impl<'rig> Connection<'rig> {
             let _ = scope.matched.set((lock, attachment.clone()));
         }
         let (lock, attachment) = scope.matched.get().expect("rig attachment selected");
+        let interface = match side {
+            Interface::Podxt => podxt_windows::Interface::PodxtMidi,
+            Interface::Variax => podxt_windows::Interface::Variax,
+        };
         Ok(self.usb.link(
-            Interface::Podxt,
-            || {
-                podxt_windows::open(
-                    lock,
-                    attachment,
-                    podxt_windows::Interface::PodxtMidi,
-                    || Ok(()),
-                )
-            },
+            side,
+            || podxt_windows::open(lock, attachment, interface, || Ok(())),
             UsbInterfaceLink::finish,
         )?)
     }
 
-    pub(super) fn variax(&mut self) -> Result<&mut dyn Link, String> {
-        Err("The current rig route supports PODxt Live checks only.".into())
-    }
-
     pub(super) fn variax_claimed(&self) -> bool {
-        false
+        self.usb.active() == Some(Interface::Variax)
     }
 
     pub(super) fn release_variax(&mut self) -> Result<Vec<String>, String> {
+        if self.variax_claimed() {
+            return self.finish_direct_usb();
+        }
         Ok(vec!["The guitar interface was not open.".into()])
     }
 
@@ -168,6 +181,11 @@ fn usb_view(devices: &[podxt_windows::Attachment]) -> UsbView {
 pub(super) fn direct_usb_host_devices() -> Vec<crate::rig_check::computer::Line> {
     vec![(
         "Device transport".into(),
-        "Direct USB through WinUSB for PODxt Live interface 0.".into(),
+        if VARIAX_ROUTE.capabilities().working_buffer_read {
+            "Direct USB through WinUSB for PODxt Live interfaces 0 and 1."
+        } else {
+            "Direct USB through WinUSB for PODxt Live interface 0."
+        }
+        .into(),
     )]
 }
