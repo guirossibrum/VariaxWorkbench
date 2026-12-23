@@ -521,7 +521,7 @@ pub(crate) fn read_macos_identity(
                             check_cancel,
                         )
                     })
-                    .map(|link| MacIdentity::new(link, UsbInterfaceLink::finish))
+                    .map(|link| ClaimedIdentity::new(link, UsbInterfaceLink::finish))
                     .inspect_err(|error| {
                         let path = observed.route().unwrap_or("unknown");
                         *open_error = Some(format!(
@@ -538,8 +538,22 @@ pub(crate) fn read_macos_identity(
     .unwrap_or(Err(identity_stage::IdentifyError::Locked))
 }
 
-#[cfg(any(test, target_os = "macos"))]
-struct MacIdentity<L> {
+#[cfg(any(test, windows))]
+pub(crate) fn read_claimed_identity<L: line6_devices::session::Link>(
+    open: impl FnOnce() -> Result<L, String>,
+    finish: fn(&mut L) -> Result<(), String>,
+    cancel: &AtomicBool,
+) -> Result<identity_stage::IdentityPair, identity_stage::IdentifyError> {
+    identity_on(
+        || open().map(|link| ClaimedIdentity::new(link, finish)),
+        cancel,
+        identity_stage::run_identity_exchange,
+    )
+    .and_then(identity_stage::exchange_result)
+}
+
+#[cfg(any(test, target_os = "macos", windows))]
+struct ClaimedIdentity<L> {
     link: L,
     finish: fn(&mut L) -> Result<(), String>,
     decoder: SysexDecoder,
@@ -549,8 +563,8 @@ struct MacIdentity<L> {
     release_failed: bool,
 }
 
-#[cfg(any(test, target_os = "macos"))]
-impl<L> MacIdentity<L> {
+#[cfg(any(test, target_os = "macos", windows))]
+impl<L> ClaimedIdentity<L> {
     fn new(link: L, finish: fn(&mut L) -> Result<(), String>) -> Self {
         Self {
             link,
@@ -564,8 +578,8 @@ impl<L> MacIdentity<L> {
     }
 }
 
-#[cfg(any(test, target_os = "macos"))]
-impl<L: line6_devices::session::Link> IdentityTransport for MacIdentity<L> {
+#[cfg(any(test, target_os = "macos", windows))]
+impl<L: line6_devices::session::Link> IdentityTransport for ClaimedIdentity<L> {
     fn identity_usb_packets(&self) -> Option<usize> {
         self.link
             .usb_packet_size()
@@ -926,7 +940,8 @@ pub fn identify_variax_interface_on(
 #[cfg(test)]
 mod tests {
     #[derive(Default)]
-    struct MacFake {
+    struct ClaimedFake {
+        route: Option<line6_devices::session::RouteClass>,
         packets: std::collections::VecDeque<Vec<u8>>,
         stale: std::collections::VecDeque<Vec<u8>>,
         written: Vec<Vec<u8>>,
@@ -935,7 +950,11 @@ mod tests {
         fail_release: bool,
     }
 
-    impl line6_devices::session::Link for MacFake {
+    impl line6_devices::session::Link for ClaimedFake {
+        fn route_class(&self) -> line6_devices::session::RouteClass {
+            self.route.unwrap_or_default()
+        }
+
         fn path(&self) -> line6_devices::session::Path {
             line6_devices::session::Path::VariaxViaPodxt
         }
@@ -986,13 +1005,13 @@ mod tests {
                 Some(IdentityFailure::CleanupFailed),
             ),
         ] {
-            let fake = MacFake {
+            let fake = ClaimedFake {
                 packets: packets.into(),
                 stale: [identity_stage::bridge_reply(), reply[..16].to_vec()].into(),
                 fail_release,
                 ..Default::default()
             };
-            let mut adapter = MacIdentity::new(fake, |wire| {
+            let mut adapter = ClaimedIdentity::new(fake, |wire| {
                 wire.released += 1;
                 if wire.fail_release {
                     Err("fake release failure".into())
@@ -1009,6 +1028,41 @@ mod tests {
             );
             assert_eq!(adapter.link.released, 1);
             assert!(!result.reattach_attempted);
+        }
+    }
+
+    #[test]
+    fn windows_device_check_identifies_once_and_withholds_success_when_release_fails() {
+        use line6_devices::session::RouteClass;
+
+        for fail_release in [false, true] {
+            let result = read_claimed_identity(
+                || {
+                    Ok(ClaimedFake {
+                        route: Some(RouteClass::WindowsVariaxViaPodxtUsb),
+                        packets: [identity_stage::guitar_reply()].into(),
+                        fail_release,
+                        ..Default::default()
+                    })
+                },
+                |link| {
+                    assert_eq!(link.written, [read_session::IDENTITY_REQUEST.to_vec()]);
+                    if link.fail_release {
+                        Err("simulated release failure".into())
+                    } else {
+                        Ok(())
+                    }
+                },
+                &AtomicBool::new(false),
+            );
+            if fail_release {
+                let Err(identity_stage::IdentifyError::Failed(failure)) = result else {
+                    panic!("checked release must prevent identity publication");
+                };
+                assert!(failure.release_failed);
+            } else {
+                assert!(result.is_ok(), "{result:?}");
+            }
         }
     }
 

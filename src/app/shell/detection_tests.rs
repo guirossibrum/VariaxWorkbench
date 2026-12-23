@@ -4107,6 +4107,10 @@ fn startup_rig_with_log_and_registry(
 ) -> StartupRig {
     let (ctx, mut app, source) = fixture();
     source.0.borrow_mut().registry_id = registry;
+    #[cfg(feature = "usb")]
+    if registry.is_some_and(|id| id & (1 << 63) != 0) {
+        source.0.borrow_mut().winusb_candidate = Some(true);
+    }
     if let Some(log) = log {
         app.session_log_panel.use_log(log);
     }
@@ -4128,7 +4132,7 @@ fn startup_rig_with_log_and_registry(
     source.notice(&relay, SimulatedNotice::Connected);
     source.guitar(relay);
     #[cfg(feature = "usb")]
-    if registry.is_some() {
+    if registry.is_some_and(|id| id & (1 << 63) == 0) {
         app.detection.as_mut().unwrap().make_mac_identity_due();
     }
     app.next_detection = Instant::now();
@@ -6448,8 +6452,9 @@ fn replugged_verified_session_library_reuses_the_existing_editor_without_focus_s
 
 #[cfg(feature = "usb")]
 #[test]
-fn usb_replug_after_follow_loss_has_the_same_presentation_on_mac_and_linux() {
-    for registry_id in [Some(30), None] {
+fn usb_replug_after_follow_loss_keeps_the_library_and_tabs_on_all_vdi_routes() {
+    for registry_id in [Some(30), None, Some((1 << 63) | 30)] {
+        let mac = registry_id == Some(30);
         let StartupRig {
             ctx,
             mut app,
@@ -6498,8 +6503,16 @@ fn usb_replug_after_follow_loss_has_the_same_presentation_on_mac_and_linux() {
         tick(&ctx, &mut app);
         let relay = app.detection.as_ref().unwrap().attachment_key("8-2.1");
         assert_ne!(relay, old_guitar.attachment);
+        assert_eq!(relay.usb_attachment_token(), registry_id.map(|id| id + 1));
+        if registry_id.is_some() && !mac {
+            assert_eq!(
+                relay.routes.variax,
+                line6_devices::session::RouteClass::WindowsVariaxViaPodxtUsb
+            );
+            assert!(relay.usb_registry_id().is_none());
+        }
         source.finish(relay.clone(), SimulatedGuitar::Silent);
-        if registry_id.is_some() {
+        if mac {
             app.detection.as_mut().unwrap().make_mac_identity_due();
         }
         tick(&ctx, &mut app);
@@ -6507,7 +6520,7 @@ fn usb_replug_after_follow_loss_has_the_same_presentation_on_mac_and_linux() {
         verify_no_routine_details(frame(&ctx, &mut app, vec![]));
 
         source.guitar(relay.clone());
-        if registry_id.is_some() {
+        if mac {
             app.detection.as_mut().unwrap().make_mac_identity_due();
         } else {
             app.detection
@@ -6522,7 +6535,7 @@ fn usb_replug_after_follow_loss_has_the_same_presentation_on_mac_and_linux() {
         assert_eq!(device.device.key.attachment, relay);
         verify_no_routine_details(frame(&ctx, &mut app, vec![]));
 
-        if registry_id.is_some() {
+        if mac {
             // Reconciliation also stays consistent when the returned route is verified again.
             let devices = app.detection.as_mut().unwrap().simulate_mac_timed_result(
                 &relay,

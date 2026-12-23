@@ -36,16 +36,44 @@ extern "C" fn request_stop(_: libc::c_int) {
 #[cfg(unix)]
 pub(super) struct Cancellation(Vec<(libc::c_int, libc::sigaction)>);
 
-/// Windows keeps the console's default Ctrl+C handling: ending the process
-/// releases the WinUSB claim. Workflows still check STOP between requests.
 #[cfg(windows)]
 pub(super) struct Cancellation;
 
 #[cfg(windows)]
+unsafe extern "system" fn request_stop(event: u32) -> i32 {
+    use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT};
+
+    if matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT) {
+        STOP.store(true, Ordering::Relaxed);
+        1
+    } else {
+        0
+    }
+}
+
+#[cfg(windows)]
 impl Cancellation {
     pub(super) fn install() -> Result<Self, Failure> {
+        use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
+
         STOP.store(false, Ordering::Relaxed);
+        // The callback leaves device cleanup to the operation that holds the link.
+        if unsafe { SetConsoleCtrlHandler(Some(request_stop), 1) } == 0 {
+            return Err(Failure::refused(format!(
+                "Cannot install cancellation handler: {}",
+                std::io::Error::last_os_error()
+            )));
+        }
         Ok(Self)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Cancellation {
+    fn drop(&mut self) {
+        use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
+
+        unsafe { SetConsoleCtrlHandler(Some(request_stop), 0) };
     }
 }
 
@@ -88,8 +116,6 @@ impl Drop for Cancellation {
 pub(super) struct NativeLease {
     rig: std::sync::Arc<DeviceLock>,
     _cancellation: Option<Cancellation>,
-    #[cfg(windows)]
-    startup_tone: bool,
 }
 
 impl Backend for Native {
@@ -113,8 +139,6 @@ impl Backend for Native {
         Ok(NativeLease {
             rig: std::sync::Arc::new(rig),
             _cancellation: Some(cancellation),
-            #[cfg(windows)]
-            startup_tone: false,
         })
     }
 
@@ -157,8 +181,6 @@ impl Backend for Native {
         Ok(NativeLease {
             rig: std::sync::Arc::new(rig),
             _cancellation: None,
-            #[cfg(windows)]
-            startup_tone: kind == Kind::StartupTone,
         })
     }
 
@@ -227,11 +249,6 @@ impl Backend for Native {
         trace: &Trace,
         read: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
     ) -> Result<T, Failure> {
-        #[cfg(windows)]
-        if lease.startup_tone && profile == ProductProfile::PodxtLive && !location.standalone_variax
-        {
-            return adapter::open_podxt_link(&lease.rig, location, trace, || self.stopping(), read);
-        }
         self.open_link(
             &lease.rig,
             location,
@@ -297,23 +314,6 @@ impl Backend for Native {
         location.standalone_variax
     }
 
-    #[cfg(windows)]
-    fn with_podxt_workbench_link<T>(
-        &self,
-        lease: &Self::Lease,
-        location: &Location,
-        trace: &Trace,
-        run: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
-    ) -> Result<T, Failure> {
-        if location.standalone_variax {
-            return Err(Failure::refused("This action requires a PODxt Live."));
-        }
-        if self.stopping() {
-            return Err(Failure::cancelled());
-        }
-        adapter::open_podxt_link(&lease.rig, location, trace, || self.stopping(), run)
-    }
-
     fn with_return_link<T>(
         &self,
         lease: &NativeLease,
@@ -366,7 +366,6 @@ impl Native {
     }
 }
 
-#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn check_stop(stopping: &impl Fn() -> bool) -> Result<(), String> {
     if stopping() {
         Err("Device command cancelled.".into())

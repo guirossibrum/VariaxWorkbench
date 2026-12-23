@@ -2,10 +2,9 @@
 
 use super::{DeviceLock, Failure, Link, Location, ProductProfile, Trace};
 
-const NO_PODXT_ROUTE: &str = "This PODxt Live operation is unavailable on Windows.";
+use line6_devices::transport::usb::podxt_windows::{self, Attachment};
 
 pub(super) fn attachment_present(location: &Location) -> Result<bool, String> {
-    use line6_devices::transport::usb::podxt_windows;
     Ok(podxt_windows::attachments()?.iter().any(|found| {
         found.path == location.path
             && found.address == location.address
@@ -13,7 +12,15 @@ pub(super) fn attachment_present(location: &Location) -> Result<bool, String> {
     }))
 }
 
-pub(super) fn open_podxt_link<T>(
+fn podxt_attachment(location: &Location) -> Attachment {
+    Attachment {
+        path: location.path.clone(),
+        address: location.address,
+        epoch: location.registry_id,
+    }
+}
+
+fn open_podxt_link<T>(
     rig: &DeviceLock,
     location: &Location,
     trace: &Trace,
@@ -21,12 +28,7 @@ pub(super) fn open_podxt_link<T>(
     read: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
 ) -> Result<T, Failure> {
     use super::{check_stop, open_failure};
-    use line6_devices::transport::usb::podxt_windows::{self, Attachment};
-    let expected = Attachment {
-        path: location.path.clone(),
-        address: location.address,
-        epoch: location.registry_id,
-    };
+    let expected = podxt_attachment(location);
     let link = podxt_windows::open(rig, &expected, podxt_windows::Interface::PodxtMidi, || {
         check_stop(&stopping)
     })
@@ -58,23 +60,78 @@ pub(super) fn open_status_link<T>(
 }
 
 pub(super) fn open_link<T>(
-    _rig: &DeviceLock,
-    _location: &Location,
-    _profile: ProductProfile,
-    _trace: &Trace,
-    _stopping: impl Fn() -> bool,
-    _read: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
+    rig: &DeviceLock,
+    location: &Location,
+    profile: ProductProfile,
+    trace: &Trace,
+    stopping: impl Fn() -> bool,
+    read: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
 ) -> Result<T, Failure> {
-    Err(Failure::refused(NO_PODXT_ROUTE))
+    if profile != ProductProfile::PodxtLive {
+        return Err(Failure::refused(
+            "This operation is unavailable on Windows.",
+        ));
+    }
+    open_podxt_link(rig, location, trace, stopping, read)
 }
 
 pub(super) fn with_podxt_live<T>(
-    _rig: &std::sync::Arc<DeviceLock>,
-    _location: &Location,
-    _trace: &Trace,
-    _session: impl FnOnce(&super::super::workflow::podxt_live::LiveHandle) -> Result<T, Failure>,
+    rig: &std::sync::Arc<DeviceLock>,
+    location: &Location,
+    trace: &Trace,
+    session: impl FnOnce(&super::super::workflow::podxt_live::LiveHandle) -> Result<T, Failure>,
 ) -> Result<T, Failure> {
-    Err(Failure::refused(NO_PODXT_ROUTE))
+    use crate::{
+        attachment_key::AttachmentKey,
+        hardware_gates::{Gate, run_if_unlocked},
+    };
+    use line6_devices::attachment_key::AttachmentRoutes;
+    use std::sync::atomic::Ordering;
+
+    let stopping = || super::STOP.load(Ordering::Acquire);
+    let expected = podxt_attachment(location);
+    let route = podxt_windows::Interface::PodxtMidi.route_class();
+    let attachment = AttachmentKey {
+        path: expected.path.clone(),
+        address: Some(expected.address),
+        generation: expected.epoch,
+        registry_id: Some(expected.epoch),
+        standalone_variax: false,
+        routes: AttachmentRoutes {
+            podxt_identity: route,
+            podxt_listener: route,
+            ..AttachmentRoutes::default()
+        },
+    };
+    super::super::workflow::podxt_live::with_link_factory(
+        attachment,
+        || {
+            run_if_unlocked(Gate::CurrentSettingsRead, || {
+                run_if_unlocked(Gate::OsDiscovery, || {
+                    run_if_unlocked(Gate::IdentityRequest, || {
+                        podxt_windows::open(
+                            rig,
+                            &expected,
+                            podxt_windows::Interface::PodxtMidi,
+                            || super::check_stop(&stopping),
+                        )
+                    })
+                })
+            })
+            .map_err(|error| super::open_failure(error, stopping()))
+        },
+        trace,
+        stopping,
+        || {
+            if attachment_present(location)? {
+                Ok(())
+            } else {
+                Err("The PODxt Live attachment changed.".into())
+            }
+        },
+        |mut link| link.finish(),
+        session,
+    )
 }
 
 /// Standalone Variax USB Interfaces that libusb can address through WinUSB,
@@ -82,7 +139,6 @@ pub(super) fn with_podxt_live<T>(
 #[cfg(not(feature = "test-support"))]
 pub(in crate::cli_device) fn windows_inventory() -> Result<Vec<super::super::Bridge>, String> {
     use crate::hardware_gates::{Gate, run_if_unlocked, run_windows_variax_interface};
-    use line6_devices::transport::usb::podxt_windows;
     let attachments = run_windows_variax_interface(|| {
         run_if_unlocked(
             Gate::OsDiscovery,

@@ -1260,6 +1260,14 @@ pub fn windows_podxt_check_available() -> bool {
     false
 }
 
+pub fn windows_vdi_check_available() -> bool {
+    #[cfg(all(windows, feature = "usb", not(test)))]
+    return windows_podxt_check_available()
+        && !line6_devices::transport::usb::WINDOWS_VARIAX_VDI_LOCKED;
+    #[cfg(not(all(windows, feature = "usb", not(test))))]
+    false
+}
+
 /// "This computer": step 1 reads OS metadata. Step 2 calls the identity-only
 /// USB path when this binary includes `usb` and gate G2 is open. A test
 /// build returns from that path before enumeration. Step 3 reads both
@@ -1377,7 +1385,7 @@ impl<S: OsMetadataSource> ProbeBackend for HostRig<S> {
 
     #[cfg(all(windows, feature = "usb", not(test)))]
     fn podxt_only(&self) -> bool {
-        self.connection.podxt.is_some()
+        self.connection.podxt.is_some() && !windows_vdi_check_available()
     }
 
     #[cfg(all(windows, feature = "usb", not(test)))]
@@ -2347,7 +2355,9 @@ pub fn reports_panel_note() -> &'static str {
             "Steps 1–2 report (schema 2). Its identities are the ones this check decoded. This build offers step 1."
         }
         OpenGates::G1AndG2 => "Steps 1–2 report (schema 2). This build offers steps 1 and 2.",
-        OpenGates::G1ThroughG3 if windows_podxt_check_available() => {
+        OpenGates::G1ThroughG3
+            if windows_podxt_check_available() && !windows_vdi_check_available() =>
+        {
             "Steps 1–2 report (schema 2). Step 3 reads the current tone when a PODxt Live was verified."
         }
         OpenGates::G1ThroughG3 => {
@@ -2361,6 +2371,9 @@ pub fn reports_panel_note() -> &'static str {
 
 pub fn this_computer_label() -> &'static str {
     use crate::probe_report::OpenGates;
+    if windows_vdi_check_available() {
+        return "This computer — check the Windows USB attachment, verify Variax identity, then read guitar settings and the PODxt Live tone.";
+    }
     if windows_podxt_check_available() {
         return "This computer — check the Windows USB attachment, identify the PODxt Live and read its current tone.";
     }

@@ -97,7 +97,7 @@ impl Backend for CaptureBackend {
                     self.variax_route
                         .unwrap_or(RouteClass::LinuxVariaxViaPodxtUsb)
                 } else {
-                    self.podxt_route.unwrap_or(RouteClass::Unspecified)
+                    self.podxt_route.unwrap_or(RouteClass::WindowsPodxtUsb)
                 },
                 steps: steps.into(),
                 queued: None,

@@ -72,6 +72,15 @@ fn reconnect_hints_are_passive_and_do_not_confer_identity() {
 
 #[test]
 fn follows_knobs_presets_and_notices_in_wire_order_with_no_domain_sends() {
+    for route in [
+        crate::session::RouteClass::LinuxVariaxViaPodxtUsb,
+        crate::session::RouteClass::WindowsVariaxViaPodxtUsb,
+    ] {
+        assert_follow_transcript(route);
+    }
+}
+
+fn assert_follow_transcript(route: crate::session::RouteClass) {
     let mut foreign_clip = notice(4, 0x28);
     foreign_clip[4] = 3;
     let mut updates = vec![
@@ -105,7 +114,9 @@ fn follows_knobs_presets_and_notices_in_wire_order_with_no_domain_sends() {
         }
     }
     let mut records = Records::default();
-    let mut session = Session::new(script(updates), &READS, &mut records);
+    let mut link = script(updates);
+    link.route = route;
+    let mut session = Session::new(link, &READS, &mut records);
     follow_on(
         &mut session,
         None,
