@@ -39,6 +39,20 @@ fn the_podxt(ctx: &Ctx<'_>) -> Result<UsbDevice, String> {
     }
 }
 
+#[cfg(any(test, all(windows, feature = "usb")))]
+pub(super) fn select_windows_standalone<T>(
+    podxt_present: Result<bool, String>,
+    select: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    match podxt_present {
+        Ok(false) => select(),
+        Ok(true) => Err(
+            "A PODxt Live is connected. Disconnect it before checking the standalone Variax USB Interface.".into(),
+        ),
+        Err(error) => Err(format!("Could not confirm that the PODxt Live is absent: {error}")),
+    }
+}
+
 pub fn see_podxt(ctx: &mut Ctx<'_>) -> Result<(), String> {
     if ctx
         .data
@@ -46,8 +60,9 @@ pub fn see_podxt(ctx: &mut Ctx<'_>) -> Result<(), String> {
         .as_ref()
         .is_some_and(|view| view.podxt_lives().is_empty())
     {
+        let standalone = ctx.port.select_standalone_variax(ctx.step())?;
         ctx.data.no_podxt = true;
-        if ctx.port.select_standalone_variax(ctx.step())? {
+        if standalone {
             ctx.data.standalone_variax = true;
             ctx.rec
                 .show("Standalone Variax USB Interface found. Hardware untested.");
@@ -181,6 +196,51 @@ mod tests {
 
     #[test]
     fn standalone_variax_runs_without_podxt_and_preserves_save_rules() {
+        check_standalone_variax_steps(false);
+    }
+
+    #[test]
+    fn windows_standalone_variax_runs_without_podxt_and_preserves_save_rules() {
+        check_standalone_variax_steps(true);
+    }
+
+    #[test]
+    fn windows_standalone_selection_requires_confirmed_podxt_absence() {
+        for (presence, expected) in [
+            (Ok(true), "A PODxt Live is connected"),
+            (Err("inventory unavailable".into()), "Could not confirm"),
+        ] {
+            let result = select_windows_standalone::<bool>(presence, || {
+                panic!("The standalone interface may be selected only after confirmed absence")
+            });
+            assert!(result.unwrap_err().starts_with(expected));
+        }
+        assert!(select_windows_standalone(Ok(false), || Ok(true)).unwrap());
+    }
+
+    #[test]
+    fn windows_standalone_is_refused_for_a_podxt_hidden_from_the_locked_route() {
+        use crate::rig_check::{port::PracticePort, practice::SimRig, run_on};
+
+        let rig = SimRig::shared(Faults::default());
+        let mut port = PracticePort::new(rig.clone());
+        port.use_windows_standalone_interface();
+        let (run, data) = run_on(
+            &mut port,
+            &mut Script::run_all(),
+            &mut NoReport,
+            RunData::default(),
+        );
+        assert!(data.usb.unwrap().podxt_lives().is_empty());
+        assert!(!data.no_podxt && !data.standalone_variax);
+        assert!(matches!(
+            &run.step(StepId(1, 1)).outcome,
+            Outcome::Failed(reason) if reason.contains("A PODxt Live is connected")
+        ));
+        assert!(rig.borrow().written.is_empty());
+    }
+
+    fn check_standalone_variax_steps(windows: bool) {
         use crate::rig_check::{port::PracticePort, practice::SimRig, run_on};
 
         for skip_backup in [false, true] {
@@ -189,7 +249,11 @@ mod tests {
                 ..Faults::default()
             });
             let mut port = PracticePort::new(rig.clone());
-            port.use_standalone_interface();
+            if windows {
+                port.use_windows_standalone_interface();
+            } else {
+                port.use_standalone_interface();
+            }
             let mut person = Script::run_all();
             if skip_backup {
                 person

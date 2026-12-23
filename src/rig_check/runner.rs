@@ -410,7 +410,7 @@ impl<'a> Runner<'a> {
         let accepted = self.op.accept_start(start_notice(
             self.run.mode,
             super::port::DEVICE_ROUTE_COMPILED,
-            self.port.variax_supported(),
+            self.port.variax_supported() || self.port.standalone_variax_available(),
         ));
         diagnostic::yes_no(self.op, Prompt::Start, accepted);
         if !accepted {

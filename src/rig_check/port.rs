@@ -36,6 +36,9 @@ pub trait RigPort {
     fn select_standalone_variax(&mut self, _step: StepId) -> Result<bool, String> {
         Ok(false)
     }
+    fn standalone_variax_available(&self) -> bool {
+        false
+    }
     fn standalone_variax_selected(&self) -> bool {
         false
     }
@@ -187,6 +190,8 @@ pub struct PracticePort {
     podxt: Option<SimLink>,
     variax: Option<SimLink>,
     standalone: bool,
+    #[cfg(test)]
+    windows_standalone: bool,
 }
 
 impl PracticePort {
@@ -196,6 +201,8 @@ impl PracticePort {
             podxt: None,
             variax: None,
             standalone: false,
+            #[cfg(test)]
+            windows_standalone: false,
         }
     }
 }
@@ -205,10 +212,25 @@ impl PracticePort {
     pub(super) fn use_standalone_interface(&mut self) {
         self.standalone = true;
     }
+
+    pub(super) fn use_windows_standalone_interface(&mut self) {
+        self.windows_standalone = true;
+    }
 }
 
 impl RigPort for PracticePort {
+    #[cfg(test)]
+    fn standalone_variax_available(&self) -> bool {
+        self.windows_standalone
+    }
+
     fn select_standalone_variax(&mut self, _step: StepId) -> Result<bool, String> {
+        #[cfg(test)]
+        if self.windows_standalone {
+            let podxt_present = !self.rig.borrow().faults.podxt_absent;
+            self.standalone =
+                super::connection::select_windows_standalone(Ok(podxt_present), || Ok(true))?;
+        }
         Ok(self.standalone)
     }
 
@@ -247,6 +269,12 @@ impl RigPort for PracticePort {
             rig.driver_bound = false;
         }
         let rig = &self.rig;
+        #[cfg(test)]
+        if self.windows_standalone {
+            return Ok(self
+                .variax
+                .get_or_insert_with(|| SimLink::windows_variax(rig)));
+        }
         Ok(self.variax.get_or_insert_with(|| SimLink::variax(rig)))
     }
 
@@ -277,10 +305,10 @@ impl RigPort for PracticePort {
 
     fn system(&self) -> Box<dyn FileSource + '_> {
         let rig = self.rig.borrow();
-        Box::new(linux::synthetic_machine(
-            !rig.faults.podxt_absent,
-            rig.driver_bound,
-        ))
+        let podxt_listed = !rig.faults.podxt_absent;
+        #[cfg(test)]
+        let podxt_listed = podxt_listed && !self.windows_standalone;
+        Box::new(linux::synthetic_machine(podxt_listed, rig.driver_bound))
     }
 
     fn libusb(&self) -> String {
