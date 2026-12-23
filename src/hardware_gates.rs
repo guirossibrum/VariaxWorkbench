@@ -189,6 +189,10 @@ pub fn run_windows_variax_interface<T>(
 /// The passive driver diagnostic is untested on Windows hardware (#645).
 pub const WINDOWS_DRIVER_STATUS_LOCKED: bool = true;
 
+// Switch path: Windows USB driver setup with the bundled Zadig
+/// The guided Zadig setup is untested on Windows hardware (#646).
+pub const WINDOWS_DRIVER_SETUP_LOCKED: bool = true;
+
 // Switch path: Variax checked CLI slot recall
 /// Checked CLI recall still requires native slot evidence and extra reads
 /// outside the original preset selection (#358, #389).

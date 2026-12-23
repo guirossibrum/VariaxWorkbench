@@ -32,6 +32,39 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
                 outputln!("{}", windows_driver_status::describe(binding))?;
             }
         }
+        (W::WindowsDriverSetup, [] | [_]) => {
+            use variax_workbench::{windows_driver_setup as setup, windows_driver_status};
+            let open = match args {
+                [] => false,
+                [flag] if flag == "--open-zadig" => true,
+                _ => return Err(usage()),
+            };
+            setup::setup_available().map_err(CommandError::refused)?;
+            let bindings = windows_driver_status::read().map_err(CommandError::refused)?;
+            let _log = session_log::start(output_paths::log());
+            let operation = session_log::Operation::begin(session_log::Endpoint::Workbench);
+            windows_driver_status::record(&operation, &bindings);
+            setup::record_check(&operation, &bindings);
+            outputln!("{}", setup::summary(&bindings))?;
+            let pending = setup::pending(&bindings);
+            if !pending.is_empty() {
+                outputln!("{}", setup::EFFECT)?;
+                for (number, step) in setup::setup_steps(&pending).iter().enumerate() {
+                    outputln!("{}. {step}", number + 1)?;
+                }
+            }
+            setup::record_restore_guide(&operation);
+            outputln!("To go back to the Line 6 driver:")?;
+            for (number, step) in setup::RESTORE_STEPS.iter().enumerate() {
+                outputln!("{}. {step}", number + 1)?;
+            }
+            if open {
+                let result = setup::open_zadig();
+                setup::record_launch(&operation, &result);
+                result.map_err(CommandError::refused)?;
+                outputln!("Zadig is open.")?;
+            }
+        }
         (W::DiagnosticsStatus, []) => {
             let folder = output_paths::log();
             outputln!("{}", session_log::status_message(None))?;

@@ -196,12 +196,21 @@ impl Row {
     }
 }
 
+/// The post-setup check and the Zadig steps for connections still lacking WinUSB.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DriverSetup {
+    pub summary: String,
+    pub steps: Vec<String>,
+    pub message: Option<String>,
+}
+
 #[derive(Default)]
 pub struct Connections {
     detection: Detection,
     rows: Vec<Row>,
     diagnostics: Vec<String>,
     windows_driver_status: Vec<String>,
+    windows_driver_setup: Option<DriverSetup>,
     visible: bool,
     hidden: bool,
     background: bool,
@@ -778,6 +787,17 @@ impl Connections {
     #[cfg(target_os = "windows")]
     pub fn set_windows_driver_status(&mut self, rows: Vec<String>) {
         self.windows_driver_status = rows;
+    }
+
+    /// The guided WinUSB setup shown under the driver status (#646).
+    pub fn set_windows_driver_setup(&mut self, setup: Option<DriverSetup>) {
+        self.windows_driver_setup = setup;
+    }
+
+    pub fn set_windows_driver_setup_message(&mut self, message: String) {
+        if let Some(setup) = &mut self.windows_driver_setup {
+            setup.message = Some(message);
+        }
     }
 
     pub fn report_diagnostic(&mut self, message: String) {

@@ -168,6 +168,7 @@ command_specs! { WorkbenchCommand {
     VariaxPanel => ["variax", "panel"], "body|pickups|controls FILE [--slot BANK SLOT] [--json]", "Show a Variax editor inspector panel as text or JSON", Variax;
     PodxtPacks => ["podxt", "model-packs"], "", "List the model pack names and masks used by the offline editor", Podxt;
     WindowsDriverStatus => ["diagnostics", "windows-driver-status"], "", "Report the Windows USB driver binding for connected Line 6 devices", Diagnostics;
+    WindowsDriverSetup => ["diagnostics", "windows-driver-setup"], "[--open-zadig]", "Show the WinUSB setup steps and optionally open the bundled Zadig", Diagnostics;
     DiagnosticsStatus => ["diagnostics", "status"], "[--log FILE]", "Show CLI logging status or inspect a selected session log", Diagnostics;
     LogFolder => ["diagnostics", "log-folder"], "[--data-dir DIR] [--open]", "Print the log folder and optionally open it in the file manager", Diagnostics;
     LogList => ["diagnostics", "logs"], "[--data-dir DIR]", "List existing session logs for explicit selection", Diagnostics;

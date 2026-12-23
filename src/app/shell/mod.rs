@@ -1975,10 +1975,11 @@ impl Workbench {
         {
             let rows = match &result {
                 Ok(bindings) => {
-                    windows_driver_status::record(
-                        &Operation::begin(variax_workbench::session_log::Endpoint::Workbench),
-                        bindings,
-                    );
+                    let operation =
+                        Operation::begin(variax_workbench::session_log::Endpoint::Workbench);
+                    windows_driver_status::record(&operation, bindings);
+                    self.connections
+                        .set_windows_driver_setup(driver_setup(&operation, bindings));
                     bindings
                         .iter()
                         .map(windows_driver_status::describe)
@@ -1990,6 +1991,26 @@ impl Workbench {
         }
         self.windows_driver_status = Some((now, result));
         ctx.request_repaint_after(interval);
+    }
+
+    fn open_zadig(&mut self) {
+        use variax_workbench::windows_driver_setup;
+        let invocation = self.shell_invocation(ShellAction::OpenZadig, ShellInput::Button, "");
+        let result = windows_driver_setup::open_zadig();
+        windows_driver_setup::record_launch(
+            &Operation::begin(variax_workbench::session_log::Endpoint::Workbench),
+            &result,
+        );
+        invocation.record(if result.is_ok() {
+            Disposition::Applied
+        } else {
+            Disposition::Failed
+        });
+        self.connections
+            .set_windows_driver_setup_message(match result {
+                Ok(()) => "Zadig is open. Follow the steps above, then close it.".into(),
+                Err(message) => message,
+            });
     }
 
     fn connection_window(&mut self, ctx: &egui::Context) {
@@ -2097,6 +2118,14 @@ impl Workbench {
             }
             Action::EnterWorkbench => {}
             Action::RetryDetection => self.retry_detection(ctx),
+            Action::OpenZadig => self.open_zadig(),
+            Action::ShowDriverRestore => {
+                self.shell_invocation(ShellAction::ShowDriverRestore, ShellInput::Button, "")
+                    .record(Disposition::Applied);
+                variax_workbench::windows_driver_setup::record_restore_guide(&Operation::begin(
+                    variax_workbench::session_log::Endpoint::Workbench,
+                ));
+            }
             Action::EditOffline => {
                 self.tabs.active = None;
                 self.shell_button(ShellAction::EditOffline, "", Disposition::Applied);
@@ -2618,4 +2647,70 @@ fn confirm_editor_destination(
         return Poll::Pending;
     }
     Poll::Ready(())
+}
+
+/// The setup section for the current driver bindings, or none while the
+/// setup switch is closed (#646).
+#[cfg(target_os = "windows")]
+fn driver_setup(
+    operation: &Operation,
+    bindings: &[variax_workbench::windows_driver_status::DriverBinding],
+) -> Option<connections::DriverSetup> {
+    variax_workbench::windows_driver_setup::setup_available().ok()?;
+    driver_setup_view(operation, bindings)
+}
+
+/// The post-setup check and the Zadig steps; none when no device is present.
+#[cfg(any(test, target_os = "windows"))]
+fn driver_setup_view(
+    operation: &Operation,
+    bindings: &[variax_workbench::windows_driver_status::DriverBinding],
+) -> Option<connections::DriverSetup> {
+    use variax_workbench::windows_driver_setup as setup;
+    if bindings.is_empty() {
+        return None;
+    }
+    setup::record_check(operation, bindings);
+    Some(connections::DriverSetup {
+        summary: setup::summary(bindings),
+        steps: match setup::pending(bindings).as_slice() {
+            [] => Vec::new(),
+            pending => setup::setup_steps(pending),
+        },
+        message: None,
+    })
+}
+
+#[cfg(test)]
+mod driver_setup_tests {
+    use super::*;
+    use line6_devices::transport::windows_inventory::{DriverBinding, DriverNode, DriverService};
+
+    #[test]
+    fn setup_section_lists_steps_until_every_connection_has_winusb() {
+        let operation = Operation::begin(variax_workbench::session_log::Endpoint::Workbench);
+        assert_eq!(driver_setup_view(&operation, &[]), None);
+        let mut binding = DriverBinding {
+            node: DriverNode::VariaxUsbInterface,
+            service: DriverService::Line6PodxtLive,
+        };
+        let needed = driver_setup_view(&operation, &[binding]).unwrap();
+        assert_eq!(
+            needed.summary,
+            "WinUSB is still needed for: Variax USB Interface."
+        );
+        assert!(needed.steps.iter().any(|step| step.contains("0E41 534D")));
+
+        let mut connections = connections::Connections::default();
+        connections.set_windows_driver_setup(Some(needed));
+        connections.set_windows_driver_setup_message("Zadig is open.".into());
+
+        binding.service = DriverService::WinUsb;
+        let ready = driver_setup_view(&operation, &[binding]).unwrap();
+        assert!(ready.steps.is_empty());
+        assert_eq!(
+            ready.summary,
+            "Every connection the app uses has the WinUSB driver."
+        );
+    }
 }

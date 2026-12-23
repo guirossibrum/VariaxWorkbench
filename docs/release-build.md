@@ -146,7 +146,12 @@ build dependencies. The command prepares packages for hardware testing.
 | Hosted Linux archive (`offline` worker) | Workbench GUI, Workbench CLI, Rig Check | `pinned-glibc-corpus-v1`. USB is omitted. Rig Check can open PODxt ALSA raw MIDI. |
 | Standalone Linux Rig Check folder | Rig Check | `host-std-v1` from the Cargo defaults. Native Linux device routes are compiled. |
 | macOS offline DMG (arm64 and x86-64) | Workbench GUI, Workbench CLI, Rig Check | `software-wide-v1/libm-0.2.16`. No native device route is compiled. |
-| Windows offline ZIP (GNU and MSVC) | Workbench GUI, Rig Check | `software-wide-v1/libm-0.2.16`. No native device route is compiled and the Workbench CLI is absent. |
+| Windows offline ZIP (GNU and MSVC) | Workbench GUI, Rig Check, bundled Zadig 2.9 | `software-wide-v1/libm-0.2.16`. No native device route is compiled and the Workbench CLI is absent. |
+
+The Windows ZIP carries Zadig 2.9 from libwdi v1.5.1 unchanged, with its
+GPLv3 license and a source link, under `zadig/` (#646). The package script
+downloads each pinned file once into `target/shared-builds/zadig/` and checks
+its SHA-256 there and again in the ZIP; a changed byte stops the build.
 
 Ordinary Linux and macOS Cargo defaults build the GUI, CLI and Rig Check with
 `gui,usb` and `host-std-v1`. The unified command supersedes the historical
