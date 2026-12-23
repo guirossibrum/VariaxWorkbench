@@ -13,13 +13,20 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-#[cfg(any(test, all(target_os = "macos", feature = "usb")))]
+#[cfg(any(test, all(any(target_os = "macos", windows), feature = "usb")))]
 mod direct_usb;
-#[cfg(any(test, all(target_os = "macos", feature = "usb")))]
+#[cfg(any(test, all(any(target_os = "macos", windows), feature = "usb")))]
 pub(super) use direct_usb::{DirectUsb, Interface};
 mod native;
 pub use native::{RealPort, RigScope};
 pub(super) const DEVICE_ROUTE_COMPILED: bool = native::DEVICE_ROUTE_COMPILED;
+
+pub(super) fn device_notice() -> Option<&'static str> {
+    #[cfg(all(windows, feature = "usb", not(test)))]
+    return (!DEVICE_ROUTE_COMPILED).then_some(crate::PODXT_USB_UNAVAILABLE);
+    #[cfg(not(all(windows, feature = "usb", not(test))))]
+    crate::offline_device_notice()
+}
 
 pub trait RigPort {
     fn mode(&self) -> Mode;
@@ -35,6 +42,12 @@ pub trait RigPort {
     fn direct_usb(&self) -> bool {
         false
     }
+    fn variax_supported(&self) -> bool {
+        true
+    }
+    fn direct_usb_host_devices(&self) -> Vec<super::computer::Line> {
+        super::computer::other::mac_host_devices(&super::computer::other::SystemCommands, true)
+    }
     fn direct_usb_release_failed(&self) -> bool {
         false
     }
@@ -42,7 +55,7 @@ pub trait RigPort {
         Ok(Vec::new())
     }
     fn direct_usb_inventory(&mut self) -> Result<super::computer::UsbView, String> {
-        Err("No macOS USB inventory for this port.".into())
+        Err("No direct USB inventory for this port.".into())
     }
     /// Check the attachment recorded by 0.2 under the run's device ownership.
     fn verify_recovery_attachment(&mut self, expected: &UsbView) -> Result<(), String> {

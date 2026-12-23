@@ -23,9 +23,15 @@ use std::time::Instant;
 
 use super::resume::ResumeCleanup;
 
-pub(super) fn start_notice(mode: Mode, device_route_compiled: bool) -> &'static str {
+pub(super) fn start_notice(
+    mode: Mode,
+    device_route_compiled: bool,
+    variax_supported: bool,
+) -> &'static str {
     if mode == Mode::Real && !device_route_compiled {
         catalogue::COMPUTER_START_NOTICE
+    } else if !variax_supported {
+        catalogue::PODXT_START_NOTICE
     } else {
         catalogue::START_NOTICE
     }
@@ -404,6 +410,7 @@ impl<'a> Runner<'a> {
         let accepted = self.op.accept_start(start_notice(
             self.run.mode,
             super::port::DEVICE_ROUTE_COMPILED,
+            self.port.variax_supported(),
         ));
         diagnostic::yes_no(self.op, Prompt::Start, accepted);
         if !accepted {
@@ -476,7 +483,7 @@ impl<'a> Runner<'a> {
         if plan.is_none()
             && !self.persistence_failed
             && self.run.mode == Mode::Real
-            && crate::offline_device_notice().is_none()
+            && super::port::device_notice().is_none()
             && let Some(dir) = self.state_file.as_deref().and_then(std::path::Path::parent)
             && let Err(error) = super::recover::before_new_run(
                 self.port,
@@ -695,7 +702,7 @@ impl<'a> Runner<'a> {
         if let Some(outcome) = self.precheck(step) {
             if id == RIG_GUARD
                 && self.run.mode == Mode::Real
-                && let Some(notice) = crate::offline_device_notice()
+                && let Some(notice) = super::port::device_notice()
             {
                 self.run.rig_state = notice.into();
             }
@@ -918,7 +925,7 @@ impl<'a> Runner<'a> {
     fn precheck(&self, step: &Step) -> Option<Outcome> {
         if self.run.mode == Mode::Real
             && step.needs_device_approval()
-            && let Some(notice) = crate::offline_device_notice()
+            && let Some(notice) = super::port::device_notice()
         {
             return Some(Outcome::NotAvailable(notice.into()));
         }
@@ -960,6 +967,11 @@ impl<'a> Runner<'a> {
                 ));
             }
             if catalogue::is_variax_step(step.id) {
+                if !self.port.variax_supported() {
+                    return Some(Outcome::SkippedNotApplicable(
+                        "The current rig route supports PODxt Live checks only.".into(),
+                    ));
+                }
                 if self.data.no_variax {
                     return Some(Outcome::SkippedNotApplicable(
                         "Not applicable: no Variax connected".into(),

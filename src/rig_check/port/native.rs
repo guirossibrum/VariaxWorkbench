@@ -13,9 +13,13 @@ use line6_devices::session::{Link, PodxtMidi, RouteClass};
 mod macos;
 #[cfg(all(target_os = "macos", feature = "usb"))]
 use macos as adapter;
-#[cfg(not(all(target_os = "macos", feature = "usb")))]
+#[cfg(all(windows, feature = "usb"))]
+mod windows;
+#[cfg(all(windows, feature = "usb"))]
+use windows as adapter;
+#[cfg(not(all(any(target_os = "macos", windows), feature = "usb")))]
 mod relayed;
-#[cfg(not(all(target_os = "macos", feature = "usb")))]
+#[cfg(not(all(any(target_os = "macos", windows), feature = "usb")))]
 use relayed as adapter;
 
 pub use adapter::RigScope;
@@ -85,6 +89,15 @@ impl RigPort for RealPort<'_> {
             && adapter::PODXT_ROUTE.capabilities().podxt_midi == Some(PodxtMidi::UsbInterface0)
     }
 
+    fn variax_supported(&self) -> bool {
+        !self.direct_usb() || adapter::VARIAX_ROUTE.capabilities().working_buffer_read
+    }
+
+    #[cfg(all(windows, feature = "usb"))]
+    fn direct_usb_host_devices(&self) -> Vec<super::super::computer::Line> {
+        adapter::direct_usb_host_devices()
+    }
+
     fn direct_usb_release_failed(&self) -> bool {
         self.connection.direct_usb_release_failed()
     }
@@ -136,13 +149,24 @@ mod tests {
                 LinuxVariaxViaPodxtUsb,
                 true,
             ),
-            ("Windows with USB", Unspecified, Unspecified, false),
+            (
+                "Windows WinUSB route open",
+                WindowsPodxtUsb,
+                Unspecified,
+                true,
+            ),
+            (
+                "Windows WinUSB route closed",
+                Unspecified,
+                Unspecified,
+                false,
+            ),
             ("macOS without USB", Unspecified, Unspecified, false),
         ] {
             let compiled = device_route_compiled(podxt_route, variax_route);
             assert_eq!(compiled, expected, "{case}");
             assert_eq!(
-                start_notice(Mode::Real, compiled),
+                start_notice(Mode::Real, compiled, true),
                 if expected {
                     catalogue::START_NOTICE
                 } else {
@@ -160,7 +184,7 @@ mod tests {
                 "{case}"
             );
             assert_eq!(
-                start_notice(Mode::Practice, compiled),
+                start_notice(Mode::Practice, compiled, true),
                 catalogue::START_NOTICE
             );
         }
@@ -168,7 +192,10 @@ mod tests {
 
     #[cfg(all(target_os = "windows", feature = "usb"))]
     #[test]
-    fn windows_usb_build_has_no_native_rig_check_route() {
-        assert!(!std::hint::black_box(DEVICE_ROUTE_COMPILED));
+    fn windows_podxt_switch_controls_rig_check_route() {
+        assert_eq!(
+            std::hint::black_box(DEVICE_ROUTE_COMPILED),
+            !line6_devices::transport::usb::podxt_windows::WINDOWS_PODXT_LIVE_USB_LOCKED
+        );
     }
 }

@@ -525,9 +525,15 @@ pub const COMPUTER_START_NOTICE: &str = "Before you start. Rig Check can check t
 
 pub const START_NOTICE: &str = "Before you start. Rig Check tests your PODxt Live and Variax with the same code the editor uses. Each step tells you what it will do and waits for you. Nothing runs until you choose Run.\n\nMost steps only ask the devices questions. Some steps briefly change the sound you hear and put it back. Saving steps come later and have their own warning.\n\nYour PODxt Live and Variax are old and cannot be replaced. Keep both powered and connected until Rig Check says it has finished. Do not touch the selector, knobs or footswitches unless a step asks you to.\n\nRig Check writes a text report on this computer. It does not use the internet. Your user name, computer name and serial numbers are removed from the report.";
 
+pub const PODXT_START_NOTICE: &str = "Before you start. Rig Check tests your PODxt Live with the same code the editor uses. Each step waits for you to choose Run. Some steps briefly change the sound and put it back. Save steps have a separate warning.
+
+Keep the PODxt Live powered and connected until Rig Check finishes. Use its controls only when a step asks you to.
+
+Rig Check writes a local text report and removes your user name, computer name and serial numbers.";
+
 /// Only the run-start notices can be reopened from the first card.
 pub fn accepted_start_notice(notice: &str) -> Option<&'static str> {
-    [START_NOTICE, COMPUTER_START_NOTICE]
+    [START_NOTICE, PODXT_START_NOTICE, COMPUTER_START_NOTICE]
         .into_iter()
         .find(|text| *text == notice)
 }

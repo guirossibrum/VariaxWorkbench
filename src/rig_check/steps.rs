@@ -327,9 +327,9 @@ fn computer_usb(ctx: &mut Ctx<'_>) -> Result<(), String> {
 
 fn computer_direct_usb(ctx: &mut Ctx<'_>) -> Result<(), String> {
     use super::diagnostics::{self, Procedure, Route};
-    use computer::other::{NOT_AVAILABLE, SystemCommands, mac_host_devices};
+    use computer::other::NOT_AVAILABLE;
 
-    let mut lines = mac_host_devices(&SystemCommands, true);
+    let mut lines = ctx.port.direct_usb_host_devices();
     lines.push(("libusb".into(), ctx.port.libusb()));
     let inventory = diagnostics::device(Procedure::Inventory, Route::DirectUsb, || {
         ctx.port.direct_usb_inventory()
