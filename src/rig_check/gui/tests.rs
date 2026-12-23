@@ -1392,9 +1392,15 @@ fn first_card_back_shows_the_already_accepted_start_notice() {
 }
 
 #[test]
-fn review_shows_the_start_notice_accepted_for_this_mac() {
+fn rig_check_real_mode_title_follows_compiled_route_availability() {
+    assert_eq!(real_mode_title(true), "Real rig");
+    assert_eq!(real_mode_title(false), "This computer");
+}
+
+#[test]
+fn review_shows_the_accepted_computer_start_notice() {
     let ctx = egui::Context::default();
-    let (mut wizard, _) = wired(Prompt::Start(catalogue::MAC_START_NOTICE.into()));
+    let (mut wizard, _) = wired(Prompt::Start(catalogue::COMPUTER_START_NOTICE.into()));
     wizard.reply(Reply::Accept(true));
     wizard.prompt = Some(Prompt::Card(StepId(0, 1), Mode::Real, None));
     wizard.go_back();
@@ -1403,7 +1409,7 @@ fn review_shows_the_start_notice_accepted_for_this_mac() {
     assert!(
         texts
             .iter()
-            .any(|line| line.contains("Rig Check can check this Mac"))
+            .any(|line| line.contains("Rig Check can check this computer"))
     );
 }
 

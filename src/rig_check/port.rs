@@ -19,6 +19,7 @@ mod direct_usb;
 pub(super) use direct_usb::{DirectUsb, Interface};
 mod native;
 pub use native::{RealPort, RigScope};
+pub(super) const DEVICE_ROUTE_COMPILED: bool = native::DEVICE_ROUTE_COMPILED;
 
 pub trait RigPort {
     fn mode(&self) -> Mode;

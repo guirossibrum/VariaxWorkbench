@@ -7,7 +7,7 @@ use crate::rig_check::{
     computer::{FileSource, MemFs, RootFs, UsbView},
     record::Mode,
 };
-use line6_devices::session::{Link, PodxtMidi};
+use line6_devices::session::{Link, PodxtMidi, RouteClass};
 
 #[cfg(all(target_os = "macos", feature = "usb"))]
 mod macos;
@@ -19,6 +19,13 @@ mod relayed;
 use relayed as adapter;
 
 pub use adapter::RigScope;
+
+pub(super) const DEVICE_ROUTE_COMPILED: bool =
+    device_route_compiled(adapter::PODXT_ROUTE, cfg!(feature = "usb"));
+
+const fn device_route_compiled(podxt_route: RouteClass, usb: bool) -> bool {
+    podxt_route.capabilities().podxt_midi.is_some() || usb
+}
 
 /// The real rig. Every open first checks the step's owner approval and its
 /// hardware gates. Test builds return before opening a device.
@@ -105,5 +112,38 @@ impl RigPort for RealPort<'_> {
 
     fn release_variax(&mut self) -> Result<Vec<String>, String> {
         self.connection.release_variax()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rig_check_compiled_routes_use_device_notice() {
+        use crate::rig_check::{catalogue, runner::start_notice};
+
+        for (podxt_route, usb, expected) in [
+            (RouteClass::LinuxPodxtRawMidi, true, true),
+            (RouteClass::LinuxPodxtRawMidi, false, true),
+            (RouteClass::MacUsbInterrupt, true, true),
+            (RouteClass::Unspecified, true, true),
+            (RouteClass::Unspecified, false, false),
+        ] {
+            let compiled = device_route_compiled(podxt_route, usb);
+            assert_eq!(compiled, expected);
+            assert_eq!(
+                start_notice(Mode::Real, compiled),
+                if expected {
+                    catalogue::START_NOTICE
+                } else {
+                    catalogue::COMPUTER_START_NOTICE
+                }
+            );
+            assert_eq!(
+                start_notice(Mode::Practice, compiled),
+                catalogue::START_NOTICE
+            );
+        }
     }
 }
