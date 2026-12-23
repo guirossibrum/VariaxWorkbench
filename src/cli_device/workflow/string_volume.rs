@@ -16,8 +16,14 @@ pub(in crate::cli_device) fn run_native(
     use crate::string_volume::{StringVolumePolicy, backup_name};
     use variax::string_levels;
 
+    #[cfg(windows)]
+    if !crate::string_volume::windows_vdi_available() {
+        return Err(CommandError::refused(
+            "Windows String Volume Setup requires an enabled PODxt Live VDI route.",
+        ));
+    }
     let mut bridges = discover(trace, system_inventory).map_err(admission_error)?;
-    if cfg!(target_os = "macos") {
+    if cfg!(any(target_os = "macos", windows)) {
         bridges.retain(|bridge| !bridge.standalone_variax);
     }
     let candidates = list(&bridges).units;
@@ -36,9 +42,12 @@ pub(in crate::cli_device) fn run_native(
     let lease = backend
         .begin()
         .map_err(|error| CommandError::new(error.state.status(), error.detail))?;
+    #[cfg(windows)]
+    let _cancel =
+        super::super::native::StringVolumeCancellation::install().map_err(CommandError::refused)?;
     let stopping = || backend.stopping();
     let result = trace.observe_device(|| {
-        backend.with_link(&lease, location, ProductProfile::Variax600, trace, |link| {
+        backend.with_status_link(&lease, location, ProductProfile::Variax600, trace, |link| {
             let mut log = trace.clone();
             let mut session = Session::new(link, &StringVolumePolicy, &mut log);
             session.log_packets = false;
@@ -124,13 +133,29 @@ fn wait_for_close(
     message: std::fmt::Arguments<'_>,
     stopping: &dyn Fn() -> bool,
 ) -> Result<(), String> {
-    use std::io::{self, BufRead, Write};
-    use std::os::fd::AsRawFd;
+    use std::io::{self, Write};
     writeln!(
         io::stderr().lock(),
         "{message} Press Enter or Ctrl+C to close and restore."
     )
     .map_err(|error| format!("Cannot show String Volume Setup prompt: {error}"))?;
+    #[cfg(unix)]
+    {
+        wait_for_input(stopping)
+    }
+    #[cfg(windows)]
+    {
+        super::super::native::wait_for_string_volume_input(stopping)
+    }
+}
+
+#[cfg(all(unix, not(test)))]
+fn wait_for_input(stopping: &dyn Fn() -> bool) -> Result<(), String> {
+    use std::{
+        io::{self, BufRead},
+        os::fd::AsRawFd,
+    };
+
     let input = io::stdin();
     let mut input = input.lock();
     let mut poll = libc::pollfd {

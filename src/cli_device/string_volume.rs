@@ -199,7 +199,7 @@ fn dispatch(
     #[cfg(all(
         not(test),
         feature = "usb",
-        any(target_os = "linux", target_os = "macos")
+        any(target_os = "linux", target_os = "macos", windows)
     ))]
     {
         super::workflow::string_volume::run_native(
@@ -213,7 +213,7 @@ fn dispatch(
     #[cfg(not(all(
         not(test),
         feature = "usb",
-        any(target_os = "linux", target_os = "macos")
+        any(target_os = "linux", target_os = "macos", windows)
     )))]
     {
         let _ = (evidence, values, store, unit);

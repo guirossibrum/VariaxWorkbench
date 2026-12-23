@@ -24,6 +24,14 @@ const EDIT_GATES: [Gate; 5] = [
     Gate::EditBufferWrite,
 ];
 
+/// The Windows dialog uses the PODxt Live VDI adapter and its existing switches.
+#[cfg(feature = "usb")]
+pub fn windows_vdi_available() -> bool {
+    use line6_devices::transport::usb::{WINDOWS_PODXT_LIVE_USB_LOCKED, WINDOWS_VARIAX_VDI_LOCKED};
+
+    cfg!(all(windows, not(test))) && !WINDOWS_PODXT_LIVE_USB_LOCKED && !WINDOWS_VARIAX_VDI_LOCKED
+}
+
 pub fn editing_approved() -> bool {
     APPROVED_STRING_LEVEL_READ
         && APPROVED_STRING_LEVEL_EDIT

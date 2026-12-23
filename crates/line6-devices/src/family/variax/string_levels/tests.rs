@@ -490,6 +490,7 @@ fn run_editor(
     for route in [
         RouteClass::LinuxVariaxViaPodxtUsb,
         RouteClass::MacVariaxViaPodxtUsb,
+        RouteClass::WindowsVariaxViaPodxtUsb,
     ] {
         let mut fake = Fake::from_bytes(Path::VariaxViaPodxt, script.clone());
         fake.route = route;
