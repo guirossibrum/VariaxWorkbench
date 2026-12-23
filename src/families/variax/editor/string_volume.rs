@@ -213,14 +213,18 @@ impl VariaxEditor {
         }
         let ready = cfg!(all(
             feature = "usb",
-            any(target_os = "linux", target_os = "macos")
+            any(
+                target_os = "linux",
+                target_os = "macos",
+                target_os = "windows"
+            )
         )) && editing_approved()
             && self
                 .string_volume
                 .attachment
                 .as_ref()
                 .is_some_and(|attachment| {
-                    !cfg!(target_os = "macos") || !attachment.key.attachment.standalone_variax
+                    variax_workbench::string_volume::route_supported(attachment.route_class())
                 })
             && !self.follow.disconnected()
             && !self.device_sync.stopped_after_store()
@@ -391,7 +395,7 @@ impl VariaxEditor {
 
 #[cfg(all(
     feature = "usb",
-    any(target_os = "linux", target_os = "macos"),
+    any(target_os = "linux", target_os = "macos", target_os = "windows"),
     not(test)
 ))]
 fn edit_attached(attachment: Attachment, io: WorkerIo) -> Result<Exit, String> {
@@ -400,6 +404,9 @@ fn edit_attached(attachment: Attachment, io: WorkerIo) -> Result<Exit, String> {
     use variax_workbench::string_volume::check_edit_approval;
 
     check_edit_approval()?;
+    if !variax_workbench::string_volume::route_supported(attachment.route_class()) {
+        return Err("String Volume Setup is unavailable on this connection.".into());
+    }
     if io.cancelled() {
         return Ok(Exit::Cancel);
     }
@@ -426,7 +433,7 @@ fn edit_attached(attachment: Attachment, io: WorkerIo) -> Result<Exit, String> {
 
 #[cfg(all(
     feature = "usb",
-    any(target_os = "linux", target_os = "macos"),
+    any(target_os = "linux", target_os = "macos", target_os = "windows"),
     not(test)
 ))]
 fn edit_on_rig(
@@ -494,7 +501,7 @@ fn edit_on_rig(
 
 #[cfg(not(all(
     feature = "usb",
-    any(target_os = "linux", target_os = "macos"),
+    any(target_os = "linux", target_os = "macos", target_os = "windows"),
     not(test)
 )))]
 fn edit_attached(_: Attachment, _: WorkerIo) -> Result<Exit, String> {

@@ -1094,8 +1094,8 @@ Device Check simulation offers step 4 after the first settings read passes.
 Answer yes to compare the synthetic string tuning with the first reading. The
 guided live check offers steps 1–3. Its sanitized report still covers steps 1–2.
 
-String Volume Setup uses the editor's Linux USB routes and the macOS PODxt VDI
-route. Read and temporary
+String Volume Setup uses the editor's USB routes on Linux and macOS and the
+standalone Variax USB Interface through WinUSB on Windows. Read and temporary
 edit are enabled. Give slider fractions in low-E to high-E order or pass
 `--current` to use the initial slider positions. Enter, EOF or Ctrl+C
 restores the starting levels when previewing. `store` sends one confirmed
