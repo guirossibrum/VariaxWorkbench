@@ -25,6 +25,8 @@ pub enum Operation {
     PodxtIdentity,
     /// Spider V30 first MIDI identity inquiry (G2).
     SpiderV30Identity,
+    /// Spider V30 librarian current-buffer read (G3).
+    SpiderV30CurrentRead,
     /// First MIDI identity inquiry for another verified Spider V member (G2).
     SpiderVIdentity,
     /// PODxt-family current tone (edit buffer) dump request.

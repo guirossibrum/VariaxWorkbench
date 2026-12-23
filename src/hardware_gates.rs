@@ -38,6 +38,10 @@ pub const SPIDER_V30_DIAGNOSTIC_PASSIVE_LOCKED: bool = true;
 // Switch reason: awaiting owner authorization for #700.
 pub const SPIDER_V30_DIAGNOSTIC_IDENTITY_LOCKED: bool = true;
 
+// Switch path: Spider V30 diagnostic current-buffer read
+// Switch reason: awaiting owner authorization for #700 phase 2.
+pub const SPIDER_V30_DIAGNOSTIC_CURRENT_READ_LOCKED: bool = true;
+
 // Switch path: G1 OS discovery
 /// Open: owner's direct permission for G1 (g1.md section 5, #125).
 pub const G1_OS_DISCOVERY_LOCKED: bool = false;
