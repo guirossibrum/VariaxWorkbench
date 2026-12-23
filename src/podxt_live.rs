@@ -440,6 +440,55 @@ pub const fn workbench_link_available() -> bool {
     cfg!(target_os = "linux")
 }
 
+#[cfg(feature = "usb")]
+pub(crate) const fn backup_link_available() -> bool {
+    #[cfg(all(windows, not(test)))]
+    return !line6_devices::transport::usb::WINDOWS_PODXT_LIVE_USB_LOCKED;
+    #[cfg(not(all(windows, not(test))))]
+    workbench_link_available()
+}
+
+#[cfg(all(
+    feature = "usb",
+    not(test),
+    any(target_os = "linux", target_os = "macos", windows)
+))]
+pub(crate) fn with_backup_link<T>(
+    rig: &line6_devices::device_lock::DeviceLock,
+    attachment: Option<(&str, u8, Option<u64>)>,
+    capture: impl FnOnce(&mut dyn Link, &std::path::Path) -> Result<T, String>,
+) -> Result<T, String> {
+    #[cfg(windows)]
+    {
+        use line6_devices::transport::usb::{UsbInterfaceLink, podxt_windows};
+        let (path, address, Some(epoch)) =
+            attachment.ok_or("Wait for a verified PODxt Live connection.")?
+        else {
+            return Err("The verified PODxt Live attachment epoch is unavailable.".into());
+        };
+        let expected = podxt_windows::Attachment {
+            path: path.into(),
+            address,
+            epoch,
+        };
+        let mut link =
+            podxt_windows::open(rig, &expected, podxt_windows::Interface::PodxtMidi, || {
+                Ok(())
+            })?;
+        let label = std::path::PathBuf::from(format!("usb/{path}/{address}/interface-0"));
+        finish_workbench_link(
+            &mut link,
+            |link| capture(link, &label),
+            UsbInterfaceLink::finish,
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = attachment;
+        with_workbench_link(rig, None, capture)
+    }
+}
+
 /// Builds where tone Try or saved-tone switching is open.
 pub fn offered() -> bool {
     workbench_link_available()

@@ -13,6 +13,7 @@ struct CaptureBackend {
     scripts: RefCell<VecDeque<ScriptedLink>>,
     reopened: Cell<usize>,
     variax_route: Option<RouteClass>,
+    podxt_route: Option<RouteClass>,
     detach_after_release: Option<usize>,
     fail_release_on_close: Option<usize>,
     progress: RefCell<Vec<String>>,
@@ -96,7 +97,7 @@ impl Backend for CaptureBackend {
                     self.variax_route
                         .unwrap_or(RouteClass::LinuxVariaxViaPodxtUsb)
                 } else {
-                    RouteClass::Unspecified
+                    self.podxt_route.unwrap_or(RouteClass::Unspecified)
                 },
                 steps: steps.into(),
                 queued: None,
@@ -476,7 +477,8 @@ fn complete_podxt_backup_has_all_299_entries_and_a_verified_manifest() {
         ));
     }
     steps.push(tone());
-    let backend = CaptureBackend::new(vec![pod(steps)]);
+    let mut backend = CaptureBackend::new(vec![pod(steps)]);
+    backend.podxt_route = Some(RouteClass::WindowsPodxtUsb);
     let report = backup("podxt", root.path(), &backend);
     backend.assert_finished(1);
     assert!(report.error.is_none(), "{report:?}");
@@ -516,6 +518,7 @@ fn incomplete_and_cancelled_podxt_backups_keep_partial_entries() {
             steps.push(tone());
         }
         let mut backend = CaptureBackend::new(vec![pod(steps)]);
+        backend.podxt_route = Some(RouteClass::WindowsPodxtUsb);
         backend.state.cancel_on = cancelled.then_some(second);
         let report = backup("podxt", root.path(), &backend);
         backend.assert_finished(1);
@@ -1064,7 +1067,7 @@ fn cli_startup_backup_saves_a_verified_receipt_after_checked_identity_and_releas
 
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    let destination = root.join("backup");
+    let destination = root.join("selected backup folder");
     let prefs = root.join("editor-preferences.txt");
     let mut steps = pod_start();
     steps.extend(podxt::Location::all(&podxt::BankKind::ALL).map(|entry| {
@@ -1075,6 +1078,7 @@ fn cli_startup_backup_saves_a_verified_receipt_after_checked_identity_and_releas
     }));
     steps.push(tone());
     let mut backend = CaptureBackend::new(vec![pod(vec![pod_identity()]), pod(steps)]);
+    backend.podxt_route = Some(RouteClass::WindowsPodxtUsb);
     backend.preferences = Some(prefs.clone());
     let args = [
         "podxt",
@@ -1123,6 +1127,8 @@ fn cli_startup_backup_saves_a_verified_receipt_after_checked_identity_and_releas
     assert_eq!(sources, 1);
     std::fs::remove_dir_all(&capture.path).unwrap();
     assert!(!crate::startup_backup_decided(root, "podxt"));
+    crate::remember_startup_backup(root, "podxt", false).unwrap();
+    assert!(crate::startup_backup_decided(root, "podxt"));
 }
 
 #[test]

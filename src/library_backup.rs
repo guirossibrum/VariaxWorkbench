@@ -42,7 +42,7 @@ pub fn offered_for(which: Which) -> bool {
     !hardware_gates::is_locked(Gate::DeviceCheckBackup)
         && match which {
             Which::Variax => variax_backup_route().variax_library_backup(),
-            Which::Podxt => crate::podxt_live::workbench_link_available(),
+            Which::Podxt => crate::podxt_live::backup_link_available(),
         }
 }
 
@@ -64,19 +64,19 @@ pub fn full_variax_offered() -> bool {
         && offered_for(Which::Variax)
 }
 
-/// Address and optional registry ID of a verified Variax attachment.
-type VariaxAttachment<'a> = (&'a str, u8, Option<u64>);
+/// Address and optional generation of a verified USB attachment.
+type UsbAttachment<'a> = (&'a str, u8, Option<u64>);
 
 pub fn run(
     which: Which,
     root: &Path,
-    standalone: Option<VariaxAttachment<'_>>,
+    attachment: Option<UsbAttachment<'_>>,
     progress: impl FnMut(&str),
     saved: impl FnMut(&Path),
 ) -> Result<BackupResult, String> {
     hardware_gates::run_if_unlocked(Gate::DeviceCheckBackup, || {
         hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
-            run_if_supported(which, root, standalone, progress, saved)
+            run_if_supported(which, root, attachment, progress, saved)
         })
     })
 }
@@ -85,7 +85,7 @@ pub fn run(
 /// Cancellation is checked between requests and still allows switch-back and cleanup.
 pub fn run_full_variax(
     root: &Path,
-    attachment: VariaxAttachment<'_>,
+    attachment: UsbAttachment<'_>,
     standalone: bool,
     cancelled: &std::sync::atomic::AtomicBool,
     progress: impl FnMut(&str),
@@ -118,7 +118,7 @@ pub fn run_full_variax(
 ))]
 fn backup_full_variax(
     root: &Path,
-    attachment: VariaxAttachment<'_>,
+    attachment: UsbAttachment<'_>,
     standalone: bool,
     cancelled: &std::sync::atomic::AtomicBool,
     progress: impl FnMut(&str),
@@ -251,7 +251,7 @@ pub(crate) fn full_variax_summary(
 fn run_if_supported(
     which: Which,
     root: &Path,
-    standalone: Option<VariaxAttachment<'_>>,
+    attachment: Option<UsbAttachment<'_>>,
     progress: impl FnMut(&str),
     saved: impl FnMut(&Path),
 ) -> Result<BackupResult, String> {
@@ -260,7 +260,7 @@ fn run_if_supported(
         not(any(target_os = "linux", target_os = "macos", target_os = "windows"))
     ))]
     {
-        let _ = (which, root, standalone, progress, saved);
+        let _ = (which, root, attachment, progress, saved);
         Err(crate::LIBRARY_BACKUP_UNAVAILABLE.into())
     }
     #[cfg(all(
@@ -274,11 +274,8 @@ fn run_if_supported(
         let rig =
             line6_devices::device_lock::DeviceLock::acquire().map_err(|error| error.to_string())?;
         match which {
-            Which::Variax => backup_variax(&rig, root, standalone, progress, saved),
-            #[cfg(not(target_os = "windows"))]
-            Which::Podxt => backup_podxt(&rig, root, progress, saved),
-            #[cfg(target_os = "windows")]
-            Which::Podxt => Err("Windows has no PODxt Live route; nothing was sent.".into()),
+            Which::Variax => backup_variax(&rig, root, attachment, progress, saved),
+            Which::Podxt => backup_podxt(&rig, root, attachment, progress, saved),
         }
     }
 }
@@ -465,7 +462,7 @@ pub(crate) fn backup_identity(
 fn backup_variax(
     rig: &line6_devices::device_lock::DeviceLock,
     root: &Path,
-    standalone: Option<VariaxAttachment<'_>>,
+    standalone: Option<UsbAttachment<'_>>,
     progress: impl FnMut(&str),
     saved: impl FnMut(&Path),
 ) -> Result<BackupResult, String> {
@@ -767,10 +764,14 @@ pub(crate) fn read_variax_on(
     library
 }
 
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(
+    not(test),
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
 fn backup_podxt(
     rig: &line6_devices::device_lock::DeviceLock,
     root: &Path,
+    attachment: Option<UsbAttachment<'_>>,
     mut progress: impl FnMut(&str),
     saved: impl FnMut(&Path),
 ) -> Result<BackupResult, String> {
@@ -784,7 +785,7 @@ fn backup_podxt(
         cleanup_failed: &std::cell::Cell::new(false),
     };
     progress("Starting the PODxt Live backup. The current tone stays put.");
-    let read = crate::podxt_live::with_workbench_link(rig, None, |link, endpoint| {
+    let read = crate::podxt_live::with_backup_link(rig, attachment, |link, endpoint| {
         let (library, packs_note) = read_podxt_library(link, &mut folder, &checks, &mut progress)?;
         let complete = library.stopped.is_none();
         backup::save_podxt_library(&mut folder, &library)?;
