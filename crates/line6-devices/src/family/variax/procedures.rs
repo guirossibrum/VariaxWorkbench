@@ -71,6 +71,37 @@ pub const METADATA: std::ops::Range<usize> = 2553..2745;
 pub type Image = [u8; PROGRAM_BYTES];
 pub type FullBuffer = [u32; BUFFER_WORDS as usize];
 
+// Switch path: Variax 500 read-only device profile
+/// Owner decision 2026-12-22 (#262): "open both #639 switches on `master`."
+/// The exact Variax 500 identity admits identity, current preset read and
+/// library backup. Edits, sends and stores keep the 300/600 check.
+pub const APPROVED_VARIAX_500_READ_ONLY: bool = true;
+
+/// Line 6 family 7, member 0, firmware 3.10: the Variax 500 identity reported
+/// in the #262 Windows run.
+pub const VARIAX_500_READ_ONLY_IDENTITY: (u16, u16, [u8; 4]) = (7, 0, *b"0310");
+
+/// True for the exact Variax 500 read-only profile identity, ignoring the
+/// switch. Read paths use [`check_read_identity`].
+pub fn is_variax_500_read_only_identity(identity: &Identity) -> bool {
+    identity.is_line6()
+        && (identity.family, identity.member, identity.version) == VARIAX_500_READ_ONLY_IDENTITY
+}
+
+/// Admit an identity to the shared read-only actions: identity, current
+/// preset read and library backup. Never use it before an edit, send or store.
+pub fn check_read_identity(identity: &Identity) -> Result<(), String> {
+    check_read_identity_with(identity, APPROVED_VARIAX_500_READ_ONLY)
+}
+
+pub fn check_read_identity_with(identity: &Identity, variax_500: bool) -> Result<(), String> {
+    if variax_500 && is_variax_500_read_only_identity(identity) {
+        Ok(())
+    } else {
+        check_identity(identity)
+    }
+}
+
 pub fn check_identity(identity: &Identity) -> Result<(), String> {
     if identity.is_line6()
         && (identity.family, identity.member, identity.version) == (7, 4, *b"0310")

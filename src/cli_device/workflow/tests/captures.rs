@@ -648,6 +648,92 @@ fn device_check_variax_backup_matches_linux_and_macos_capture_files() {
 }
 
 #[test]
+fn variax_500_library_backup_publishes_after_checked_release_on_every_route() {
+    for route in VARIAX_500_ROUTES {
+        let mut script = guitar_sweep(false);
+        script[0].1.as_mut().unwrap()[10] = 0;
+        if route.is_variax_usb_interface() {
+            script.retain(|(request, _)| !request.starts_with(&[0xf0, 0, 1, 0x0c, 3, 0x23]));
+        }
+        // Device Check takes the same read and backup through a checked GUI link.
+        let fake = Fake::default();
+        let link = |steps: Vec<Step>| Script {
+            fake: &fake,
+            path: Path::VariaxViaPodxt,
+            route,
+            steps: steps.into(),
+            queued: None,
+            elapsed: Duration::ZERO,
+        };
+        let finish = |link: &mut Script<'_>| {
+            assert!(link.steps.is_empty());
+            assert!(link.queued.is_none());
+            Ok(())
+        };
+        let mut current = vec![script[0].clone(), (VariaxRequest::SessionOn.bytes(), None)];
+        current.extend(metadata_pair(b"004"));
+        current.push((VariaxRequest::SessionOff.bytes(), None));
+        let (metadata, summary) = crate::live_families::read_variax_checked(
+            &mut link(current),
+            finish,
+            Trace::begin(Endpoint::Variax),
+        )
+        .unwrap();
+        assert_eq!(metadata.name, "004");
+        assert!(summary.contains("Variax 500 (read-only)"));
+
+        let gui_root = tempfile::tempdir().unwrap();
+        let mut app_script = Some(script.clone());
+        let gui_backup = crate::library_backup::backup_variax_with(
+            gui_root.path(),
+            |_| Ok((link(app_script.take().unwrap()), Some("8-2.1".into()))),
+            finish,
+            |_| {},
+            |_| {},
+        )
+        .unwrap();
+        let crate::variax_library::BackupResult::Variax { backup, .. } = gui_backup else {
+            panic!("expected Variax backup for {route:?}");
+        };
+        assert_eq!(backup.identity.device, "Variax 500");
+        assert!(backup.verified_entries().is_ok());
+
+        let mut sessions = Vec::new();
+        if !route.is_variax_usb_interface() {
+            sessions.push(pod(vec![pod_identity()]));
+        }
+        sessions.push(guitar(script));
+        let expected_releases = sessions.len();
+        let mut backend = CaptureBackend::new(sessions);
+        backend.variax_route = Some(route);
+        let root = tempfile::tempdir().unwrap();
+        let report = run_command(
+            W::DeviceBackup,
+            &["variax", "--yes", "--output", root.path().to_str().unwrap()],
+            &backend,
+            || variax_route_fixture(route),
+        );
+        backend.assert_finished(expected_releases);
+        let row = &report.units[0];
+        assert_eq!(row.state, State::Verified, "{route:?}: {report:?}");
+        assert_eq!(row.model, "Variax 500");
+        let mut read_actions = vec![
+            "device status",
+            "device read-current variax",
+            "device backup variax",
+        ];
+        if crate::library_backup::full_variax_offered() {
+            read_actions.push("device backup variax --full");
+        }
+        assert_eq!(row.operations, read_actions);
+        let backup = row.backup.as_ref().unwrap();
+        assert_eq!(backup.captured_entries, 60);
+        assert!(backup.complete);
+        assert!(verified_manifest_entries(&backup.path).is_ok());
+    }
+}
+
+#[test]
 fn variax_silence_retries_on_the_same_handle_then_reopens_after_release() {
     let root = tempfile::tempdir().unwrap();
     let no_answer = (VariaxRequest::Identity.bytes(), None);

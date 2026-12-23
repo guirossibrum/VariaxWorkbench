@@ -8,7 +8,9 @@ use variax_workbench::session_log::{
 
 pub(in crate::editor) fn route(key: &AttachmentKey, endpoint: Endpoint) -> ConnectionRoute {
     if key.standalone_variax {
-        return if key.usb_registry_id().is_some() {
+        return if cfg!(windows) {
+            ConnectionRoute::WindowsVariaxUsbInterface
+        } else if key.usb_registry_id().is_some() {
             ConnectionRoute::MacVariaxUsbInterface
         } else {
             ConnectionRoute::LinuxVariaxUsbInterface
@@ -98,6 +100,10 @@ pub(super) fn timed_check(
             guitar: Guitar::Verified(_),
             ..
         } => Check::Verified,
+        Outcome::Finished {
+            guitar: Guitar::Unverified(reply),
+            ..
+        } if reply.notice.read_only_profile() => Check::Verified,
         Outcome::Deferred | Outcome::OtherProcessBusy => Check::Skipped {
             reason: Reason::RouteBusy,
         },
@@ -235,6 +241,7 @@ pub(super) fn result(
     let (outcome, reason) = match guitar {
         Guitar::Verified(_) => (Status::Verified, None),
         Guitar::Silent => (Status::Unverified, Some(Reason::IdentitySilent)),
+        Guitar::Unverified(reply) if reply.notice.read_only_profile() => (Status::Verified, None),
         Guitar::Unverified(_) => (Status::Unverified, Some(Reason::UnsupportedIdentity)),
         Guitar::Incomplete => (Status::Incomplete, Some(Reason::IdentityIncomplete)),
         Guitar::DriverUnbound(_) if job.kind == JobKind::PollLinuxBinding => {

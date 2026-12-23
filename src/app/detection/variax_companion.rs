@@ -44,6 +44,7 @@ pub(in crate::editor) struct Completed<T> {
 }
 
 struct Publication {
+    #[cfg_attr(target_os = "windows", allow(dead_code))]
     cleanup_failed: bool,
     retired_diagnostic: bool,
     send: Box<dyn FnOnce()>,
@@ -56,6 +57,7 @@ struct Job {
     trace: Option<TraceOperation>,
     queued_at: Instant,
     guitar: Option<DeviceKey>,
+    #[cfg_attr(target_os = "windows", allow(dead_code))]
     stop: Arc<AtomicBool>,
     run: Run,
 }
@@ -147,8 +149,9 @@ impl std::fmt::Debug for State {
     }
 }
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 impl Dispatch {
-    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    #[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn record_monitor_notice(state: &mut State, notice: Notice) {
         if notice == Notice::Connected {
             state.monitor_waiting_identity = true;
@@ -385,7 +388,10 @@ impl Dispatch {
             .collect()
     }
 
-    #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+    #[cfg(all(
+        not(test),
+        any(target_os = "linux", target_os = "macos", target_os = "windows")
+    ))]
     fn listen_passively(
         &self,
         parent: &AttachmentKey,
@@ -462,7 +468,7 @@ impl Dispatch {
         }
     }
 
-    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    #[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn pump_passive<L: line6_devices::session::Link>(
         &self,
         session: &mut line6_devices::session::Session<L>,
@@ -840,7 +846,10 @@ impl Dispatch {
         self.changed.notify_all();
         while !state.stopping && !cancelled() {
             let Some(job) = state.queue.pop_front() else {
-                #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+                #[cfg(all(
+                    not(test),
+                    any(target_os = "linux", target_os = "macos", target_os = "windows")
+                ))]
                 if state.watch_guitar.is_some() && !state.monitor_waiting_identity {
                     let verified = state.guitar.is_some();
                     state.monitor_active = true;

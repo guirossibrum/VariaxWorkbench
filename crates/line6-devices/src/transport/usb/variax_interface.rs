@@ -28,6 +28,8 @@ const REQUEST: u8 = 0x67;
 pub(super) const fn route() -> RouteClass {
     if cfg!(target_os = "macos") {
         RouteClass::MacVariaxUsbInterface
+    } else if cfg!(target_os = "windows") {
+        RouteClass::WindowsVariaxUsbInterface
     } else {
         RouteClass::LinuxVariaxUsbInterface
     }
@@ -40,7 +42,7 @@ pub struct Attachment {
     pub registry_id: Option<u64>,
 }
 
-fn attachment(device: &Device<GlobalContext>) -> Option<Attachment> {
+fn attachment(device: &Device<GlobalContext>, #[cfg(windows)] epoch: u32) -> Option<Attachment> {
     let desc = device.device_descriptor().ok()?;
     if (desc.vendor_id(), desc.product_id()) != USB_ID {
         return None;
@@ -51,7 +53,12 @@ fn attachment(device: &Device<GlobalContext>) -> Option<Attachment> {
     }
     #[cfg(target_os = "macos")]
     let registry_id = Some(device.darwin_registry_entry_id().ok()?);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    let registry_id = Some(super::variax_windows::selection(
+        epoch,
+        device.winusb_devinst(),
+    )?);
+    #[cfg(not(any(target_os = "macos", windows)))]
     let registry_id = None;
     Some(Attachment {
         path: attachment_path(device.bus_number(), &ports),
@@ -62,19 +69,34 @@ fn attachment(device: &Device<GlobalContext>) -> Option<Attachment> {
 
 pub fn attachments() -> Result<Vec<Attachment>, String> {
     check_platform()?;
+    #[cfg(windows)]
+    let epoch = super::variax_windows::begin()?;
     let devices = super::enumerate_devices(|error| format!("USB inventory: {error}"))?;
-    Ok(devices
+    let attachments = devices
         .iter()
-        .filter_map(|device| attachment(&device))
-        .collect())
+        .filter_map(|device| {
+            attachment(
+                &device,
+                #[cfg(windows)]
+                epoch,
+            )
+        })
+        .collect();
+    #[cfg(windows)]
+    super::variax_windows::check(super::variax_windows::bind(epoch, 0))?;
+    Ok(attachments)
 }
 
 fn check_platform() -> Result<(), String> {
-    if cfg!(test) {
-        return Err("Test builds do not enumerate or open USB devices.".into());
+    if crate::transport::TEST_DEVICE_ACCESS_DISABLED {
+        return Err(crate::transport::TEST_DEVICE_REFUSAL.into());
     }
-    if !cfg!(any(target_os = "linux", target_os = "macos")) {
-        return Err("The Variax USB Interface route requires Linux or macOS.".into());
+    if !cfg!(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "windows"
+    )) {
+        return Err("The Variax USB Interface route requires Linux, macOS or Windows.".into());
     }
     Ok(())
 }
@@ -89,9 +111,22 @@ pub fn open<'rig>(
     check_platform()?;
     let route = route();
     crate::session::observe_boundary(route, crate::session::Stage::Open, || {
+        #[cfg(windows)]
+        let (epoch, token) = {
+            let epoch = super::variax_windows::begin()?;
+            let token = registry_id
+                .ok_or("The Windows Variax USB Interface selection has no attachment epoch.")?;
+            super::variax_windows::check(token)?;
+            (epoch, token)
+        };
         let devices = super::enumerate_devices(|error| format!("USB inventory: {error}"))?;
         let mut matches = devices.iter().filter(|device| {
-            attachment(device).is_some_and(|found| {
+            attachment(
+                device,
+                #[cfg(windows)]
+                epoch,
+            )
+            .is_some_and(|found| {
                 found.path == path && found.address == address && found.registry_id == registry_id
             })
         });
@@ -102,7 +137,14 @@ pub fn open<'rig>(
             return Err("The Variax USB Interface attachment is ambiguous.".into());
         }
         let spec = descriptor_profile(&device)?;
-        let link = UsbInterfaceLink::open_handle(spec, &device, rig)?;
+        #[cfg(windows)]
+        super::variax_windows::check(token)?;
+        #[allow(unused_mut)]
+        let mut link = UsbInterfaceLink::open_handle(spec, &device, rig)?;
+        #[cfg(windows)]
+        {
+            link.windows_epoch = Some(token);
+        }
         before_claim()?;
         link.prepare_checked(|link| {
             #[cfg(target_os = "macos")]
@@ -119,7 +161,11 @@ pub fn open<'rig>(
                     Err(error) => return Err(format!("Read Variax USB configuration: {error}")),
                 }
             }
+            #[cfg(windows)]
+            link.check_windows_epoch()?;
             link.prepare()?;
+            #[cfg(windows)]
+            link.check_windows_epoch()?;
             #[cfg(target_os = "macos")]
             link.prepare_variax_input(rig)?;
             Ok(())
@@ -197,6 +243,8 @@ impl<Rig> UsbInterfaceLink<Rig> {
                 if left < Duration::from_millis(1) {
                     return Err("Variax USB Interface presence check timed out.".into());
                 }
+                #[cfg(windows)]
+                self.check_windows_epoch()?;
                 let result = if kind == 0x40 {
                     self.handle
                         .write_control(kind, REQUEST, value, index, data, left)
@@ -204,6 +252,8 @@ impl<Rig> UsbInterfaceLink<Rig> {
                     self.handle
                         .read_control(kind, REQUEST, value, index, data, left)
                 };
+                #[cfg(windows)]
+                self.check_windows_epoch()?;
                 result.map_err(|error| format!("Variax USB Interface presence check: {error}"))
             },
             || start.elapsed() < STATUS_TIMEOUT,

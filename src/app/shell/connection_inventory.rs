@@ -1235,6 +1235,10 @@ impl ConnectionInventory {
 }
 
 pub(super) fn device_name(device: &DetectedDevice) -> &'static str {
+    if matches!(device.support, DeviceSupport::UnverifiedGuitarFirmware(notice) if notice.read_only_profile())
+    {
+        return "Variax 500";
+    }
     if device.key.attachment.standalone_variax {
         return "Variax USB Interface";
     }
@@ -1260,6 +1264,9 @@ fn verification(device: &DetectedDevice) -> Option<Verification> {
         DeviceSupport::Refreshing(_) | DeviceSupport::PresenceUncertain => return None,
         DeviceSupport::IdentityPending => Verification::Checking,
         DeviceSupport::FileEditingOnly => Verification::Unsupported,
+        DeviceSupport::UnverifiedGuitarFirmware(notice) if notice.read_only_profile() => {
+            Verification::ReadOnly(notice.message())
+        }
         DeviceSupport::UnverifiedGuitarFirmware(notice) => {
             Verification::UnverifiedFirmware(notice.message())
         }

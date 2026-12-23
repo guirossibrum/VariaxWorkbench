@@ -780,3 +780,42 @@ fn sync_preflight_skips_matching_models_and_rejects_tampered_restore_images() {
         .unwrap();
     assert!(error.contains("does not match MANIFEST.sha256"));
 }
+
+#[cfg(feature = "usb")]
+#[test]
+fn variax_500_refuses_write_and_sync_before_mutating_the_guitar_on_all_routes() {
+    let tmp = tempfile::tempdir().unwrap();
+    for command in [W::DeviceVariaxWrite, W::DeviceVariaxSync] {
+        let request = request(
+            command,
+            tmp.path(),
+            &["--slot", "2", "0", "--yes", "--confirm"],
+        );
+        for route in VARIAX_500_ROUTES {
+            let fake = Fake {
+                guitar_500_route: Some(route),
+                ..Fake::default()
+            };
+            let report = run_prepared(
+                &request,
+                prepared_stores(&request),
+                &Trace::begin(Endpoint::Variax),
+                || Ok(variax_route_fixture(route)),
+                &fake,
+            )
+            .unwrap();
+            assert_eq!(
+                report.units[0].state,
+                State::Unverified,
+                "{route:?}: {report:?}"
+            );
+            let opens = if route.is_variax_usb_interface() {
+                1
+            } else {
+                2
+            };
+            assert_eq!(fake.opened.borrow().len(), opens);
+            assert_eq!(fake.closed.get(), opens);
+        }
+    }
+}

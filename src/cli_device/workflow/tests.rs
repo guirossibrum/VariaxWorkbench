@@ -39,6 +39,7 @@ struct Fake {
     pod_script: RefCell<Option<Vec<Exchange>>>,
     store: Option<store::Scenario>,
     unverified_guitar: bool,
+    guitar_500_route: Option<RouteClass>,
     guitar_identity_read_fails: bool,
     guitar_script: RefCell<Option<Vec<Exchange>>>,
     preset_select: Option<(u8, bool)>,
@@ -210,6 +211,9 @@ impl Backend for Fake {
             (Path::PodxtMidi, steps)
         } else {
             let mut identity = crate::identity_stage::guitar_reply();
+            if self.guitar_500_route.is_some() {
+                identity[10] = 0;
+            }
             if self.unverified_guitar {
                 identity[15] = b'1';
             }
@@ -244,7 +248,11 @@ impl Backend for Fake {
             Script {
                 fake: self,
                 path,
-                route: RouteClass::Unspecified,
+                route: if profile == ProductProfile::PodxtLive {
+                    RouteClass::Unspecified
+                } else {
+                    self.guitar_500_route.unwrap_or(RouteClass::Unspecified)
+                },
                 steps: steps.into(),
                 queued: None,
                 elapsed: Duration::ZERO,
@@ -444,6 +452,44 @@ fn passive_list_distinguishes_usb_observation_from_a_possible_guitar() {
     assert_eq!(json["units"][1]["operations"], serde_json::json!([]));
 }
 
+fn expected_bridge_route(profile: ProductProfile) -> &'static str {
+    route_label(declared_route(profile, false))
+}
+
+fn route_fixture(fixture: &str) -> String {
+    fixture
+        .replace(
+            route_label(RouteClass::LinuxPodxtRawMidi),
+            expected_bridge_route(ProductProfile::PodxtLive),
+        )
+        .replace(
+            route_label(RouteClass::LinuxVariaxViaPodxtUsb),
+            expected_bridge_route(ProductProfile::Variax600),
+        )
+}
+
+#[test]
+fn windows_variax_usb_interface_has_its_own_name_and_scoped_capabilities() {
+    use line6_devices::session::{LibraryRefreshMode, LibrarySyncMode, VariaxFollowMode};
+
+    let route = RouteClass::WindowsVariaxUsbInterface;
+    assert_eq!(
+        route_label(route),
+        "Windows Variax USB Interface through WinUSB (hardware untested)"
+    );
+    let caps = route.capabilities();
+    assert!(caps.working_buffer_read);
+    assert_eq!(caps.library_sync, Some(LibrarySyncMode::Scoped));
+    assert_eq!(
+        caps.variax_library_refresh,
+        Some(LibraryRefreshMode::VerifiedAttachment)
+    );
+    assert_eq!(caps.variax_follow, VariaxFollowMode::Open);
+    assert!(caps.workbench_hd.is_some());
+    assert_eq!(caps.podxt_midi, None);
+    assert!(!caps.kernel_driver_recovery);
+}
+
 #[test]
 fn verified_status_reports_both_routes_and_checked_releases() {
     let fake = Fake::default();
@@ -459,7 +505,14 @@ fn verified_status_reports_both_routes_and_checked_releases() {
             .iter()
             .all(|unit| unit.state == State::Verified)
     );
-    assert_ne!(result.units[0].route, result.units[1].route);
+    assert_eq!(
+        result.units[0].route,
+        expected_bridge_route(ProductProfile::PodxtLive)
+    );
+    assert_eq!(
+        result.units[1].route,
+        expected_bridge_route(ProductProfile::Variax600)
+    );
     assert!(result.units[1].operations.contains(&"device status"));
 }
 
@@ -853,20 +906,10 @@ fn device_json_payloads_match_schema_one() {
         })
         .collect::<std::collections::BTreeMap<_, _>>();
     let fixture = include_str!("../../../tests/fixtures/cli-json/devices-v1.json");
-    let expected = if cfg!(target_os = "macos") {
-        fixture
-            .replace(
-                "Linux ALSA raw MIDI via PODxt Live USB",
-                "macOS USB interface 0",
-            )
-            .replace(
-                "Linux USB interface 1 via PODxt Live",
-                "macOS USB interface 1 via PODxt Live",
-            )
-    } else {
-        fixture.to_owned()
-    };
-    assert_eq!(actual, serde_json::from_str(&expected).unwrap());
+    assert_eq!(
+        actual,
+        serde_json::from_str(&route_fixture(fixture)).unwrap()
+    );
 }
 
 #[test]
@@ -911,4 +954,119 @@ fn standalone_variax_is_listed_once_and_explicit_selection_never_checks_a_podxt(
     );
     assert_eq!(crate::cli_device::bridge_for(&mixed, 1).id, "8-3");
     assert!(select_units(Some(DeviceFamily::VariaxWorkbench), None, &units).is_err());
+}
+
+#[test]
+fn variax_500_read_only_profile_admits_reads_but_not_other_actions() {
+    use line6_devices::{family::Family, identity::Identity};
+    let variax_500 = Identity {
+        manufacturer: [0x00, 0x01, 0x0c],
+        family: 7,
+        member: 0,
+        version: *b"0310",
+    };
+    let closed = Evidence::from_identity_with(&variax_500, Family::Variax, false);
+    assert!(!closed.read_only);
+    assert!(admitted_for_read(closed).notice.is_some());
+
+    let open = Evidence::from_identity_with(&variax_500, Family::Variax, true);
+    assert!(open.read_only && open.notice.is_some());
+    let admitted = admitted_for_read(open);
+    assert!(admitted.notice.is_none());
+    assert_eq!(
+        admitted.firmware.as_deref(),
+        Some("3.10 (read-only test profile)")
+    );
+
+    let other = Identity {
+        member: 1,
+        ..variax_500.clone()
+    };
+    let other = Evidence::from_identity_with(&other, Family::Variax, true);
+    assert!(!other.read_only);
+    assert!(admitted_for_read(other).notice.is_some());
+
+    let podxt = Identity {
+        family: 3,
+        member: 0,
+        ..variax_500
+    };
+    assert!(!Evidence::from_identity_with(&podxt, Family::Podxt, true).read_only);
+}
+
+#[test]
+fn variax_500_backup_report_publishes_the_read_only_identity() {
+    use line6_devices::{family::Family, identity::Identity};
+    // The #262 Windows run on 2026-12-22 read all 60 programs, then the
+    // backup report refused the profile: it must publish as a read.
+    let variax_500 = Identity {
+        manufacturer: [0x00, 0x01, 0x0c],
+        family: 7,
+        member: 0,
+        version: *b"0310",
+    };
+    let mut row = fixture().remove(0).report(ProductProfile::Variax600);
+    let open = Evidence::from_identity_with(&variax_500, Family::Variax, true);
+    assert!(publish_read_identity(&mut row, open, None).is_ok());
+    assert_eq!(
+        row.firmware.as_deref(),
+        Some("3.10 (read-only test profile)")
+    );
+    let closed = Evidence::from_identity_with(&variax_500, Family::Variax, false);
+    let refused = publish_read_identity(&mut row, closed, None).unwrap_err();
+    assert_eq!(refused.state, State::Unverified);
+}
+
+#[cfg(feature = "usb")]
+pub(super) const VARIAX_500_ROUTES: [RouteClass; 5] = [
+    RouteClass::LinuxVariaxUsbInterface,
+    RouteClass::MacVariaxUsbInterface,
+    RouteClass::LinuxVariaxViaPodxtUsb,
+    RouteClass::MacVariaxViaPodxtUsb,
+    RouteClass::WindowsVariaxUsbInterface,
+];
+
+#[cfg(feature = "usb")]
+pub(super) fn variax_route_fixture(route: RouteClass) -> Vec<Bridge> {
+    let mut bridges = fixture();
+    let standalone = route.is_variax_usb_interface();
+    bridges[0].standalone_variax = standalone;
+    bridges[0].location.as_mut().unwrap().standalone_variax = standalone;
+    bridges
+}
+
+#[cfg(feature = "usb")]
+#[test]
+fn variax_500_cli_status_and_current_read_are_available_on_all_variax_routes() {
+    for route in VARIAX_500_ROUTES {
+        for (command, read) in [
+            (W::DeviceStatus, Read::Identity),
+            (W::DeviceReadCurrent, Read::Current),
+        ] {
+            let has_settings = read == Read::Current;
+            let fake = Fake {
+                guitar_500_route: Some(route),
+                read,
+                ..Fake::default()
+            };
+            let report = invoke(command, &["variax", "--yes"], &fake, || {
+                variax_route_fixture(route)
+            });
+            let row = &report.units[0];
+            assert_eq!(row.state, State::Verified, "{route:?} {report:?}");
+            assert_eq!(row.model, "Variax 500");
+            assert_eq!(row.settings.is_some(), has_settings);
+            assert_eq!(fake.closed.get(), fake.opened.borrow().len());
+            assert!(
+                row.operations.iter().all(|action| matches!(
+                    *action,
+                    "device status"
+                        | "device read-current variax"
+                        | "device backup variax"
+                        | "device backup variax --full"
+                )),
+                "{report:?}"
+            );
+        }
+    }
 }

@@ -1,3 +1,5 @@
+#[cfg(feature = "usb")]
+use super::super::tests::{VARIAX_500_ROUTES, variax_route_fixture};
 use super::*;
 use crate::{
     identity_stage::{bridge_reply, guitar_reply},
@@ -21,6 +23,7 @@ struct Fake {
     stopping: Cell<bool>,
     fail_release: Cell<bool>,
     verifying_guitar: Cell<bool>,
+    guitar_500_route: Option<RouteClass>,
 }
 
 struct LinkScript<'a> {
@@ -32,6 +35,16 @@ struct LinkScript<'a> {
 }
 
 impl Link for LinkScript<'_> {
+    fn route_class(&self) -> RouteClass {
+        if self.route == LinkPath::VariaxViaPodxt {
+            self.fake
+                .guitar_500_route
+                .unwrap_or(RouteClass::Unspecified)
+        } else {
+            RouteClass::Unspecified
+        }
+    }
+
     fn path(&self) -> LinkPath {
         self.route
     }
@@ -107,7 +120,11 @@ impl Backend for Fake {
             )
         } else {
             let steps = if verifying_guitar {
-                vec![identity(guitar_reply())]
+                let mut reply = guitar_reply();
+                if self.guitar_500_route.is_some() {
+                    reply[10] = 0;
+                }
+                vec![identity(reply)]
             } else {
                 self.script.take()
             };
@@ -778,4 +795,40 @@ fn check_intervening_send(intervening: Mode, fail_release: bool) {
     assert_eq!(restored.model.name(), expected.0.preset().name());
     assert!(buffers.audition.is_none());
     assert_eq!(rig.releases.get(), 15);
+}
+
+#[cfg(feature = "usb")]
+#[test]
+fn variax_500_automatic_edits_manual_sends_and_audition_stop_before_upload_on_all_routes() {
+    let document = fixture();
+    for route in VARIAX_500_ROUTES {
+        for mode in [
+            Mode::Automatic,
+            Mode::Manual,
+            Mode::Audition { restore: false },
+        ] {
+            let fake = Fake {
+                guitar_500_route: Some(route),
+                ..Fake::default()
+            };
+            let result = run(
+                (None, mode),
+                &document,
+                &mut Buffers::default(),
+                &Trace::begin(Endpoint::Variax),
+                || Ok(variax_route_fixture(route)),
+                &fake,
+                |_, _, _| Ok(Send::Tone(0.5)),
+            );
+            let error = result.unwrap_err();
+            assert!(error.contains("Variax 500"), "{route:?}: {error}");
+            let opens = if route.is_variax_usb_interface() {
+                1
+            } else {
+                2
+            };
+            assert_eq!(fake.opened.borrow().len(), opens);
+            assert_eq!(fake.releases.get(), opens);
+        }
+    }
 }
