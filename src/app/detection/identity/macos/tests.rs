@@ -20,6 +20,7 @@ enum Event {
 #[derive(Default)]
 struct Rig {
     pod_route: Option<RouteClass>,
+    guitar_route: Option<RouteClass>,
     pod_pre_drain: Vec<Vec<u8>>,
     pod_replies: Option<Vec<Vec<Vec<u8>>>>,
     guitar_replies: Vec<Vec<Vec<u8>>>,
@@ -121,7 +122,10 @@ impl Link for FakeLink<'_> {
     fn route_class(&self) -> RouteClass {
         match self.side {
             Interface::Podxt => self.rig.pod_route.unwrap_or(RouteClass::MacUsbInterrupt),
-            Interface::Variax => RouteClass::MacVariaxViaPodxtUsb,
+            Interface::Variax => self
+                .rig
+                .guitar_route
+                .unwrap_or(RouteClass::MacVariaxViaPodxtUsb),
         }
     }
 
@@ -373,6 +377,38 @@ fn pod_startup_retries_orphan_tail_on_the_open_link_then_verifies_split_reply() 
     linux.finish(&link).unwrap();
     drop(link);
     linux.assert_pod_only(&[200]);
+}
+
+#[test]
+fn windows_vdi_startup_releases_each_interface_and_retries_the_guitar_identity_once() {
+    let rig = Rig {
+        pod_route: Some(RouteClass::WindowsPodxtUsb),
+        guitar_route: Some(RouteClass::WindowsVariaxViaPodxtUsb),
+        guitar_replies: vec![vec![vec![0xf7]], split_reply(guitar_reply())],
+        ..Default::default()
+    };
+    assert!(matches!(
+        rig.run(JobKind::Initial),
+        Outcome::Finished {
+            pod_firmware: Some("3.01"),
+            guitar: Guitar::Verified("3.10")
+        }
+    ));
+    let events = rig.events.borrow();
+    assert!(matches!(
+        events.as_slice(),
+        [
+            Event::Open(Interface::Podxt),
+            Event::Identity(Interface::Podxt, _),
+            Event::Finish(Interface::Podxt),
+            Event::Drop(Interface::Podxt),
+            Event::Open(Interface::Variax),
+            Event::Identity(Interface::Variax, _),
+            Event::Identity(Interface::Variax, _),
+            Event::Finish(Interface::Variax),
+            Event::Drop(Interface::Variax),
+        ]
+    ));
 }
 
 #[test]

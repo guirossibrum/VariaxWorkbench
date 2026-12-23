@@ -329,3 +329,26 @@ fn incoming_program_change_invalidates_active_buffer_readback() {
     assert!(error.contains("Unexpected MIDI message"));
     session.link.assert_finished();
 }
+
+#[test]
+fn windows_vdi_full_read_stays_within_the_relay_reply_limit() {
+    let image = edited_image();
+    let mut script = Vec::new();
+    readback(&mut script, None, &image);
+    let mut link = Fake::from_bytes(Path::VariaxViaPodxt, script);
+    link.route = crate::session::RouteClass::WindowsVariaxViaPodxtUsb;
+    let mut log = Quiet;
+    let mut session = Session::new(link, &RECALL, &mut log);
+    let mut counts = Vec::new();
+    read_buffer(
+        &mut session,
+        || false,
+        |reply| {
+            counts.push(reply.span.count());
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(counts, [[32; 34].as_slice(), &[4]].concat());
+    session.link.assert_finished();
+}

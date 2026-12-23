@@ -1669,6 +1669,30 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn windows_vdi_current_read_retries_the_dropped_identity_packet_once() {
+        let mut identity = VARIAX_600;
+        identity[12..16].copy_from_slice(b"0310");
+        let reply = zero_reply();
+        let mut link = Fake::new(
+            Path::VariaxViaPodxt,
+            vec![
+                (Identity, vec![vec![0xf7]]),
+                (Identity, packets(&identity)),
+                (SessionOn, vec![]),
+                (Metadata1, packets(&reply)),
+                (Metadata2, packets(&reply)),
+                (SessionOff, vec![]),
+            ],
+        );
+        link.route = crate::session::RouteClass::WindowsVariaxViaPodxtUsb;
+        let mut log = Quiet;
+        let mut session = Session::new(link, &AllowAll, &mut log);
+        let current = procedures::read_settings(&mut session).unwrap();
+        assert_eq!(current.replies, [reply.clone(), reply]);
+        session.link.assert_finished();
+    }
+
+    #[test]
     fn session_off_is_sent_when_a_block_never_arrives() {
         let (result, sent, _) = run(
             vec![

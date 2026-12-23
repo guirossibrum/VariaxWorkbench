@@ -241,6 +241,34 @@ impl Backend for Native {
     }
 
     #[cfg(windows)]
+    fn with_status_link<T>(
+        &self,
+        lease: &NativeLease,
+        location: &Location,
+        profile: ProductProfile,
+        trace: &Trace,
+        read: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        if location.standalone_variax {
+            self.with_link(lease, location, profile, trace, read)
+        } else {
+            adapter::open_status_link(
+                &lease.rig,
+                location,
+                profile,
+                trace,
+                || self.stopping(),
+                read,
+            )
+        }
+    }
+
+    #[cfg(windows)]
+    fn variax_status_only(&self, location: &Location) -> bool {
+        !location.standalone_variax
+    }
+
+    #[cfg(windows)]
     fn with_podxt_edit_store_link<T>(
         &self,
         lease: &Self::Lease,

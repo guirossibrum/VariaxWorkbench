@@ -170,6 +170,23 @@ pub(super) trait Backend {
         read: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
     ) -> Result<T, Failure>;
 
+    /// Open the route for device status or a current settings read.
+    fn with_status_link<T>(
+        &self,
+        lease: &Self::Lease,
+        location: &Location,
+        profile: ProductProfile,
+        trace: &Trace,
+        read: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        self.with_link(lease, location, profile, trace, read)
+    }
+
+    #[cfg(feature = "usb")]
+    fn variax_status_only(&self, _location: &Location) -> bool {
+        false
+    }
+
     fn with_podxt_edit_store_link<T>(
         &self,
         lease: &Self::Lease,
@@ -220,7 +237,7 @@ pub(super) trait Backend {
         trace: &Trace,
     ) -> Result<Evidence, Failure> {
         let profile = ProductProfile::Variax600;
-        self.with_link(lease, location, profile, trace, |link| {
+        self.with_status_link(lease, location, profile, trace, |link| {
             verify_on(link, profile, &|| self.stopping())
                 .map(|identity| Evidence::from_identity(&identity, Family::Variax))
         })
@@ -554,7 +571,7 @@ pub(super) fn run<B: Backend>(
                 if !is_pod && !pod_verified && !location.standalone_variax {
                     let pod_trace = operation.child(Endpoint::Podxt);
                     let parent = pod_trace.observe_device(|| {
-                        backend.with_link(
+                        backend.with_status_link(
                             &lease,
                             location,
                             ProductProfile::PodxtLive,
@@ -597,8 +614,12 @@ pub(super) fn run<B: Backend>(
                 #[cfg(feature = "usb")]
                 if is_pod && request.action == Action::ReadCurrent {
                     let mut identity_failure = None;
-                    let (identity, tone) =
-                        backend.with_link(&lease, location, selection, &operation, |link| {
+                    let (identity, tone) = backend.with_status_link(
+                        &lease,
+                        location,
+                        selection,
+                        &operation,
+                        |link| {
                             let result = crate::live_families::read_podxt_current(
                                 link,
                                 || {
@@ -627,7 +648,8 @@ pub(super) fn run<B: Backend>(
                                 Evidence::from_identity(&tone.identity, Family::Podxt),
                                 tone.tone,
                             ))
-                        })?;
+                        },
+                    )?;
                     if stopping() {
                         return Err(Failure::cancelled());
                     }
@@ -648,14 +670,17 @@ pub(super) fn run<B: Backend>(
                 let (identity, settings) = if request.action == Action::ReadCurrent {
                     let identified = backend.verify_guitar(&lease, location, &operation)?;
                     publish_read_identity(&mut row, identified, None)?;
-                    backend.with_link(&lease, location, selection, &operation, |link| {
+                    backend.with_status_link(&lease, location, selection, &operation, |link| {
                         read_current_on(link, &stopping)
                     })?
                 } else if is_pod {
-                    let identity =
-                        backend.with_link(&lease, location, selection, &operation, |link| {
-                            verify_on(link, selection, &stopping)
-                        })?;
+                    let identity = backend.with_status_link(
+                        &lease,
+                        location,
+                        selection,
+                        &operation,
+                        |link| verify_on(link, selection, &stopping),
+                    )?;
                     (Evidence::from_identity(&identity, Family::Podxt), None)
                 } else {
                     (backend.verify_guitar(&lease, location, &operation)?, None)
@@ -670,6 +695,11 @@ pub(super) fn run<B: Backend>(
             });
             let outcome = match result {
                 Ok(()) => {
+                    #[cfg(feature = "usb")]
+                    let variax_status_only = bridge
+                        .location
+                        .as_ref()
+                        .is_some_and(|location| backend.variax_status_only(location));
                     row.state = State::Verified;
                     row.operations.push("device status");
                     if cfg!(feature = "usb") && !is_locked(Gate::CurrentSettingsRead) {
@@ -694,7 +724,7 @@ pub(super) fn run<B: Backend>(
                         feature = "usb",
                         any(target_os = "linux", target_os = "macos", target_os = "windows")
                     ))]
-                    if !is_pod && !read_only_profile.get() {
+                    if !is_pod && !read_only_profile.get() && !variax_status_only {
                         use crate::variax_device_sync::Action as SyncAction;
                         for (action, commands) in [
                             (
@@ -714,7 +744,9 @@ pub(super) fn run<B: Backend>(
                         }
                     }
                     #[cfg(feature = "usb")]
-                    if backup::offered(Some(selection_family(is_pod)), false) {
+                    if (is_pod || !variax_status_only)
+                        && backup::offered(Some(selection_family(is_pod)), false)
+                    {
                         row.operations.push(if is_pod {
                             "device backup podxt"
                         } else {
@@ -723,6 +755,7 @@ pub(super) fn run<B: Backend>(
                     }
                     #[cfg(feature = "usb")]
                     if !is_pod
+                        && !variax_status_only
                         && backup::offered(Some(DeviceFamily::VariaxWorkbench), true)
                         && !is_locked(Gate::CurrentSettingsRead)
                     {
