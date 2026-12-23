@@ -512,16 +512,36 @@ fn run_editor(
         } else {
             &script
         };
-        let mut fake = Fake::from_bytes(Path::VariaxViaPodxt, messages.clone());
-        fake.route = route;
-        let mut log = Quiet;
-        let mut session = Session::new(fake, &AllowAll, &mut log);
-        let result = with_editor_dialog(&mut session, &mut run);
-        session.link.assert_finished();
-        if route == RouteClass::LinuxVariaxViaPodxtUsb {
-            outcome = result;
-        } else {
-            assert_eq!(result, outcome, "{route:?}");
+        for variax_500 in [false, true] {
+            let mut messages = messages.clone();
+            if variax_500 {
+                let mut identity = VARIAX_600;
+                identity[10] = 0;
+                identity[12..16].copy_from_slice(b"0310");
+                messages[0] = (REQUEST.to_vec(), packets(&identity));
+            }
+            let mut fake = Fake::from_bytes(Path::VariaxViaPodxt, messages);
+            fake.route = route;
+            let mut log = Quiet;
+            let mut session = Session::new(fake, &AllowAll, &mut log);
+            let result = if variax_500 {
+                with_editor_dialog_checked(
+                    &mut session,
+                    |identity| {
+                        assert!(procedures::is_variax_500_read_only_identity(identity));
+                        Ok(())
+                    },
+                    &mut run,
+                )
+            } else {
+                with_editor_dialog(&mut session, &mut run)
+            };
+            session.link.assert_finished();
+            if route == RouteClass::LinuxVariaxViaPodxtUsb && !variax_500 {
+                outcome = result;
+            } else {
+                assert_eq!(result, outcome, "{route:?}, 500/700: {variax_500}");
+            }
         }
     }
     outcome
@@ -642,7 +662,10 @@ fn editor_failed_store_releases_without_retry_or_ram_restore() {
     link.fail_at = vec![4];
     let mut log = Quiet;
     let mut session = Session::new(link, &AllowAll, &mut log);
-    let error = editor::with_editor_dialog_on(&mut session, |dialog, _| dialog.request_store())
+    let error =
+        editor::with_editor_dialog_on(&mut session, procedures::check_identity, |dialog, _| {
+            dialog.request_store()
+        })
         .unwrap_err();
     assert!(error.contains("delivery is uncertain"));
     session.link.assert_finished();

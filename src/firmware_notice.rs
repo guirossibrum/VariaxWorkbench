@@ -102,6 +102,10 @@ impl FirmwareNotice {
         self.read_only_profile && !crate::hardware_gates::VARIAX_500_LIVE_EDIT_LOCKED
     }
 
+    pub fn variax_500_string_volume_allowed(self) -> bool {
+        self.read_only_profile && !crate::hardware_gates::VARIAX_500_STRING_VOLUME_LOCKED
+    }
+
     pub fn device(self) -> Device {
         self.device
     }
@@ -124,6 +128,16 @@ impl FirmwareNotice {
     pub fn message(self) -> String {
         if self.read_only_profile {
             let firmware = self.reported_version().unwrap_or_default();
+            if self.variax_500_string_volume_allowed() {
+                let working_buffer = if self.variax_500_live_edit_allowed() {
+                    ", working-buffer live editing"
+                } else {
+                    ""
+                };
+                return format!(
+                    "Variax 500/700 firmware {firmware} recognized for identity, current preset read, library backup, String Volume Setup{working_buffer}."
+                );
+            }
             if self.variax_500_live_edit_allowed() {
                 return format!(
                     "Variax 500/700 firmware {firmware} recognized for working-buffer live editing, identity, current preset read and library backup. Stored writes are unavailable for this guitar."

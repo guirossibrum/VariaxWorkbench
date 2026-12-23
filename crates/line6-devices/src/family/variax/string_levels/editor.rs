@@ -85,18 +85,28 @@ pub fn with_editor_dialog<L: Link, T>(
     session: &mut Session<L>,
     run: impl FnOnce(&mut EditorDialog<'_, '_, L>, [f32; 6]) -> Result<T, String>,
 ) -> Result<T, String> {
+    with_editor_dialog_checked(session, procedures::check_identity, run)
+}
+
+/// Run the shared dialog after checking the caller's approved identity profile.
+pub fn with_editor_dialog_checked<L: Link, T>(
+    session: &mut Session<L>,
+    check_identity: impl FnOnce(&crate::identity::Identity) -> Result<(), String>,
+    run: impl FnOnce(&mut EditorDialog<'_, '_, L>, [f32; 6]) -> Result<T, String>,
+) -> Result<T, String> {
     if !APPROVED_STRING_LEVEL_READ || !APPROVED_STRING_LEVEL_EDIT {
         return Err("Variax string-level editing requires enabled read and edit paths.".into());
     }
-    with_editor_dialog_on(session, run)
+    with_editor_dialog_on(session, check_identity, run)
 }
 
 pub(super) fn with_editor_dialog_on<L: Link, T>(
     session: &mut Session<L>,
+    check_identity: impl FnOnce(&crate::identity::Identity) -> Result<(), String>,
     run: impl FnOnce(&mut EditorDialog<'_, '_, L>, [f32; 6]) -> Result<T, String>,
 ) -> Result<T, String> {
     check_policy(session, &[Operation::VariaxIdentity, READ, EDIT])?;
-    procedures::identify(session)?;
+    procedures::identify_checked(session, check_identity)?;
     with_bridged_read_session(session, BRIDGE_SETTLE, |session| {
         let original = read_editor_levels(session)?;
         let mut dialog = EditorDialog {
