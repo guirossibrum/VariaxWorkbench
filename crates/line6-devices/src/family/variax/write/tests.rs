@@ -1243,6 +1243,7 @@ mod editor_library {
             }
             dsp(&mut script, false);
             play_buffer(&mut script, &working);
+            let after_upload = script.len();
             let post_task = script.len();
             if !variax_500 {
                 play_buffer(&mut script, &working);
@@ -1294,6 +1295,14 @@ mod editor_library {
                     Some(PlaybackFailure::PostTask(_))
                 ),
                 fail_post_task
+            );
+            assert_eq!(
+                session.link.write_times[after_upload] - session.link.write_times[after_upload - 1],
+                if variax_500 {
+                    VARIAX_500_UPLOAD_QUIET
+                } else {
+                    Duration::ZERO
+                }
             );
             session.link.assert_finished();
         }
@@ -1525,6 +1534,188 @@ mod editor_library {
     }
 
     #[test]
+    fn variax_500_live_upload_waits_before_held_commands_and_cancel_cleanup() {
+        use crate::identity::{REQUEST, tests::VARIAX_600};
+        use crate::session::RouteClass;
+        let bytes = packed("Edited");
+        let program = Program::new("Edited", &bytes).unwrap();
+        for route in [
+            RouteClass::LinuxVariaxUsbInterface,
+            RouteClass::MacVariaxUsbInterface,
+            RouteClass::WindowsVariaxUsbInterface,
+            RouteClass::LinuxVariaxViaPodxtUsb,
+            RouteClass::MacVariaxViaPodxtUsb,
+            RouteClass::WindowsVariaxViaPodxtUsb,
+        ] {
+            for (variax_500, cancel) in [(false, false), (true, false), (true, true)] {
+                let standalone = route.is_variax_usb_interface();
+                let mut identity = VARIAX_600;
+                identity[10] = if variax_500 { 0 } else { 4 };
+                identity[12..16].copy_from_slice(b"0310");
+                let mut script = vec![(REQUEST.to_vec(), packets(&identity))];
+                script.extend(start(false).into_iter().skip(usize::from(standalone)));
+                play_buffer(&mut script, &program);
+                let after_upload = script.len();
+                if !cancel {
+                    append(&mut script, &[0xb0, 79, 63]);
+                }
+                append(&mut script, SESSION_OFF);
+                if !standalone {
+                    append(&mut script, BRIDGE_OFF);
+                }
+
+                let mut link = Fake::from_bytes(Path::VariaxViaPodxt, script);
+                link.route = route;
+                let cancelled = Rc::new(Cell::new(false));
+                if cancel {
+                    let cancelled = Rc::clone(&cancelled);
+                    link.on_pause = Some(Box::new(move |duration| {
+                        if duration == VARIAX_500_UPLOAD_QUIET {
+                            cancelled.set(true);
+                        }
+                    }));
+                }
+                let mut quiet = Quiet;
+                let mut session = Session::new(link, &AllowAll, &mut quiet);
+                crate::family::variax::with_editor_connection_for(
+                    &mut session,
+                    || cancelled.get(),
+                    || panic!("cleanup"),
+                    |_| panic!("identity"),
+                    variax_500,
+                    |session| {
+                        session.exchange(&AllowAll, &mut Quiet, |session| {
+                            edit_editor_connected(session, Edit::Full(&program), || cancelled.get())
+                        })?;
+                        if !cancelled.get() {
+                            edit_editor_connected(session, Edit::Tone(0.5), || false)?;
+                        }
+                        Ok(())
+                    },
+                )
+                .unwrap();
+                assert_eq!(cancelled.get(), cancel);
+                assert_eq!(
+                    session.link.write_times[after_upload]
+                        - session.link.write_times[after_upload - 1],
+                    if variax_500 {
+                        VARIAX_500_UPLOAD_QUIET
+                    } else {
+                        Duration::ZERO
+                    },
+                    "{route:?}, cancel {cancel}"
+                );
+                session.link.assert_finished();
+            }
+        }
+    }
+
+    #[test]
+    fn ambiguous_final_upload_chunk_waits_before_termination_and_release() {
+        use crate::identity::{REQUEST, tests::VARIAX_600};
+        use crate::session::RouteClass;
+
+        let image = packed("Draft");
+        let program = Program::new("Draft", &image).unwrap();
+        for (variax_500, terminator_fails) in [(true, false), (true, true), (false, false)] {
+            let mut identity = VARIAX_600;
+            identity[10] = if variax_500 { 0 } else { 4 };
+            identity[12..16].copy_from_slice(b"0310");
+            let mut script = vec![(REQUEST.to_vec(), packets(&identity))];
+            script.extend(start(false).into_iter().skip(1));
+            let first_chunk = script.len();
+            play_buffer(&mut script, &program);
+            let last_chunk = script.len() - 1;
+            append(&mut script, &[0xf7]);
+            append(&mut script, SESSION_OFF);
+            let mut link = Fake::from_bytes(Path::VariaxViaPodxt, script);
+            link.route = RouteClass::WindowsVariaxUsbInterface;
+            // Fake records bytes reaching the device before reporting failure.
+            link.fail_at.push(last_chunk);
+            if terminator_fails {
+                link.fail_at.push(last_chunk + 1);
+            }
+            let mut quiet = Quiet;
+            let mut session = Session::new(link, &AllowAll, &mut quiet);
+            let error = crate::family::variax::with_editor_connection_for(
+                &mut session,
+                || false,
+                || panic!("cleanup"),
+                |_| panic!("identity"),
+                variax_500,
+                |session| edit_editor_connected(session, Edit::Full(&program), || false),
+            )
+            .unwrap_err();
+            assert!(error.contains("simulated write failure"));
+            assert_eq!(error.contains("termination also failed"), terminator_fails);
+            let link = session.link;
+            assert_eq!(
+                link.writes[first_chunk..=last_chunk].concat(),
+                full(&program)
+            );
+            let quiet_time = if variax_500 {
+                VARIAX_500_UPLOAD_QUIET
+            } else {
+                Duration::ZERO
+            };
+            assert_eq!(
+                link.write_times[last_chunk + 1] - link.write_times[last_chunk],
+                quiet_time
+            );
+            assert_eq!(
+                link.write_times[last_chunk + 2] - link.write_times[last_chunk + 1],
+                quiet_time
+            );
+            assert!(link.elapsed() >= link.write_times[last_chunk + 2]);
+            link.assert_finished();
+        }
+    }
+
+    #[test]
+    fn variax_500_bank_task_playback_waits_before_session_off() {
+        use crate::identity::{REQUEST, tests::VARIAX_600};
+
+        let mut identity = VARIAX_600;
+        identity[10] = 0;
+        identity[12..16].copy_from_slice(b"0310");
+        let bytes = packed("Draft");
+        let program = Program::new("Draft", &bytes).unwrap();
+        let mut script = vec![(REQUEST.to_vec(), packets(&identity))];
+        script.extend(start_patch_block());
+        append(
+            &mut script,
+            &[0xc0, Preset::new(1, 0).unwrap().program_number()],
+        );
+        append(&mut script, VARIAX_HEADER);
+        let mut field = [0; 19];
+        field[0] = 0x6c;
+        field[1..5].copy_from_slice(b"Bank");
+        append(&mut script, &field);
+        append(&mut script, &[0xf7]);
+        dsp(&mut script, false);
+        play_buffer(&mut script, &program);
+        let release_start = script.len();
+        finish_patch_block(&mut script);
+
+        let mut quiet = Quiet;
+        let link = Fake::from_bytes(Path::VariaxViaPodxt, script);
+        let mut session = Session::new(link, &AllowAll, &mut quiet);
+        procedures::identify_checked(&mut session, procedures::check_read_identity).unwrap();
+        editor_patch_block(
+            &mut session,
+            true,
+            |session| store_editor_bank_name(session, 1, "Bank"),
+            |session| Playback::Working(&program).send(session),
+        )
+        .unwrap();
+        assert_eq!(
+            session.link.write_times[release_start] - session.link.write_times[release_start - 1],
+            VARIAX_500_UPLOAD_QUIET
+        );
+        session.link.assert_finished();
+    }
+
+    #[test]
     fn variax_500_single_store_uses_one_upload_and_never_retries() {
         use crate::identity::{REQUEST, tests::VARIAX_600};
         use crate::session::RouteClass;
@@ -1545,6 +1736,7 @@ mod editor_library {
                 let mut script = vec![(REQUEST.to_vec(), packets(&identity))];
                 dsp(&mut script, true);
                 play_buffer(&mut script, &program);
+                let store_start = script.len();
                 append(&mut script, VARIAX_HEADER);
                 append(&mut script, &[0x61, 4]);
                 script.push((vec![0xf7], if ack { packets(ACK) } else { Vec::new() }));
@@ -1578,6 +1770,11 @@ mod editor_library {
                 } else {
                     assert!(result.unwrap_err().contains("Timed out waiting"));
                 }
+                assert_eq!(
+                    session.link.write_times[store_start]
+                        - session.link.write_times[store_start - 1],
+                    VARIAX_500_UPLOAD_QUIET
+                );
                 session.link.assert_finished();
             }
         }

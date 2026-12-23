@@ -21,6 +21,7 @@ const HOST_SUM_WORDS: usize = 1089;
 const WORD_MASK: u64 = 0xff_ffff;
 const NAME_OFFSET: usize = 2553;
 const STORE_SETTLE: Duration = Duration::from_millis(100);
+const VARIAX_500_UPLOAD_QUIET: Duration = Duration::from_millis(500);
 const DIFFERENCE_ACK: Duration = Duration::from_secs(1);
 pub(super) const STORE_ACK: Duration = Duration::from_secs(15);
 const BANK_SELECT_SETTLE: Duration = Duration::from_millis(200);
@@ -226,9 +227,21 @@ impl WriteRequest<'_> {
             _ => Reason::SendFailed,
         };
         event.record(session, Outcome::Started);
+        let variax_500 = session.variax_500_identified;
         let result = match self.1 {
             Message::Bridge(_) | Message::Tone(_) | Message::SelectBank(_) => session.send(self),
-            Message::Full(_) => session.stream_sysex(self, BRIDGE_CHUNK, None, check_stop, write),
+            Message::Full(_) => {
+                session.stream_sysex(self, BRIDGE_CHUNK, None, check_stop, |link, bytes| {
+                    let result = write(link, bytes);
+                    // A failed write can still have delivered bytes. Wait before
+                    // stream termination or any other cleanup. Also wait after a
+                    // terminator sent to finish a partial or ambiguous upload.
+                    if variax_500 && (bytes.ends_with(&[0xf7]) || result.is_err()) {
+                        link.pause(VARIAX_500_UPLOAD_QUIET);
+                    }
+                    result
+                })
+            }
             _ => session.stream_sysex(
                 self,
                 BRIDGE_CHUNK,
@@ -597,7 +610,9 @@ fn send_store<L: Link>(
     committing: impl FnOnce(&mut Session<L>) -> Result<(), String>,
 ) -> Result<(), StoreError> {
     WriteRequest(G7, Message::Full(&full(program))).send_until(session, &mut stopping)?;
-    session.link.pause(STORE_SETTLE);
+    if !session.variax_500_identified {
+        session.link.pause(STORE_SETTLE);
+    }
     if stopping() {
         return Err("Variax transfer stopped before the slot store."
             .to_owned()

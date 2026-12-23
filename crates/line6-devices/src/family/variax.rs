@@ -368,6 +368,8 @@ fn identify_exchange<L: Link>(
         }
     };
     let identity = Identity::parse(&reply).expect("checked by is_identity_reply");
+    session.variax_500_identified =
+        identity.is_line6() && identity.family == IDENTITY_FAMILY && identity.member == 0;
     Ok(Some(Identified {
         reply,
         identity,
