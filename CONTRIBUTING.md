@@ -118,6 +118,8 @@ in a new issue.
 | POD X3 | [Control matrix](docs/reference/pod-x3-control-matrix.md) | [Shared app design](docs/design/app-design.md) | [Protocol](crates/line6-devices/src/family/pod_x3/) | [Family tab #479](https://github.com/guirossibrum/VariaxWorkbench/issues/479) |
 | POD HD500X | [Platform parity](docs/reference/platform-parity.md#pod-hd500x) | [POD HD500X](docs/design/app-design.md#pod-hd500x) | [Editor and reference code](src/families/hd500x/) | [Backend #32](https://github.com/guirossibrum/VariaxWorkbench/issues/32) |
 
+For original Line 6 reference work, follow the [offline analysis guide](docs/guides/offline-analysis.md).
+
 ## Report a bug or suggest a change
 
 1. Search the open issues first. If one matches, add to it.
