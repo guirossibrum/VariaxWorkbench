@@ -445,12 +445,12 @@ fn edit_on_rig(
 ) -> crate::editor::detection::variax_companion::Completed<Result<Exit, String>> {
     use crate::editor::detection::variax_companion::Completed;
     use line6_devices::{
-        family::variax::string_levels::with_editor_dialog,
+        family::variax::string_levels::with_editor_dialog_checked,
         session::{Quiet, Session},
     };
     use variax_workbench::{
         hardware_gates::{Gate, run_if_unlocked},
-        string_volume::StringVolumePolicy,
+        string_volume::{StringVolumePolicy, check_editor_identity},
     };
     if cancelled() {
         return Completed {
@@ -477,14 +477,18 @@ fn edit_on_rig(
     let mut log = Quiet;
     let mut session = Session::new(link, &StringVolumePolicy, &mut log);
     session.log_packets = false;
-    let result = with_editor_dialog(&mut session, |dialog, values| {
-        let exit = run_dialog(io, values, &mut |values| dialog.preview(values), cancelled)?;
-        match exit {
-            Exit::Cancel => dialog.cancel()?,
-            Exit::Store => run_if_unlocked(Gate::StoreRestore, || dialog.request_store())?,
-        }
-        Ok(exit)
-    });
+    let result = with_editor_dialog_checked(
+        &mut session,
+        |identity| check_editor_identity(identity, Some(attachment.variax_500)),
+        |dialog, values| {
+            let exit = run_dialog(io, values, &mut |values| dialog.preview(values), cancelled)?;
+            match exit {
+                Exit::Cancel => dialog.cancel()?,
+                Exit::Store => run_if_unlocked(Gate::StoreRestore, || dialog.request_store())?,
+            }
+            Ok(exit)
+        },
+    );
     let release = session.link.finish();
     let cleanup_failed = release.is_err();
     let result = match (result, release) {

@@ -44,7 +44,7 @@ fn run_with_backend<B: Backend, C>(
     install_cancel: impl FnOnce() -> Result<C, CommandError>,
     wait: impl Fn(std::fmt::Arguments<'_>, &dyn Fn() -> bool) -> Result<(), String>,
 ) -> Result<String, CommandError> {
-    use crate::string_volume::{StringVolumePolicy, backup_name};
+    use crate::string_volume::{StringVolumePolicy, backup_name, check_editor_identity};
     use variax::string_levels;
 
     let Setup {
@@ -105,28 +105,32 @@ fn run_with_backend<B: Backend, C>(
                 .map(RunOutcome::Evidence)
                 .map_err(incomplete)
             } else {
-                string_levels::with_editor_dialog(&mut session, |dialog, starting| {
-                    apply_editor(
-                        values,
-                        starting,
-                        store,
-                        trace,
-                        &stopping,
-                        &mut |action| match action {
-                            EditorRequest::Preview(values) => dialog.preview(values),
-                            EditorRequest::Store => {
-                                run_if_unlocked(Gate::StoreRestore, || dialog.request_store())
-                            }
-                            EditorRequest::Cancel => dialog.cancel(),
-                        },
-                        |starting| {
-                            wait(
-                                format_args!("Starting levels (E A D G B E): {starting:.3?}."),
-                                &stopping,
-                            )
-                        },
-                    )
-                })
+                string_levels::with_editor_dialog_checked(
+                    &mut session,
+                    |identity| check_editor_identity(identity, None),
+                    |dialog, starting| {
+                        apply_editor(
+                            values,
+                            starting,
+                            store,
+                            trace,
+                            &stopping,
+                            &mut |action| match action {
+                                EditorRequest::Preview(values) => dialog.preview(values),
+                                EditorRequest::Store => {
+                                    run_if_unlocked(Gate::StoreRestore, || dialog.request_store())
+                                }
+                                EditorRequest::Cancel => dialog.cancel(),
+                            },
+                            |starting| {
+                                wait(
+                                    format_args!("Starting levels (E A D G B E): {starting:.3?}."),
+                                    &stopping,
+                                )
+                            },
+                        )
+                    },
+                )
                 .map_err(incomplete)
             }
         })

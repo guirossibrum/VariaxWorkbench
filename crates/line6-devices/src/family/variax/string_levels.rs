@@ -18,7 +18,9 @@ use std::{
 };
 
 mod editor;
-pub use editor::{APPROVED_STRING_LEVEL_PIEZO, EditorDialog, with_editor_dialog};
+pub use editor::{
+    APPROVED_STRING_LEVEL_PIEZO, EditorDialog, with_editor_dialog, with_editor_dialog_checked,
+};
 
 // Switch path: Variax String Volume Setup read
 // #450 opens reads and temporary RAM edits for String Volume Setup.

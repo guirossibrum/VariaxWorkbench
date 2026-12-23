@@ -46,6 +46,24 @@ pub fn route_supported(route: RouteClass) -> bool {
     }
 }
 
+pub fn check_editor_identity(
+    identity: &line6_devices::identity::Identity,
+    expected_500: Option<bool>,
+) -> Result<(), String> {
+    use line6_devices::family::variax::procedures;
+
+    if expected_500 != Some(false) && procedures::is_variax_500_read_only_identity(identity) {
+        if crate::hardware_gates::VARIAX_500_STRING_VOLUME_LOCKED {
+            return Err("Variax 500/700 String Volume Setup is disabled in this build.".into());
+        }
+        return Ok(());
+    }
+    if expected_500 == Some(true) {
+        return Err("Expected Variax 500/700 firmware 3.10 on this attachment.".into());
+    }
+    procedures::check_identity(identity)
+}
+
 pub fn editing_approved() -> bool {
     APPROVED_STRING_LEVEL_READ
         && APPROVED_STRING_LEVEL_EDIT
@@ -178,4 +196,29 @@ fn string_volume_routes_match_editor_and_cli_scope() {
     #[cfg(not(feature = "usb"))]
     assert!(!route_supported(WindowsVariaxViaPodxtUsb));
     assert!(!route_supported(Unspecified));
+}
+
+#[cfg(test)]
+#[test]
+fn variax_500_dialog_requires_its_switch_and_exact_identity() {
+    let mut identity = line6_devices::identity::Identity {
+        manufacturer: [0, 1, 12],
+        family: 7,
+        member: 0,
+        version: *b"0310",
+    };
+    for expected in [None, Some(true)] {
+        assert_eq!(
+            check_editor_identity(&identity, expected).is_ok(),
+            !crate::hardware_gates::VARIAX_500_STRING_VOLUME_LOCKED
+        );
+    }
+    identity.version = *b"0305";
+    assert!(check_editor_identity(&identity, None).is_err());
+    assert!(check_editor_identity(&identity, Some(true)).is_err());
+    identity.member = 4;
+    identity.version = *b"0310";
+    assert!(check_editor_identity(&identity, None).is_ok());
+    assert!(check_editor_identity(&identity, Some(false)).is_ok());
+    assert!(check_editor_identity(&identity, Some(true)).is_err());
 }

@@ -1085,7 +1085,8 @@ impl VariaxEditor {
                 feature = "usb",
                 any(target_os = "linux", target_os = "macos", target_os = "windows", test)
             ))]
-            self.string_volume.observe(attachment.clone());
+            self.string_volume
+                .observe(device.and_then(live_attachment::Attachment::string_volume));
             self.device_sync.observe(attachment);
         }
     }
