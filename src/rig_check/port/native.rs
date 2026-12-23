@@ -7,7 +7,7 @@ use crate::rig_check::{
     computer::{FileSource, MemFs, RootFs, UsbView},
     record::Mode,
 };
-use line6_devices::session::{Link, PodxtMidi};
+use line6_devices::session::{Link, PodxtMidi, RouteClass};
 
 #[cfg(all(target_os = "macos", feature = "usb"))]
 mod macos;
@@ -19,6 +19,14 @@ mod relayed;
 use relayed as adapter;
 
 pub use adapter::RigScope;
+
+pub(super) const DEVICE_ROUTE_COMPILED: bool =
+    device_route_compiled(adapter::PODXT_ROUTE, adapter::VARIAX_ROUTE);
+
+const fn device_route_compiled(podxt_route: RouteClass, variax_route: RouteClass) -> bool {
+    podxt_route.capabilities().podxt_midi.is_some()
+        || variax_route.capabilities().working_buffer_read
+}
 
 /// The real rig. Every open first checks the step's owner approval and its
 /// hardware gates. Test builds return before opening a device.
@@ -105,5 +113,62 @@ impl RigPort for RealPort<'_> {
 
     fn release_variax(&mut self) -> Result<Vec<String>, String> {
         self.connection.release_variax()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rig_check_compiled_routes_use_device_notice() {
+        use crate::rig_check::{catalogue, runner::start_notice};
+
+        use RouteClass::*;
+
+        for (case, podxt_route, variax_route, expected) in [
+            ("Linux USB", LinuxPodxtRawMidi, LinuxVariaxViaPodxtUsb, true),
+            ("Linux without USB", LinuxPodxtRawMidi, Unspecified, true),
+            ("macOS USB", MacUsbInterrupt, MacVariaxViaPodxtUsb, true),
+            (
+                "Variax relay only",
+                Unspecified,
+                LinuxVariaxViaPodxtUsb,
+                true,
+            ),
+            ("Windows with USB", Unspecified, Unspecified, false),
+            ("macOS without USB", Unspecified, Unspecified, false),
+        ] {
+            let compiled = device_route_compiled(podxt_route, variax_route);
+            assert_eq!(compiled, expected, "{case}");
+            assert_eq!(
+                start_notice(Mode::Real, compiled),
+                if expected {
+                    catalogue::START_NOTICE
+                } else {
+                    catalogue::COMPUTER_START_NOTICE
+                }
+            );
+            #[cfg(feature = "gui")]
+            assert_eq!(
+                crate::rig_check::gui::real_mode_title(compiled),
+                if expected {
+                    "Real rig"
+                } else {
+                    "This computer"
+                },
+                "{case}"
+            );
+            assert_eq!(
+                start_notice(Mode::Practice, compiled),
+                catalogue::START_NOTICE
+            );
+        }
+    }
+
+    #[cfg(all(target_os = "windows", feature = "usb"))]
+    #[test]
+    fn windows_usb_build_has_no_native_rig_check_route() {
+        assert!(!std::hint::black_box(DEVICE_ROUTE_COMPILED));
     }
 }

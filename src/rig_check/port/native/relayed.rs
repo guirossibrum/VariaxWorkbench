@@ -17,6 +17,13 @@ pub(super) const PODXT_ROUTE: RouteClass = RouteClass::LinuxPodxtRawMidi;
 #[cfg(not(target_os = "linux"))]
 pub(super) const PODXT_ROUTE: RouteClass = RouteClass::Unspecified;
 
+// The generic USB opener cannot supply the verified WinUSB attachment
+// required on Windows. Rig Check has no Windows VDI opener.
+#[cfg(all(target_os = "linux", feature = "usb"))]
+pub(super) const VARIAX_ROUTE: RouteClass = RouteClass::LinuxVariaxViaPodxtUsb;
+#[cfg(not(all(target_os = "linux", feature = "usb")))]
+pub(super) const VARIAX_ROUTE: RouteClass = RouteClass::Unspecified;
+
 #[derive(Default)]
 pub struct RigScope {}
 

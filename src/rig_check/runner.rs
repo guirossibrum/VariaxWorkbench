@@ -9,10 +9,9 @@
 //! * The report sink is called after every step so a crash leaves evidence.
 
 use super::approvals;
-use super::catalogue::WINDOWS_START_NOTICE;
 use super::catalogue::{
-    self, Kind, MAC_START_NOTICE, PODXT_COMPATIBILITY, RIG_GUARD, RUN_ORDER, Risk, START_NOTICE,
-    SaveNotice, Step, StepId, VARIAX_EVIDENCE,
+    self, Kind, PODXT_COMPATIBILITY, RIG_GUARD, RUN_ORDER, Risk, SaveNotice, Step, StepId,
+    VARIAX_EVIDENCE,
 };
 use super::diagnostics::{self as diagnostic, Choice, Phase, Prompt, Status};
 use super::port::RigPort;
@@ -23,6 +22,14 @@ use crate::session_log::{Endpoint, Operation};
 use std::time::Instant;
 
 use super::resume::ResumeCleanup;
+
+pub(super) fn start_notice(mode: Mode, device_route_compiled: bool) -> &'static str {
+    if mode == Mode::Real && !device_route_compiled {
+        catalogue::COMPUTER_START_NOTICE
+    } else {
+        catalogue::START_NOTICE
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decision {
@@ -394,17 +401,10 @@ impl<'a> Runner<'a> {
             plan.seed(&mut self.run);
         }
         self.write_report();
-        let start_notice = if cfg!(target_os = "windows") && self.run.mode == Mode::Real {
-            WINDOWS_START_NOTICE
-        } else if cfg!(target_os = "macos")
-            && self.run.mode == Mode::Real
-            && !self.port.direct_usb()
-        {
-            MAC_START_NOTICE
-        } else {
-            START_NOTICE
-        };
-        let accepted = self.op.accept_start(start_notice);
+        let accepted = self.op.accept_start(start_notice(
+            self.run.mode,
+            super::port::DEVICE_ROUTE_COMPILED,
+        ));
         diagnostic::yes_no(self.op, Prompt::Start, accepted);
         if !accepted {
             diagnostic::complete(Status::Skipped);
