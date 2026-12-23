@@ -24,7 +24,8 @@ macos-usb-inventory = { path = "../macos-usb-inventory", optional = true }
 rusb = { version = "=0.9.4", path = "../../third_party/usb/rusb-0.9.4", optional = true, features = ["vendored"] }
 
 [target.'cfg(windows)'.dependencies]
-# SDK bindings already pinned in the app lockfile. Only the WinMM candidate uses them.
+# The WinUSB attachment proof reads the ConfigMgr node used by the vendored enumerator.
+rusb = { version = "=0.9.4", path = "../../third_party/usb/rusb-0.9.4", optional = true, features = ["vendored"] }
 windows-sys = { version = "=0.61.2", features = [
   "Win32_Devices_DeviceAndDriverInstallation",
   "Win32_Devices_Properties",

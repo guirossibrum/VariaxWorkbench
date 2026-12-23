@@ -43,15 +43,18 @@ pub(in crate::cli_device) fn windows_inventory() -> Result<Vec<super::super::Bri
     })?;
     Ok(attachments
         .into_iter()
-        .map(|attachment| super::super::Bridge {
-            standalone_variax: true,
-            id: attachment.path.clone(),
-            location: Some(Location {
+        .filter_map(|attachment| {
+            Some(super::super::Bridge {
                 standalone_variax: true,
-                path: attachment.path,
-                address: attachment.address,
-            }),
-            detail: None,
+                id: attachment.path.clone(),
+                location: Some(Location {
+                    standalone_variax: true,
+                    path: attachment.path,
+                    address: attachment.address,
+                    registry_id: attachment.registry_id?,
+                }),
+                detail: None,
+            })
         })
         .collect())
 }

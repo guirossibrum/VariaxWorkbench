@@ -896,7 +896,7 @@ struct Location {
     standalone_variax: bool,
     path: String,
     address: u8,
-    #[cfg(all(not(test), target_os = "macos"))]
+    #[cfg(all(not(test), any(target_os = "macos", windows)))]
     registry_id: u64,
 }
 
@@ -907,9 +907,9 @@ struct Location {
 ))]
 impl Location {
     fn registry_id(&self) -> Option<u64> {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         return Some(self.registry_id);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         None
     }
 }

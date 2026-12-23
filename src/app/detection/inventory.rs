@@ -47,7 +47,7 @@ pub(super) fn capture(source: &dyn PresenceSource, profiles: &[DiscoveryProfile]
         let readiness_reason = source.usb_readiness_reason(&path).or_else(|| {
             (!open_candidate).then(|| "Guitar: PODxt Live USB interfaces unavailable".into())
         });
-        let observed_coordinates = if registry_id.is_some() {
+        let observed_coordinates = if !cfg!(windows) && registry_id.is_some() {
             source.observed_usb_coordinates(&path)
         } else {
             (None, None)

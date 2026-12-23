@@ -966,7 +966,7 @@ pub(super) fn identify_standalone(job: &Job, cancel: &AtomicBool) -> Outcome {
     let mut link = match usb::open_variax_interface(
         lease.rig(),
         location,
-        job.attachment.usb_registry_id(),
+        job.attachment.usb_attachment_token(),
         stopping,
     ) {
         Ok(link) => link,

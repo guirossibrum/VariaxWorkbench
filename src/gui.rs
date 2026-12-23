@@ -900,7 +900,9 @@ impl Workbench {
             invocation.record(DeviceCheckAuxEvent::WorkerAdmission, Disposition::Blocked);
             return;
         }
-        let target = if choice == BackupChoice::VariaxFull {
+        let target = if choice == BackupChoice::VariaxFull
+            || (cfg!(windows) && choice == BackupChoice::Variax)
+        {
             let Some(guitar) = self.verified_backup_guitar() else {
                 self.device_check_notice = "Wait for a verified Variax connection.".into();
                 invocation.record(DeviceCheckAuxEvent::WorkerAdmission, Disposition::Blocked);
@@ -1235,7 +1237,7 @@ impl Workbench {
             self.device_check_notice = "No folder chosen. Nothing was sent.".into();
             return;
         };
-        if choice == BackupChoice::VariaxFull
+        if (choice == BackupChoice::VariaxFull || (cfg!(windows) && choice == BackupChoice::Variax))
             && (target.is_none() || self.verified_backup_guitar() != target.as_ref())
         {
             self.device_check_notice =
@@ -1277,7 +1279,7 @@ impl Workbench {
                     .filter(|key| key.attachment.standalone_variax)
                     .and_then(|key| {
                         key.attachment.usb_location().map(|(path, address)| {
-                            (path, address, key.attachment.usb_registry_id())
+                            (path, address, key.attachment.usb_attachment_token())
                         })
                     });
                 let mut result = match choice {
@@ -1291,7 +1293,7 @@ impl Workbench {
                         .as_ref()
                         .and_then(|key| {
                             key.attachment.usb_location().map(|(path, address)| {
-                                (key, (path, address, key.attachment.usb_registry_id()))
+                                (key, (path, address, key.attachment.usb_attachment_token()))
                             })
                         })
                         .ok_or_else(|| "No verified Variax attachment.".to_owned())

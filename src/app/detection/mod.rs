@@ -97,7 +97,7 @@ impl DeviceKey {
         self.family_id == other.family_id
             && self.attachment.standalone_variax == other.attachment.standalone_variax
             && self.attachment.path == other.attachment.path
-            && self.attachment.registry_id.is_some() == other.attachment.registry_id.is_some()
+            && self.attachment.is_macos_attachment() == other.attachment.is_macos_attachment()
             && self.linked_generation.is_some() == other.linked_generation.is_some()
     }
 
@@ -234,7 +234,7 @@ struct WindowsUsbPresence {
     /// Standalone Variax USB Interfaces that libusb can address through
     /// WinUSB, keyed by their bus/port path.
     #[cfg(feature = "usb")]
-    variax: std::cell::RefCell<BTreeMap<String, u8>>,
+    variax: std::cell::RefCell<BTreeMap<String, (u8, u64)>>,
 }
 
 #[cfg(all(target_os = "windows", not(test)))]
@@ -267,9 +267,14 @@ impl PresenceSource for WindowsUsbPresence {
 
     fn usb_address(&self, _path: &str) -> Option<u8> {
         #[cfg(feature = "usb")]
-        return self.variax.borrow().get(_path).copied();
+        return self.variax.borrow().get(_path).map(|&(address, _)| address);
         #[cfg(not(feature = "usb"))]
         None
+    }
+
+    #[cfg(feature = "usb")]
+    fn usb_registry_id(&self, path: &str) -> Option<u64> {
+        self.variax.borrow().get(path).map(|&(_, epoch)| epoch)
     }
 
     fn usb_open_candidate(&self, _path: &str) -> bool {
@@ -305,7 +310,10 @@ impl WindowsUsbPresence {
         }
         devices.retain(|device| (device.vendor_id, device.product_id) != VARIAX_USB_INTERFACE);
         for attachment in attachments {
-            variax.insert(attachment.path.clone(), attachment.address);
+            let Some(epoch) = attachment.registry_id else {
+                continue;
+            };
+            variax.insert(attachment.path.clone(), (attachment.address, epoch));
             devices.push(UsbDevice {
                 sysfs_name: attachment.path,
                 vendor_id: VARIAX_USB_INTERFACE.0,
@@ -734,7 +742,7 @@ impl Bridge {
 
     fn complete(&mut self, job: &Job, outcome: Outcome, generation: &mut u64) {
         let kind = job.kind;
-        let mac = job.attachment.registry_id.is_some();
+        let mac = job.attachment.is_macos_attachment();
         // A loss revokes guitar proof from work already in flight. Still
         // accept a release failure and keep the worker until it has returned.
         if std::mem::take(&mut self.running_guitar_invalidated) {
@@ -1296,8 +1304,7 @@ impl DetectionService {
 
     pub fn passive_pods(&self) -> impl Iterator<Item = &DetectedDevice> {
         self.known.values().filter(|device| {
-            device.key.attachment.usb_registry_id().is_some()
-                && device.key.linked_generation.is_none()
+            device.key.attachment.is_macos_attachment() && device.key.linked_generation.is_none()
         })
     }
 
@@ -1464,7 +1471,7 @@ impl DetectionService {
                     }
                 }
                 if let Some(worker) = &mut self.worker
-                    && worker.job.attachment.registry_id.is_some()
+                    && worker.job.attachment.is_macos_attachment()
                 {
                     worker.revoke_observation();
                     let key = worker.job.attachment.clone();
@@ -1785,7 +1792,7 @@ impl DetectionService {
             if ambiguous_bridge
                 || !same_attachment
                     && (worker.job.attachment.standalone_variax
-                        || worker.job.attachment.registry_id.is_some()
+                        || worker.job.attachment.is_macos_attachment()
                         || (worker.job.kind == JobKind::Listen || worker.job.kind.is_linux_poll()))
             {
                 if let Some(attachment) = self.attachments.get_mut(&worker.job.attachment.path)
@@ -1826,7 +1833,7 @@ impl DetectionService {
                 let mut relays = self.attachments.values().filter(|attachment| {
                     attachment.bridge.is_some()
                         && !attachment.key.standalone_variax
-                        && attachment.key.registry_id.is_none()
+                        && !attachment.key.is_macos_attachment()
                 });
                 self.launch_recovery = match (relays.next(), relays.next()) {
                     (Some(relay), None) if relay.key.address.is_some() => {
@@ -1879,7 +1886,7 @@ impl DetectionService {
         notices: Vec<Notice>,
         listener: Option<&TraceOperation>,
     ) {
-        if key.registry_id.is_none() {
+        if !key.is_macos_attachment() {
             self.apply_ordered_notices(key, notices, listener);
         }
     }
@@ -1969,7 +1976,7 @@ impl DetectionService {
         if !self.known.contains_key(key) {
             return None;
         }
-        let ordered = key.attachment.registry_id.is_none();
+        let ordered = !key.attachment.is_macos_attachment();
         #[cfg(all(
             feature = "usb",
             any(test, target_os = "linux", target_os = "macos", target_os = "windows")
@@ -2094,7 +2101,7 @@ impl DetectionService {
             return false;
         }
         let Some(bridge) = self.bridge_mut(key).filter(|bridge| {
-            bridge.can_queue_guitar_retry(key.registry_id.is_some())
+            bridge.can_queue_guitar_retry(key.is_macos_attachment())
                 && bridge.driver_unbound == reattach
         }) else {
             return false;
@@ -2138,7 +2145,7 @@ impl DetectionService {
         guitar: Guitar,
         profiles: &[DiscoveryProfile],
     ) -> Vec<DetectedDevice> {
-        assert!(key.registry_id.is_some());
+        assert!(key.is_macos_attachment());
         let bridge = self.bridge_mut(key).unwrap();
         bridge.running = Some(JobKind::PollLinuxGuitar);
         let job = Job {
@@ -2249,7 +2256,7 @@ impl DetectionService {
             } else {
                 diagnostics::result(trace, &job, &outcome, guitar);
             }
-            let retry = if job.attachment.registry_id.is_some() {
+            let retry = if job.attachment.is_macos_attachment() {
                 match (&outcome, job.kind) {
                     (Outcome::MacPodSilent, JobKind::Initial) => Some(JobKind::Initial),
                     (
@@ -2264,7 +2271,7 @@ impl DetectionService {
             } else {
                 None
             };
-            if job.attachment.registry_id.is_none() {
+            if !job.attachment.is_macos_attachment() {
                 let retrying = matches!(
                     &outcome,
                     Outcome::Finished {
@@ -2361,7 +2368,7 @@ impl DetectionService {
                     return false;
                 };
                 if job.kind != JobKind::Initial
-                    || job.attachment.registry_id.is_none()
+                    || !job.attachment.is_macos_attachment()
                     || bridge.running != Some(JobKind::Initial)
                     || bridge.running_guitar_invalidated
                     || bridge.suspended
@@ -2504,7 +2511,7 @@ impl DetectionService {
                     bridge.linux_guitar_watch.schedule(None);
                     bridge.queued = None;
                     bridge.suspended = true;
-                    bridge.status = if job.attachment.registry_id.is_some() {
+                    bridge.status = if job.attachment.is_macos_attachment() {
                         "Paired USB cleanup failed. Quit and reopen Workbench before using the rig."
                             .into()
                     } else {
@@ -2548,7 +2555,7 @@ impl DetectionService {
             }
             return false;
         }
-        if job.attachment.registry_id.is_some()
+        if job.attachment.is_macos_attachment()
             && (quitting
                 || !self
                     .bridge_mut(&job.attachment)
@@ -2708,7 +2715,7 @@ impl DetectionService {
 
     fn only_linux_relay(&self) -> Option<&Attachment> {
         self.only_relay()
-            .filter(|attachment| attachment.key.registry_id.is_none())
+            .filter(|attachment| !attachment.key.is_macos_attachment())
     }
 
     #[cfg(any(test, feature = "usb"))]
@@ -2741,7 +2748,7 @@ impl DetectionService {
     ))]
     pub fn mac_paired_relay(&self) -> Option<&AttachmentKey> {
         self.verified_paired_relay()
-            .filter(|attachment| attachment.key.registry_id.is_some())
+            .filter(|attachment| attachment.key.is_macos_attachment())
             .filter(|attachment| {
                 mac_companion_eligible(
                     attachment,
@@ -2883,7 +2890,7 @@ impl DetectionService {
         }
         let kind = match bridge.queued {
             Some(kind @ (JobKind::RefreshGuitar | JobKind::VerifyGuitarOnReturn)) => kind,
-            Some(JobKind::DiscoverGuitar) if key.registry_id.is_some() => JobKind::DiscoverGuitar,
+            Some(JobKind::DiscoverGuitar) if key.is_macos_attachment() => JobKind::DiscoverGuitar,
             Some(_) => return,
             None if !bridge.companion.defer_timed_identity()
                 && bridge
@@ -2995,7 +3002,7 @@ impl DetectionService {
                 {
                     match guitar {
                         Guitar::Silent
-                            if trace_job.attachment.registry_id.is_some()
+                            if trace_job.attachment.is_macos_attachment()
                                 && kind == JobKind::PollLinuxGuitar =>
                         {
                             companion.retire_guitar_after_identity();
@@ -3086,7 +3093,7 @@ impl DetectionService {
         }
         let queued = self.attachments.values().find_map(|attachment| {
             if !attachment.open_candidate
-                || (attachment.key.registry_id.is_some()
+                || (attachment.key.is_macos_attachment()
                     && self
                         .next_mac_identity
                         .is_some_and(|earliest| now < earliest))
@@ -3147,7 +3154,7 @@ impl DetectionService {
                     .and_then(|source| source.simulated_identity(&job))
             {
                 self.note_identity_started(&job);
-                if job.attachment.registry_id.is_some() {
+                if job.attachment.is_macos_attachment() {
                     self.next_mac_identity = Some(now + MAC_DISCOVERY_INTERVAL);
                 }
                 self.bridge_mut(&job.attachment)
@@ -3166,7 +3173,7 @@ impl DetectionService {
             })
         });
         let Some(job) = job else { return };
-        if job.attachment.registry_id.is_some() {
+        if job.attachment.is_macos_attachment() {
             self.next_mac_identity = Some(now + MAC_DISCOVERY_INTERVAL);
         }
         if job.kind != JobKind::Listen {
@@ -3275,7 +3282,7 @@ impl DetectionService {
                     family_id: info.id,
                     linked_generation: None,
                 };
-                let mac = attachment.key.registry_id.is_some();
+                let mac = attachment.key.is_macos_attachment();
                 let (support, status, warning, pod_warning, refresh) = match profile.discovery {
                     DeviceDiscovery::Automatic(id)
                         if id == attached_id && key.attachment.standalone_variax =>
@@ -3577,7 +3584,7 @@ fn mac_companion_eligible(attachment: &Attachment, bridge: &Bridge) -> bool {
 
 #[cfg(all(feature = "usb", target_os = "macos", not(test)))]
 fn is_mac_listener(worker: &Worker) -> bool {
-    worker.job.kind == JobKind::Listen && worker.job.attachment.registry_id.is_some()
+    worker.job.kind == JobKind::Listen && worker.job.attachment.is_macos_attachment()
 }
 
 #[cfg(test)]

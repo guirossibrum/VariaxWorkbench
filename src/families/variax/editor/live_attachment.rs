@@ -23,7 +23,9 @@ impl Attachment {
         use line6_devices::session::RouteClass;
 
         if self.key.attachment.standalone_variax {
-            return if self.key.attachment.usb_registry_id().is_some() {
+            return if cfg!(windows) {
+                RouteClass::WindowsVariaxUsbInterface
+            } else if self.key.attachment.usb_registry_id().is_some() {
                 RouteClass::MacVariaxUsbInterface
             } else {
                 RouteClass::LinuxVariaxUsbInterface
@@ -109,7 +111,7 @@ impl Attachment {
             return variax_workbench::usb::check_variax_interface(
                 rig,
                 (&self.path, self.address),
-                self.key.attachment.usb_registry_id(),
+                self.key.attachment.usb_attachment_token(),
                 cancelled,
             )
             .map_err(|message| OpenFailure {

@@ -20,6 +20,8 @@ pub mod macos;
 pub mod macos_inventory;
 mod podxt;
 pub mod variax_interface;
+#[cfg(any(test, windows))]
+mod variax_windows;
 pub use podxt::PODXT_DIRECT_USB_APPROVED;
 pub mod legacy;
 pub mod variax_editor;
@@ -80,6 +82,8 @@ pub struct UsbInterfaceLink<Rig = Option<DeviceLock>> {
     handle: std::sync::Arc<rusb::DeviceHandle<rusb::GlobalContext>>,
     #[cfg(target_os = "macos")]
     variax_input: Option<macos::interrupt::VariaxInput>,
+    #[cfg(windows)]
+    windows_epoch: Option<u64>,
     opened: Instant,
     detached: bool,
     claimed: bool,
@@ -244,6 +248,8 @@ impl<Rig> UsbInterfaceLink<Rig> {
             handle: std::sync::Arc::new(handle),
             #[cfg(target_os = "macos")]
             variax_input: None,
+            #[cfg(windows)]
+            windows_epoch: None,
             opened: Instant::now(),
             detached: false,
             claimed: false,
@@ -328,10 +334,19 @@ impl<Rig> UsbInterfaceLink<Rig> {
 
     fn claim_and_select(&mut self) -> Result<(), String> {
         let interface = self.spec.interface;
+        #[cfg(windows)]
+        let check_epoch = {
+            let token = self
+                .windows_epoch
+                .ok_or("The WinUSB link has no attachment epoch.")?;
+            move || variax_windows::check(token)
+        };
         prepare_interface(
             self.route,
             &mut self.claimed,
             || {
+                #[cfg(windows)]
+                check_epoch()?;
                 claim_interface(&self.handle, interface).map_err(|error| {
                     #[cfg(target_os = "macos")]
                     return if self.route.is_variax_usb_interface() {
@@ -350,6 +365,8 @@ impl<Rig> UsbInterfaceLink<Rig> {
                 })
             },
             || {
+                #[cfg(windows)]
+                check_epoch()?;
                 self.handle
                     .set_alternate_setting(interface, self.spec.altsetting)
                     .map_err(|e| {
@@ -362,7 +379,7 @@ impl<Rig> UsbInterfaceLink<Rig> {
         )?;
         settle_macos_claim(self.route, std::thread::sleep);
         #[cfg(target_os = "windows")]
-        self.reset_winusb_pipes();
+        self.reset_winusb_pipes()?;
         Ok(())
     }
 
@@ -372,10 +389,12 @@ impl<Rig> UsbInterfaceLink<Rig> {
     /// run, 2026-12-22). Resetting both pipes clears the toggle and any stale
     /// transfer. A failure is reported by the next exchange, so it is ignored.
     #[cfg(target_os = "windows")]
-    fn reset_winusb_pipes(&self) {
+    fn reset_winusb_pipes(&self) -> Result<(), String> {
         for endpoint in [self.spec.endpoint_in, self.spec.endpoint_out] {
+            self.check_windows_epoch()?;
             let _ = self.handle.clear_halt(endpoint);
         }
+        self.check_windows_epoch()
     }
 
     /// Bus and port path of the USB handle used for this capture.
@@ -450,6 +469,8 @@ impl<Rig> UsbInterfaceLink<Rig> {
                 Err(error) => errors.push(format!("reattach kernel driver: {error}")),
             }
         }
+        #[cfg(windows)]
+        variax_windows::check_after_release(&mut errors, || self.check_windows_epoch());
         if errors.is_empty() {
             Ok(())
         } else {
@@ -797,9 +818,14 @@ impl<Rig> Link for UsbInterfaceLink<Rig> {
         if let Some(input) = &mut self.variax_input {
             return input.read(wait);
         }
-        read_packet(self.spec, wait, |endpoint, packet, timeout| {
+        #[cfg(windows)]
+        self.check_windows_epoch()?;
+        let read = read_packet(self.spec, wait, |endpoint, packet, timeout| {
             self.handle.read_interrupt(endpoint, packet, timeout)
-        })
+        });
+        #[cfg(windows)]
+        self.check_windows_epoch()?;
+        read
     }
 
     fn elapsed(&self) -> Duration {
@@ -826,13 +852,32 @@ impl<Rig> UsbInterfaceLink<Rig> {
         Ok(())
     }
 
+    #[cfg(windows)]
+    fn check_windows_epoch(&self) -> Result<(), String> {
+        if self.route == RouteClass::WindowsVariaxUsbInterface {
+            variax_windows::check(
+                self.windows_epoch
+                    .ok_or("The WinUSB link has no attachment epoch.")?,
+            )?;
+        }
+        Ok(())
+    }
+
     fn write_usb_packets_using(&self, spec: InterfaceSpec, bytes: &[u8]) -> Result<(), String> {
-        write_packets(
+        let written = write_packets(
             spec,
             bytes,
-            |endpoint, chunk, timeout| self.handle.write_interrupt(endpoint, chunk, timeout),
+            |endpoint, chunk, timeout| {
+                #[cfg(windows)]
+                self.check_windows_epoch()
+                    .map_err(|_| rusb::Error::NoDevice)?;
+                self.handle.write_interrupt(endpoint, chunk, timeout)
+            },
             std::thread::sleep,
-        )
+        );
+        #[cfg(windows)]
+        self.check_windows_epoch()?;
+        written
     }
 }
 

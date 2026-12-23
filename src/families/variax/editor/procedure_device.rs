@@ -225,9 +225,12 @@ mod linux {
         check_cancel(cancel)?;
         let location = (&*attachment.path, attachment.address);
         let link = if attachment.key.attachment.standalone_variax {
-            variax_workbench::usb::check_variax_interface(rig, location, None, || {
-                cancel.load(Ordering::Relaxed)
-            })?
+            variax_workbench::usb::check_variax_interface(
+                rig,
+                location,
+                attachment.key.attachment.usb_attachment_token(),
+                || cancel.load(Ordering::Relaxed),
+            )?
         } else {
             variax_workbench::usb::open_variax_bridge_borrowed(rig, location)?
         };

@@ -8,7 +8,9 @@ use variax_workbench::session_log::{
 
 pub(in crate::editor) fn route(key: &AttachmentKey, endpoint: Endpoint) -> ConnectionRoute {
     if key.standalone_variax {
-        return if key.usb_registry_id().is_some() {
+        return if cfg!(windows) {
+            ConnectionRoute::WindowsVariaxUsbInterface
+        } else if key.usb_registry_id().is_some() {
             ConnectionRoute::MacVariaxUsbInterface
         } else {
             ConnectionRoute::LinuxVariaxUsbInterface
