@@ -15,43 +15,43 @@ Evidence comes from [RouteCaps](../../crates/line6-devices/src/session/route_cap
 
 ## Variax 300/600
 
-Standalone Line 6 Variax USB Interface. See the separate VDI table for the PODxt Live relay. Windows WinUSB is in progress in [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262) and [PR #639](https://github.com/guirossibrum/VariaxWorkbench/pull/639).
+Standalone Line 6 Variax USB Interface. Windows uses WinUSB with the Zadig-installed driver. Built-in installation is tracked in [#645](https://github.com/guirossibrum/VariaxWorkbench/issues/645). The 300/600 Windows paths, including Write to device and Sync, are untested on hardware.
 
 | Function | Linux | macOS | Windows |
 | --- | --- | --- | --- |
-| Connect and identify | **offline only** [#451](https://github.com/guirossibrum/VariaxWorkbench/issues/451) | **offline only** [#451](https://github.com/guirossibrum/VariaxWorkbench/issues/451) | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262) |
-| Current read | **offline only** [#451](https://github.com/guirossibrum/VariaxWorkbench/issues/451) | **offline only** [#451](https://github.com/guirossibrum/VariaxWorkbench/issues/451) | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262) |
-| Library backup | **offline only** [#451](https://github.com/guirossibrum/VariaxWorkbench/issues/451) | **offline only** [#451](https://github.com/guirossibrum/VariaxWorkbench/issues/451) | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262) |
-| Live editing | **offline only** [#451](https://github.com/guirossibrum/VariaxWorkbench/issues/451) | **offline only** [#451](https://github.com/guirossibrum/VariaxWorkbench/issues/451) | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262) |
-| Write to device | **offline only** [#451](https://github.com/guirossibrum/VariaxWorkbench/issues/451) | **offline only** [#436](https://github.com/guirossibrum/VariaxWorkbench/issues/436) | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262) |
-| Sync | **offline only** [#451](https://github.com/guirossibrum/VariaxWorkbench/issues/451) | **offline only** [#436](https://github.com/guirossibrum/VariaxWorkbench/issues/436) | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262) |
-| Bank names | **offline only** [#461](https://github.com/guirossibrum/VariaxWorkbench/issues/461) | **offline only** [#461](https://github.com/guirossibrum/VariaxWorkbench/issues/461) | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262) |
+| Connect and identify | **offline only** [#451](https://github.com/guirossibrum/VariaxWorkbench/issues/451) | **offline only** [#451](https://github.com/guirossibrum/VariaxWorkbench/issues/451) | **offline only** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) |
+| Current read | **offline only** [#451](https://github.com/guirossibrum/VariaxWorkbench/issues/451) | **offline only** [#451](https://github.com/guirossibrum/VariaxWorkbench/issues/451) | **offline only** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) |
+| Library backup | **offline only** [#451](https://github.com/guirossibrum/VariaxWorkbench/issues/451) | **offline only** [#451](https://github.com/guirossibrum/VariaxWorkbench/issues/451) | **offline only** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) |
+| Live editing | **offline only** [#451](https://github.com/guirossibrum/VariaxWorkbench/issues/451) | **offline only** [#451](https://github.com/guirossibrum/VariaxWorkbench/issues/451) | **offline only** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) |
+| Write to device | **offline only** [#451](https://github.com/guirossibrum/VariaxWorkbench/issues/451) | **offline only** [#436](https://github.com/guirossibrum/VariaxWorkbench/issues/436) | **offline only** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) |
+| Sync | **offline only** [#451](https://github.com/guirossibrum/VariaxWorkbench/issues/451) | **offline only** [#436](https://github.com/guirossibrum/VariaxWorkbench/issues/436) | **offline only** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) |
+| Bank names | **offline only** [#461](https://github.com/guirossibrum/VariaxWorkbench/issues/461) | **offline only** [#461](https://github.com/guirossibrum/VariaxWorkbench/issues/461) | **offline only** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) |
 | String Volume Setup | **offline only** [#206](https://github.com/guirossibrum/VariaxWorkbench/issues/206) | **offline only** [#206](https://github.com/guirossibrum/VariaxWorkbench/issues/206) | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262) |
 | Rig Check device steps | **missing** standalone route, **NEW** | **missing** standalone route, **NEW** | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262) |
-| Device Check | **offline only** [#451](https://github.com/guirossibrum/VariaxWorkbench/issues/451) | **offline only** [#451](https://github.com/guirossibrum/VariaxWorkbench/issues/451) | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262) |
+| Device Check | **offline only** [#451](https://github.com/guirossibrum/VariaxWorkbench/issues/451) | **offline only** [#451](https://github.com/guirossibrum/VariaxWorkbench/issues/451) | **offline only** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) |
 | File actions | **offline only** [#633](https://github.com/guirossibrum/VariaxWorkbench/issues/633) | **offline only** [#633](https://github.com/guirossibrum/VariaxWorkbench/issues/633) | **offline only** [#633](https://github.com/guirossibrum/VariaxWorkbench/issues/633) |
-| Reconnect | **offline only** [#636](https://github.com/guirossibrum/VariaxWorkbench/issues/636) | **offline only** [#636](https://github.com/guirossibrum/VariaxWorkbench/issues/636) | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262) |
-| Device CLI | **offline only** [#451](https://github.com/guirossibrum/VariaxWorkbench/issues/451) | **missing** native library read and write commands, **NEW** | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262) |
+| Reconnect | **offline only** [#636](https://github.com/guirossibrum/VariaxWorkbench/issues/636) | **offline only** [#636](https://github.com/guirossibrum/VariaxWorkbench/issues/636) | **offline only** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) |
+| Device CLI | **offline only** [#451](https://github.com/guirossibrum/VariaxWorkbench/issues/451) | **missing** native library read and write commands, **NEW** | **offline only** identity, current read and backup. Library read/write commands are Linux-only, [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) |
 
 ## Variax 500/700
 
-The shared electric 500/700 read-only profile has bounded fake factory and editable reads with GUI and CLI seams on this baseline. Luca measured one Variax 500 on macOS via the standalone interface ([#549 report](https://github.com/guirossibrum/VariaxWorkbench/issues/549#issuecomment-7416085190)); that is protocol evidence. The Windows read-only path with its own switch is in progress in [PR #639](https://github.com/guirossibrum/VariaxWorkbench/pull/639).
+The read-only profile admits the exact Variax 500 identity (family 7, member 0, firmware 3.10) on the standalone USB Interface on all three systems and over PODxt Live VDI on Linux and macOS. Windows hardware evidence comes from a contributor’s pre-merge CLI run ([PR #639](https://github.com/guirossibrum/VariaxWorkbench/pull/639), [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530)). The merged Windows app run and physical 700 coverage remain pending.
 
 | Function | Linux | macOS | Windows |
 | --- | --- | --- | --- |
-| Connect and identify | **offline only** shared identity, [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **offline only** shared identity, [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262) |
-| Current read | **missing** native path (fake slot reads exist), **NEW** | **missing** native path (fake slot reads exist), **NEW** | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262) |
-| Library backup | **missing** **NEW** | **missing** **NEW** | **missing** **NEW** |
-| Live editing | **missing** **NEW** | **missing** **NEW** | **missing** **NEW** |
-| Write to device | **missing** **NEW** | **missing** **NEW** | **missing** **NEW** |
-| Sync | **missing** **NEW** | **missing** **NEW** | **missing** **NEW** |
-| Bank names | **missing** **NEW** | **missing** **NEW** | **missing** **NEW** |
-| String Volume Setup | **missing** **NEW** | **missing** **NEW** | **missing** **NEW** |
-| Rig Check | **missing** **NEW** | **missing** **NEW** | **missing** **NEW** |
-| Device Check | **missing** **NEW** | **missing** **NEW** | **missing** **NEW** |
+| Connect and identify | **offline only** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) | **offline only** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) | **hardware-tested** gtrdrumsplayerduarte, Windows 11 CLI on a Variax 500, [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) |
+| Current read | **offline only** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) | **offline only** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) | **hardware-tested** gtrdrumsplayerduarte, Windows 11 CLI on a Variax 500, [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) |
+| Library backup | **offline only** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) | **offline only** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) | **hardware-tested** gtrdrumsplayerduarte, Windows 11 CLI on a Variax 500, [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) |
+| Live editing | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976020007) | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976020007) | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976020007) |
+| Write to device | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976020007) | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976020007) | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976020007) |
+| Sync | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976020007) | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976020007) | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976020007) |
+| Bank names | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976020007) | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976020007) | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976020007) |
+| String Volume Setup | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976020007) | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976020007) | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976020007) |
+| Rig Check | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976020007) | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976020007) | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976020007) |
+| Device Check | **offline only** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) | **offline only** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) | **offline only** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) |
 | File actions | **offline only** targeted preset inspection and renderer proxies, [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **offline only** targeted preset inspection and renderer proxies, [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) | **offline only** targeted preset inspection and renderer proxies, [#549](https://github.com/guirossibrum/VariaxWorkbench/issues/549) |
-| Reconnect | **missing** **NEW** | **missing** **NEW** | **missing** **NEW** |
-| Device CLI | **missing** **NEW** | **missing** **NEW** | **missing** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262) |
+| Reconnect | **offline only** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) | **offline only** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) | **offline only** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) |
+| Device CLI | **offline only** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) | **offline only** [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) | **hardware-tested** gtrdrumsplayerduarte, Windows 11 CLI on a Variax 500, [#262](https://github.com/guirossibrum/VariaxWorkbench/issues/262#issuecomment-7976019530) |
 
 ## Variax Bass
 
@@ -75,7 +75,7 @@ The shared electric 500/700 read-only profile has bounded fake factory and edita
 
 | Function | Linux | macOS | Windows |
 | --- | --- | --- | --- |
-| Connect and identify | **hardware-tested** owner, [#254](https://github.com/guirossibrum/VariaxWorkbench/issues/254) | **hardware-tested** owner, [#297](https://github.com/guirossibrum/VariaxWorkbench/issues/297) | **missing** [#642](https://github.com/guirossibrum/VariaxWorkbench/issues/642) |
+| Connect and identify | **hardware-tested** owner, [#254](https://github.com/guirossibrum/VariaxWorkbench/issues/254) | **hardware-tested** owner, [#297](https://github.com/guirossibrum/VariaxWorkbench/issues/297) | **missing** [#642](https://github.com/guirossibrum/VariaxWorkbench/issues/642), driver installation [#645](https://github.com/guirossibrum/VariaxWorkbench/issues/645) |
 | Current read | **hardware-tested** owner, [#254](https://github.com/guirossibrum/VariaxWorkbench/issues/254) | **hardware-tested** owner, [#297](https://github.com/guirossibrum/VariaxWorkbench/issues/297) | **missing** [#642](https://github.com/guirossibrum/VariaxWorkbench/issues/642) |
 | Library backup | **hardware-tested** owner, [#153](https://github.com/guirossibrum/VariaxWorkbench/issues/153) | **hardware-tested** owner, [#297](https://github.com/guirossibrum/VariaxWorkbench/issues/297) | **missing** [#642](https://github.com/guirossibrum/VariaxWorkbench/issues/642) |
 | Live editing | **hardware-tested** owner, probe edit and undo, [#221](https://github.com/guirossibrum/VariaxWorkbench/issues/221) | **offline only** held edits, [#588](https://github.com/guirossibrum/VariaxWorkbench/issues/588) | **missing** [#642](https://github.com/guirossibrum/VariaxWorkbench/issues/642) |
@@ -90,7 +90,7 @@ The shared electric 500/700 read-only profile has bounded fake factory and edita
 
 ## Variax through the PODxt Live VDI
 
-Variax 300/600 route on USB interface 1. Linux uses scoped library Sync and macOS uses a held session. Owner evidence is from a Variax 600. See the 500/700 table for the bounded read-only work.
+Variax 300/600 route on USB interface 1. Linux uses scoped library Sync and macOS uses a held session. Owner evidence is from a Variax 600. See the 500/700 table for the read-only profile. Windows relay support depends on the PODxt Live route ([#642](https://github.com/guirossibrum/VariaxWorkbench/issues/642)) and is tracked in [#643](https://github.com/guirossibrum/VariaxWorkbench/issues/643). Built-in driver installation is tracked in [#645](https://github.com/guirossibrum/VariaxWorkbench/issues/645).
 
 | Function | Linux | macOS | Windows |
 | --- | --- | --- | --- |
