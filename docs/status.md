@@ -6,6 +6,7 @@ The full checklist, with test counts and build numbers, is in
 [status history](status-history.md). Which compile-time paths are open is in
 the generated [switch state](switch-state.md); other pages do not restate it.
 Pending work is in the [roadmap](roadmap.md).
+See [platform parity](reference/platform-parity.md) for coverage by operating system.
 
 ## Verified on the owner's rig
 
