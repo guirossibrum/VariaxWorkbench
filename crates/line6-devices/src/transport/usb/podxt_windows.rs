@@ -1,5 +1,6 @@
 //! Scoped WinUSB access to the PODxt Live interrupt interfaces.
 
+#[cfg(any(test, windows))]
 use super::{InterfaceSpec, VARIAX_VIA_PODXT_LIVE, podxt};
 use crate::session::RouteClass;
 
@@ -10,11 +11,21 @@ pub enum Interface {
 }
 
 impl Interface {
-    fn profile(self) -> (InterfaceSpec, RouteClass) {
+    /// Route reported by the link when this interface is opened.
+    pub fn route_class(self) -> RouteClass {
         match self {
-            Self::PodxtMidi => (podxt::SPEC, RouteClass::WindowsPodxtUsb),
-            Self::Variax => (VARIAX_VIA_PODXT_LIVE, RouteClass::WindowsVariaxViaPodxtUsb),
+            Self::PodxtMidi => RouteClass::WindowsPodxtUsb,
+            Self::Variax => RouteClass::WindowsVariaxViaPodxtUsb,
         }
+    }
+
+    #[cfg(any(test, windows))]
+    fn profile(self) -> (InterfaceSpec, RouteClass) {
+        let spec = match self {
+            Self::PodxtMidi => podxt::SPEC,
+            Self::Variax => VARIAX_VIA_PODXT_LIVE,
+        };
+        (spec, self.route_class())
     }
 }
 

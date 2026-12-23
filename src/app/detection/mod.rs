@@ -186,12 +186,7 @@ pub(super) struct DetectedDevice {
     pub podxt_identity_in_progress: bool,
 }
 
-#[cfg(any(
-    test,
-    target_os = "linux",
-    target_os = "windows",
-    all(target_os = "macos", feature = "usb")
-))]
+#[cfg(any(test, target_os = "linux", all(target_os = "macos", feature = "usb")))]
 fn adapter_routes(
     device: &UsbDevice,
     podxt: AttachmentRoutes,
@@ -288,16 +283,37 @@ struct WindowsUsbPresence {
     podxt: std::cell::RefCell<BTreeMap<String, (u8, u64)>>,
 }
 
+#[cfg(all(feature = "usb", any(test, target_os = "windows")))]
+pub(in crate::editor) fn windows_attachment_routes(
+    device: &UsbDevice,
+    winusb_candidate: bool,
+) -> AttachmentRoutes {
+    use line6_devices::{session::RouteClass, transport::usb::podxt_windows::Interface};
+    use variax_workbench::device_probe::{PODXT_LIVE_USB, VARIAX_USB_INTERFACE};
+
+    match (winusb_candidate, DetectionService::usb_id(device)) {
+        (true, PODXT_LIVE_USB) => AttachmentRoutes {
+            podxt_identity: Interface::PodxtMidi.route_class(),
+            variax: Interface::Variax.route_class(),
+            ..AttachmentRoutes::default()
+        },
+        (true, VARIAX_USB_INTERFACE) => {
+            AttachmentRoutes::standalone_variax(RouteClass::WindowsVariaxUsbInterface)
+        }
+        _ => AttachmentRoutes::default(),
+    }
+}
+
 #[cfg(all(target_os = "windows", not(test)))]
 impl PresenceSource for WindowsUsbPresence {
-    fn attachment_routes(&self, device: &UsbDevice) -> AttachmentRoutes {
-        use line6_devices::session::RouteClass;
-
-        adapter_routes(
-            device,
-            AttachmentRoutes::default(),
-            RouteClass::WindowsVariaxUsbInterface,
-        )
+    fn attachment_routes(&self, _device: &UsbDevice) -> AttachmentRoutes {
+        #[cfg(feature = "usb")]
+        return windows_attachment_routes(
+            _device,
+            self.winusb_location(&_device.sysfs_name).is_some(),
+        );
+        #[cfg(not(feature = "usb"))]
+        AttachmentRoutes::default()
     }
 
     fn usb_devices(&self) -> Result<Vec<UsbDevice>, MetadataError> {

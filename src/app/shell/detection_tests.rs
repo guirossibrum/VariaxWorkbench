@@ -23,7 +23,8 @@ struct FakeSnapshot {
     address: Option<u8>,
     addresses: std::collections::BTreeMap<String, u8>,
     registry_id: Option<u64>,
-    routes: Option<variax_workbench::attachment_key::AttachmentRoutes>,
+    #[cfg(feature = "usb")]
+    winusb_candidate: Option<bool>,
     interfaces_unavailable: bool,
     readiness_reason: Option<String>,
 }
@@ -53,9 +54,11 @@ impl PresenceSource for FakePresence {
         device: &variax_workbench::device_probe::UsbDevice,
     ) -> variax_workbench::attachment_key::AttachmentRoutes {
         let snapshot = self.0.borrow();
-        snapshot.routes.unwrap_or_else(|| {
-            crate::editor::detection::fixture_routes(snapshot.registry_id, device)
-        })
+        #[cfg(feature = "usb")]
+        if let Some(candidate) = snapshot.winusb_candidate {
+            return crate::editor::detection::windows_attachment_routes(device, candidate);
+        }
+        crate::editor::detection::fixture_routes(snapshot.registry_id, device)
     }
 
     fn metadata(&self) -> &dyn OsMetadataSource {
@@ -4006,52 +4009,85 @@ fn editing_offline_logs_background_without_cancelling_sync() {
     assert_eq!(guitar.borrow().cancellations, 0);
 }
 
+#[cfg(feature = "usb")]
 #[test]
 fn windows_non_standalone_attachment_logs_its_adapter_route() {
     use line6_devices::session::RouteClass;
-    use variax_workbench::attachment_key::AttachmentRoutes;
     use variax_workbench::session_log::{SessionLog, Severity};
 
-    let (ctx, mut app, source) = fixture();
-    let folder = tempfile::tempdir().unwrap();
-    let (log, guard) =
-        SessionLog::open_lossless_for_test(Some(folder.path().into()), Severity::Trace);
-    app.session_log_panel.use_log(log.clone());
-    source.usb(true, false);
-    // A sentinel from the existing vocabulary proves that the log uses the
-    // supplied route regardless of the test host or the missing registry ID.
-    source.0.borrow_mut().routes = Some(AttachmentRoutes {
-        podxt_identity: RouteClass::WindowsWinMm,
-        ..AttachmentRoutes::default()
-    });
-    tick(&ctx, &mut app);
-    let key = app.detection.as_ref().unwrap().attachment_key("8-2.1");
-    assert!(!key.standalone_variax);
-    assert_eq!(key.usb_registry_id(), None);
-    assert_eq!(key.routes.podxt_identity, RouteClass::WindowsWinMm);
-    source.guitar(key);
-    tick(&ctx, &mut app);
-    drop(app);
-    drop(guard);
+    for winusb_candidate in [true, false] {
+        let (ctx, mut app, source) = fixture();
+        let folder = tempfile::tempdir().unwrap();
+        let (log, guard) =
+            SessionLog::open_lossless_for_test(Some(folder.path().into()), Severity::Trace);
+        app.session_log_panel.use_log(log.clone());
+        source.usb(true, false);
+        source.0.borrow_mut().winusb_candidate = Some(winusb_candidate);
+        tick(&ctx, &mut app);
 
-    let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
-    let records = connection_records(&text);
-    assert!(
-        records.iter().any(|record| {
-            record["stage"] == "verification"
-                && record["endpoint"] == "podxt"
-                && record["route"] == "windows_win_mm"
-        }),
-        "{text}"
-    );
-    assert!(
-        records.iter().any(|record| {
-            record["stage"] == "verification"
-                && record["endpoint"] == "variax"
-                && record["route"] == "unspecified"
-        }),
-        "{text}"
-    );
+        let key = app.detection.as_ref().unwrap().attachment_key("8-2.1");
+        assert!(!key.standalone_variax);
+        assert_eq!(key.usb_registry_id(), None);
+        let (podxt, variax, podxt_log) = if winusb_candidate {
+            (
+                RouteClass::WindowsPodxtUsb,
+                RouteClass::WindowsVariaxViaPodxtUsb,
+                "windows_podxt_usb",
+            )
+        } else {
+            (
+                RouteClass::Unspecified,
+                RouteClass::Unspecified,
+                "unspecified",
+            )
+        };
+        assert_eq!(key.routes.podxt_identity, podxt);
+        assert_eq!(key.routes.variax, variax);
+        assert_eq!(key.routes.podxt_listener, RouteClass::Unspecified);
+
+        if winusb_candidate {
+            source.guitar(key);
+        } else {
+            source.0.borrow_mut().results.insert(
+                key,
+                SimulatedOutcome::Finished {
+                    pod_firmware: None,
+                    guitar: SimulatedGuitar::Unavailable("No WinUSB attachment".into()),
+                },
+            );
+        }
+        tick(&ctx, &mut app);
+        drop(app);
+        drop(guard);
+
+        let text = fs::read_to_string(log.status().path.unwrap()).unwrap();
+        let records = connection_records(&text);
+        let podxt_outcome = if winusb_candidate {
+            "verified"
+        } else {
+            "unavailable"
+        };
+        assert!(
+            records.iter().any(|record| {
+                record["stage"] == "verification"
+                    && record["endpoint"] == "podxt"
+                    && record["route"] == podxt_log
+                    && record["outcome"] == podxt_outcome
+            }),
+            "{text}"
+        );
+        if winusb_candidate {
+            assert!(
+                records.iter().any(|record| {
+                    record["stage"] == "verification"
+                        && record["endpoint"] == "variax"
+                        && record["route"] == "windows_variax_via_podxt_usb"
+                        && record["outcome"] == "verified"
+                }),
+                "{text}"
+            );
+        }
+    }
 }
 
 fn connection_records(text: &str) -> Vec<serde_json::Value> {

@@ -108,7 +108,7 @@ impl Attachment {
                     rig,
                     &self.path,
                     self.address,
-                    self.key.attachment.usb_registry_id(),
+                    self.key.attachment.usb_attachment_token(),
                     || {
                         if cancelled()
                             || !self.current_for_companion()
@@ -183,8 +183,8 @@ mod tests {
         for (route, expected) in [
             (RouteClass::Unspecified, ConnectionRoute::Unspecified),
             (
-                RouteClass::MacVariaxViaPodxtUsb,
-                ConnectionRoute::MacVariaxViaPodxtUsb,
+                RouteClass::WindowsVariaxViaPodxtUsb,
+                ConnectionRoute::WindowsVariaxViaPodxtUsb,
             ),
         ] {
             tab.device.key.attachment.routes.variax = route;
