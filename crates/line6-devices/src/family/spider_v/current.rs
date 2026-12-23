@@ -1,4 +1,4 @@
-//! Parker librarian open and current-buffer read. See #708 for the port binding.
+//! Parker librarian handshake and current-buffer read. See #708 for the port binding.
 
 use super::{BufferedReply, IDENTITY_PATH, IdentityLink, ReadError, USB_ID};
 use crate::{
@@ -15,7 +15,8 @@ const POLL: Duration = Duration::from_millis(20);
 
 #[derive(Clone, Copy, Debug)]
 enum LibrarianRequest {
-    Open,
+    Hello,
+    Handshake,
     ReadCurrent,
 }
 
@@ -30,7 +31,8 @@ impl Request for LibrarianRequest {
 
     fn bytes(self) -> Vec<u8> {
         let body: &[u8] = match self {
-            Self::Open => &[1, 0, 0, 0, 0, 0, 0, 0],
+            Self::Hello => &[1, 0, 0, 0, 0, 0, 0, 0],
+            Self::Handshake => &[5, 0, 0, 0, 0, 0, 0, 0],
             Self::ReadCurrent => &[0x0b, 0, 0, 0, 4, 0, 0, 0, 0xff, 0xff, 0xff, 0xff],
         };
         let mut frame = LIBRARIAN.to_vec();
@@ -64,20 +66,38 @@ pub struct CurrentReply {
     pub body: Vec<u8>,
 }
 
-/// Open the librarian on a verified normal-mode V30 attachment.
-pub fn open_librarian<L: IdentityLink>(
+/// Send the librarian hello on a verified normal-mode V30 attachment.
+pub fn librarian_hello<L: IdentityLink>(
     link: &mut L,
     policy: &dyn GatePolicy,
     stopping: impl Fn() -> bool,
-) -> Result<i32, ReadFailure> {
-    let reply = exchange(link, policy, stopping, LibrarianRequest::Open)?;
+) -> Result<u32, ReadFailure> {
+    exchange_word(link, policy, stopping, LibrarianRequest::Hello)
+}
+
+/// Send the librarian handshake after receiving the hello reply.
+pub fn librarian_handshake<L: IdentityLink>(
+    link: &mut L,
+    policy: &dyn GatePolicy,
+    stopping: impl Fn() -> bool,
+) -> Result<u32, ReadFailure> {
+    exchange_word(link, policy, stopping, LibrarianRequest::Handshake)
+}
+
+fn exchange_word<L: IdentityLink>(
+    link: &mut L,
+    policy: &dyn GatePolicy,
+    stopping: impl Fn() -> bool,
+    request: LibrarianRequest,
+) -> Result<u32, ReadFailure> {
+    let reply = exchange(link, policy, stopping, request)?;
     if !reply.body.is_empty() {
         return Err(ReadFailure::InvalidReply);
     }
-    Ok(reply.status)
+    Ok(reply.status as u32)
 }
 
-/// Read the working buffer after a successful librarian open.
+/// Read the working buffer after receiving the librarian handshake reply.
 pub fn read_current<L: IdentityLink>(
     link: &mut L,
     policy: &dyn GatePolicy,
