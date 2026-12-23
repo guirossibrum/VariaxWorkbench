@@ -210,7 +210,13 @@ fn execute(setup: Setup, trace: &Operation) -> Result<String, CommandError> {
         any(target_os = "linux", target_os = "macos", target_os = "windows")
     )))]
     {
-        let _ = (setup, trace);
+        let Setup {
+            evidence,
+            values,
+            store,
+            unit,
+        } = setup;
+        let _ = (evidence, values, store, unit, trace);
         Err(CommandError::refused(
             "This build cannot open a USB link for String Volume Setup.",
         ))
