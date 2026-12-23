@@ -844,9 +844,12 @@ impl SimLink {
 
 #[cfg(test)]
 impl SimLink {
-    pub(super) fn windows_variax(rig: &Rc<RefCell<SimRig>>) -> Self {
+    pub(super) fn variax_on(
+        rig: &Rc<RefCell<SimRig>>,
+        route: line6_devices::session::RouteClass,
+    ) -> Self {
         Self {
-            route: line6_devices::session::RouteClass::WindowsVariaxUsbInterface,
+            route,
             ..Self::variax(rig)
         }
     }

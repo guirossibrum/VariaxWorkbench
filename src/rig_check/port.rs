@@ -192,6 +192,8 @@ pub struct PracticePort {
     standalone: bool,
     #[cfg(test)]
     windows_standalone: bool,
+    #[cfg(test)]
+    variax_route: line6_devices::session::RouteClass,
 }
 
 impl PracticePort {
@@ -203,6 +205,8 @@ impl PracticePort {
             standalone: false,
             #[cfg(test)]
             windows_standalone: false,
+            #[cfg(test)]
+            variax_route: line6_devices::session::RouteClass::Unspecified,
         }
     }
 }
@@ -214,7 +218,14 @@ impl PracticePort {
     }
 
     pub(super) fn use_windows_standalone_interface(&mut self) {
-        self.windows_standalone = true;
+        self.set_variax_route(line6_devices::session::RouteClass::WindowsVariaxUsbInterface);
+    }
+
+    pub(super) fn set_variax_route(&mut self, route: line6_devices::session::RouteClass) {
+        self.variax_route = route;
+        self.windows_standalone =
+            route == line6_devices::session::RouteClass::WindowsVariaxUsbInterface;
+        self.standalone = route.is_variax_usb_interface() && !self.windows_standalone;
     }
 }
 
@@ -270,12 +281,16 @@ impl RigPort for PracticePort {
         }
         let rig = &self.rig;
         #[cfg(test)]
-        if self.windows_standalone {
-            return Ok(self
+        {
+            let route = self.variax_route;
+            Ok(self
                 .variax
-                .get_or_insert_with(|| SimLink::windows_variax(rig)));
+                .get_or_insert_with(|| SimLink::variax_on(rig, route)))
         }
-        Ok(self.variax.get_or_insert_with(|| SimLink::variax(rig)))
+        #[cfg(not(test))]
+        {
+            Ok(self.variax.get_or_insert_with(|| SimLink::variax(rig)))
+        }
     }
 
     fn variax_claimed(&self) -> bool {

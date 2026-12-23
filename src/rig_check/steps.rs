@@ -707,8 +707,11 @@ fn variax_identity(ctx: &mut Ctx<'_>) -> Result<(), String> {
             " (unverified device: read-only steps only)"
         }
     ));
-    ctx.rec
-        .show("The VDI link answered through the PODxt Live.");
+    ctx.rec.show(if ctx.data.standalone_variax {
+        "The VDI link answered through the Variax USB Interface."
+    } else {
+        "The VDI link answered through the PODxt Live."
+    });
     ctx.data.devices.push((
         "Variax".into(),
         format!(
