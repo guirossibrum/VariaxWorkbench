@@ -301,7 +301,7 @@ impl VariaxEditor {
                 .attachment
                 .as_ref()
                 .is_some_and(|attachment| {
-                    if attachment.variax_500 && action != Action::WriteSelected {
+                    if attachment.variax_500 && !action.permits_500() {
                         return false;
                     }
                     match attachment.route_class().capabilities().library_sync {
@@ -422,7 +422,11 @@ impl VariaxEditor {
                 .device_sync
                 .attachment
                 .as_ref()
-                .is_none_or(|attachment| !attachment.variax_500 || matches!(rows, [Row::Model(_)]))
+                .is_none_or(|attachment| {
+                    !attachment.variax_500
+                        || action == Action::Sync
+                        || matches!(rows, [Row::Model(_)])
+                })
             && !(action.writes()
                 && bank_name_store_refusal().is_some()
                 && rows.iter().any(|row| matches!(row, Row::Bank(_))))

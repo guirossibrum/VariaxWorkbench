@@ -239,16 +239,7 @@ fn run_scoped_sync_session<L: line6_devices::session::Link, T>(
     let result = check_cancel(cancel)
         .and_then(|()| {
             procedures::identify_checked(&mut session, |identity| {
-                if variax_500
-                    && policy == variax_workbench::variax_device_sync::Action::WriteSelected
-                {
-                    variax_workbench::variax_device_sync::check_write_selected_identity(
-                        identity,
-                        Some(true),
-                    )
-                } else {
-                    procedures::check_identity(identity)
-                }
+                policy.check_identity(identity, Some(variax_500))
             })
         })
         .and_then(|_| check_cancel(cancel))

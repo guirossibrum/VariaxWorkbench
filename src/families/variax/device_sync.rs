@@ -39,22 +39,52 @@ impl Action {
         }
     }
 
+    pub fn permits_500(self) -> bool {
+        use crate::hardware_gates::{VARIAX_500_SYNC_LOCKED, VARIAX_500_WRITE_SELECTED_LOCKED};
+        match self {
+            Self::WriteSelected => !VARIAX_500_WRITE_SELECTED_LOCKED,
+            Self::Sync => !VARIAX_500_SYNC_LOCKED,
+            Self::ReadUnmodified => false,
+        }
+    }
+
+    pub fn check_identity(
+        self,
+        identity: &line6_devices::identity::Identity,
+        expected_500: Option<bool>,
+    ) -> Result<(), String> {
+        check_editor_identity(identity, expected_500, self.permits_500())
+    }
+
     pub fn writes(self) -> bool {
         self != Self::ReadUnmodified
     }
 }
 
-/// Check the reported model before a single-preset store or editor startup.
-pub fn check_write_selected_identity(
+/// Connection refresh is used by either 500/700 preset-store action.
+pub fn check_library_identity(
+    identity: &line6_devices::identity::Identity,
+    expected_500: bool,
+) -> Result<(), String> {
+    check_editor_identity(
+        identity,
+        Some(expected_500),
+        Action::WriteSelected.permits_500() || Action::Sync.permits_500(),
+    )
+}
+
+fn check_editor_identity(
     identity: &line6_devices::identity::Identity,
     expected_500: Option<bool>,
+    admits_500: bool,
 ) -> Result<(), String> {
     use line6_devices::family::variax::procedures;
     if expected_500 != Some(false) && procedures::is_variax_500_read_only_identity(identity) {
-        if crate::hardware_gates::VARIAX_500_WRITE_SELECTED_LOCKED {
-            return Err("Variax 500/700 Write to device is disabled in this build.".into());
-        }
-        return Ok(());
+        return if admits_500 {
+            Ok(())
+        } else {
+            Err("This Variax 500/700 device action is disabled in this build.".into())
+        };
     }
     if expected_500 == Some(true) {
         return Err("Expected Variax 500/700 firmware 3.10 on this attachment.".into());

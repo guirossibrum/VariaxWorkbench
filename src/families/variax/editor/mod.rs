@@ -1051,7 +1051,7 @@ impl VariaxEditor {
         #[cfg(feature = "usb")]
         {
             let key = device
-                .and_then(live_attachment::Attachment::write_selected)
+                .and_then(live_attachment::Attachment::editor_library)
                 .map(|attachment| attachment.key);
             let has_library = self.has_session_library();
             self.reconnect
@@ -1076,7 +1076,7 @@ impl VariaxEditor {
                 self.accept_reconnected_library(&device.device.key);
             }
             self.follow.observe(device, trace);
-            let attachment = device.and_then(live_attachment::Attachment::write_selected);
+            let attachment = device.and_then(live_attachment::Attachment::editor_library);
             self.live_edit.observe(
                 device,
                 device.and_then(live_attachment::Attachment::live_edit),

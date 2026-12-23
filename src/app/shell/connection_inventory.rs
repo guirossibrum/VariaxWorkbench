@@ -1261,7 +1261,7 @@ fn row_key(key: &DeviceKey) -> RowKey {
 fn editor_connection_verified(support: &DeviceSupport) -> bool {
     matches!(support, DeviceSupport::Verified(_))
         || matches!(support, DeviceSupport::UnverifiedGuitarFirmware(notice)
-            if notice.variax_500_write_selected_allowed())
+            if notice.variax_500_editor_library_allowed())
 }
 
 fn verification(device: &DetectedDevice) -> Option<Verification> {
@@ -1271,7 +1271,7 @@ fn verification(device: &DetectedDevice) -> Option<Verification> {
         DeviceSupport::IdentityPending => Verification::Checking,
         DeviceSupport::FileEditingOnly => Verification::Unsupported,
         DeviceSupport::UnverifiedGuitarFirmware(notice)
-            if notice.variax_500_write_selected_allowed() =>
+            if notice.variax_500_editor_library_allowed() =>
         {
             Verification::Verified
         }
