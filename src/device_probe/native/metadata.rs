@@ -1,7 +1,8 @@
 //! Device Check over the injected or native OS metadata reader.
 
 use super::super::{
-    BackendCalls, OsMetadataSource, Recognition, UsbDevice, expected_driver_binding, recognise,
+    BackendCalls, OsMetadataSource, Recognition, UsbCollector, UsbDevice, expected_driver_binding,
+    recognise,
 };
 
 #[derive(Default)]
@@ -60,7 +61,7 @@ impl Connection {
         &mut self,
         reader: &dyn OsMetadataSource,
         calls: &mut BackendCalls,
-    ) -> Result<Recognition, String> {
+    ) -> Result<(Recognition, UsbCollector), String> {
         #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
         {
             self.standalone = None;
@@ -90,7 +91,7 @@ impl Connection {
                     if recognition.passed() {
                         self.standalone = attachments.into_iter().next();
                     }
-                    Ok(recognition)
+                    Ok((recognition, UsbCollector::Windows))
                 },
             );
         }
@@ -125,7 +126,7 @@ impl Connection {
                     }
                 });
             }
-            return Ok(direct);
+            return Ok((direct, reader.collector()));
         }
         #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
         if self.exact
@@ -135,7 +136,7 @@ impl Connection {
                 .usb_address(&device.sysfs_name)
                 .map(|address| (device.sysfs_name.clone(), address));
         }
-        Ok(paired)
+        Ok((paired, reader.collector()))
     }
 
     pub(in crate::device_probe) fn identification_ready(&self, device: &UsbDevice) -> bool {
