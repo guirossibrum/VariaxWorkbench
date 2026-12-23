@@ -1,6 +1,6 @@
 # Rig 1 hardware gates
 
-The G1–G7 gates describe operation boundaries for the PODxt Live and Variax
+The G1–G3 and G5–G7 gates describe operation boundaries for the PODxt Live and Variax
 600. Each device path goes through its gate, and a gate closes again by
 setting its constant to `true`. Build configuration determines which
 paths are available.
@@ -82,19 +82,6 @@ or audio devices. Their tests use captured data and fake transports.
   preset switching or persistent writes.
 - **Prerequisites and tracking:** G2, issue #115's reviewed read path, and the
   procedure in issues #112 and #127.
-
-### G4 — Audio capture
-
-- **Operation:** Open an ALSA capture stream for PODxt Live Record Send 1–2 and
-  record a take, as planned in [issue #128](https://github.com/guirossibrum/VariaxWorkbench/issues/128).
-- **Application traffic:** Opening and reading an audio stream. This requires
-  separate explicit authorization for audio capture; no stream has been opened
-  by this documentation or its offline tests.
-- **System changes:** The planned app behavior does not change routing,
-  monitoring, or device settings. The host's actual stream negotiation and
-  physical behavior remain unverified; see [PODxt Live USB audio](reference/pod-usb-audio.md)
-  and [issue #118](https://github.com/guirossibrum/VariaxWorkbench/issues/118).
-- **Prerequisites and tracking:** G1 plus issues #117, #118, and #128, plus the [Linux audio test card](hardware-gates/g4.md).
 
 ### G5 — Full backup read
 

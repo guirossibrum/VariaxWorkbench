@@ -13,9 +13,7 @@ const REVIEWED: &str = include_str!("../fixtures/gui-cli-parity-reviewed.txt");
 fn gui_interaction_sites_match_the_reviewed_list() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
-    for directory in ["src/app", "src/tools"] {
-        sources(&root.join(directory), &mut files);
-    }
+    sources(&root.join("src/app"), &mut files);
     for family in fs::read_dir(root.join("src/families")).unwrap() {
         let editor = family.unwrap().path().join("editor");
         if editor.is_dir() {

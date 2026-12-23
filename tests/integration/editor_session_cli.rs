@@ -321,7 +321,6 @@ fn session_help_and_inventory_cover_close_and_family_actions() {
     assert!(coverage.contains("PODxt control/mod-p5 (offline file) | Pending · [#369]"));
     assert!(coverage.contains("PODxt control/delay-p5 (offline file) | Pending · [#369]"));
     assert!(coverage.contains("`variax/ApplyFamilyMath` · Variax 600 | Implemented"));
-    assert!(coverage.contains("`hd500x/TransformOfflineRecord` · POD HD500X | Implemented"));
 }
 
 #[test]

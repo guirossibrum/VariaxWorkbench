@@ -27,7 +27,7 @@ splits that still need a child issue. The owner approved 50 exemptions on
 [Owner decision summary](https://github.com/guirossibrum/VariaxWorkbench/issues/316#issuecomment-7258731876)
 
 The inventory uses the typed Shell, Device Check, Variax, PODxt, HD500X,
-Recording and shared widget actions from the
+shared widget actions from the
 [session log](session-log.md). Gestures, shortcuts, target slots, and argument
 values can share a command for the same operation. For example, six tuning
 strings can use one command with a string selector. Menu and dialog choices
@@ -118,7 +118,7 @@ widgets that handle input internally also need ordinary code review.
 ## Audit of controls outside the typed vocabulary
 
 The #374 audit follows widget responses through their callers. Existing
-shell, editor and Recording operations are cross-referenced in the
+shell and editor operations are cross-referenced in the
 [session log coverage](reference/session-log-inventory.md#coverage). The controls below include
 activation of a panel or menu whose contents already emit typed actions.
 Automatic dismissal, focus traversal and private unsubmitted text retain
@@ -139,7 +139,7 @@ the existing logging rules.
 | Variax selector popups | Volume taper, model and electrical choices, library bank, preset placement and standard pickup position | Popup opens and selected choices use separate typed actions. See [Variax selector views](#presentation-controls). |
 | PODxt selector popups | Stage parameter choices and Store destination bank and slot | Stage and Store popup opens and selected choices use separate typed actions. See [PODxt selector views](#presentation-controls). |
 | PODxt Tone Locker drag sources | Start a file or device entry drag before release resolves the target | Typed file and device drag starts precede the existing `PodxtDropDirection` outcomes. See [explicit Locker copy and move commands](#presentation-controls). |
-| HD500X and Recording | Default and parameter panels, indexed options, slider commits, dialogs, picker and recording actions | The reviewed routes use typed HD500X or Recording actions. See their session log inventories for producer and fixture details. |
+| HD500X | Default and parameter panels, indexed options, slider commits, dialogs and picker actions | The reviewed routes use typed HD500X actions. See the session log inventory for producer and fixture details. |
 
 ## Proposed follow-ups
 
@@ -326,27 +326,6 @@ The owner approved these four desktop exemptions on 2026-11-29.
 - **Done in Tuning Presets and OK in Sync's “Nothing to do” dialog.** These
   dismissals leave the model and device unchanged. The CLI prints the results
   and returns directly.
-
-The HD500X record transform accepts a bounded JSON request, runs policy 1
-on initialized bytes and reports the resulting state and copied segments.
-Supply a new output path to save the JSON atomically, or omit it for stdout.
-
-```sh
-variax-workbench hd500x transform-record request.json result.json
-```
-
-```json
-{
-  "state": {"cursor_a": 2, "cursor_b": 4},
-  "ring": [17, 34, 51, 68, 85, 102, 119, 136],
-  "requested": 3,
-  "transfer": {"direction": "record-to-caller"}
-}
-```
-
-Use `"direction": "caller-to-record"` with a `"caller"` byte array in the
-transfer object to copy in the other direction. Omitted state fields default
-to zero or false. The endpoint remains unverified and locked.
 
 #### HD500X offline files (#346)
 
@@ -771,8 +750,7 @@ variax-workbench gui --preset MODEL.vwm --tab pickups --screenshot NEW.png
   checks their declared product and version. The HD500X selector inspects
   FORM/L6FF structure with physical applicability unknown. The HD500X
   descriptor command accepts a single complete offline Windows driver device
-  descriptor. Workbench HD and JTV-69 firmware inspection remain catalogue-only. The recording
-  session's `route` command already selects the offline PODxt record route.
+  descriptor. Workbench HD and JTV-69 firmware inspection remain catalogue-only.
 - To open an offline editor from the terminal, choose `session` and use
   `new` or `open` with the relevant family.
 
@@ -789,45 +767,6 @@ The owner approved these nine desktop rows on 2026-11-29.
 | `UiAction::Button` | This generic log event records button activation. The action it carries is tracked through the control and workflow rows. |
 | `EditorAction::FrontPickup` | This changes which pickup sprite is painted on top for desktop interaction. The preset's pickup settings are independent of the foreground sprite. |
 | `VariaxCommand::CopyFollowError` | This copies transient text from a running desktop Follow panel to the GUI clipboard. The panel's free-form error is absent from saved diagnostics. CLI Follow surfaces its own failure text under #363, which can be captured directly. |
-
-### Recording
-
-[#353](https://github.com/guirossibrum/VariaxWorkbench/issues/353) adds an
-offline recording session. Run `variax-workbench recording --help` for
-the route modes and commands. Type commands interactively or pipe them in
-one per line.
-
-```sh
-variax-workbench recording session <<'EOF'
-route 2
-clock 44100
-input synthetic
-start
-feed
-stop
-save wav offline test take.wav
-quit
-EOF
-```
-
-For file input, choose the matching integer clock and use `load source.wav`
-in place of `input synthetic`. Each `feed` reads at most one chunk from the
-selected input. Use `clock podxt` and `save aiff NEW_PATH` for synthetic
-audio at the exact PODxt source clock of 78125/2 Hz. This clock choice uses
-generated test audio. The shared writer creates audio and a provenance
-sidecar at new paths and refuses to overwrite either.
-
-Select a route for its guide summary. `plan` inspects the static PODxt Live
-declaration for that route on supported platforms. `check-external` reports
-the missing external-interface admission. Native capture and playback
-remain unavailable.
-
-`close` hides the recorder while preserving its take, and `open` resumes it.
-`quit` refuses an unsaved take and keeps accepting commands. Stop and save
-the take, or explicitly discard it with `cancel --confirm-discard` or
-`quit --confirm-discard`. A rejected command leaves the session open and
-causes a nonzero exit status. EOF with an unsaved take also fails and reports
-that the in-memory take was not saved.
 
 ### Variax Bass reads
 
@@ -1679,19 +1618,15 @@ every listed family selector. **Family row** means the profile entry itself.
 | --- | --- | ---: | --- |
 | `variax`, `podxt`, `workbench-hd`, `jtv`, `hd500x` | `FlashFirmware`, `ResetDevice` | 10 | **Exempt.** The owner keeps device firmware installation and reset outside current product scope. Offline firmware inspection is a separate workflow. |
 | `variax`, `podxt`, `workbench-hd`, `jtv`, `hd500x` | `InstallModule` | 5 | **Exempt.** The static matrix declares a physical installation operation. The app has no defined module-install workflow. |
-| `podxt`, `hd500x` | `StartAudioCapture`, `StopAudioCapture`, `OpenAudioStream` | 6 | **Tracked pending.** Live audio requires a supported, verified route and separate owner authorization to open streams. Capture and stop belong to that same workflow. |
-| `variax`, `workbench-hd`, `jtv` | `SelectRecordRoute`, `StartAudioCapture`, `StopAudioCapture`, `OpenAudioStream` | 12 | **Tracked pending.** An owner-run external script recorded guitar audio through ALSA on Linux. The owner saw no apparent need for an app change on Linux. Windows and macOS still need testing. |
-| `hd500x` | `SelectRecordRoute` | 1 | **Tracked pending.** The HD500X offline planner needs product-qualified evidence connecting USB endpoints, formats, timing, and callback behavior. Driver defaults alone leave the route unverified. |
 | `variax`, `workbench-hd`, `jtv` | `OpenPodPreset`, `EditPodPreset` | 6 | **Exempt.** These are POD-family file workflows. The guitar profiles have no cross-family codec or conversion contract. |
 | `podxt`, `hd500x` | `OpenGuitarPreset`, `OpenGuitarBank`, `SaveGuitarCopy`, `ApplyFamilyMath` | 8 | **Exempt.** Guitar files and original Variax coefficient identity belong to the guitar family. |
-| `variax`, `podxt`, `workbench-hd`, `jtv` | `InspectOfflineDeviceDescriptor`, `TransformOfflineRecord` | 8 | **Exempt.** The Windows descriptor and source-scoped offline record transformation are specific to HD500X. |
+| `variax`, `podxt`, `workbench-hd`, `jtv` | `InspectOfflineDeviceDescriptor` | 4 | **Exempt.** Windows descriptor inspection is specific to HD500X. |
 | `workbench-hd` | **Family row** | 1 | **Implemented.** `preset inspect` shares the desktop file preview (#524). |
 | `workbench-hd` | `OpenGuitarPreset` | 1 | **Implemented.** Load and edit a WB2P draft locally with `workbench-hd edit` (#525). |
 | `jtv` | **Family row**, `OpenGuitarPreset` | 2 | **Tracked pending.** The model-specific profile needs independent verification. |
 | `workbench-hd`, `jtv` | `OpenGuitarBank`, `SaveGuitarCopy`, `ApplyFamilyMath`, `InspectFirmware` | 8 | **Tracked pending.** Register each family's offline workflows as its bank, save, math and firmware operations become available to users. |
 | `workbench-hd`, `jtv` | `ReadInstalledUsbComponent`, `SwitchBank`, `EnumerateUsb`, `OpenMidi`, `SendControl`, `BindDriver` | 12 | **Tracked pending.** Each family needs verified model identity and an eligible native route or connection lifecycle for the operation before app and CLI integration. |
 
-The three cross-family entries cover 22 rows. Existing HD500X offline commands
-and PODxt Live offline record-route planning retain their implemented coverage.
+The current catalogue includes 33 exempt rows. Recorder operations were removed under #702.
 The later HD500X `SendControl` row also remains pending under #372. See
 [live edits](#live-edits) for its scope.

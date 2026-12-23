@@ -1,4 +1,4 @@
-use super::super::tests::{app, click_prompt, prompt_frame, recording_frame};
+use super::super::tests::{app, click_prompt, prompt_frame, workbench_frame};
 use super::*;
 use variax_workbench::bundle::BundleFile;
 
@@ -493,10 +493,10 @@ fn pickup_enable_keeps_one_on_and_front_follows_the_original() {
     let original = app.variax().document.as_ref().unwrap().as_bytes().to_vec();
 
     let click = |context: &egui::Context, app: &mut Workbench, slot: u32, kind: &'static str| {
-        recording_frame(context, app, vec![]);
+        workbench_frame(context, app, vec![]);
         let pos = app.variax().pickup_controls[&(slot, kind)].center();
         for pressed in [true, false] {
-            recording_frame(
+            workbench_frame(
                 context,
                 app,
                 vec![
@@ -556,7 +556,7 @@ fn pickup_enable_keeps_one_on_and_front_follows_the_original() {
         preset,
         PathBuf::from("both-off.vwm"),
     ));
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert_eq!(app.variax().document.as_ref().unwrap().as_bytes(), both_off);
     assert!(!enabled(&app, PICKUP1));
     assert!(!enabled(&app, PICKUP2));
@@ -592,7 +592,7 @@ fn auto_select_follows_pickup_models_and_is_remembered() {
     assert!(app.variax().auto_select_controls);
     assert!(app.variax().error.is_none());
     app.variax_mut().preferences_path = Some(path.clone());
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert!(app.variax().auto_select_checkbox.is_some());
 
     let before = app.variax().document.as_ref().unwrap().as_bytes().to_vec();
@@ -655,7 +655,7 @@ fn legacy_name_limit_keeps_a_saved_name_and_marks_it() {
             .limits_legacy_name()
     );
     assert!(variax_workbench::preset::legacy_text_issue(&stored, true).is_none());
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert!(app.variax().name_notice.is_empty());
 
     let original = app.variax().document.as_ref().unwrap().as_bytes().to_vec();
@@ -678,14 +678,14 @@ fn legacy_name_limit_keeps_a_saved_name_and_marks_it() {
         preset,
         PathBuf::from("kept.vwm"),
     ));
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert!(app.variax().name_notice.contains("Model: Kept as saved"));
     assert_eq!(app.variax().document.as_ref().unwrap().as_bytes(), bytes);
     assert!(!app.variax().document.as_ref().unwrap().is_dirty());
     assert!(!app.variax().document.as_ref().unwrap().can_undo());
 
     app.variax_mut().name_draft = Some("caf\u{e9}".into());
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert!(app.variax().name_notice.contains("Model: Not saved"));
     assert_eq!(
         app.variax().document.as_ref().unwrap().preset().name(),
@@ -1518,9 +1518,9 @@ fn clearing_an_invalid_text_draft_records_only_its_disposition() {
         .as_bytes()
         .to_vec();
     diagnostics::with_log(&capture.log, || {
-        recording_frame(&ctx, &mut app, vec![]);
+        workbench_frame(&ctx, &mut app, vec![]);
         ctx.memory_mut(|memory| memory.request_focus(id));
-        recording_frame(
+        workbench_frame(
             &ctx,
             &mut app,
             vec![
@@ -1536,8 +1536,8 @@ fn clearing_an_invalid_text_draft_records_only_its_disposition() {
         );
         assert_eq!(app.variax().name_draft.as_deref(), Some(private));
         ctx.memory_mut(|memory| memory.surrender_focus(id));
-        recording_frame(&ctx, &mut app, vec![]);
-        recording_frame(&ctx, &mut app, vec![]);
+        workbench_frame(&ctx, &mut app, vec![]);
+        workbench_frame(&ctx, &mut app, vec![]);
         assert!(app.variax().name_draft.is_none());
     });
     assert_eq!(

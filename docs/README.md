@@ -5,7 +5,7 @@
 Read the repository [README](../README.md). To connect a guitar or a PODxt,
 read [Device check](guides/device-check.md). See the [session log reference](session-log.md)
 for diagnostics. Command details are in the
-[CLI guide](reference/cli.md). Recording is [here](guides/recording.md).
+[CLI guide](reference/cli.md).
 
 ## If you change the code
 

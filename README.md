@@ -1,8 +1,8 @@
 # Variax Workbench
 
 Variax Workbench is an independent Rust app for editing Line 6 Variax guitars
-and POD processors. The goal is to bring preset editing, libraries, backups,
-recording, and device maintenance into one app that can work offline.
+and POD processors. The goal is to bring preset editing, libraries, backups
+and device maintenance into one app that can work offline.
 
 The first target is a Variax 600 connected by VDI to a PODxt Live on Linux.
 Offline alpha packages are available to build for Windows and macOS. A
@@ -18,11 +18,9 @@ Rig 1 is a Variax 600 connected by VDI to a PODxt Live on Linux.
 - [x] Discover and identify both devices on the Linux rig.
 - [x] Read current Variax settings and a complete current preset program
   through the PODxt Live. Settings and the full program are separate reads.
-- [ ] Record PODxt Live USB audio to WAV. The recorder currently accepts
-  synthetic audio and WAV files offline ([#98](https://github.com/guirossibrum/VariaxWorkbench/issues/98)).
 
 The hardware gates cover G1 discovery, G2 identity, G3 current settings,
-G4 audio capture, G5 full backup reads, G6 working-buffer writes and G7
+G5 full backup reads, G6 working-buffer writes and G7
 stored writes or restore. The [generated switch state](docs/switch-state.md)
 shows current gate and path availability. Route capabilities, consent and
 the [hardware gate notes](docs/hardware-gates.md) also apply.
@@ -209,15 +207,12 @@ Earlier captures from floating windows using test presets with device discovery 
   The editor offers preset Write to device, Sync and bank-name writes. The app
   offers an optional library backup. Stores do not require one.
   Those editor store paths are untested on hardware.
-- **Recording.** Try the recorder with synthetic audio or a WAV file and save
-  a take from the desktop or CLI. This workflow is offline only.
-  [Recording CLI](docs/cli-coverage.md#recording).
+- **Recording.** Connect your device to the operating system and record in your DAW. Workbench can be closed.
 
 ## Coming next
 
 - Restore a full Variax backup to the guitar.
 - Bring more live guitar and POD workflows into the editors.
-- Validate USB recording and playback on Linux.
 - Extend device and platform support.
 
 ## Known limitations

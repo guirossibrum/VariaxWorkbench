@@ -7,8 +7,6 @@ mod diagnostics;
 mod hd500x;
 mod podxt_ui;
 mod profile;
-mod recording;
-pub use recording::{RecordingAction, RecordingFormat};
 mod sink;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -91,7 +89,6 @@ pub enum Control {
     PodxtCommand,
     ShellCommand,
     SaveReplacement,
-    Recording,
     DeviceCheck,
     SharedWidget,
     VariaxEditor,
@@ -183,10 +180,6 @@ pub enum UiAction {
         decision: SaveReplacement,
     },
     Button,
-    Recording {
-        #[serde(flatten)]
-        action: RecordingAction,
-    },
     Hd500xEditor {
         input: WidgetInput,
         #[serde(flatten)]
@@ -405,7 +398,6 @@ pub enum ShellAction {
     ReadBassCurrent,
     ReadBassSlot,
     ReadBassAll,
-    OpenRecording,
     Help,
     EditorHelpMenu,
     EditorHelpTopic,

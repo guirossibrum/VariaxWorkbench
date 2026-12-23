@@ -86,10 +86,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 - The PODxt file browser and CLI can create folders, rename without replacement, and request confirmed system Trash for selected items; fake Trash checks cover ordered multi-selection and per-folder decisions without deleting user files ([#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573)).
 - Offline software capture supports packed and 32-bit-container S24 at exactly 78125/2 Hz, with exact tuple matching; inactive ALSA buffer admission requires packet-size evidence. Synthetic lifecycle and boundary tests apply; no native audio route is opened ([#610](https://github.com/guirossibrum/VariaxWorkbench/issues/610)).
-- Audio capture platform contracts (#98): fake-only macOS direct-USB models multiple isochronous packets per transfer, empty packets, refused submissions and completion-gated cancellation/release. Fake Windows WASAPI maps runtime mix formats, writes silent frames, retains timestamp-uncertain samples and ignores a first-buffer discontinuity. Neither module calls native APIs or opens devices; all physical route, format and timing evidence remains unverified.
 
 - The PODxt file browser and CLI can create folders, rename a selected local item without replacement, and request confirmed system Trash for a selected item; fake Trash checks cover the adapter without deleting user files ([#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573)).
-- Linux PODxt capture readiness: installed 7.3.6-11 module files retain the recorded POD rate and PCM capability bytes, while the current common module adds a packet-size-dependent buffer minimum. A G4 owner authorization form is prepared; the current source, loaded route, native negotiation and hardware signals remain unverified ([#118](https://github.com/guirossibrum/VariaxWorkbench/issues/118)).
 - Offline PODxt editor and CLI controls show source-initialized values for missing models and parameters, without modifying the source file. Synthetic file, GUI and CLI coverage applies; other original read-time mutations and model companions remain pending ([#572](https://github.com/guirossibrum/VariaxWorkbench/issues/572)).
 - Opening a single offline PODxt Live tone initializes the 83 registered controls in memory without marking it dirty; later save serializes them. Synthetic Java, GUI, file and CLI tests cover this slice; other post-router layouts and bundles remain pending ([#572](https://github.com/guirossibrum/VariaxWorkbench/issues/572)).
 - The PODxt file browser and CLI list tone files by name or extension, with offline synthetic ordering checks ([#573](https://github.com/guirossibrum/VariaxWorkbench/issues/573)).
@@ -220,7 +218,6 @@ met its own fivefold target.
 | [VWB banks](guides/bank-editor.md#distinct-bank-and-collection-coverage) | 264 → 4,390 |
 | [L6C collections](guides/bank-editor.md#distinct-bank-and-collection-coverage) | 23 → 4,250 |
 | [Checked Variax library transport](reference/variax-shared-procedures.md#offline-checked-library-sweep-33) | 17 → 160 |
-| [Injected recording streams](guides/recording.md#synthetic-stream-expansion-33) | 14 → 104 |
 | [In-memory Variax main-code receiver](research/receiver-simulation.md#main-code-receiver-fault-expansion-33) | 236 → 1,793 |
 | [Individual PODxt Live saved-tone CLI edits](reference/editor-file-transitions.md#saved-podxt-live-tone-edit-matrix-33) | 8 → 54 |
 
@@ -498,12 +495,9 @@ Connections and startup:
 
 Other:
 
+- Workbench recording was removed under the [owner decision for #702](https://github.com/guirossibrum/VariaxWorkbench/issues/702). Record in your DAW using the operating system’s device support.
+
 - HD500X has file and static evidence.
-- Recording: synthetic audio and WAV files only. A sealed offline source plan
-  and prepare boundary exercises bounded file and fake PCM through the shared
-  capture session, including checked source tuples, stop and error handling
-  ([#98](https://github.com/guirossibrum/VariaxWorkbench/issues/98)). No USB
-  audio stream has been opened.
 
 ## Documentation
 
@@ -525,7 +519,7 @@ the native routes.
 
 ## Gates and switches
 
-Gates G1–G7 are open; there is no G8 constant. Firmware install and reset
+Gates G1–G3 and G5–G7 are open; there is no G8 constant. Firmware install and reset
 stay out of scope. Every path still goes through its gate and its own
 compile-time switch, with no environment or command-line override. The
 [switch state](switch-state.md) page is generated from the code and a test

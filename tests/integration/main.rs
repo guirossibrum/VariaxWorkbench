@@ -7,7 +7,6 @@ mod vwm_mutations;
 #[path = "../../src/cli/mod.rs"]
 mod cli;
 
-mod audio_inventory;
 mod bank_document;
 mod cli_broken_pipe;
 mod cli_device_platform;
@@ -29,7 +28,6 @@ mod podxt_edit_buffer_parity;
 mod podxt_file_compatibility;
 mod podxt_offline_cli;
 mod randomized_math_profiles;
-mod recording_cli;
 mod scripts_index;
 mod session_log_isolation;
 mod status_ledger_merge;

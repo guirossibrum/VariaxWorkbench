@@ -1,7 +1,6 @@
 use variax_workbench::cli_output::CommandError;
 use variax_workbench::{output, outputln};
 pub(super) mod controls;
-mod record_transform;
 
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
@@ -55,9 +54,6 @@ pub(super) fn run(command: W, args: &[OsString]) -> Result<(), CommandError> {
     }
 
     match (command, args) {
-        (W::HdTransformRecord, [input, output @ ..]) if output.len() <= 1 => Ok(
-            record_transform::run(Path::new(input), output.first().map(Path::new))?,
-        ),
         (W::HdInspect, [input]) => Ok(inspect(Path::new(input))?),
         (W::HdControls, [input, slot]) => {
             let slot = slot_arg(slot)?;

@@ -105,32 +105,6 @@ pub const MAC_PERSONALITIES: &[MacPersonality] = &[
     },
 ];
 
-/// Registry defaults in `l6PODHD5SE.inf`. `EngineFormatLock` 0 means the
-/// sample rate and word size are defaults. They were not negotiated and no
-/// stream was opened.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AudioDefaults {
-    pub default_word_size: u32,
-    pub default_sample_rate: u32,
-    pub engine_format_lock: u32,
-    pub asio_perf_buffer_size: u32,
-    pub asio_word_size: u32,
-    pub asio_name: &'static str,
-    pub stream_opened: bool,
-    pub format_negotiated: bool,
-}
-
-pub const AUDIO_DEFAULTS: AudioDefaults = AudioDefaults {
-    default_word_size: 24,
-    default_sample_rate: 48_000,
-    engine_format_lock: 0,
-    asio_perf_buffer_size: 512,
-    asio_word_size: 24,
-    asio_name: "ASIO POD HD500X",
-    stream_opened: false,
-    format_negotiated: false,
-};
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StaticText {
     pub archive_id: &'static str,
@@ -460,7 +434,6 @@ pub struct Record {
     pub mac_vendor_id: u32,
     pub mac_product_id: u32,
     pub mac_personalities: &'static [MacPersonality],
-    pub audio: AudioDefaults,
     pub windows_inf: StaticText,
     pub mac_plist: StaticText,
     pub flash: CatalogProbe,
@@ -493,7 +466,6 @@ const RECORD: Record = Record {
     mac_vendor_id: MAC_VENDOR_ID,
     mac_product_id: MAC_PRODUCT_ID,
     mac_personalities: MAC_PERSONALITIES,
-    audio: AUDIO_DEFAULTS,
     windows_inf: WINDOWS_INF,
     mac_plist: MAC_PLIST,
     flash: FLASH,
@@ -594,11 +566,6 @@ mod tests {
         assert!(record.mac_personalities[2].configuration.is_none());
         assert!(record.mac_personalities[2].interface_number.is_none());
         assert!(record.mac_personalities[3].interface_number.is_none());
-        assert!(!record.audio.stream_opened);
-        assert!(!record.audio.format_negotiated);
-        assert_eq!(record.audio.engine_format_lock, 0);
-        assert_eq!(record.audio.default_sample_rate, 48_000);
-        assert_eq!(record.audio.default_word_size, 24);
     }
 
     #[test]

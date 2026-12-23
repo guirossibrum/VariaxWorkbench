@@ -293,7 +293,7 @@ For commands with `--json`, also check the envelope below.
 This contract applies to commands that advertise `--json` in help. A
 non-streaming command emits one JSON object on stdout. Follow, tuner and editor downloads
 emit JSON Lines, with one object per line and no surrounding array. Explicit help prints help text. Standalone report
-files, session logs and `hd500x transform-record` have their own formats.
+files and session logs have their own formats.
 
 | Field | Type | Meaning |
 | --- | --- | --- |

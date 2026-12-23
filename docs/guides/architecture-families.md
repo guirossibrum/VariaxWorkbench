@@ -230,19 +230,17 @@ for **Open file**, per-family **New offline tab**, and **Detect devices**.
 The existing startup option continues to supply the example to current tests.
 
 The top bar lists tabs and offers **Open file**, **New offline tab**,
-**Detect devices**, **Device check**, **Test recording** and **Help**.
+**Detect devices**, **Device check** and **Help**.
 Existing editor commands and shortcuts delegate to the selected tab when
 applicable. Use the tab ID as the egui ID scope so multiple editors of one
-family keep their widget state independent. Device check and Test recording
-are shared tools, each with its own state and existing consent or quit flow.
+family keep their widget state independent. Device check is a shared tool with its own state and consent flow.
 Help can include family contributions through the registry. The footer
 shows selected-tab status alongside app version and build.
 
 The shell sequences tab closes and application quit. A family reports its
 own staged edits, applied dirty state and running operations, supplies its
 existing save/discard/keep-editing prompts and resolves them. Cancel or a
-failed save keeps the work and stops the close. Quit checks all tabs and
-shared tools, including an unsaved recording. Copy saves use the existing
+failed save keeps the work and stops the close. Quit checks all tabs and shared tools. Copy saves use the existing
 atomic non-overwriting writer.
 
 ## Detection and hot-plug

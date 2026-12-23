@@ -2293,7 +2293,6 @@ const GATE_GROUPS: &[(&str, &[Gate])] = &[
             Gate::DeviceCheckCurrentSettingsRead,
         ],
     ),
-    ("G4", &[Gate::AudioCapture]),
     ("G5", &[Gate::FullBackupRead, Gate::DeviceCheckBackup]),
     (
         "G6",
@@ -2489,11 +2488,10 @@ mod tests {
 
     #[test]
     fn gate_summary_tracks_closed_and_partly_open_groups() {
-        let summary =
-            gate_summary(|gate| matches!(gate, Gate::AudioCapture | Gate::DeviceCheckBackup));
+        let summary = gate_summary(|gate| matches!(gate, Gate::DeviceCheckBackup));
         assert_eq!(
             summary,
-            "G1 open · G2 open · G3 open · G4 locked · G5 partly open · G6 open · G7 open"
+            "G1 open · G2 open · G3 open · G5 partly open · G6 open · G7 open"
         );
     }
 

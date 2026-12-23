@@ -50,12 +50,7 @@ are reported. At this milestone, the PODxt Live parameter units and ranges were 
 unknown. The current editor edits its implemented controls offline.
 The historical 265-control and 184-row counts are superseded by
 `src/rig/capability.rs`.
-PODxt Live record-route
-selection is the offline planner in [POD USB audio](../reference/pod-usb-audio.md): one
-documented Record Send 1-2 mode and a synthetic buffer, with capture still
-locked. Offline test recording is the recorder in [recording files](../guides/recording.md)
-and does not open that capture path. Maintenance
-beyond offline inspection stays on #30.
+Maintenance beyond offline inspection stays on #30. The historical [POD USB audio evidence](../reference/pod-usb-audio.md) describes device routing.
 
 The GUI also has a separate offline HD Edit library for statically associated
 H5EP/H5ES/H5EB files, including child extraction and 265 selected source-joined

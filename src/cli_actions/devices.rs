@@ -47,10 +47,9 @@ pub(super) fn capability_coverage(profile: ProductProfile, op: Operation) -> Cov
             PodxtLive | PodHd500x,
             OpenGuitarPreset | OpenGuitarBank | SaveGuitarCopy | ApplyFamilyMath,
         ) => Some("Guitar files and coefficient math belong to guitar profiles."),
-        (
-            Variax600 | PodxtLive | WorkbenchHd | Jtv69,
-            InspectOfflineDeviceDescriptor | TransformOfflineRecord,
-        ) => Some("The offline descriptor and record transform are specific to HD500X."),
+        (Variax600 | PodxtLive | WorkbenchHd | Jtv69, InspectOfflineDeviceDescriptor) => {
+            Some("Offline descriptor inspection is specific to HD500X.")
+        }
         _ => None,
     };
     if let Some(reason) = exemption {
@@ -83,16 +82,8 @@ pub(super) fn capability_coverage(profile: ProductProfile, op: Operation) -> Cov
         }
         SaveGuitarCopy if profile == ProductProfile::Variax600 => return workbench(W::VariaxEdit),
         ApplyFamilyMath if profile == ProductProfile::Variax600 => return workbench(W::Session),
-        TransformOfflineRecord if profile == ProductProfile::PodHd500x => {
-            return workbench(W::HdTransformRecord);
-        }
-        OpenGuitarPreset
-        | OpenPodPreset
-        | OpenGuitarBank
-        | SaveGuitarCopy
-        | EditPodPreset
-        | ApplyFamilyMath
-        | TransformOfflineRecord => Split::OfflineFile,
+        OpenGuitarPreset | OpenPodPreset | OpenGuitarBank | SaveGuitarCopy | EditPodPreset
+        | ApplyFamilyMath => Split::OfflineFile,
         InspectFirmware
             if matches!(
                 profile,
@@ -104,12 +95,7 @@ pub(super) fn capability_coverage(profile: ProductProfile, op: Operation) -> Cov
         InspectOfflineDeviceDescriptor if profile == ProductProfile::PodHd500x => {
             return workbench(W::HdDescriptor);
         }
-        SelectRecordRoute if profile == ProductProfile::PodxtLive => {
-            return workbench(W::RecordingSession);
-        }
-        InspectFirmware | InspectOfflineDeviceDescriptor | SelectRecordRoute => {
-            Split::CatalogueOnly
-        }
+        InspectFirmware | InspectOfflineDeviceDescriptor => Split::CatalogueOnly,
         ReadInstalledUsbComponent if profile == ProductProfile::Variax600 => {
             return Coverage::CatalogueOnly(
                 "The bridged guitar has no separate USB firmware component.",
@@ -144,8 +130,7 @@ pub(super) fn capability_coverage(profile: ProductProfile, op: Operation) -> Cov
             return workbench(W::DeviceSelectVariax);
         }
         SwitchBank => Split::Recall,
-        StartAudioCapture | StopAudioCapture | OpenAudioStream | FlashFirmware | ResetDevice
-        | InstallModule => Split::CatalogueOnly,
+        FlashFirmware | ResetDevice | InstallModule => Split::CatalogueOnly,
     };
     match rig::declared_capability(profile, op).state {
         CapabilityState::Unsupported | CapabilityState::Unverified => {

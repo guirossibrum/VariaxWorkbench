@@ -962,7 +962,6 @@ const SHELL_COMMANDS: &[&str] = &[
     "New offline tab",
     "Detect devices",
     "Device check…",
-    "Test recording…",
     "Help",
     "New Variax file",
     "Tools",

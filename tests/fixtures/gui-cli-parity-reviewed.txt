@@ -32,7 +32,7 @@ src/app/shell/mod.rs Workbench::close_read_dialog button_input*2
 src/app/shell/mod.rs Workbench::open_commands clicked*2 menu_button
 src/app/shell/mod.rs Workbench::render button clicked open(&mut)
 src/app/shell/mod.rs Workbench::tab_strip Button::selectable clicked*3
-src/app/shell/mod.rs Workbench::tool_commands clicked*3
+src/app/shell/mod.rs Workbench::tool_commands clicked
 src/app/shell/mod.rs Workbench::tools_menu clicked menu_button
 src/app/shell/mod.rs Workbench::usb_details clicked collapsing
 src/app/shell/mod.rs command_button Button::new
@@ -228,10 +228,6 @@ src/families/variax/editor/twelve_string.rs VariaxEditor::twelve_string_knob Dra
 src/families/variax/editor/twelve_string.rs VariaxEditor::twelve_string_panel Button::new button_input
 src/families/workbench_hd/editor/mod.rs WorkbenchHdTab::actions button_input clicked*2
 src/families/workbench_hd/editor/mod.rs WorkbenchHdTab::show_device_info button_input*2
-src/tools/recording/panel.rs Workbench::record_button button clicked
-src/tools/recording/panel.rs Workbench::record_choice clicked selectable_label
-src/tools/recording/panel.rs Workbench::recording_quit_dialog Button::new button*2 clicked*3
-src/tools/recording/panel.rs Workbench::recording_window open(&mut)
 src/families/workbench_hd/editor/dialogs.rs show button_input*10 selectable_label*2 text_edit_singleline
 src/families/workbench_hd/editor/dialogs.rs strings button_input*5
 src/families/workbench_hd/editor/layout.rs inspector button_input

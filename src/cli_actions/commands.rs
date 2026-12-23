@@ -11,7 +11,6 @@ pub enum Section {
     Variax,
     Hd500x,
     WorkbenchHd,
-    Recording,
     LegacyFiles,
     LegacyAnalysis,
     LegacyRetired,
@@ -177,8 +176,6 @@ command_specs! { WorkbenchCommand {
     LogList => ["diagnostics", "logs"], "[--data-dir DIR]", "List existing session logs for explicit selection", Diagnostics;
     ExportSessionLog => ["diagnostics", "export-log"], "(--log FILE --output FILE | [--log FILE] --cancel)", "Copy a selected session log to a new file or cancel the destination", Diagnostics;
     LogDefaultLevel => ["diagnostics", "log-default-level"], "", "Print this build's default session log level", Diagnostics;
-    RecordingSession => ["recording", "session"], "", "Run the offline recorder and inspect recording plans through stdin", Recording;
-    HdTransformRecord => ["hd500x", "transform-record"], "INPUT.json [NEW_OUTPUT.json] | --cancel", "Run the offline policy-1 record transform on initialized bytes", Hd500x;
     WorkbenchHdEdit => ["workbench-hd", "edit"], "FILE [--slot BANK SLOT | --select-all | --copy | --paste | --set GROUP INDEX uint|float VALUE | --undo | --redo | --revert-to-original]... [--list | --save-as OUTPUT [--replace]]", "Edit Workbench HD drafts and optionally save them (preset replacement requires --replace)", WorkbenchHd;
     HdInspect => ["hd500x", "inspect"], "FILE", "Inspect an offline HD Edit preset, setlist or bundle", Hd500x;
     HdControls => ["hd500x", "controls"], "FILE SLOT", "List the selected preset slot's offline controls", Hd500x;
@@ -199,8 +196,6 @@ command_specs! { LegacyCommand {
     ReplacePreset => ["replace-preset"], "BANK PRESET NEW_BANK BANK_INDEX PRESET_INDEX --confirm", "", LegacyFiles;
     RenderPreset => ["render-preset"], "INPUT.vwm MODELS.tsv NEW.packed [muted]", "", LegacyFiles;
     MathProfile => ["math-profile"], "", "", LegacyAnalysis;
-    AudioCapabilities => ["audio-capabilities"], "", "", LegacyAnalysis;
-    AudioRouteDeclarations => ["audio-route-declarations"], "", "", LegacyAnalysis;
     Preview => ["preview"], "", "", LegacyAnalysis;
     Decode => ["decode"], "", "", LegacyAnalysis;
     ReadCurrent => ["read-current"], "--help", "Show replacements for the retired top-level command", LegacyRetired;

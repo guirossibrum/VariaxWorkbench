@@ -5,7 +5,6 @@ mod hd500x;
 mod legacy;
 mod podxt;
 mod preset;
-mod recording;
 mod session;
 mod shell;
 mod variax;
@@ -111,7 +110,6 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
                 W::VariaxEdit => variax::print_help()?,
                 W::PodxtEdit => podxt::print_help()?,
                 W::WorkbenchHdEdit => workbench_hd::print_help()?,
-                W::RecordingSession => recording::print_help()?,
                 _ if spec.section == Section::Hd500x => hd500x::print_help()?,
                 W::DeviceVariaxWrite
                 | W::DeviceVariaxReadUnmodified
@@ -276,8 +274,7 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
                 _,
             ) => diagnostics::run(command, values),
             (
-                W::HdTransformRecord
-                | W::HdInspect
+                W::HdInspect
                 | W::HdControls
                 | W::HdExtract
                 | W::HdSaveCopy
@@ -301,7 +298,6 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
                 | W::PodxtPacks,
                 _,
             ) => shell::run(command, values),
-            (W::RecordingSession, _) => recording::run(values),
             (W::Wb2Quit, _) => workbench_hd::quit(values),
             (W::Wb2Factory, _) => workbench_hd::factory(values),
             (W::Wb2Backup, []) => workbench_hd::backup(),
@@ -349,7 +345,6 @@ pub(super) fn run(command: Option<Command>, args: Vec<OsString>) -> Result<(), C
                 Section::Hd500x => hd500x::print_help()?,
                 Section::WorkbenchHd => workbench_hd::print_help()?,
                 Section::Podxt => podxt::print_help()?,
-                Section::Recording => recording::print_help()?,
                 Section::Device => {
                     outputln!("\nRun 'variax-workbench device capabilities' to list family IDs.")?
                 }

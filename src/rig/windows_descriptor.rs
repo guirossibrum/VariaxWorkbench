@@ -1074,19 +1074,10 @@ mod tests {
             })
         );
         let hd = Session::extension(ProductProfile::PodHd500x).unwrap();
-        assert!(matches!(
-            hd.select_record_route(crate::pod_audio::RecordRoute::SendProcessedGuitar, 66, 1),
-            Err(Rejection::Unverified {
-                profile: ProductProfile::PodHd500x,
-                operation: Operation::SelectRecordRoute
-            })
-        ));
         assert_eq!(
-            hd.reject_extension_physical(Operation::OpenAudioStream, None, || panic!(
-                "must stay locked"
-            )),
+            hd.reject_extension_physical(Operation::OpenMidi, None, || panic!("must stay locked")),
             Err(Rejection::Locked {
-                operation: Operation::OpenAudioStream
+                operation: Operation::OpenMidi
             })
         );
     }
@@ -1471,9 +1462,9 @@ mod tests {
         };
         assert_eq!(report.route_status(), RouteStatus::UnverifiedAndLocked);
         assert_eq!(
-            hd.reject_extension_physical(Operation::OpenAudioStream, None, || panic!("locked")),
+            hd.reject_extension_physical(Operation::OpenMidi, None, || panic!("locked")),
             Err(Rejection::Locked {
-                operation: Operation::OpenAudioStream
+                operation: Operation::OpenMidi
             })
         );
         assert_eq!(
@@ -1501,11 +1492,8 @@ mod tests {
             })
         );
         assert_eq!(
-            crate::rig::capability::capability(
-                ProductProfile::PodHd500x,
-                Operation::OpenAudioStream
-            )
-            .state,
+            crate::rig::capability::capability(ProductProfile::PodHd500x, Operation::OpenMidi)
+                .state,
             CapabilityState::Locked
         );
     }

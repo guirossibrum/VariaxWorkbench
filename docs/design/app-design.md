@@ -165,7 +165,7 @@ may accompany it. Colour is not the only signal.
 The top bar is the product mark, the name Variax Workbench, and the commands
 that apply to the whole window:
 
-`Open file…` · `New offline tab` · `Detect devices` · `Save copy…` · `Device check…` · `Test recording…` · `Help`
+`Open file…` · `New offline tab` · `Detect devices` · `Save copy…` · `Device check…` · `Help`
 
 `New offline tab` is one menu: `Variax (example banks)`, `PODxt Live`,
 `POD HD500X`. The start page does not repeat those labels as a second row of

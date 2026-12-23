@@ -145,7 +145,6 @@ impl Workbench {
             screenshot: None,
             window_preferences: None,
             frame_count: 0,
-            recording_open: false,
             device_check_open: false,
             device_check_notice: String::new(),
             backup_choice: None,
@@ -179,13 +178,11 @@ impl Workbench {
             device_check_before_stage: None,
             device_check_focus: None,
             last_stage_yes_click: None,
-            recorder: recording::Panel::new(),
             #[cfg(test)]
             pending_buttons: HashMap::new(),
             #[cfg(test)]
-            recording_buttons: HashMap::new(),
+            tools_menu_buttons: HashMap::new(),
             #[cfg(test)]
-            recording_visible: String::new(),
             #[cfg(test)]
             device_check_buttons: HashMap::new(),
             #[cfg(test)]
@@ -217,7 +214,6 @@ impl Workbench {
             waiting_for_hardware: false,
             closing_tab: None,
             close_discards: Vec::new(),
-            recording_close_pending: false,
             wb2_factory_names: None,
             wb2_quit_files: None,
             #[cfg(test)]
@@ -460,16 +456,6 @@ impl Workbench {
                 };
                 operation.device_check(DeviceCheckIntent::SaveReport { restart }, outcome);
             }
-            PickerAction::LoadRecording { operation } => self.load_recording_from(path, operation),
-            PickerAction::SaveRecording {
-                aiff,
-                quit,
-                operation,
-            } => {
-                if self.save_recording_to(path, aiff, quit, operation) && quit {
-                    self.continue_recording_close(ctx);
-                }
-            }
             PickerAction::Tab {
                 id,
                 complete,
@@ -627,8 +613,6 @@ impl Workbench {
             Some(CloseRequest::ConfirmWb2Quit { .. } | CloseRequest::Wb2QuitResults { .. })
         ) {
             self.wb2_quit_dialog(ctx);
-        } else if self.recording_close_pending {
-            self.recording_quit_dialog(ctx);
         } else if let Some(id) = self.closing_tab {
             let summaries = self.close_summaries();
             let mut discards = std::mem::take(&mut self.close_discards);
@@ -768,7 +752,6 @@ impl Workbench {
         self.quit_release_warning_until = None;
         self.closing_tab = None;
         self.close_request = None;
-        self.recording_close_pending = false;
         self.waiting_for_hardware = false;
     }
 
@@ -889,8 +872,6 @@ impl Workbench {
             self.closing_tab = Some(id);
         } else if let Some(CloseRequest::Tab(id)) = self.close_request {
             self.begin_close_release(Some(id), ctx);
-        } else if self.recorder.has_unsaved_take() {
-            self.recording_close_pending = true;
         } else {
             self.begin_close_release(None, ctx);
         }
@@ -1280,11 +1261,6 @@ impl Workbench {
         self.close_invocation
             .as_ref()
             .map(|invocation| &invocation.operation)
-    }
-
-    pub(super) fn continue_recording_close(&mut self, ctx: &egui::Context) {
-        self.recording_close_pending = false;
-        self.advance_close(ctx);
     }
 
     pub(super) fn render(&mut self, ctx: &egui::Context) {
@@ -1764,7 +1740,6 @@ impl Workbench {
         self.editor_chrome_dialogs(ctx);
         self.show_session_log_panel(ctx);
         self.pending_dialog(ctx);
-        self.recording_window(ctx);
         self.device_check_window(ctx);
         self.detect_dialog(ctx);
         self.connection_window(ctx);
@@ -1913,7 +1888,7 @@ impl Workbench {
             }
         });
         #[cfg(test)]
-        self.recording_buttons
+        self.tools_menu_buttons
             .insert("tools-menu", tools.response.rect);
         if tools.response.clicked() {
             self.shell_button(ShellAction::ToolsMenu, "", Disposition::Accepted);
@@ -1929,15 +1904,7 @@ impl Workbench {
             self.shell_button(ShellAction::OpenDeviceCheck, "", Disposition::Applied);
             self.device_check_open = true;
         }
-        let response = toolbar_command(ui, "Test recording…", true);
-        #[cfg(test)]
-        self.recording_buttons
-            .insert("open-recording", response.rect);
-        if response.clicked() {
-            self.shell_button(ShellAction::OpenRecording, "", Disposition::Applied);
-            self.recording_open = true;
-        }
-        device_check || response.clicked()
+        device_check
     }
 
     fn open_commands(&mut self, ui: &mut egui::Ui, start_panel: bool) {

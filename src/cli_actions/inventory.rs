@@ -10,8 +10,8 @@ use crate::{
         Hd500xEdit, Hd500xField, Hd500xFileCommand, Hd500xIntent, Hd500xParameter,
         HelpLink as VariaxHelpLink, Inspector as VariaxInspector,
         NumericGesture as VariaxNumericGesture, PodxtAction, PodxtDropDirection, PodxtEditScope,
-        PodxtFileControl, PodxtSelection, PodxtStageBlock, RecordingAction, RecordingFormat,
-        SharedWidget, ShellAction, TextField as VariaxTextField, Transfer as VariaxTransfer,
+        PodxtFileControl, PodxtSelection, PodxtStageBlock, SharedWidget, ShellAction,
+        TextField as VariaxTextField, Transfer as VariaxTransfer,
         TransferBuffer as VariaxTransferBuffer, UiAction, WorkbenchHdIntent,
     },
 };
@@ -141,7 +141,6 @@ gui_inventory! {
       SHELL_LOG_WRAPPER => [
         ShellCommand,
       ];
-      workbench(W::RecordingSession) => [Recording,];
       workbench(W::DeviceCheck) => [
         DeviceCheck,
       ];
@@ -158,7 +157,6 @@ gui_inventory! {
       SHELL_LOG_WRAPPER => [
         ShellCommand,
       ];
-      workbench(W::RecordingSession) => [Recording,];
       workbench(W::Session) => [
         ShellCloseTab,
       ];
@@ -220,7 +218,6 @@ gui_inventory! {
         OfflineMenu,
         ToolsMenu,
       ];
-      workbench(W::RecordingSession) => [OpenRecording,];
       workbench(W::DiagnosticsStatus) => [
         Diagnostics,
       ];
@@ -1066,30 +1063,6 @@ gui_inventory! {
       ];
       workbench(W::VariaxTunings) => [
         TuningPresets,
-      ];
-    }
-    RecordingAction {
-      workbench(W::RecordingSession) => [
-        SelectRoute,
-        SelectClock,
-        SelectInput,
-        InspectPodxt,
-        CheckExternal,
-        LoadWav,
-        Start,
-        Feed,
-        Stop,
-        Cancel,
-        Save,
-        Close,
-        QuitKeep,
-        QuitDiscard,
-      ];
-    }
-    RecordingFormat {
-      workbench(W::RecordingSession) => [
-        Wav,
-        Aiff,
       ];
     }
 }

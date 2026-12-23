@@ -1,4 +1,4 @@
-use super::super::tests::{click_prompt as click_prompt_once, prompt_frame, recording_frame};
+use super::super::tests::{click_prompt as click_prompt_once, prompt_frame, workbench_frame};
 use super::*;
 use variax_workbench::hd_editor::{
     PendingHdType8Choice, PendingHdType10Choice, PendingHdType11Choice, PendingHdType12Choice,
@@ -3354,7 +3354,7 @@ fn exercise_hd_editor_explicit_replacement_lifecycle(
         app.hd_mut().hd_reverb_default_target = target;
     }
     app.select_test_editor::<HdEditor>();
-    recording_frame(&context, &mut app, vec![]);
+    workbench_frame(&context, &mut app, vec![]);
     assert_eq!(
         app.hd().hd_library.file(index).unwrap().as_bytes(),
         original
