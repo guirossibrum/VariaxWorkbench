@@ -382,7 +382,9 @@ impl Dispatch {
 
     pub(super) fn defer_timed_identity(&self) -> bool {
         let state = self.state.lock().expect("Variax companion");
-        state.monitor_active
+        // Once Follow withdraws proof, the monitor cannot reverify the
+        // guitar on its own. Let the due check queue and end passive input.
+        (state.monitor_active && state.waiting_for_identity.is_none())
             || state.sweep_pending()
             || state
                 .active
@@ -1264,6 +1266,51 @@ mod tests {
         assert!(!companion.direct_fallback_safe(&guitar));
         companion.observe_presence(Notice::Disconnected);
         assert!(!companion.direct_fallback_safe(&guitar));
+    }
+
+    #[test]
+    fn identity_recovery_can_queue_while_the_passive_monitor_is_reading() {
+        let companion = Dispatch::default();
+        let guitar = DeviceKey {
+            attachment: AttachmentKey {
+                path: "fake-port".into(),
+                address: Some(10),
+                generation: 1,
+                standalone_variax: false,
+                routes: line6_devices::attachment_key::AttachmentRoutes::LINUX_PODXT,
+                registry_id: None,
+            },
+            family_id: "variax",
+            linked_generation: Some(2),
+        };
+        companion.register(Some(guitar.clone()));
+        {
+            let mut state = companion.state.lock().unwrap();
+            state.parent = Some(guitar.attachment.clone());
+            state.monitor_active = true;
+        }
+        assert!(companion.defer_timed_identity());
+        companion.withhold_guitar_verification();
+        assert!(!companion.defer_timed_identity());
+        assert!(
+            companion
+                .submit(
+                    &guitar.attachment,
+                    None,
+                    Operation::TimedCheck(TimedCheckPurpose::VariaxIdentity),
+                    Arc::default(),
+                    None,
+                    |_, _, _| Completed {
+                        result: (),
+                        cleanup_failed: false,
+                        retired_diagnostic: false,
+                    },
+                )
+                .unwrap()
+                .is_some()
+        );
+        // A queued operation is the signal for the passive read to release.
+        assert_eq!(companion.state.lock().unwrap().queue.len(), 1);
     }
 
     #[test]

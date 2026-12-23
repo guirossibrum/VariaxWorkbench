@@ -56,11 +56,15 @@ pub struct RouteCaps {
     pub kernel_driver_recovery: bool,
     /// Delay before a second request in discovery flows that allow a silence retry.
     pub variax_identity_silence: Option<Duration>,
+    /// Delay before resending a silent Follow setup identity on the same open link.
+    pub variax_follow_identity_silence: Option<Duration>,
     /// Whether startup and checked CLI discovery use the orphan-tail resend.
     pub podxt_identity_orphan_resend: bool,
 }
 
 impl RouteCaps {
+    const MAC_VARIAX_IDENTITY_RETRY_DELAY: Duration = Duration::from_secs(2);
+
     const UNSUPPORTED: Self = Self {
         working_buffer_read: false,
         library_sync: None,
@@ -72,6 +76,7 @@ impl RouteCaps {
         podxt_read_visible_after_close: false,
         kernel_driver_recovery: false,
         variax_identity_silence: None,
+        variax_follow_identity_silence: None,
         podxt_identity_orphan_resend: false,
     };
 }
@@ -85,6 +90,7 @@ impl RouteClass {
                 variax_library_refresh: Some(LibraryRefreshMode::VerifiedAttachment),
                 variax_follow: VariaxFollowMode::Open,
                 kernel_driver_recovery: true,
+                variax_follow_identity_silence: Some(Duration::ZERO),
                 ..RouteCaps::UNSUPPORTED
             },
             Self::MacVariaxViaPodxtUsb => RouteCaps {
@@ -92,7 +98,8 @@ impl RouteClass {
                 library_sync: Some(LibrarySyncMode::Held),
                 variax_library_refresh: Some(LibraryRefreshMode::VerifiedRegistryGeneration),
                 variax_follow: VariaxFollowMode::CompanionOnly,
-                variax_identity_silence: Some(Duration::from_secs(2)),
+                variax_identity_silence: Some(RouteCaps::MAC_VARIAX_IDENTITY_RETRY_DELAY),
+                variax_follow_identity_silence: Some(RouteCaps::MAC_VARIAX_IDENTITY_RETRY_DELAY),
                 ..RouteCaps::UNSUPPORTED
             },
             Self::LinuxPodxtRawMidi => RouteCaps {
@@ -186,6 +193,7 @@ mod tests {
         assert_eq!(linux.variax_follow, VariaxFollowMode::Open);
         assert!(linux.kernel_driver_recovery);
         assert_eq!(linux.variax_identity_silence, None);
+        assert_eq!(linux.variax_follow_identity_silence, Some(Duration::ZERO));
 
         assert_eq!(macos.library_sync, Some(LibrarySyncMode::Held));
         assert_eq!(
@@ -195,6 +203,10 @@ mod tests {
         assert_eq!(macos.variax_follow, VariaxFollowMode::CompanionOnly);
         assert!(!macos.kernel_driver_recovery);
         assert_eq!(macos.variax_identity_silence, Some(Duration::from_secs(2)));
+        assert_eq!(
+            macos.variax_follow_identity_silence,
+            Some(Duration::from_secs(2))
+        );
     }
 
     #[test]

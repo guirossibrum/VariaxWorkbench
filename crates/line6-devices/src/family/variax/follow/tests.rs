@@ -160,13 +160,18 @@ fn assert_follow_transcript(route: crate::session::RouteClass) {
 }
 
 #[test]
-fn mac_follow_retries_a_silent_fresh_claim_on_the_same_link() {
+fn follow_retries_a_silent_fresh_claim_on_the_same_link() {
     use crate::session::RouteClass;
 
-    for (route, retry) in [
-        (RouteClass::MacVariaxViaPodxtUsb, true),
-        (RouteClass::LinuxVariaxViaPodxtUsb, false),
+    for (route, delay) in [
+        (
+            RouteClass::MacVariaxViaPodxtUsb,
+            Some(Duration::from_secs(2)),
+        ),
+        (RouteClass::LinuxVariaxViaPodxtUsb, Some(Duration::ZERO)),
+        (RouteClass::WindowsVariaxViaPodxtUsb, None),
     ] {
+        let retry = delay.is_some();
         // Build 809: the first request gets no packet at all, so native input
         // stays armed. Only a second request can supply a reply on this link.
         let mut writes = vec![(IDENTITY.into(), vec![])];
@@ -195,11 +200,11 @@ fn mac_follow_retries_a_silent_fresh_claim_on_the_same_link() {
             || panic!("cleanup failed"),
             |reason| miss.set(Some(reason)),
         );
-        if retry {
+        if let Some(delay) = delay {
             result.unwrap();
             assert!(stopped.get());
             assert_eq!(miss.get(), None);
-            assert!(session.link.elapsed() >= Duration::from_secs(5));
+            assert_eq!(session.link.write_times[1], Duration::from_secs(3) + delay);
             assert_eq!(
                 session.link.writes,
                 [
@@ -218,6 +223,84 @@ fn mac_follow_retries_a_silent_fresh_claim_on_the_same_link() {
         }
         session.link.assert_finished();
     }
+}
+
+#[test]
+fn linux_follow_reports_two_silent_requests_and_honors_cancellation_during_retry() {
+    use crate::session::RouteClass;
+
+    struct CancelOnRead<'a> {
+        link: Fake,
+        stop: &'a Cell<bool>,
+    }
+
+    impl Link for CancelOnRead<'_> {
+        fn path(&self) -> Path {
+            self.link.path()
+        }
+        fn route_class(&self) -> RouteClass {
+            self.link.route_class()
+        }
+        fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+            self.link.write(bytes)
+        }
+        fn read(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, String> {
+            if self.link.writes.len() == 2 {
+                self.stop.set(true);
+            }
+            self.link.read(wait)
+        }
+        fn elapsed(&self) -> Duration {
+            self.link.elapsed()
+        }
+        fn pause(&mut self, duration: Duration) {
+            self.link.pause(duration);
+        }
+    }
+
+    let silent_link = || {
+        let mut link = Fake::from_bytes(
+            Path::VariaxViaPodxt,
+            vec![(IDENTITY.into(), vec![]), (IDENTITY.into(), vec![])],
+        );
+        link.route = RouteClass::LinuxVariaxViaPodxtUsb;
+        link
+    };
+    let mut quiet = Quiet;
+    let mut session = Session::new(silent_link(), &READS, &mut quiet);
+    let miss = Cell::new(None);
+    assert!(
+        follow_on_link(
+            &mut session,
+            || false,
+            |_| panic!("unverified Follow published an update"),
+            || panic!("cleanup failed"),
+            |reason| miss.set(Some(reason)),
+        )
+        .is_err()
+    );
+    assert_eq!(miss.get(), Some(FollowIdentityMiss::Silent));
+    session.link.assert_finished();
+
+    let stop = Cell::new(false);
+    let mut session = Session::new(
+        CancelOnRead {
+            link: silent_link(),
+            stop: &stop,
+        },
+        &READS,
+        &mut quiet,
+    );
+    follow_on_link(
+        &mut session,
+        || stop.get(),
+        |_| panic!("cancelled Follow published an update"),
+        || panic!("cleanup failed"),
+        |_| panic!("cancellation reported a verification miss"),
+    )
+    .unwrap();
+    assert!(stop.get());
+    session.link.link.assert_finished();
 }
 
 #[test]
