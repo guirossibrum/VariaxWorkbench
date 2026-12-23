@@ -143,7 +143,7 @@ pub const fn approved(id: StepId) -> bool {
 /// approval and every gate they name. The offline PODxt comparison also
 /// has its own approval, separate from the library's addressed read.
 pub fn real_device_check(id: StepId) -> Result<(), String> {
-    device_check(id, crate::offline_device_notice())
+    device_check(id, super::port::device_notice())
 }
 
 fn device_check(id: StepId, offline_notice: Option<&str>) -> Result<(), String> {

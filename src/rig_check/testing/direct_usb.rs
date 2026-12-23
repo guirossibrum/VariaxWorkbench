@@ -13,7 +13,7 @@ use crate::rig_check::{
 };
 use line6_devices::{
     identity::REQUEST,
-    session::{Link, Path},
+    session::{Link, Path, RouteClass},
 };
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
@@ -40,6 +40,7 @@ struct FakeHandle {
     link: SimLink,
     side: Interface,
     step: StepId,
+    route: RouteClass,
     scripted_reply: Option<Option<Vec<u8>>>,
     bus: Rc<RefCell<Bus>>,
 }
@@ -62,6 +63,10 @@ impl FakeHandle {
 }
 
 impl Link for FakeHandle {
+    fn route_class(&self) -> RouteClass {
+        self.route
+    }
+
     fn path(&self) -> Path {
         self.link.path()
     }
@@ -116,6 +121,7 @@ pub(in crate::rig_check) struct Port {
     bus: Rc<RefCell<Bus>>,
     usb: DirectUsb<FakeHandle>,
     inventory_errors: usize,
+    podxt_route: RouteClass,
 }
 
 impl Port {
@@ -131,6 +137,7 @@ impl Port {
             bus: Rc::default(),
             usb: DirectUsb::default(),
             inventory_errors: 0,
+            podxt_route: RouteClass::Unspecified,
         }
     }
 
@@ -174,6 +181,11 @@ impl Port {
                     link,
                     side,
                     step,
+                    route: if side == Interface::Podxt {
+                        self.podxt_route
+                    } else {
+                        RouteClass::Unspecified
+                    },
                     scripted_reply: None,
                     bus: self.bus.clone(),
                 })
@@ -195,6 +207,10 @@ impl RigPort for Port {
 
     fn direct_usb(&self) -> bool {
         true
+    }
+
+    fn variax_supported(&self) -> bool {
+        self.podxt_route != RouteClass::WindowsPodxtUsb
     }
 
     fn direct_usb_inventory(&mut self) -> Result<UsbView, String> {
@@ -363,6 +379,95 @@ fn normal_catalogue_uses_the_same_cards_and_device_transcript() {
         [Interface::Podxt, Interface::Variax, Interface::Podxt]
     );
     assert_eq!(sides.last(), Some(&Interface::Variax));
+}
+
+#[test]
+fn windows_podxt_catalogue_checks_the_rig_and_gates_stores_after_failure() {
+    for earlier_failure in [false, true] {
+        let mut port = Port::new(Faults::default());
+        port.podxt_route = RouteClass::WindowsPodxtUsb;
+        let mut person = Script::run_all();
+        if earlier_failure {
+            person.different = Some((StepId(7, 3), "unexpected PODxt channel display".into()));
+        }
+        let evidence = tempfile::tempdir().unwrap();
+        let (run, data) = run_on(
+            &mut port,
+            &mut person,
+            &mut NoReport,
+            RunData {
+                evidence_dir: Some(evidence.path().to_owned()),
+                ..RunData::default()
+            },
+        );
+        assert_eq!(
+            person.notices,
+            [crate::rig_check::catalogue::PODXT_START_NOTICE]
+        );
+        for id in [
+            StepId(1, 1),
+            StepId(2, 1),
+            StepId(2, 2),
+            StepId(2, 3),
+            StepId(2, 5),
+            StepId(2, 6),
+        ] {
+            assert!(
+                run.step(id).outcome.passed(),
+                "{id}: {:?}",
+                run.step(id).outcome
+            );
+        }
+        assert!(
+            !person
+                .cards
+                .iter()
+                .copied()
+                .any(crate::rig_check::catalogue::is_variax_step)
+        );
+        if earlier_failure {
+            assert!(matches!(run.step(StepId(7, 3)).outcome, Outcome::Failed(_)));
+            assert!(data.read_only);
+            assert!(matches!(
+                run.step(StepId(5, 2)).outcome,
+                Outcome::SkippedNeeds(_)
+            ));
+            assert!(person.saves.is_empty());
+            assert_eq!(port.rig.borrow().podxt.stores, 0);
+        } else {
+            for id in [
+                StepId(4, 1),
+                StepId(4, 6),
+                StepId(4, 7),
+                StepId(4, 8),
+                StepId(5, 2),
+                RIG_GUARD,
+            ] {
+                assert!(
+                    run.step(id).outcome.passed(),
+                    "{id}: {:?}",
+                    run.step(id).outcome
+                );
+            }
+            assert_eq!(person.saves.len(), 1);
+            assert_eq!(port.rig.borrow().podxt.stores, 1);
+        }
+        assert!(
+            port.rig
+                .borrow()
+                .written
+                .iter()
+                .all(|(route, _)| *route == "PodxtMidi")
+        );
+        assert_eq!(
+            port.bus.borrow().events,
+            [
+                Event::Claim(Interface::Podxt),
+                Event::Finish(Interface::Podxt),
+                Event::Drop(Interface::Podxt)
+            ]
+        );
+    }
 }
 
 #[test]
