@@ -19,8 +19,8 @@ esac
 mode=${1:-}; shift || true
 case "$mode" in
     quick) (( $# > 0 )) || { echo 'quick requires at least one test filter' >&2; exit 2; } ;;
-    full|windows) (( $# == 0 )) || { echo "$mode takes no arguments" >&2; exit 2; } ;;
-    *) echo 'Usage: scripts/check.sh quick TEST_FILTER... | full | windows' >&2; exit 2 ;;
+    full|windows|macos) (( $# == 0 )) || { echo "$mode takes no arguments" >&2; exit 2; } ;;
+    *) echo 'Usage: scripts/check.sh quick TEST_FILTER... | full | windows | macos' >&2; exit 2 ;;
 esac
 log=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/variax-check.XXXXXXXX")
 trap 'rm -f -- "$log"' EXIT
@@ -40,6 +40,12 @@ cd "$repo"
 step fmt cargo fmt --all -- --check
 if [[ $mode == quick ]]; then
     for filter in "$@"; do step "test $filter" cargo test --offline --all-features "$filter"; done
+    exit
+fi
+if [[ $mode == macos ]]; then
+    step macos-usb-build cargo build --offline --locked --target aarch64-apple-darwin \
+        --no-default-features --features gui,pinned-math,usb \
+        --bin variax-workbench-gui --bin variax-workbench
     exit
 fi
 if [[ $mode == windows ]]; then

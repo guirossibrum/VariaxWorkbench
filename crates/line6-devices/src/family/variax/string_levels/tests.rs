@@ -4,7 +4,7 @@ use crate::{
     gate::{AllClosed, GatePolicy},
     identity::{REQUEST, tests::VARIAX_600},
     session::{
-        Quiet,
+        Quiet, RouteClass,
         testing::{AllowAll, Fake, packets},
     },
 };
@@ -481,20 +481,29 @@ fn denying_the_store_policy_still_allows_ram_restoration() {
     .unwrap();
 }
 
-fn run_editor<T>(
+fn run_editor(
     mut script: Script,
-    run: impl FnOnce(&mut EditorDialog<'_, '_, Fake>, [f32; 6]) -> Result<T, String>,
-) -> Result<T, String> {
+    mut run: impl FnMut(&mut EditorDialog<'_, '_, Fake>, [f32; 6]) -> Result<(), String>,
+) -> Result<(), String> {
     finish(&mut script);
-    let mut log = Quiet;
-    let mut session = Session::new(
-        Fake::from_bytes(Path::VariaxViaPodxt, script),
-        &AllowAll,
-        &mut log,
-    );
-    let result = with_editor_dialog(&mut session, run);
-    session.link.assert_finished();
-    result
+    let mut outcome = Ok(());
+    for route in [
+        RouteClass::LinuxVariaxViaPodxtUsb,
+        RouteClass::MacVariaxViaPodxtUsb,
+    ] {
+        let mut fake = Fake::from_bytes(Path::VariaxViaPodxt, script.clone());
+        fake.route = route;
+        let mut log = Quiet;
+        let mut session = Session::new(fake, &AllowAll, &mut log);
+        let result = with_editor_dialog(&mut session, &mut run);
+        session.link.assert_finished();
+        if route == RouteClass::LinuxVariaxViaPodxtUsb {
+            outcome = result;
+        } else {
+            assert_eq!(result, outcome, "{route:?}");
+        }
+    }
+    outcome
 }
 
 #[test]
