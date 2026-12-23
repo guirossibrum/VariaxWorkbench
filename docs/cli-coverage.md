@@ -1639,8 +1639,9 @@ and queue, leaving the changes staged.
 Variax Write to device, Read unmodified, Revert, and Sync on the supported
 Linux USB route through a PODxt Live. Their typed action entries also apply
 to macOS with USB support. On macOS, all four commands support PODxt Live
-VDI and the standalone Variax USB Interface. These macOS paths are untested
-on hardware. [#669](https://github.com/guirossibrum/VariaxWorkbench/issues/669)
+VDI and the standalone Variax USB Interface. On Windows, the same four
+typed entries cover the standalone Variax USB Interface through WinUSB.
+These paths are untested on hardware. [#669](https://github.com/guirossibrum/VariaxWorkbench/issues/669) · [#670](https://github.com/guirossibrum/VariaxWorkbench/issues/670)
 
 ```sh
 variax-workbench device write-to-device variax DRAFT.vwb --slot 2 0 --yes --confirm
