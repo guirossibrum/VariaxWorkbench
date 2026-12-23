@@ -31,6 +31,8 @@ impl From<RouteClass> for ConnectionRoute {
             RouteClass::WindowsWinMm => Self::WindowsWinMm,
             RouteClass::LinuxVariaxUsbInterface => Self::LinuxVariaxUsbInterface,
             RouteClass::MacVariaxUsbInterface => Self::MacVariaxUsbInterface,
+            RouteClass::WindowsPodxtUsb => Self::WindowsPodxtUsb,
+            RouteClass::WindowsVariaxViaPodxtUsb => Self::WindowsVariaxViaPodxtUsb,
             RouteClass::WindowsVariaxUsbInterface => Self::WindowsVariaxUsbInterface,
             RouteClass::PodHdVdi => Self::PodHdVdi,
             RouteClass::HelixVdi => Self::HelixVdi,

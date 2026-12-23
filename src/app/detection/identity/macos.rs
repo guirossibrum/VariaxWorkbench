@@ -9,7 +9,7 @@ use std::time::Duration;
 use variax_workbench::identity_stage::{BRIDGE_VERSION, GUITAR_VERSION};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Interface {
+pub(super) enum Interface {
     Podxt,
     Variax,
 }
@@ -114,7 +114,7 @@ pub(in crate::editor) fn simulate_podxt_startup<L: Link>(cancel: &AtomicBool, li
     )
 }
 
-fn identify_on<L: Link>(
+pub(super) fn identify_on<L: Link>(
     kind: JobKind,
     cancel: &AtomicBool,
     guitar: Option<&super::TraceOperation>,

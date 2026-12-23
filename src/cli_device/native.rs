@@ -86,6 +86,8 @@ impl Drop for Cancellation {
 pub(super) struct NativeLease {
     rig: std::sync::Arc<DeviceLock>,
     _cancellation: Option<Cancellation>,
+    #[cfg(windows)]
+    startup_tone: bool,
 }
 
 impl Backend for Native {
@@ -109,6 +111,8 @@ impl Backend for Native {
         Ok(NativeLease {
             rig: std::sync::Arc::new(rig),
             _cancellation: Some(cancellation),
+            #[cfg(windows)]
+            startup_tone: false,
         })
     }
 
@@ -151,6 +155,8 @@ impl Backend for Native {
         Ok(NativeLease {
             rig: std::sync::Arc::new(rig),
             _cancellation: None,
+            #[cfg(windows)]
+            startup_tone: kind == Kind::StartupTone,
         })
     }
 
@@ -219,6 +225,17 @@ impl Backend for Native {
         trace: &Trace,
         read: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
     ) -> Result<T, Failure> {
+        #[cfg(windows)]
+        if lease.startup_tone && profile == ProductProfile::PodxtLive && !location.standalone_variax
+        {
+            return adapter::open_startup_tone(
+                &lease.rig,
+                location,
+                trace,
+                || self.stopping(),
+                read,
+            );
+        }
         self.open_link(
             &lease.rig,
             location,
