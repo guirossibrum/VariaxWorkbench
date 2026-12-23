@@ -1,6 +1,9 @@
 //! PODxt editor sessions and their native link boundaries.
 
-use super::{PENDING_REPLY, ReadCommand, ReadUpdate, podxt, requires_library};
+use super::{PENDING_REPLY, podxt};
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+use super::{ReadCommand, ReadUpdate, requires_library};
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 use line6_devices::session::RouteCaps;
 pub(super) use line6_devices::{
     gate::{GatePolicy, Operation},
@@ -11,13 +14,17 @@ use variax_workbench::hardware_gates::{self, Gate};
 
 #[cfg(any(test, target_os = "linux"))]
 mod linux;
+#[cfg(any(test, target_os = "linux", all(windows, feature = "usb")))]
+mod release;
+#[cfg(any(test, target_os = "linux"))]
+pub(super) use linux::with_owned_linux_link;
 #[cfg(all(not(test), target_os = "linux"))]
 pub(super) use linux::{
     SCOPED_ROUTE, open_platform, with_platform_link, with_verified_platform_link,
     with_verified_platform_link_for_download,
 };
-#[cfg(any(test, target_os = "linux"))]
-pub(super) use linux::{checked_release, run_owned_linux_link, with_owned_linux_link};
+#[cfg(any(test, target_os = "linux", all(windows, feature = "usb")))]
+pub(super) use release::{checked_release, run_owned_link};
 
 #[cfg(all(not(test), target_os = "macos"))]
 mod macos;
@@ -27,13 +34,18 @@ pub(super) use macos::{
     with_verified_platform_link_for_download,
 };
 
-#[cfg(not(test))]
+#[cfg(all(not(test), windows, feature = "usb"))]
+mod windows;
+#[cfg(all(not(test), windows, feature = "usb"))]
+pub(super) use windows::{open_platform, with_platform_link};
+
+#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
 mod native;
-#[cfg(not(test))]
+#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
 pub(super) use native::platform_read;
 
 impl super::LivePanel {
-    #[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(test))]
     pub(super) fn direct_transaction(
         &self,
         transaction: super::Transaction,
@@ -45,7 +57,7 @@ impl super::LivePanel {
             .send_direct_edit(device, transaction, amp_defaults, &log.operation)
     }
 
-    #[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
+    #[cfg(test)]
     pub(super) fn direct_transaction(
         &self,
         _transaction: super::Transaction,
@@ -139,6 +151,7 @@ pub(super) fn transaction<'a, G>(
     )
 }
 
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 fn transaction_on_route<'a, G>(
     command: ReadCommand,
     stop: &'a AtomicBool,
@@ -180,6 +193,7 @@ fn transaction_on_route<'a, G>(
     }
 }
 
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 pub(super) fn read_with_publication<G>(
     command: ReadCommand,
     (stop, reply_pending): (&AtomicBool, &AtomicBool),

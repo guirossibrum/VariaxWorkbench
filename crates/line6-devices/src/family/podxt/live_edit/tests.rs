@@ -256,16 +256,21 @@ fn live_edits_match_encoder_order_and_amp_defaults_stay_off() {
         basic(Control::Treble, 64),
         change(Setting::ModNote, 0),
     ];
-    let mut log = Quiet;
-    let mut s = Session::new(
-        Fake::from_bytes(Path::PodxtMidi, script),
-        &AllowAll,
-        &mut log,
-    );
-    let got =
-        edit_editor_buffer(&mut s, &before, EditorEdit::Controls(&targets), || false).unwrap();
-    assert_eq!(got.tone, after);
-    s.link.assert_finished();
+    for route in [RouteClass::Unspecified, RouteClass::WindowsPodxtUsb] {
+        let mut log = Quiet;
+        let mut link = Fake::from_bytes(Path::PodxtMidi, script.clone());
+        link.route = route;
+        let mut session = Session::new(link, &AllowAll, &mut log);
+        let got = edit_editor_buffer(
+            &mut session,
+            &before,
+            EditorEdit::Controls(&targets),
+            || false,
+        )
+        .unwrap();
+        assert_eq!(got.tone, after);
+        session.link.assert_finished();
+    }
 }
 
 #[test]

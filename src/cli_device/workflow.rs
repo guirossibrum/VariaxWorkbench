@@ -170,6 +170,16 @@ pub(super) trait Backend {
         read: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
     ) -> Result<T, Failure>;
 
+    fn with_podxt_edit_store_link<T>(
+        &self,
+        lease: &Self::Lease,
+        location: &Location,
+        trace: &Trace,
+        run: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        self.with_link(lease, location, ProductProfile::PodxtLive, trace, run)
+    }
+
     fn with_return_link<T>(
         &self,
         lease: &Self::Lease,

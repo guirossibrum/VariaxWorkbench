@@ -75,10 +75,13 @@ pub(super) fn run_admitted<B: Backend>(
         if stopping() {
             return Err(Failure::cancelled());
         }
-        let result =
-            backend.with_link(&lease, location, ProductProfile::PodxtLive, trace, |link| {
-                on_link(link, action, &stopping, trace)
-            })?;
+        let review = |link: &mut dyn Link| on_link(link, action, &stopping, trace);
+        let result = match action {
+            PodxtReview::CurrentStore | PodxtReview::Store(..) => {
+                backend.with_podxt_edit_store_link(&lease, location, trace, review)
+            }
+            _ => backend.with_link(&lease, location, ProductProfile::PodxtLive, trace, review),
+        }?;
         // Once a store is dispatched, its verified result takes precedence
         // over a late stop, as it does for the #360 original-slot store.
         if stopping() && !matches!(action, PodxtReview::Store(..)) {

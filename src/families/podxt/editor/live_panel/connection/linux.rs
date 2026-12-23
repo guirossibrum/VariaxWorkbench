@@ -1,13 +1,13 @@
+#[cfg(not(test))]
 use super::super::TraceOperation;
-use super::{Link, RunOnLink};
+#[cfg(not(test))]
+use super::checked_release;
+use super::{Link, RunOnLink, run_owned_link};
 #[cfg(not(test))]
 use crate::editor::detection;
 #[cfg(not(test))]
 use line6_devices::session::RouteClass;
-use std::{
-    sync::atomic::{AtomicBool, Ordering},
-    time::Instant,
-};
+use std::sync::atomic::AtomicBool;
 
 #[cfg(not(test))]
 pub(in super::super) const SCOPED_ROUTE: RouteClass = RouteClass::LinuxPodxtRawMidi;
@@ -91,10 +91,9 @@ pub(in super::super) fn with_verified_platform_link_for_download<T>(
     if LinuxSysfs::new().usb_device_address(path) != Some(address) {
         return Err("The PODxt Live USB attachment changed.".into());
     }
-    let (result, release) =
-        run_owned_linux_link(open_platform(device)?, reply_pending, run, |link| {
-            checked_release(release_log, || link.finish())
-        });
+    let (result, release) = run_owned_link(open_platform(device)?, reply_pending, run, |link| {
+        checked_release(release_log, || link.finish())
+    });
     *cleanup_failed = release.is_err();
     match (result, release) {
         (result, Ok(())) => result,
@@ -109,38 +108,12 @@ pub(in super::super) fn with_owned_linux_link<L: Link, T, E: std::fmt::Display>(
     run: RunOnLink<'_, T>,
     finish: impl FnOnce(L) -> Result<(), E>,
 ) -> Result<T, String> {
-    let (result, release) = run_owned_linux_link(link, reply_pending, run, finish);
+    let (result, release) = run_owned_link(link, reply_pending, run, finish);
     if let Err(release) = release {
         return Err(match result {
             Ok(_) => format!("Device release failed: {release}"),
             Err(error) => format!("{error} Cleanup also failed: {release}"),
         });
-    }
-    result
-}
-
-pub(in super::super) fn run_owned_linux_link<L: Link, T, E>(
-    mut link: L,
-    reply_pending: &AtomicBool,
-    run: RunOnLink<'_, T>,
-    finish: impl FnOnce(L) -> Result<(), E>,
-) -> (Result<T, String>, Result<(), E>) {
-    let result = run(&mut link);
-    let release = finish(link);
-    if release.is_err() {
-        reply_pending.store(true, Ordering::Release);
-    }
-    (result, release)
-}
-
-pub(in super::super) fn checked_release<T>(
-    log: Option<&TraceOperation>,
-    finish: impl FnOnce() -> Result<(), T>,
-) -> Result<(), T> {
-    let started = Instant::now();
-    let result = finish();
-    if let Some(log) = log {
-        log.checked_release(result.is_ok(), started.elapsed());
     }
     result
 }

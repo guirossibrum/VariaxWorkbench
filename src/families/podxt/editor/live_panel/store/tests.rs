@@ -16,6 +16,10 @@ struct ScriptedLink<'a> {
 }
 
 impl Link for ScriptedLink<'_> {
+    fn route_class(&self) -> line6_devices::session::RouteClass {
+        line6_devices::session::RouteClass::WindowsPodxtUsb
+    }
+
     fn path(&self) -> MidiPath {
         MidiPath::PodxtMidi
     }
@@ -137,7 +141,7 @@ fn scripted_store_with_close(
                         operation,
                         |link| {
                             use line6_devices::session::{RouteClass, Stage, observe_boundary};
-                            observe_boundary(RouteClass::LinuxPodxtRawMidi, Stage::Release, || {
+                            observe_boundary(RouteClass::WindowsPodxtUsb, Stage::Release, || {
                                 drop(link);
                                 close
                             })

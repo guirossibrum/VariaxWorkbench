@@ -8,7 +8,12 @@ use variax_workbench::session_log::{
 
 use super::*;
 use podxt::{EditorBuffer, LiveTarget, Target, TonePayload, VerifiedToneBackup};
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 use podxt::{EditorEdit, WholeToneSource};
 use variax_workbench::podxt_live_drafts::{Drafts, SessionDraft, stage_control};
 use variax_workbench::{
@@ -19,7 +24,12 @@ use variax_workbench::{
 
 const EDIT_INTERVAL: Duration = Duration::from_millis(150);
 const UNDO_PENDING: &str = "Undo pending while the live control change finishes";
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 use variax_workbench::podxt_live_actions::WholeToneWrite;
 use variax_workbench::podxt_live_actions::{session_draft_admission, whole_tone_admission};
 
@@ -255,10 +265,20 @@ impl Drop for EditWorker {
     }
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 struct EditPolicy(Action);
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 impl GatePolicy for EditPolicy {
     fn allows(&self, operation: Operation) -> bool {
         if matches!(self.0, Action::Recall(_)) {
@@ -280,7 +300,12 @@ impl GatePolicy for EditPolicy {
     }
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 pub(super) use hardware_gates::PodxtEditorRead as ReadBufferPolicy;
 
 struct DraftReplay {
@@ -324,7 +349,12 @@ impl Job {
     }
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 fn edit_transaction<'a, G>(
     job: &'a Job,
     stop: &'a AtomicBool,
@@ -344,11 +374,21 @@ fn edit_transaction<'a, G>(
     })
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 type RunEdit<'a> =
     Box<dyn FnOnce(&mut MidiSession<'_, &mut dyn Link>) -> Result<EditOutcome, String> + 'a>;
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, feature = "usb")
+))]
 fn edit_on_session<'a>(
     job: &'a Job,
     stop: &'a AtomicBool,
@@ -524,7 +564,14 @@ fn ordered_edit(
     }
 }
 
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(
+    not(test),
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, feature = "usb")
+    )
+))]
 fn platform_edit(
     device: &detection::DeviceKey,
     job: &Job,
@@ -575,7 +622,14 @@ fn platform_edit(
     }
 }
 
-#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+#[cfg(all(
+    not(test),
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, feature = "usb")
+    )
+))]
 pub(super) fn with_checked_edit_link<T>(
     device: &detection::DeviceKey,
     rig: &line6_devices::device_lock::DeviceLock,
@@ -607,87 +661,10 @@ pub(super) fn with_checked_edit_link<T>(
             }),
         }
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", all(windows, feature = "usb")))]
     {
         let _ = stop;
-        with_verified_platform_link(device, rig, reply_pending, log, run)
-    }
-}
-
-#[cfg(all(not(test), windows, feature = "usb"))]
-fn platform_edit(
-    device: &detection::DeviceKey,
-    job: &Job,
-    stop: &AtomicBool,
-) -> Result<EditOutcome, String> {
-    use line6_devices::{
-        device_lock::{DeviceLock, wait_for_edit_lock},
-        session::{Log, Quiet, Session},
-        transport::usb::podxt_windows::{self, Attachment},
-    };
-
-    if job.action != Action::Get {
-        return unsupported_platform_edit(job);
-    }
-    let (path, address) = device
-        .attachment
-        .usb_location()
-        .ok_or("The verified PODxt Live USB attachment is unavailable.")?;
-    let epoch = device
-        .attachment
-        .registry_id
-        .ok_or("The verified PODxt Live attachment epoch is unavailable.")?;
-    let attachment = Attachment {
-        path: path.into(),
-        address,
-        epoch,
-    };
-    let cancelled = || stop.load(Ordering::Acquire);
-    let run = || {
-        hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
-            hardware_gates::run_if_unlocked(Gate::CurrentSettingsRead, || {
-                let rig = wait_for_edit_lock(cancelled, DeviceLock::acquire, std::thread::sleep)?;
-                let mut link = podxt_windows::open(
-                    &rig,
-                    &attachment,
-                    podxt_windows::Interface::PodxtMidi,
-                    || {
-                        if cancelled() || job.reply_pending.load(Ordering::Acquire) {
-                            return Err("PODxt Live read cancelled or a reply is pending.".into());
-                        }
-                        Ok(())
-                    },
-                )?;
-                let mut quiet = Quiet;
-                let mut log = job.operation().cloned();
-                let logger: &mut dyn Log = match &mut log {
-                    Some(log) => log,
-                    None => &mut quiet,
-                };
-                let mut session = Session::new(&mut link, &hardware_gates::PodxtEditorRead, logger);
-                session.log_packets = false;
-                let mut pending = false;
-                let result =
-                    podxt::get_editor_buffer_tracking_reply(&mut session, cancelled, &mut pending);
-                let started = Instant::now();
-                let release = link.finish();
-                job.reply_pending
-                    .store(pending || release.is_err(), Ordering::Release);
-                if let Some(log) = &log {
-                    log.checked_release(release.is_ok(), started.elapsed());
-                }
-                variax_workbench::podxt_live::finish_workbench_link(
-                    &mut link,
-                    |_| result,
-                    |_| release,
-                )
-                .map(EditOutcome::Buffer)
-            })
-        })
-    };
-    match job.operation() {
-        Some(log) => log.observe_device(run),
-        None => run(),
+        with_platform_link(device, rig, reply_pending, log, run)
     }
 }
 
@@ -707,7 +684,14 @@ fn platform_edit(
     unsupported_platform_edit(job)
 }
 
-#[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
+#[cfg(any(
+    test,
+    not(any(
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, feature = "usb")
+    ))
+))]
 fn unsupported_platform_edit(job: &Job) -> Result<EditOutcome, String> {
     let _ = (
         job.action,
@@ -1118,10 +1102,9 @@ impl LiveEditor {
 
     fn admitted(action: Action) -> bool {
         #[cfg(not(all(not(test), windows, feature = "usb")))]
-        let available = platform_available();
+        let available = editor_transport_available();
         #[cfg(all(not(test), windows, feature = "usb"))]
-        let available =
-            action == Action::Get && !line6_devices::transport::usb::WINDOWS_PODXT_LIVE_USB_LOCKED;
+        let available = !action.is_selection() && editor_transport_available();
         Self::admitted_on(available, action.native_approval(), action)
     }
 
@@ -1143,7 +1126,9 @@ impl LiveEditor {
     }
 
     fn admits(&self, action: Action) -> bool {
-        let available = platform_available();
+        let available = editor_transport_available();
+        #[cfg(all(not(test), windows, feature = "usb"))]
+        let available = available && !action.is_selection();
         #[cfg(test)]
         let available = available
             || self.fake_edit.is_some() && matches!(action, Action::Controls | Action::Undo);
@@ -1830,9 +1815,9 @@ impl LiveEditor {
 
     pub(super) fn can_get(&self) -> bool {
         #[cfg(not(all(not(test), windows, feature = "usb")))]
-        let available = platform_available();
+        let available = editor_transport_available();
         #[cfg(all(not(test), windows, feature = "usb"))]
-        let available = !line6_devices::transport::usb::WINDOWS_PODXT_LIVE_USB_LOCKED;
+        let available = editor_transport_available();
         #[cfg(test)]
         let available = available || self.fake_get || self.fake_dispatch.is_some();
         self.worker.is_none()
@@ -2548,6 +2533,40 @@ impl LiveEditor {
                     )
                 })
                 .unwrap_or_else(|| Err(super::RECONNECTING.into()))
+        })
+    }
+
+    #[cfg(all(not(test), windows, feature = "usb"))]
+    pub(super) fn send_direct_edit(
+        &self,
+        device: &detection::DeviceKey,
+        edit: Transaction,
+        amp_defaults: bool,
+        operation: &SessionOperation,
+    ) -> Result<EditorBuffer, String> {
+        use variax_workbench::hardware_gates::PodxtEditorWrite;
+
+        PodxtEditorWrite::run(|| {
+            operation.observe_device(|| {
+                with_session(
+                    || false,
+                    &self.reply_pending,
+                    || {
+                        line6_devices::device_lock::DeviceLock::acquire()
+                            .map_err(|error| error.to_string())
+                    },
+                    |rig, run| {
+                        with_platform_link(device, rig, &self.reply_pending, Some(operation), run)
+                    },
+                    PodxtEditorWrite,
+                    Some(operation.clone()),
+                    |session| {
+                        track_reply(&self.reply_pending, |outstanding| {
+                            edit.send(session, amp_defaults, outstanding)
+                        })
+                    },
+                )
+            })
         })
     }
 }
