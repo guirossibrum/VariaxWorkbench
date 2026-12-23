@@ -98,6 +98,9 @@ mod native {
         before_claim: impl FnOnce() -> Result<(), String>,
     ) -> Result<UsbInterfaceLink<&'rig DeviceLock>, String> {
         check_available()?;
+        if interface == Interface::Variax && super::super::WINDOWS_VARIAX_VDI_LOCKED {
+            return Err("Variax over PODxt Live VDI is disabled in this Windows build.".into());
+        }
         let (spec, route) = interface.profile();
         observe_boundary(route, Stage::Open, || {
             let epoch = variax_windows::begin()?;

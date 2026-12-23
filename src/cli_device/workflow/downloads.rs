@@ -521,7 +521,7 @@ impl<B: Backend, F: FnMut(Progress<'_>) -> Result<(), CommandError>> Selected<'_
         let lease = self.backend.begin_download(kind, self.trace)?;
         self.check_route()?;
         if profile == ProductProfile::Variax600 && !self.location.standalone_variax {
-            self.verify_bridge(&lease)?;
+            self.verify_bridge(&lease, kind == Kind::EditBuffer)?;
             self.check_route()?;
         }
         if matches!(kind, Kind::RetryGuitar | Kind::RecoverDriver) {
@@ -543,10 +543,16 @@ impl<B: Backend, F: FnMut(Progress<'_>) -> Result<(), CommandError>> Selected<'_
         self.check_route()?;
         let mut initial_capture = None;
         let result = child.observe_device(|| {
-            self.backend
-                .with_link(&lease, self.location, profile, &child, |link| {
-                    self.exchange(kind, &child, link, retry, outstanding, &mut initial_capture)
-                })
+            let exchange = |link: &mut dyn Link| {
+                self.exchange(kind, &child, link, retry, outstanding, &mut initial_capture)
+            };
+            if kind == Kind::EditBuffer {
+                self.backend
+                    .with_status_link(&lease, self.location, profile, &child, exchange)
+            } else {
+                self.backend
+                    .with_link(&lease, self.location, profile, &child, exchange)
+            }
         });
         drop(lease);
         let result = if let Some(initial_capture) = initial_capture {
@@ -560,16 +566,20 @@ impl<B: Backend, F: FnMut(Progress<'_>) -> Result<(), CommandError>> Selected<'_
         result.map(Some)
     }
 
-    fn verify_bridge(&self, lease: &B::Lease) -> Result<(), Failure> {
+    fn verify_bridge(&self, lease: &B::Lease, current_only: bool) -> Result<(), Failure> {
         let parent = self.trace.child(Endpoint::Podxt);
         let identity = parent.observe_device(|| {
-            self.backend.with_link(
-                lease,
-                self.location,
-                ProductProfile::PodxtLive,
-                &parent,
-                |link| verify_on(link, ProductProfile::PodxtLive, &|| self.stopping()),
-            )
+            let verify = |link: &mut dyn Link| {
+                verify_on(link, ProductProfile::PodxtLive, &|| self.stopping())
+            };
+            let profile = ProductProfile::PodxtLive;
+            if current_only {
+                self.backend
+                    .with_status_link(lease, self.location, profile, &parent, verify)
+            } else {
+                self.backend
+                    .with_link(lease, self.location, profile, &parent, verify)
+            }
         })?;
         if let Some(notice) = FirmwareNotice::podxt(&identity) {
             return Err(Failure {

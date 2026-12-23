@@ -157,6 +157,7 @@ mod tests {
     struct FakeWinUsb<'a> {
         epoch: &'a Epoch,
         token: u64,
+        interface: crate::session::RouteClass,
         writes: Vec<Vec<u8>>,
         released: bool,
     }
@@ -167,7 +168,7 @@ mod tests {
         }
 
         fn route_class(&self) -> crate::session::RouteClass {
-            crate::session::RouteClass::WindowsVariaxUsbInterface
+            self.interface
         }
 
         fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
@@ -221,6 +222,7 @@ mod tests {
         let mut link = FakeWinUsb {
             epoch: &epoch,
             token,
+            interface: crate::session::RouteClass::WindowsVariaxUsbInterface,
             writes: Vec::new(),
             released: false,
         };
@@ -250,6 +252,43 @@ mod tests {
         let release = session.link.finish();
         assert_eq!(completed.and(release), Err(CHANGED.into()));
         assert!(session.link.released);
+    }
+
+    #[test]
+    fn windows_vdi_reenumeration_revokes_old_io_and_requires_a_new_selection() {
+        use crate::{identity::REQUEST, session::Link};
+
+        let epoch = Epoch(AtomicU32::new(1));
+        let mut link = FakeWinUsb {
+            epoch: &epoch,
+            token: bind(epoch.current().unwrap(), 57),
+            interface: super::super::podxt_windows::Interface::Variax.route_class(),
+            writes: Vec::new(),
+            released: false,
+        };
+        assert_eq!(
+            link.route_class(),
+            crate::session::RouteClass::WindowsVariaxViaPodxtUsb
+        );
+        link.write(&REQUEST).unwrap();
+
+        // Unplug and plug the VDI guitar, with the relay returning at the
+        // same USB path, address and device node.
+        epoch.invalidate();
+        epoch.invalidate();
+        assert_eq!(link.read(std::time::Duration::ZERO), Err(CHANGED.into()));
+        assert_eq!(link.write(&REQUEST), Err(CHANGED.into()));
+        assert_eq!(link.finish(), Err(CHANGED.into()));
+        assert_eq!(link.writes, [REQUEST.to_vec()]);
+
+        let mut returned = FakeWinUsb {
+            token: bind(epoch.current().unwrap(), 57),
+            writes: Vec::new(),
+            released: false,
+            ..link
+        };
+        returned.write(&REQUEST).unwrap();
+        returned.finish().unwrap();
     }
 
     #[test]

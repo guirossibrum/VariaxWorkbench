@@ -34,6 +34,29 @@ pub(super) fn open_podxt_link<T>(
     super::super::workflow::checked_link(link, trace, read, |mut link| link.finish())
 }
 
+pub(super) fn open_status_link<T>(
+    rig: &DeviceLock,
+    location: &Location,
+    profile: ProductProfile,
+    trace: &Trace,
+    stopping: impl Fn() -> bool,
+    read: impl FnOnce(&mut dyn Link) -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    if profile == ProductProfile::PodxtLive {
+        return open_podxt_link(rig, location, trace, stopping, read);
+    }
+    use line6_devices::transport::usb::variax_editor;
+    let link = variax_editor::open_checked(
+        rig,
+        &location.path,
+        location.address,
+        Some(location.registry_id),
+        || super::check_stop(&stopping),
+    )
+    .map_err(|error| super::open_failure(error.message, stopping()))?;
+    super::super::workflow::checked_link(link, trace, read, |mut link| link.finish())
+}
+
 pub(super) fn open_link<T>(
     _rig: &DeviceLock,
     _location: &Location,

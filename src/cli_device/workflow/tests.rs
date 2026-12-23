@@ -1044,7 +1044,10 @@ pub(super) fn variax_route_fixture(route: RouteClass) -> Vec<Bridge> {
 #[cfg(feature = "usb")]
 #[test]
 fn variax_500_cli_status_and_current_read_are_available_on_all_variax_routes() {
-    for route in VARIAX_500_ROUTES {
+    for route in VARIAX_500_ROUTES
+        .into_iter()
+        .chain([RouteClass::WindowsVariaxViaPodxtUsb])
+    {
         for (command, read) in [
             (W::DeviceStatus, Read::Identity),
             (W::DeviceReadCurrent, Read::Current),

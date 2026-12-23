@@ -165,6 +165,11 @@ impl EditBufferDevice for EditorDevice {
     }
 
     fn get(&self, attachment: &Attachment, cancel: &Arc<AtomicBool>) -> Result<PresetFile, String> {
+        #[cfg(all(windows, not(test)))]
+        if attachment.route_class() == line6_devices::session::RouteClass::WindowsVariaxViaPodxtUsb
+        {
+            return read_winusb_buffer(attachment, cancel);
+        }
         Self::held(attachment)?.exchange(
             variax_workbench::device_stream::VariaxFollowPolicy,
             cancel,
@@ -177,6 +182,46 @@ impl EditBufferDevice for EditorDevice {
             },
         )
     }
+}
+
+#[cfg(all(windows, not(test)))]
+fn read_winusb_buffer(attachment: &Attachment, cancel: &AtomicBool) -> Result<PresetFile, String> {
+    use line6_devices::{device_lock::DeviceLock, session::Session};
+    use std::time::Instant;
+    use variax_workbench::{
+        device_stream::VariaxFollowPolicy,
+        hardware_gates::{Gate, run_if_unlocked},
+        session_log::Endpoint,
+    };
+
+    let stopping = || cancel.load(Ordering::Relaxed) || !attachment.current_for_companion();
+    run_if_unlocked(Gate::CurrentSettingsRead, || {
+        check_cancel(cancel)?;
+        let rig = DeviceLock::acquire().map_err(|error| error.to_string())?;
+        let link = attachment
+            .open_direct_checked(&rig, &stopping)
+            .map_err(|error| error.message)?;
+        let mut log = attachment
+            .command_trace
+            .clone()
+            .unwrap_or_else(|| Operation::begin(Endpoint::Variax));
+        let mut session = Session::new(link, &VariaxFollowPolicy, &mut log);
+        session.log_packets = false;
+        let result = procedures::identify(&mut session)
+            .and_then(|_| procedures::read_editor_buffer(&mut session, stopping))
+            .and_then(model_from_metadata);
+        let release_start = Instant::now();
+        let release = session.link.finish();
+        log.checked_release(release.is_ok(), release_start.elapsed());
+        match (result, release) {
+            (Ok(model), Ok(())) if !stopping() => Ok(model),
+            (Ok(_), Ok(())) => {
+                Err("The Variax attachment changed or the read was cancelled.".into())
+            }
+            (Ok(_), Err(error)) | (Err(error), Ok(())) => Err(error),
+            (Err(error), Err(cleanup)) => Err(format!("{error}. {cleanup}")),
+        }
+    })
 }
 
 #[cfg(all(target_os = "linux", not(test)))]
