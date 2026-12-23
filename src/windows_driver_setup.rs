@@ -56,12 +56,36 @@ pub fn restore_status(bindings: &[DriverBinding]) -> Vec<String> {
         DriverNode::PodxtLiveInterface0,
         DriverNode::PodxtLiveInterface1,
     ];
-    let podxt_services: Vec<_> = podxt.iter().filter_map(|node| service(*node)).collect();
-    if podxt_services.contains(&DriverService::Line6PodxtLive) {
+    // Every PODxt binding counts, so a leftover WinUSB binding is never hidden
+    // by a Line 6 binding on another node or unit.
+    let podxt_with = |wanted: DriverService| -> Vec<&'static str> {
+        let mut nodes: Vec<_> = bindings
+            .iter()
+            .filter(|binding| podxt.contains(&binding.node) && binding.service == wanted)
+            .map(|binding| binding.node.label())
+            .collect();
+        nodes.dedup();
+        nodes
+    };
+    let (line6, winusb) = (
+        podxt_with(DriverService::Line6PodxtLive),
+        podxt_with(DriverService::WinUsb),
+    );
+    let any_podxt = bindings.iter().any(|binding| podxt.contains(&binding.node));
+    if !winusb.is_empty() {
+        status.push(format!(
+            "PODxt Live: WinUSB is still in use on {}. Restoring is not complete.",
+            winusb.join(", ")
+        ));
+    }
+    if !line6.is_empty() && winusb.is_empty() {
         status.push("PODxt Live: the Line 6 driver is in use.".into());
-    } else if podxt_services.contains(&DriverService::WinUsb) {
-        status.push("PODxt Live: WinUSB is still in use.".into());
-    } else if !podxt_services.is_empty() {
+    } else if !line6.is_empty() {
+        status.push(format!(
+            "PODxt Live: the Line 6 driver is in use on {}.",
+            line6.join(", ")
+        ));
+    } else if any_podxt && winusb.is_empty() {
         status.push("PODxt Live: the Line 6 driver is not in use. Choose it as in step 3; if Windows does not offer it, reinstall it with Line 6's driver installer.".into());
     }
     match service(DriverNode::VariaxUsbInterface) {
@@ -379,7 +403,19 @@ mod tests {
         assert!(Check::new(&setup).ready());
         assert_eq!(
             restore_status(&setup),
-            ["PODxt Live: WinUSB is still in use."]
+            [
+                "PODxt Live: WinUSB is still in use on PODxt Live interface 0, PODxt Live interface 1. Restoring is not complete."
+            ]
+        );
+
+        // Mixed: Line 6 back on the whole device while an interface still reports WinUSB.
+        let mixed = [binding(PodxtLive, Line6PodxtLive), binding(Mi1, WinUsb)];
+        assert_eq!(
+            restore_status(&mixed),
+            [
+                "PODxt Live: WinUSB is still in use on PODxt Live interface 1. Restoring is not complete.",
+                "PODxt Live: the Line 6 driver is in use on PODxt Live.",
+            ]
         );
 
         let restored = [binding(PodxtLive, Line6PodxtLive)];
