@@ -336,11 +336,10 @@ impl Worker {
     all(feature = "usb", any(target_os = "macos", target_os = "windows"))
 ))]
 pub(super) fn platform() -> Option<Identify> {
-    // Windows offers only the standalone Variax USB Interface, which the
-    // worker dispatches before this function. A PODxt bridge stays offline.
     #[cfg(all(feature = "usb", target_os = "windows", not(test)))]
-    return (!variax_workbench::hardware_gates::WINDOWS_VARIAX_USB_INTERFACE_LOCKED)
-        .then_some(windows_podxt_unavailable as Identify);
+    return (!variax_workbench::hardware_gates::WINDOWS_VARIAX_USB_INTERFACE_LOCKED
+        || !line6_devices::transport::usb::WINDOWS_PODXT_LIVE_USB_LOCKED)
+        .then_some(windows_podxt as Identify);
     #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
     return Some(linux::identify);
     #[cfg(all(feature = "usb", target_os = "macos", not(test)))]
@@ -352,23 +351,77 @@ pub(super) fn platform() -> Option<Identify> {
 }
 
 #[cfg(all(feature = "usb", target_os = "windows", not(test)))]
-fn windows_podxt_unavailable(
-    _: &Job,
-    _: &AtomicBool,
-    _: Option<&TraceOperation>,
+fn windows_podxt(
+    job: &Job,
+    cancel: &AtomicBool,
+    guitar: Option<&TraceOperation>,
     _: &TraceOperation,
-    _: &mpsc::Sender<StartupReport>,
+    publish: &mpsc::Sender<StartupReport>,
     _: Option<&AtomicBool>,
 ) -> Outcome {
-    Outcome::Finished {
+    use line6_devices::{
+        device_lock::{DeviceLock, LockError},
+        transport::usb::{UsbInterfaceLink, podxt_windows},
+    };
+    use variax_workbench::hardware_gates::{Gate, run_if_unlocked};
+
+    let Some((path, address)) = job.attachment.usb_location() else {
+        return Outcome::Deferred;
+    };
+    let Some(epoch) = job.attachment.registry_id else {
+        return Outcome::Deferred;
+    };
+    let attachment = podxt_windows::Attachment {
+        path: path.into(),
+        address,
+        epoch,
+    };
+    let result = run_if_unlocked(Gate::OsDiscovery, || {
+        run_if_unlocked(Gate::IdentityRequest, || {
+            run_if_unlocked(Gate::DeviceCheckCurrentSettingsRead, || {
+                let rig = match DeviceLock::acquire() {
+                    Ok(rig) => rig,
+                    Err(LockError::Busy) => return Ok(Outcome::OtherProcessBusy),
+                    Err(LockError::BusyHere) => return Ok(Outcome::Deferred),
+                    Err(error) => return Err(error.to_string()),
+                };
+                Ok(macos::identify_on(
+                    job.kind,
+                    cancel,
+                    guitar,
+                    |firmware| {
+                        let _ = publish.send(StartupReport::MacPodReady(firmware));
+                    },
+                    |side| {
+                        podxt_windows::open(
+                            &rig,
+                            &attachment,
+                            match side {
+                                macos::Interface::Podxt => podxt_windows::Interface::PodxtMidi,
+                                macos::Interface::Variax => podxt_windows::Interface::Variax,
+                            },
+                            || {
+                                if cancel.load(Ordering::Relaxed) {
+                                    return Err(
+                                        line6_devices::family::variax::IDENTITY_CANCELLED.into()
+                                    );
+                                }
+                                Ok(())
+                            },
+                        )
+                    },
+                    UsbInterfaceLink::finish,
+                ))
+            })
+        })
+    });
+    result.unwrap_or_else(|error| Outcome::Finished {
         pod_firmware: None,
-        guitar: Guitar::Unavailable(
-            "Only the Variax USB Interface is supported on Windows.".into(),
-        ),
-    }
+        guitar: Guitar::Unavailable(error),
+    })
 }
 
-#[cfg(all(feature = "usb", any(test, target_os = "macos")))]
+#[cfg(all(feature = "usb", any(test, target_os = "macos", target_os = "windows")))]
 mod macos;
 
 #[cfg(all(feature = "usb", target_os = "macos", not(test)))]
@@ -383,7 +436,10 @@ pub(super) use linux::{identify_borrowed, listen};
 #[cfg(all(feature = "usb", target_os = "linux", not(test)))]
 mod linux;
 
-#[cfg(all(feature = "usb", any(test, target_os = "linux", target_os = "macos")))]
+#[cfg(all(
+    feature = "usb",
+    any(test, target_os = "linux", target_os = "macos", target_os = "windows")
+))]
 pub(in crate::editor) mod pod {
     use super::*;
     use line6_devices::gate::{GatePolicy, Operation};

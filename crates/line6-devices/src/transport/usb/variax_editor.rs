@@ -13,7 +13,9 @@ use {super::UsbInterfaceLink, crate::device_lock::DeviceLock};
 pub const EDITOR_ROUTE: RouteClass = RouteClass::LinuxVariaxViaPodxtUsb;
 #[cfg(target_os = "macos")]
 pub const EDITOR_ROUTE: RouteClass = RouteClass::MacVariaxViaPodxtUsb;
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(target_os = "windows")]
+pub const EDITOR_ROUTE: RouteClass = RouteClass::WindowsVariaxViaPodxtUsb;
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub const EDITOR_ROUTE: RouteClass = RouteClass::Unspecified;
 
 /// Native route offered when the guitar uses its own USB Interface.
@@ -68,19 +70,33 @@ pub fn open_checked<'rig>(
     }
 }
 
-/// Windows has no PODxt Live route: the relayed interface 1 never opens.
-/// The standalone Variax USB Interface uses its own opener.
+/// Open WinUSB interface 1 on the caller’s verified attachment.
 #[cfg(all(not(test), target_os = "windows"))]
 pub fn open_checked<'rig>(
-    _rig: &'rig DeviceLock,
-    _path: &str,
-    _address: u8,
-    _registry_id: Option<u64>,
-    _verify: impl Fn() -> Result<(), String>,
+    rig: &'rig DeviceLock,
+    path: &str,
+    address: u8,
+    registry_id: Option<u64>,
+    verify: impl Fn() -> Result<(), String>,
 ) -> Result<UsbInterfaceLink<&'rig DeviceLock>, OpenFailure> {
-    Err(OpenFailure {
-        message: "Windows has no PODxt Live route.".into(),
+    let epoch = registry_id.ok_or_else(|| OpenFailure {
+        message: "The PODxt Live selection has no Windows attachment epoch.".into(),
         cleanup_uncertain: false,
+    })?;
+    let attachment = super::podxt_windows::Attachment {
+        path: path.into(),
+        address,
+        epoch,
+    };
+    super::podxt_windows::open(
+        rig,
+        &attachment,
+        super::podxt_windows::Interface::Variax,
+        verify,
+    )
+    .map_err(|message| OpenFailure {
+        cleanup_uncertain: message.contains(" Cleanup: "),
+        message,
     })
 }
 

@@ -1,8 +1,8 @@
 use super::*;
 use crate::gate::{AllClosed, GatePolicy};
 use crate::identity::tests::PODXT_LIVE;
-use crate::session::Quiet;
 use crate::session::testing::{AllowAll, Fake};
+use crate::session::{Quiet, RouteClass};
 
 type Script = Vec<(Vec<u8>, Vec<Vec<u8>>)>;
 
@@ -96,18 +96,19 @@ fn one_shot_tracked_get_keeps_the_original_request_bytes_and_order() {
         PodxtRequest::InstalledPacks.bytes(),
         PodxtRequest::QueryGlobal(Global::CurrentChannel).bytes(),
     ];
-    let mut log = Quiet;
-    let mut session = Session::new(
-        Fake::from_bytes(Path::PodxtMidi, script),
-        &AllowAll,
-        &mut log,
-    );
-    let mut outstanding = false;
-    let got = get_editor_buffer_tracking_reply(&mut session, || false, &mut outstanding).unwrap();
-    assert_eq!(got.tone, original.tone);
-    assert!(!outstanding);
-    assert_eq!(session.link.writes, expected);
-    session.link.assert_finished();
+    for route in [RouteClass::Unspecified, RouteClass::WindowsPodxtUsb] {
+        let mut log = Quiet;
+        let mut link = Fake::from_bytes(Path::PodxtMidi, script.clone());
+        link.route = route;
+        let mut session = Session::new(link, &AllowAll, &mut log);
+        let mut outstanding = false;
+        let got =
+            get_editor_buffer_tracking_reply(&mut session, || false, &mut outstanding).unwrap();
+        assert_eq!(got.tone, original.tone);
+        assert!(!outstanding);
+        assert_eq!(session.link.writes, expected);
+        session.link.assert_finished();
+    }
 }
 
 #[test]

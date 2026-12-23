@@ -1071,8 +1071,9 @@ pub fn with_verified_workbench_link_for_download<T>(
     )
 }
 
-#[cfg(any(test, target_os = "macos"))]
-fn finish_workbench_link<L: Link, T>(
+#[doc(hidden)]
+#[cfg(any(test, target_os = "macos", all(windows, feature = "usb")))]
+pub fn finish_workbench_link<L: Link, T>(
     link: &mut L,
     run: impl FnOnce(&mut L) -> Result<T, String>,
     finish: impl FnOnce(&mut L) -> Result<(), String>,

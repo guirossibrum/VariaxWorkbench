@@ -614,12 +614,101 @@ pub(super) fn with_checked_edit_link<T>(
     }
 }
 
-#[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
+#[cfg(all(not(test), windows, feature = "usb"))]
+fn platform_edit(
+    device: &detection::DeviceKey,
+    job: &Job,
+    stop: &AtomicBool,
+) -> Result<EditOutcome, String> {
+    use line6_devices::{
+        device_lock::{DeviceLock, wait_for_edit_lock},
+        session::{Log, Quiet, Session},
+        transport::usb::podxt_windows::{self, Attachment},
+    };
+
+    if job.action != Action::Get {
+        return unsupported_platform_edit(job);
+    }
+    let (path, address) = device
+        .attachment
+        .usb_location()
+        .ok_or("The verified PODxt Live USB attachment is unavailable.")?;
+    let epoch = device
+        .attachment
+        .registry_id
+        .ok_or("The verified PODxt Live attachment epoch is unavailable.")?;
+    let attachment = Attachment {
+        path: path.into(),
+        address,
+        epoch,
+    };
+    let cancelled = || stop.load(Ordering::Acquire);
+    let run = || {
+        hardware_gates::run_if_unlocked(Gate::OsDiscovery, || {
+            hardware_gates::run_if_unlocked(Gate::CurrentSettingsRead, || {
+                let rig = wait_for_edit_lock(cancelled, DeviceLock::acquire, std::thread::sleep)?;
+                let mut link = podxt_windows::open(
+                    &rig,
+                    &attachment,
+                    podxt_windows::Interface::PodxtMidi,
+                    || {
+                        if cancelled() || job.reply_pending.load(Ordering::Acquire) {
+                            return Err("PODxt Live read cancelled or a reply is pending.".into());
+                        }
+                        Ok(())
+                    },
+                )?;
+                let mut quiet = Quiet;
+                let mut log = job.operation().cloned();
+                let logger: &mut dyn Log = match &mut log {
+                    Some(log) => log,
+                    None => &mut quiet,
+                };
+                let mut session = Session::new(&mut link, &hardware_gates::PodxtEditorRead, logger);
+                session.log_packets = false;
+                let mut pending = false;
+                let result =
+                    podxt::get_editor_buffer_tracking_reply(&mut session, cancelled, &mut pending);
+                let started = Instant::now();
+                let release = link.finish();
+                job.reply_pending
+                    .store(pending || release.is_err(), Ordering::Release);
+                if let Some(log) = &log {
+                    log.checked_release(release.is_ok(), started.elapsed());
+                }
+                variax_workbench::podxt_live::finish_workbench_link(
+                    &mut link,
+                    |_| result,
+                    |_| release,
+                )
+                .map(EditOutcome::Buffer)
+            })
+        })
+    };
+    match job.operation() {
+        Some(log) => log.observe_device(run),
+        None => run(),
+    }
+}
+
+#[cfg(any(
+    test,
+    not(any(
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, feature = "usb")
+    ))
+))]
 fn platform_edit(
     _device: &detection::DeviceKey,
     job: &Job,
     _stop: &AtomicBool,
 ) -> Result<EditOutcome, String> {
+    unsupported_platform_edit(job)
+}
+
+#[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
+fn unsupported_platform_edit(job: &Job) -> Result<EditOutcome, String> {
     let _ = (
         job.action,
         &job.whole_tone_backup,
@@ -1028,7 +1117,12 @@ impl LiveEditor {
     }
 
     fn admitted(action: Action) -> bool {
-        Self::admitted_on(platform_available(), action.native_approval(), action)
+        #[cfg(not(all(not(test), windows, feature = "usb")))]
+        let available = platform_available();
+        #[cfg(all(not(test), windows, feature = "usb"))]
+        let available =
+            action == Action::Get && !line6_devices::transport::usb::WINDOWS_PODXT_LIVE_USB_LOCKED;
+        Self::admitted_on(available, action.native_approval(), action)
     }
 
     fn admitted_on(available: bool, approved: bool, action: Action) -> bool {
@@ -1735,7 +1829,10 @@ impl LiveEditor {
     }
 
     pub(super) fn can_get(&self) -> bool {
+        #[cfg(not(all(not(test), windows, feature = "usb")))]
         let available = platform_available();
+        #[cfg(all(not(test), windows, feature = "usb"))]
+        let available = !line6_devices::transport::usb::WINDOWS_PODXT_LIVE_USB_LOCKED;
         #[cfg(test)]
         let available = available || self.fake_get || self.fake_dispatch.is_some();
         self.worker.is_none()
