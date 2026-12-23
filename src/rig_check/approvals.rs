@@ -93,6 +93,10 @@ pub const APPROVED_STEP_8_5: bool = false;
 /// Opening any audio stream needs the owner's separate approval (AGENTS.md).
 pub const AUDIO_STREAMS_APPROVED: bool = false;
 
+// Switch path: Rig Check Variax 500/700 device steps
+/// Closed pending owner authorization for real runs (#682).
+pub const VARIAX_500_RIG_CHECK_LOCKED: bool = true;
+
 pub const NOT_AUTHORIZED: &str = "not yet authorized by the owner (#267)";
 
 /// The owner's approval for one step. Computer steps need none.

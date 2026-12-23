@@ -1,6 +1,6 @@
 //! Strict identity exchanges for the 5.1 save preflight.
 
-use super::{IDENTITY_RETRY_DELAY, Identity, Link, Session, check_identity};
+use super::{IDENTITY_RETRY_DELAY, Identity, Link, Session};
 use crate::family::variax::{
     VariaxRequest, WINDOW,
     diagnostic::{Operation as Trace, Reason, Reply as TraceReply},
@@ -27,8 +27,9 @@ enum Reply {
 pub fn identify_for_save_preflight<L: Link>(
     session: &mut Session<L>,
     stopping: &dyn Fn() -> bool,
+    check: impl Fn(&Identity) -> Result<(), String>,
 ) -> Result<SaveIdentity, String> {
-    let first = exchange(session, stopping, 1, None)?;
+    let first = exchange(session, stopping, 1, None, &check)?;
     let retry = match first {
         Reply::Identity => return Ok(SaveIdentity::Verified),
         Reply::Silent => {
@@ -52,7 +53,7 @@ pub fn identify_for_save_preflight<L: Link>(
         .attempt(2)
         .reason(reason)
         .retry(session);
-    match exchange(session, stopping, 2, Some(retry))? {
+    match exchange(session, stopping, 2, Some(retry), &check)? {
         Reply::Identity => Ok(SaveIdentity::Verified),
         Reply::Orphan if first == Reply::Silent => Ok(SaveIdentity::SilenceThenOrphan),
         _ => Err(SAVE_PREFLIGHT_NO_IDENTITY.into()),
@@ -68,12 +69,14 @@ pub const SAVE_PREFLIGHT_REOPEN_EXHAUSTED: &str =
 pub fn identify_after_save_preflight_reopen<L: Link>(
     session: &mut Session<L>,
     stopping: &dyn Fn() -> bool,
+    check: impl Fn(&Identity) -> Result<(), String>,
 ) -> Result<(), String> {
     match exchange(
         session,
         stopping,
         1,
         Some("Retrying the Variax identity request once after verified USB release."),
+        &check,
     )? {
         Reply::Identity => Ok(()),
         _ => Err(SAVE_PREFLIGHT_REOPEN_EXHAUSTED.into()),
@@ -85,6 +88,7 @@ fn exchange<L: Link>(
     stopping: &dyn Fn() -> bool,
     attempt: u8,
     retry: Option<&str>,
+    check: &dyn Fn(&Identity) -> Result<(), String>,
 ) -> Result<Reply, String> {
     const PREFIX: [u8; 5] = [0xf0, 0x7e, 0x7f, 0x06, 0x02];
     const REPLY_LEN: usize = 17;
@@ -163,11 +167,7 @@ fn exchange<L: Link>(
                     .reason(Reason::MalformedReply)
                     .record(session, Outcome::Rejected);
             })?;
-            event.result(
-                session,
-                check_identity(&identity),
-                Reason::UnsupportedIdentity,
-            )?;
+            event.result(session, check(&identity), Reason::UnsupportedIdentity)?;
             return Ok(Reply::Identity);
         }
     }

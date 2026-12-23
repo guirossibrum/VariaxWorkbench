@@ -405,10 +405,6 @@ fn computer_os_usb(ctx: &mut Ctx<'_>) -> Result<(), String> {
     Ok(())
 }
 
-pub fn variax_verified(identity: &Identity) -> bool {
-    shared_variax::check_identity(identity).is_ok()
-}
-
 fn podxt_identity(ctx: &mut Ctx<'_>) -> Result<(), String> {
     let (reply, _) = with_podxt(ctx, PODXT_IDENTITY, |session| {
         podxt::listen(session, Duration::ZERO)
@@ -682,7 +678,7 @@ fn variax_identity(ctx: &mut Ctx<'_>) -> Result<(), String> {
     if !identity.is_line6() || identity.family != variax::IDENTITY_FAMILY {
         return Err("The reply is not a Variax identity.".into());
     }
-    let verified = variax_verified(&identity);
+    let verified = super::procedures::check_variax_identity(&identity, ctx.mode).is_ok();
     let model = match identity.member {
         0 => "Variax 500/700 (the identity does not tell them apart)",
         4 => "Variax 300/600 (the identity does not tell them apart)",
@@ -1089,11 +1085,12 @@ fn rig_guard(ctx: &mut Ctx<'_>) -> Result<(), String> {
                 .ok_or("The starting Variax preset is missing from the backup.")?;
             let preset = ctx.data.start_preset.expect("checked starting preset");
             let mut mismatched_slot = None;
+            let check_identity = procedures::variax_identity_check(ctx);
             let restore = with_variax_progress(
                 ctx,
                 super::variax_live::VARIAX_LIVE,
                 |session, _, progress| {
-                    shared_variax::identify(session)?;
+                    shared_variax::identify_checked(session, check_identity)?;
                     let selected = variax_read_preset(
                         session,
                         preset,

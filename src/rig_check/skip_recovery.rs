@@ -219,8 +219,9 @@ pub(super) fn verify(ctx: &mut Ctx<'_>) -> Result<(), String> {
         Preflight::VariaxIdentity => {
             verify_podxt(ctx)?;
             let identity = with_variax(ctx, procedures::VARIAX_IDENTITY, |session, _| {
-                Ok(variax::procedures::identify(session)?.identity)
+                Ok(variax::procedures::identify_reported(session)?.identity)
             })?;
+            procedures::check_variax_identity(&identity, ctx.mode)?;
             if Some(&identity) != ctx.data.variax_identity.as_ref() {
                 return Err("The Variax identity changed since step 3.1. Start a new run.".into());
             }

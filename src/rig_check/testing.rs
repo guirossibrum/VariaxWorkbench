@@ -248,6 +248,51 @@ mod tests {
     }
 
     #[test]
+    fn variax_500_700_runs_shared_steps_only_in_practice_with_the_switch_closed() {
+        use crate::rig_check::{port::PracticePort, procedures::check_variax_identity};
+        use line6_devices::identity::Identity;
+
+        let rig = SimRig::shared(Faults::default());
+        rig.borrow_mut().variax.member = 0;
+        let identity = Identity::parse(&rig.borrow().variax_identity()).unwrap();
+        assert!(check_variax_identity(&identity, Mode::Real).is_err());
+        assert!(check_variax_identity(&identity, Mode::Practice).is_ok());
+        let mut other_firmware = identity;
+        other_firmware.version = *b"0305";
+        assert!(check_variax_identity(&other_firmware, Mode::Practice).is_err());
+
+        let mut port = PracticePort::new(rig.clone());
+        let mut person = Script::run_all();
+        let (run, _) = run_on(&mut port, &mut person, &mut NoReport, RunData::default());
+        for step in STEPS.iter().filter(|step| {
+            super::super::catalogue::is_variax_step(step.id) && step.id != VARIAX_EVIDENCE
+        }) {
+            let result = run.step(step.id);
+            assert_eq!(result.outcome, Outcome::Passed, "{result:?}");
+        }
+        assert_eq!(run.step(RIG_GUARD).outcome, Outcome::Passed);
+        // Connect and backup do not add a full-program upload. The shared
+        // run uses three live uploads and five own-byte or temporary stores.
+        for step in [
+            StepId(3, 1),
+            StepId(3, 2),
+            StepId(3, 3),
+            StepId(3, 4),
+            StepId(3, 5),
+        ] {
+            assert!(
+                !run.step(step)
+                    .messages
+                    .iter()
+                    .any(|line| { line.contains("OUT f0 00 01 0c 07 00 43") })
+            );
+        }
+        assert_eq!(rig.borrow().variax.working_uploads, 8);
+        assert_eq!(rig.borrow().variax.stores, 5);
+        assert!(at_start(&rig));
+    }
+
+    #[test]
     fn practice_mode_runs_the_whole_catalogue() {
         let mut person = Script::run_all();
         let (run, _, rig) = run_practice(
