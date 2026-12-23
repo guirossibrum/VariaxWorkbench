@@ -193,6 +193,28 @@ fn theme_tokens_match_the_approved_hex_values() {
 }
 
 #[test]
+fn shell_theme_uses_dark_colors_for_light_and_dark_system_themes() {
+    let ctx = egui::Context::default();
+    theme::apply(&ctx);
+
+    for system_theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let _ = ctx.run(
+            egui::RawInput {
+                system_theme: Some(system_theme),
+                ..Default::default()
+            },
+            |ctx| {
+                assert_eq!(ctx.system_theme(), Some(system_theme));
+                assert_eq!(ctx.theme(), egui::Theme::Dark);
+                let style = ctx.style();
+                assert_eq!(style.visuals.panel_fill, BG);
+                assert_eq!(style.visuals.text_color(), TEXT);
+            },
+        );
+    }
+}
+
+#[test]
 fn connection_phrases_match_the_specification() {
     assert_eq!(LinkState::NoDevice.chip(), "No device");
     assert_eq!(
