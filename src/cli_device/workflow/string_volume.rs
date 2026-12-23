@@ -39,9 +39,12 @@ pub(in crate::cli_device) fn run_native(
     let lease = backend
         .begin()
         .map_err(|error| CommandError::new(error.state.status(), error.detail))?;
+    #[cfg(windows)]
+    let _cancel =
+        super::super::native::StringVolumeCancellation::install().map_err(CommandError::refused)?;
     let stopping = || backend.stopping();
     let result = trace.observe_device(|| {
-        backend.with_link(&lease, location, ProductProfile::Variax600, trace, |link| {
+        backend.with_status_link(&lease, location, ProductProfile::Variax600, trace, |link| {
             let mut log = trace.clone();
             let mut session = Session::new(link, &StringVolumePolicy, &mut log);
             session.log_packets = false;

@@ -32,6 +32,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- Windows PODxt VDI String Volume Setup uses the shared Variax dialog and checked interface claims. Fake Windows, Linux and macOS VDI links match the same read, preview, cancel, store and cleanup scripts. The [route switches](switch-state.md) gate access. Windows hardware remains untested ([#672](https://github.com/guirossibrum/VariaxWorkbench/issues/672)).
+
 - Windows PODxt VDI and standalone USB Interface status use the shared Variax identity names for Bass members 2 and 6. Eight fake Linux and Windows cases verify the names, checked release, and the absence of read or write operations. Windows hardware verification remains pending ([#673](https://github.com/guirossibrum/VariaxWorkbench/issues/673)).
 
 - The offline Variax library browser test opens an aliased home and uses the canonical paths returned by the browser. It checks navigation, non-overwriting rename and refusal to trash a file from another directory ([#675](https://github.com/guirossibrum/VariaxWorkbench/issues/675)).

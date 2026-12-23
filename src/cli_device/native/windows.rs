@@ -185,3 +185,41 @@ pub(in crate::cli_device) fn windows_inventory() -> Result<Vec<super::super::Bri
     }
     Ok(inventory)
 }
+
+/// Allow String Volume preview to restore RAM before the process exits on Ctrl+C.
+pub(in crate::cli_device) struct StringVolumeCancellation;
+
+unsafe extern "system" fn cancel_string_volume(event: u32) -> i32 {
+    use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT};
+
+    if matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT) {
+        super::STOP.store(true, std::sync::atomic::Ordering::Relaxed);
+        1
+    } else {
+        0
+    }
+}
+
+impl StringVolumeCancellation {
+    pub(in crate::cli_device) fn install() -> Result<Self, String> {
+        use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
+
+        // SAFETY: the handler has the system ABI and only updates an atomic.
+        if unsafe { SetConsoleCtrlHandler(Some(cancel_string_volume), 1) } == 0 {
+            return Err(format!(
+                "Cannot install String Volume Setup cancellation: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        Ok(Self)
+    }
+}
+
+impl Drop for StringVolumeCancellation {
+    fn drop(&mut self) {
+        use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
+
+        // SAFETY: this unregisters the same process-lifetime function pointer.
+        unsafe { SetConsoleCtrlHandler(Some(cancel_string_volume), 0) };
+    }
+}

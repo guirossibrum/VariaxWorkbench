@@ -34,6 +34,14 @@ pub fn route_supported(route: RouteClass) -> bool {
         RouteClass::WindowsVariaxUsbInterface => {
             !crate::hardware_gates::WINDOWS_VARIAX_USB_INTERFACE_LOCKED
         }
+        #[cfg(feature = "usb")]
+        RouteClass::WindowsVariaxViaPodxtUsb => {
+            use line6_devices::transport::usb::{
+                WINDOWS_PODXT_LIVE_USB_LOCKED, WINDOWS_VARIAX_VDI_LOCKED,
+            };
+
+            !WINDOWS_PODXT_LIVE_USB_LOCKED && !WINDOWS_VARIAX_VDI_LOCKED
+        }
         _ => false,
     }
 }
@@ -157,6 +165,17 @@ fn string_volume_routes_match_editor_and_cli_scope() {
         route_supported(WindowsVariaxUsbInterface),
         !crate::hardware_gates::WINDOWS_VARIAX_USB_INTERFACE_LOCKED
     );
+    #[cfg(feature = "usb")]
+    {
+        use line6_devices::transport::usb::{
+            WINDOWS_PODXT_LIVE_USB_LOCKED, WINDOWS_VARIAX_VDI_LOCKED,
+        };
+        assert_eq!(
+            route_supported(WindowsVariaxViaPodxtUsb),
+            !WINDOWS_PODXT_LIVE_USB_LOCKED && !WINDOWS_VARIAX_VDI_LOCKED
+        );
+    }
+    #[cfg(not(feature = "usb"))]
     assert!(!route_supported(WindowsVariaxViaPodxtUsb));
     assert!(!route_supported(Unspecified));
 }
