@@ -32,6 +32,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- The Variax 500/700 String Volume Setup uses the shared six-slider editor and CLI procedure at the exact 3.10 identity. Fake standalone USB Interface and PODxt Live relay routes exercise the starting read, slider preview, Cancel restoration and OK store. Physical editing and flash persistence remain untested. [#681](https://github.com/guirossibrum/VariaxWorkbench/issues/681) · [Switch state](switch-state.md)
+
 - Windows PODxt VDI String Volume Setup uses the shared Variax dialog and checked interface claims. Fake Windows, Linux and macOS VDI links match the same read, preview, cancel, store and cleanup scripts. The [route switches](switch-state.md) gate access. Windows hardware remains untested ([#672](https://github.com/guirossibrum/VariaxWorkbench/issues/672)).
 
 - Windows PODxt VDI and standalone USB Interface status use the shared Variax identity names for Bass members 2 and 6. Eight fake Linux and Windows cases verify the names, checked release, and the absence of read or write operations. Windows hardware verification remains pending ([#673](https://github.com/guirossibrum/VariaxWorkbench/issues/673)).

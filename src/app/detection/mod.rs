@@ -3660,26 +3660,22 @@ impl DetectionService {
         ))]
         for attachment in self.attachments.values() {
             if let Some(bridge) = &attachment.bridge {
-                let linked = current
-                    .values()
-                    .find(|device| {
-                        device.key.attachment == attachment.key
-                            && device.key.family_id == "variax"
-                            && match device.support {
-                                DeviceSupport::Verified(_) | DeviceSupport::Refreshing(_) => true,
-                                DeviceSupport::UnverifiedGuitarFirmware(notice) => {
-                                    notice.variax_500_live_edit_allowed()
-                                }
-                                _ => false,
-                            }
-                    })
-                    .map(|device| {
-                        let variax_500 = matches!(device.support,
-                            DeviceSupport::UnverifiedGuitarFirmware(notice)
-                                if notice.variax_500_live_edit_allowed()
-                        );
-                        (device.key.clone(), variax_500)
-                    });
+                let linked = current.values().find_map(|device| {
+                    if device.key.attachment != attachment.key || device.key.family_id != "variax" {
+                        return None;
+                    }
+                    let variax_500 = match device.support {
+                        DeviceSupport::Verified(_) | DeviceSupport::Refreshing(_) => false,
+                        DeviceSupport::UnverifiedGuitarFirmware(notice)
+                            if notice.variax_500_live_edit_allowed()
+                                || notice.variax_500_string_volume_allowed() =>
+                        {
+                            true
+                        }
+                        _ => return None,
+                    };
+                    Some((device.key.clone(), variax_500))
+                });
                 bridge.companion.register_editor(linked);
             }
         }

@@ -1108,7 +1108,9 @@ uses the standalone Variax USB Interface and PODxt VDI through WinUSB. See
 low-E to high-E order or pass
 `--current` to use the initial slider positions. Enter, EOF or Ctrl+C
 restores the starting levels when previewing. `store` sends one confirmed
-request. The `test` modes retain their RAM evidence and read-back procedure.
+request. The regular dialog command shares the Variax 500/700 admission
+with the editor ([#681](https://github.com/guirossibrum/VariaxWorkbench/issues/681)).
+The `test` modes retain their RAM evidence and read-back procedure.
 [Test card](test-cards/string-volume-test-card.md)
 The shared CLI dialog procedures have fake-transport coverage on Windows VDI,
 including preview restoration and the single confirmed store. A fake Windows

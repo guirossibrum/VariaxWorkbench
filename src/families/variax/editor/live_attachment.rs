@@ -159,10 +159,22 @@ impl Attachment {
     }
 
     pub(super) fn live_edit(device: &DeviceTab) -> Option<Self> {
+        Self::verified_or_500(device, |notice| notice.variax_500_live_edit_allowed())
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows", test))]
+    pub(super) fn string_volume(device: &DeviceTab) -> Option<Self> {
+        Self::verified_or_500(device, |notice| notice.variax_500_string_volume_allowed())
+    }
+
+    fn verified_or_500(
+        device: &DeviceTab,
+        permits_500: impl FnOnce(variax_workbench::firmware_notice::FirmwareNotice) -> bool,
+    ) -> Option<Self> {
         Self::verified(device).or_else(|| {
             device
                 .guitar_firmware_notice()
-                .filter(|notice| notice.variax_500_live_edit_allowed())?;
+                .filter(|notice| permits_500(*notice))?;
             let location = device.device.key.attachment.usb_location()?;
             Some(Self::from_location(device, location, true))
         })
