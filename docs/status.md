@@ -394,7 +394,8 @@ Editors and CLI:
   compact band. Offline render fixtures cover three window sizes at 1× and 2×,
   including a string-lane click; native owner acceptance remains open (#415).
   Twelve-string controls retain their previous layout pending #592.
-- Variax tuning edits send live only while Alternate Tuning is on (#459).
+- Fake CLI and held-editor transcripts cover both Variax Alternate Tuning toggle directions. With a tracked buffer, Workbench 1.75 sends a muted difference when words change, then one unmuted full program. [#685](https://github.com/guirossibrum/VariaxWorkbench/issues/685)
+- Variax tuning value edits send live only while Alternate Tuning is on (#459).
   One fake PODxt fixture verifies that shared Write to Device and Sync uploads
   retain all six edited shifts while the Enable byte stays off.
   CLI live-edit and live history also skip disabled-tuning-only changes.

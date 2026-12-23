@@ -1252,8 +1252,9 @@ variax live-edit --cancel
 Stage local edits before submitting a send. Submit after each change to
 hear the intermediate results. The first send after opening or explicitly selecting a slot uses a full
 upload. A same-slot update on the same attachment uses a
-difference, or CC 79 when only the tone position changed. A tuning enable
-change uses the muted difference and final full upload. An unchanged draft
+difference, or CC 79 when only the tone position changed. Enabling or
+disabling Alternate Tuning sends a muted difference when words change,
+followed by one unmuted full upload. An unchanged draft
 produces no send. On the same attachment and slot, an edit that changes only
 tuning values while Alternate Tuning is disabled sends nothing. Live Undo,
 Redo and Revert to Original likewise apply these changes locally (#514).
