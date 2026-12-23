@@ -2676,6 +2676,7 @@ fn driver_setup_view(
         summary: check.summary(),
         steps: check.steps(),
         zadig: check.can_open_zadig(),
+        restore: setup::restore_status(bindings),
         message: None,
     })
 }

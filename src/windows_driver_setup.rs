@@ -15,26 +15,63 @@ pub const ZADIG_RELATIVE_PATH: &str = "zadig/zadig-2.9.exe";
 pub const ZADIG_SHA256: &str = "4ecaa95df3da3621486a043aef8b3050b8bafe7c901402871e816229ef82039b";
 
 /// What changes when WinUSB replaces the Line 6 driver, shown before the steps.
-pub const EFFECT: &str = "While WinUSB is installed, Line 6 Edit and the Line 6 ASIO audio driver cannot use that device. Zadig also adds its own certificate to this PC. The steps under Go back to the Line 6 driver undo both.";
+pub const EFFECT: &str = "While WinUSB is installed, Line 6 Edit and the Line 6 ASIO audio driver cannot use that device. Zadig also adds its own certificate to this PC. None of these steps deletes the Line 6 driver from this PC; keep the Line 6 driver installer anyway, in case it is needed. The steps under Go back to the Line 6 driver undo the change.";
 
-pub const RESTORE_STEPS: [&str; 6] = [
-    "Open Device Manager, then open Universal Serial Bus devices.",
-    "Right-click the PODxt Live or Variax USB Interface entry and choose Uninstall device.",
-    "Tick the box that removes the driver for this device, then choose Uninstall.",
-    "Unplug the USB cable and plug it in again. Windows then uses the Line 6 driver, if it is installed.",
+/// Returning to the Line 6 driver. Only Zadig's WinUSB package is deleted;
+/// the Line 6 package stays in Windows' driver store. Untested on Windows
+/// hardware (#646).
+pub const RESTORE_STEPS: [&str; 7] = [
+    "Open Device Manager.",
+    "For each PODxt Live interface or Variax USB Interface that uses WinUSB, right-click it and choose Uninstall device. Tick the box that removes the driver for this device, which removes only Zadig's WinUSB package, then choose Uninstall.",
+    "If you changed the whole PODxt Live to USB Composite Device, right-click PODxt Live, choose Update driver, Browse my computer for drivers, then Let me pick from a list, and choose the Line 6 entry.",
+    "Unplug the USB cable and plug it in again.",
+    "If Windows offers no Line 6 driver, it is no longer on this PC. Reinstall it with Line 6's driver installer for that device, then plug the device in again.",
     "To remove Zadig's certificate as well, open Manage computer certificates, then delete each certificate whose name contains libwdi under Trusted Root Certification Authorities and under Trusted Publishers.",
-    "Open this window again. It shows which driver each connection now uses.",
+    "Open this window again. It reports which driver each connection now uses.",
 ];
 
 /// Steps when a driver owns the whole PODxt Live, so Windows hides its two
-/// interfaces from Zadig. Inferred from Windows' composite-device handling and
-/// untested on Windows hardware (#646).
+/// interfaces from Zadig. Picking Windows' own USB Composite Device keeps the
+/// Line 6 package for restoring. Inferred from Windows' composite-device
+/// handling and untested on Windows hardware (#646).
 pub const WHOLE_DEVICE_STEPS: [&str; 4] = [
     "Open Device Manager and find the PODxt Live.",
-    "Right-click it, choose Uninstall device, tick the box that removes the driver for this device, then choose Uninstall.",
+    "Right-click it and choose Update driver, Browse my computer for drivers, then Let me pick from a list. Leave Show compatible hardware ticked, choose USB Composite Device, then Next. The Line 6 driver stays on this PC for restoring later.",
     "Unplug the USB cable and plug it in again. Windows should then list PODxt Live interface 0 and interface 1 separately, and this window offers Zadig for each.",
-    "These steps are untested on Windows hardware. If the interfaces still do not appear, save the session log and report it.",
+    "These steps are untested on Windows hardware. If the interfaces do not appear, save the session log and report it.",
 ];
+
+/// What the restore guide can tell from the current bindings: whether the
+/// Line 6 driver is back, or what to do when no driver is in use.
+pub fn restore_status(bindings: &[DriverBinding]) -> Vec<String> {
+    let service = |node| {
+        bindings
+            .iter()
+            .find(|binding| binding.node == node)
+            .map(|binding| binding.service)
+    };
+    let mut status = Vec::new();
+    let podxt = [
+        DriverNode::PodxtLive,
+        DriverNode::PodxtLiveInterface0,
+        DriverNode::PodxtLiveInterface1,
+    ];
+    let podxt_services: Vec<_> = podxt.iter().filter_map(|node| service(*node)).collect();
+    if podxt_services.contains(&DriverService::Line6PodxtLive) {
+        status.push("PODxt Live: the Line 6 driver is in use.".into());
+    } else if podxt_services.contains(&DriverService::WinUsb) {
+        status.push("PODxt Live: WinUSB is still in use.".into());
+    } else if !podxt_services.is_empty() {
+        status.push("PODxt Live: the Line 6 driver is not in use. Choose it as in step 3; if Windows does not offer it, reinstall it with Line 6's driver installer.".into());
+    }
+    match service(DriverNode::VariaxUsbInterface) {
+        Some(DriverService::WinUsb) => status.push("Variax USB Interface: WinUSB is still in use.".into()),
+        Some(DriverService::None) => status.push("Variax USB Interface: no driver is in use. If Windows does not offer the Line 6 driver, reinstall it with Line 6's driver installer.".into()),
+        Some(_) => status.push("Variax USB Interface: WinUSB is no longer in use.".into()),
+        None => {}
+    }
+    status
+}
 
 const REQUIRED_PODXT: [DriverNode; 2] = [
     DriverNode::PodxtLiveInterface0,
@@ -270,7 +307,7 @@ mod tests {
             assert!(check.whole_device && !check.ready() && !check.can_open_zadig());
             assert!(check.summary().contains("whole PODxt Live"));
             let steps = check.steps().join(" ");
-            assert!(steps.contains("Uninstall device") && !steps.contains("Zadig."));
+            assert!(steps.contains("USB Composite Device") && !steps.contains("Zadig."));
             assert!(!steps.contains("0E41 4650 "), "{steps}");
         }
     }
@@ -317,6 +354,61 @@ mod tests {
         );
         assert!(!steps.iter().any(|step| step.contains("0E41 4650")));
         assert!(steps.last().unwrap().starts_with("Close Zadig."));
+    }
+
+    #[test]
+    fn whole_device_setup_keeps_the_line6_package_and_restore_reports_each_outcome() {
+        let whole = WHOLE_DEVICE_STEPS.join(" ");
+        assert!(whole.contains("USB Composite Device") && whole.contains("stays on this PC"));
+        assert!(!whole.contains("removes the driver"));
+        assert!(EFFECT.contains("None of these steps deletes the Line 6 driver"));
+
+        // Fake flow: Line 6 on the whole device, then composite with WinUSB, then restore.
+        let line6 = [binding(PodxtLive, Line6PodxtLive)];
+        assert!(Check::new(&line6).whole_device);
+        assert_eq!(
+            restore_status(&line6),
+            ["PODxt Live: the Line 6 driver is in use."]
+        );
+
+        let setup = [
+            binding(PodxtLive, Other),
+            binding(Mi0, WinUsb),
+            binding(Mi1, WinUsb),
+        ];
+        assert!(Check::new(&setup).ready());
+        assert_eq!(
+            restore_status(&setup),
+            ["PODxt Live: WinUSB is still in use."]
+        );
+
+        let restored = [binding(PodxtLive, Line6PodxtLive)];
+        assert_eq!(
+            restore_status(&restored),
+            ["PODxt Live: the Line 6 driver is in use."]
+        );
+
+        // The Line 6 package is no longer on the PC: no driver, interfaces listed bare.
+        for unavailable in [
+            vec![binding(PodxtLive, DriverService::None)],
+            vec![
+                binding(PodxtLive, Other),
+                binding(Mi0, DriverService::None),
+                binding(Mi1, DriverService::None),
+            ],
+        ] {
+            let status = restore_status(&unavailable).join(" ");
+            assert!(
+                status.contains("not in use")
+                    && status.contains("reinstall it with Line 6's driver installer"),
+                "{status}"
+            );
+        }
+        let variax = [binding(DriverNode::VariaxUsbInterface, DriverService::None)];
+        assert!(restore_status(&variax)[0].contains("reinstall it with Line 6's driver installer"));
+        let restore = RESTORE_STEPS.join(" ");
+        assert!(restore.contains("removes only Zadig's WinUSB package"));
+        assert!(restore.contains("no longer on this PC"));
     }
 
     #[test]

@@ -573,6 +573,9 @@ pub(super) fn driver_setup(ui: &mut egui::Ui, setup: &super::DriverSetup) -> Opt
     let restore = egui::CollapsingHeader::new("Go back to the Line 6 driver")
         .id_salt("windows-driver-restore")
         .show(ui, |ui| {
+            for status in &setup.restore {
+                ui.label(status);
+            }
             for (number, step) in crate::windows_driver_setup::RESTORE_STEPS
                 .iter()
                 .enumerate()

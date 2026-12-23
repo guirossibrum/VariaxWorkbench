@@ -203,6 +203,8 @@ pub struct DriverSetup {
     pub steps: Vec<String>,
     /// Whether Open Zadig can help: a listed connection lacks WinUSB.
     pub zadig: bool,
+    /// What the restore guide can tell from the current bindings.
+    pub restore: Vec<String>,
     pub message: Option<String>,
 }
 

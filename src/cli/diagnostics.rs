@@ -56,6 +56,9 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
             }
             setup::record_restore_guide(&operation);
             outputln!("To go back to the Line 6 driver:")?;
+            for status in setup::restore_status(&bindings) {
+                outputln!("{status}")?;
+            }
             for (number, step) in setup::RESTORE_STEPS.iter().enumerate() {
                 outputln!("{}. {step}", number + 1)?;
             }
