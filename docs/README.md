@@ -24,7 +24,11 @@ it only when the issue names an old row.
 ## Where everything else is
 
 [Guides](guides/) are build and connect notes. [Reference](reference/) is
-formats, protocol, and the CLI guide. [Research](research/) is firmware,
+formats, protocol, and the CLI guide.
+
+[Platform parity](reference/platform-parity.md) tracks capabilities and gaps on Linux, macOS and Windows.
+
+[Research](research/) is firmware,
 math, and device traces. The Workbench HD 2.15 device, action, and artwork
 inventory is [workbench-hd-inventory.md](reference/workbench-hd-inventory.md)
 ([#472](https://github.com/guirossibrum/VariaxWorkbench/issues/472)).
