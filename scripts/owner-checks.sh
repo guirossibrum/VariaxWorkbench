@@ -153,6 +153,8 @@ if [[ "$platform" == Linux || "$dry_run" == 1 ]]; then
 else
     report 'skipped | #153 | Capture a full program backup | This CLI procedure requires Linux.'
 fi
+owner_check '#421' 'Startup publishes the 60-sound library and restores playback' "$read_switches" listen \
+    'On Linux or Mac, start with the guitar on a known saved sound. Let the startup library read finish. Check that the editor shows all 60 sounds and listen for the starting sound to return. Confirm both observations.'
 owner_check '#435 #571' 'Compare the playing sound with the editor' "$read_switches" listen \
     'Start on a known guitar sound. On Mac compare the editor’s current sound with the saved read. Does the editor open on the same sound the guitar is playing? Skip if the saved comparison is unavailable.'
 owner_check '#399 #454 #463' 'Get, Refresh and backup behavior' "$edit_switches GET_EDIT_BUFFER_PLAYBACK_LOCKED REFRESH_PLAYBACK_LOCKED BACKUP_BUNDLE_LOCKED" change \
@@ -179,6 +181,12 @@ owner_check '#206 #461' 'Verify and restore global string levels' "$store_switch
     'On the supported Linux editor, check all six levels and Cancel. Use the separately approved save and restart procedure in #461 before confirming persistence, then restore the original levels.'
 
 report '[Files and display]'
+if [[ "$platform" == Darwin || "$dry_run" == 1 ]]; then
+    owner_check '#280' 'Variax editor fits the Mac laptop display' '' offline \
+        'On the Mac laptop display, open the offline Variax editor at your usual display scaling. Check that the editor fits and that you can reach the main controls, menus and dialogs without moving the window offscreen.'
+else
+    report 'skipped | #280 | Variax editor fits the Mac laptop display | Requires the Mac laptop display.'
+fi
 owner_check '#241 #289 #402 #586 #638' 'Variax file and display behavior' '' offline \
     'Use disposable copies. Check same-window Open, Save and Save As, replacement Cancel preserving the original, and placing a sound in a position. Verify close on an unverified dirty tab and check tuning labels, spacing and symbols. Skip if any named behavior cannot be observed on this platform.'
 

@@ -74,6 +74,8 @@ jobs:
           bash scripts/owner-checks.sh --help
           bash scripts/owner-checks.sh --dry-run > "$RUNNER_TEMP/owner-check-plan.txt"
           grep -F 'planned | #399 #435' "$RUNNER_TEMP/owner-check-plan.txt"
+          grep -F 'planned | #421 |' "$RUNNER_TEMP/owner-check-plan.txt"
+          grep -F 'planned | #280 |' "$RUNNER_TEMP/owner-check-plan.txt"
       - name: Coefficient math boundary
         run: python scripts/check_coefficient_math.py
       - name: Synthetic research setup guards
