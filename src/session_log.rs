@@ -1082,9 +1082,71 @@ impl Serialize for BulkCounts {
     }
 }
 
+/// Shareable measurements from the read-only Variax connection test.
+#[cfg_attr(
+    not(any(
+        test,
+        all(
+            feature = "usb",
+            any(target_os = "linux", target_os = "macos", windows)
+        )
+    )),
+    allow(dead_code)
+)]
+#[derive(Clone, Copy, Serialize)]
+#[serde(tag = "step", rename_all = "snake_case")]
+pub(crate) enum VariaxConnectRow {
+    Route {
+        route: &'static str,
+        timing: &'static str,
+    },
+    ReceivedByte {
+        byte: u8,
+        elapsed_us: u64,
+        since_previous_us: Option<u64>,
+    },
+    Identity {
+        answered: bool,
+        product: Option<&'static str>,
+        family: Option<u16>,
+        member: Option<u16>,
+        #[serde(serialize_with = "connect_firmware")]
+        firmware: Option<[u8; 4]>,
+    },
+    QuietAfterReply {
+        duration_us: u64,
+        at_least: bool,
+    },
+    Result {
+        outcome: crate::cli_output::Status,
+        conclusion: &'static str,
+    },
+}
+
+fn connect_firmware<S: serde::Serializer>(
+    firmware: &Option<[u8; 4]>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    firmware
+        .map(|version| {
+            line6_devices::identity::Identity {
+                manufacturer: line6_devices::identity::LINE6,
+                family: 0,
+                member: 0,
+                version,
+            }
+            .version_text()
+        })
+        .serialize(serializer)
+}
+
 #[derive(Clone, Copy, Serialize)]
 #[serde(tag = "category", rename_all = "snake_case")]
 enum Event {
+    VariaxConnectTest {
+        #[serde(flatten)]
+        row: VariaxConnectRow,
+    },
     WindowsDriverBinding {
         node: &'static str,
         service: &'static str,
@@ -1505,6 +1567,10 @@ impl Operation {
                 matches,
             },
         );
+    }
+
+    pub(crate) fn variax_connect_test(&self, row: VariaxConnectRow) {
+        self.record(Severity::Info, Event::VariaxConnectTest { row });
     }
 
     pub fn variax_reconnect(&self, case: VariaxReconnectCase) {
