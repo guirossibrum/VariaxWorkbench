@@ -46,8 +46,7 @@ Printed pages 10–11 describe the PODxt Live jacks:
 GuitarPort and PODxt devices are described, on printed page 23, as exposing
 one stereo Record Send 1-2. TonePort adds Send 3-4. The guide also says audio
 software can pick one side of a stereo send for a mono track. The Linux source
-below still declares a two-channel PCM device. This planner accepts two
-channels and rejects a one-channel stream.
+below declares a two-channel PCM device.
 
 S/PDIF in the guide is TonePort UX2 and PODxt Pro. AES/EBU is PODxt Pro.
 The 44100 Hz and 48000 Hz sentences in that digital-clock section are not the
@@ -57,7 +56,7 @@ Linux `pod_ratden` value. PODxt Live does not gain those routes here.
 
 Printed pages 21–22 list four USB signal-routing modes for PODxt, PODxt Pro,
 and PODxt Live. The guide names modes 2, 3, and 4. Mode 1 is the first listed
-mode. `src/pod_audio.rs` keeps that table:
+mode.
 
 | Mode | Name | Record Send 1-2 | Processing input | Monitor, as that bullet states it |
 | --- | --- | --- | --- | --- |
@@ -106,37 +105,30 @@ audio endpoint numbers on the guitar row does not assign that row a PCM device.
 
 `pod_ratden` is the offline timing evidence: numerator 78125, denominator 2.
 The integer fields `rate_min` 39062 and `rate_max` 39063 sit beside that knot.
-They are not proven OS or device-open parameters. `accept_rate` accepts only
-`78125/2` and rejects 39062, 39063, 44100, and 48000. A later recorder must
-keep this rational and its source provenance. Live rate negotiation stays
-unverified. Format is `SNDRV_PCM_FMTBIT_S24_3LE`,
+The static source values do not establish live rate negotiation. The declared
+format is `SNDRV_PCM_FMTBIT_S24_3LE`,
 `bytes_per_channel` 3, and both channel counts are 2, so one interleaved frame
 is 6 bytes. The declared byte window is period 64..=8192, buffer at most
 60000, and period count 1..=1024. Playback info includes pause. Capture info
-does not. The planner additionally requires the period to be a multiple of 6.
-The source minimum 64 and maximum 8192 are not multiples of 6, so those two
-declared endpoints are rejected.
+does not.
 
 `pcm.h` sets `LINE6_ISO_PACKETS` to 1 and `LINE6_ISO_INTERVAL` to 1. Its
 comment says the Windows driver transmits two frames per packet, and it names
 PODxt Pro as an example of a full-speed device where interval 1 means 1 ms.
 That parenthetical is not a PODxt Live speed measurement. `driver.c` selects
 1000 intervals per second and 2 ISO buffers when `usbdev->speed == USB_SPEED_LOW`,
-and otherwise selects 8000 and 16. PODxt Live's speed is not in this source,
-so the planner leaves the buffer count unselected. When the control endpoint
+and otherwise selects 8000 and 16. The source does not identify the PODxt Live's speed or buffer count. When the control endpoint
 descriptor is missing, `driver.c` falls back to interval 10 and max packet 16.
-The planner does not adopt that fallback. Max packet size stays undeclared.
+The fallback gives no evidence of the device’s actual maximum packet size.
 
 `pod_init` contains a comment that registering the sound card at that point
 makes PODxt Live display "Invalid Code Error 07", with registration deferred.
 That comment is source text. This issue does not record it as an observed
 device message. The same file defines a mixer control named "Monitor Playback
-Volume". That name is a driver control. It is not the GearBox Record knob, and
-this planner does not write it.
+Volume". The GearBox Record knob is a separate control.
 
 `pcm.h` says PCM, software monitor, impulse, and capture-helper traffic share
 one capture stream and one playback stream from the device's point of view.
-The planner does not acquire any of those stream bits.
 
 ## Installed module file
 
@@ -178,27 +170,6 @@ remain the static references already stored in `src/linux_transport.rs`.
 Those packages were not loaded. The macOS interface number matches the POD
 role's interface in that static record. The #21 Variax interpreter still stubs
 ALSA and is not this audio path.
-
-## Synthetic planner
-
-`src/pod_audio.rs` plans a route, a 6-byte S24_3LE frame, and a bounded
-in-memory buffer. `BufferPlan` keeps its fields private. `SyntheticBuffer::try_new`
-runs the same `plan_buffer` checks and rejects a struct whose stored capacity
-or frame count disagrees with that result, including a capacity above 60000.
-A period is accepted only when it is a multiple of 6, inside
-64..=8192, the period count is inside 1..=1024, and the product is at most
-60000. The smallest accepted period is 66 bytes. `66 * 909` fits. `66 * 910`
-and `66 * 1024` do not. A full buffer rejects another period. Cancel keeps the
-bytes already stored and rejects further writes. The device-open flag stays
-false, and the open callback passed to `plan` is not called.
-
-Guitar control and POD audio are returned together. The guitar role still has
-no PCM capability. Extension profiles stay unverified, and the guitar role's
-`SelectRecordRoute` capability stays unsupported. Workbench HD, JTV-69, and
-POD HD500X do not receive a PODxt Live record route. The POD HD500X Windows
-INF records `DefaultSampleRate` 48000 and `DefaultWordSize` 24 with
-`EngineFormatLock` 0. Those are driver defaults from `l6PODHD5SE.inf`, not an
-opened stream. See [POD HD500X](../research/pod-hd500x.md).
 
 ## Limits
 

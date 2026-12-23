@@ -123,8 +123,8 @@ interpretation is implemented.
 
 `EngineFormatLock` 0 means 48000 Hz and 24-bit are defaults. They are not a
 negotiated format, not a PODxt Live Record Send route, and not an opened
-stream. `SelectRecordRoute` on this profile stays `Unverified`. Capture,
-playback, and driver bind stay `Locked`.
+stream. The operating system and DAW manage audio under the
+[recording scope decision for #702](https://github.com/guirossibrum/VariaxWorkbench/issues/702).
 
 ## Public catalog routes and private static materials
 
@@ -1130,13 +1130,12 @@ alignment, or endpoint/channel mapping. The source-selected internal engine
 branch is provenance only and does not establish equivalence with another
 product or driver family.
 
-The shared Session entry point validates these semantic inputs and can assess
-only synthetic status for alternate-setting selection, two ordered generic
+Before #702, the offline Session planner validated these semantic inputs and assessed
+synthetic status for alternate-setting selection, two ordered generic
 pipe lookups, and two ordered transfer preparations. Missing and failed
 statuses are explicit; synthetic success is never hardware readiness. Runtime
 results, actual negotiated format, endpoint topology, stream behavior, and
-audio equivalence remain unknown. `SelectRecordRoute` remains `Unverified`,
-and device capture/open remains `Locked`. No OS audio API is used.
+audio equivalence remain unknown. The former planner used synthetic input without OS audio APIs.
 
 
 ## Static-derived type-0x13 eight-choice file operation

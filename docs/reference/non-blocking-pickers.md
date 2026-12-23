@@ -3,10 +3,10 @@
 [#233](https://github.com/guirossibrum/VariaxWorkbench/issues/233),
 [#584](https://github.com/guirossibrum/VariaxWorkbench/issues/584)
 
-The shell, family editors, Device Check, recording and Rig Check use the
+The shell, family editors and Device Check use the
 picker in `src/shared/picker.rs`. Each window polls its native future from the GUI update.
 The future wakes egui on completion. One picker can be open at a time.
-Closing Device check or recording discards that window's pending result.
+Closing Device Check discards its pending picker result.
 
 ## Editor lane handoff
 

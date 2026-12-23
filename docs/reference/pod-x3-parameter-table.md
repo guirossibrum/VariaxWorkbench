@@ -450,10 +450,8 @@ Those counts are recomputed from the #502 crosswalk. **Static** as that file.
 
 ## Rust encoder
 
-No POD X3 tone encoder is in this tree. `src/rig/hd500x_audio.rs` uses
-`InternalEngineBehavior::PodX3` as the name of an offline audio-plan branch.
-It does not read or write an 0x800 tone. The byte-for-byte comparison of
-GearBox-encoded patches with a Rust encoder has no encoder to run.
+A byte-for-byte comparison with GearBox-encoded patches needs a POD X3
+tone encoder. The project has no encoder for the 0x800 tone format.
 **.l6t** factory files are `FORM`/`L6PA` containers. All 558 files under
 the GearBox 3.72 Factory Preset folder have that form. The top level is
 `PINF`, `LIST:PATC`, and `LIST:UNFO` (558 of each). `LIST:PATC` holds

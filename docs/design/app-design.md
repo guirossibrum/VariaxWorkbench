@@ -181,7 +181,6 @@ The status bar is one line: the page status, then the connection chip. Errors
 use `danger` and stay on this line. A long error wraps inside the bar rather
 than covering the page.
 
-Test recording keeps its current panel. This proposal does not redraw it.
 Firmware installation is not a button.
 
 ## Start

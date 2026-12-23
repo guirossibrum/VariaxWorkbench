@@ -56,7 +56,6 @@ src/
     transport/               shared MIDI framing and OS adapter boundaries
   tools/
     device_check/            Device check UI, reports and operation orchestration
-    recording/               Test recording UI, recording core and adapters
   rig/                       existing offline capability/session compatibility API
   firmware/                  offline container inspector and applicability records
   simulation/                existing offline receiver emulation
@@ -94,13 +93,11 @@ Current Device Check shell code lives in
 | `pod_preset.rs` | PODxt and HD500X file trees, plus the existing compatibility façade. See the split below. |
 | `pod_assets.rs`, `pod_usb_firmware.rs` | `families/podxt/reference/`. PODxt asset names can serve its file parser and editor. USB firmware data stays offline evidence. |
 | `pod_farm_state.rs` | Keep the standalone POD Farm envelope inspector at its existing path. A future POD Farm family would own it. |
-| `pod_audio.rs`, `rig/audio.rs`, `rig/record_transform.rs` | PODxt route data and source-specific transforms in `families/podxt/audio/`. Existing rig and recording interfaces can call the planner with the same types. |
 | `podxt_live.rs`, `podxt_live_packs.rs` | `families/podxt/live/`, with Device check calling the wrappers through existing gates. |
-| `pod_hd500x.rs`, `pod_hd_independent.rs`, `rig/hd500x_audio.rs`, `rig/windows_descriptor.rs` | `families/hd500x/reference/`. Its discovery registration reuses the static HD500X USB match. Existing cross-profile descriptor inspection retains its offline entry point. |
+| `pod_hd500x.rs`, `pod_hd_independent.rs`, `rig/windows_descriptor.rs` | `families/hd500x/reference/`. Its discovery registration reuses the static HD500X USB match. Existing cross-profile descriptor inspection retains its offline entry point. |
 | `usb.rs`, `read_session.rs`, `identity_stage.rs` | Variax live ownership for the legacy USB/read adapters and step 2 exchange. Keep the three current paths through Step 2. Device check reports continue to consume identity exchange results. |
 | `device_probe.rs` | Proposed `tools/device_check/` ownership for the Device Check state machine, consent and rehearsal backend. The detection proposal reused its G1 metadata reader and synthetic source through `OsMetadataSource`. |
 | `live_families.rs`, `library_backup.rs`, `manual_check.rs`, `probe_report.rs` | `tools/device_check/` owns combined read and backup orchestration, guided checks and reports. Family-specific read/backup procedures belong behind the existing family APIs. After #207, the Variax wrapper reports bank-name coverage and release failure and records partial sweeps. Keep those policies and reports at the current paths during Step 2. |
-| `recording.rs`, `recording/{aiff,capture,clock}.rs`, `recording/adapters/*` | `tools/recording/` owns panel and recorder. Keep current offline API paths and feature/OS boundaries. Opening the panel does not start capture. |
 | `midi.rs`, `linux_transport.rs` | `shared/transport/` owns legacy framing/identity primitives and the shared Linux-driver research record. |
 | `firmware.rs` and `firmware/*`, `provenance.rs` | Existing offline firmware and provenance APIs. Shared container parsing and validation serve target-specific applicability records. |
 | `rig.rs`, `rig/{backend,capability,model,registry,session,tests}.rs` | Existing offline `rig/` compatibility API. Family file calls delegate to family-owned implementations without changing the static capability matrix as part of this work. |
@@ -124,28 +121,24 @@ responsibility determines the destination.
 | 108–298 | HD staged edit state and button labels to HD500X editor. |
 | 299–415 | `FileDialogs`, native and fake adapters to shared dialogs. Family names, filters and suggested filenames are supplied by the callers once the shell lands. |
 | 416–440 | PODxt filename suggestion and existing rejection presentation to PODxt editor. Preserve the HD use of the legacy rejection presenter during the mechanical move. |
-| 441–459 | Recording route/clock button IDs to recording panel. |
 | 460–673 | PODxt practice examples, pedalboard block enum and tone/bank fixtures to PODxt editor. |
 | 674–748 | Device check backup/tone actions, availability, channel input and consent copy to Device check. |
-| 749–1189 | `Workbench` state and constructor split by ownership. Dialogs, theme, help, screenshot, close and tab state belong to shell/shared services. Guitar document, catalog, drafts and read worker belong to Variax. POD/HD libraries, selections, stages and widget instrumentation belong to their panels. Recording and Device check own their state and workers. Split `pod_open` into shell navigation in Step 3. |
+| 749–1189 | `Workbench` state and constructor split by ownership. Dialogs, theme, help, screenshot, close and tab state belong to shell/shared services. Guitar document, catalog, drafts and read worker belong to Variax. POD/HD libraries, selections, stages and widget instrumentation belong to their panels. Device Check owns its state and workers. Split `pod_open` into shell navigation in Step 3. |
 | 1190–1210 | Guitar load and dirty checks to Variax editor. |
 | 1211–1243 | PODxt dirty and staged edit checks to PODxt editor. Shell aggregates HD dirty/staged state independently in Step 3. |
 | 1244–1467 | Variax read/cancel/undo/redo, artwork, open and save commands to Variax editor and its live wrapper. Close continuations go to shell close coordination, with family callbacks. |
 | 1468–2108 | Guitar edit controls, drawing and workspace to Variax editor. Generic texture cache to shared artwork. |
 | 2109–2160 | Theme refresh to shared theme. App update to shell. |
 | 2161–2245 | Pending dialogs and close dispatch to shell close coordination. Preserve the Variax prompt/operation handling inside the family. |
-| 2246–2308 | Recording quit prompt to recording panel. |
 | 2309–2716 | PODxt stage/bundle/tone prompts, save/discard and name refresh to PODxt editor. `save_next_dirty_pod` and `discard_next_dirty_pod` include HD fallbacks. Keep their invocation order in the Step 2 host and move the HD branches to HD500X editor. |
 | 2717–2891 | Frame dispatch, navigation, shortcuts, footer and help window to shell. Move active read status/cancel and family Help content to Variax contributions. |
 | 2892–3466 | Device check window, backend, reports, backup/tone workers and callbacks to Device check. |
-| 3467–3619, 6393–6520 | Recording window, commands, inputs and file saves to recording panel. |
 | 3620–6392 | PODxt panel, library, block controls, staged edits and saves to PODxt editor. The embedded HD block in `pod_window` (4971–5103), its button and scroll state, plus any HD references in POD status/revert/close, belong to HD500X or the temporary host. Keep HD embedded in Step 2, then render it as its own tab in Step 3. |
 | 6521–8803 | HD quit flow, editor, slot/file selection, stage/apply, open and save to HD500X editor. Shared close coordination invokes it. |
 | 8804–8812 | Cancel and join the read worker in Variax tab teardown, with shell close sequencing. |
 | 8813–9053 | Startup options, display and screenshot to shell. Data directory and preference I/O to shared preferences. Family tab option, auto-select key and default artwork semantics belong to Variax. |
 | 9054–13659 | HD GUI fixtures and regressions to HD500X editor tests. |
 | 13660–14375 | Variax editor tests and shared app/prompt harness. |
-| 14376–15460 | Recording and Device check fixtures/tests with each tool. Keep combined quit-continuation coverage in shell tests. |
 | 15461–21244 | PODxt fixtures and GUI regressions with PODxt editor. Shared close simulation remains in the shell harness. |
 | 21245–21534 | Variax rendering, artwork and bank tests with Variax. Startup/options, screenshot and cross-panel navigation tests with shell. |
 
@@ -379,8 +372,8 @@ informational warning on the PODxt tab and stays outside live admission.
    The rebased baseline is 736 passing app tests and 82 passing
    device-crate tests.
 2. **Mechanical moves after approval.** Extract one area per commit in this
-   order: PODxt panel ([#141]), HD500X panel ([#142]), recording panel
-   ([#143]), and the PODxt/HD file split ([#144]). Move the Variax panel and
+   historical order: PODxt panel ([#141]), HD500X panel ([#142]), recording panel
+   ([#143], retired in #702), and the PODxt/HD file split ([#144]). Move the Variax panel and
    file modules ([#140]) last, after reconciling Craft's `app/guitar.rs` and
    `gui.rs` changes. The owner-directed order supersedes the old panel
    dependency order in the issue descriptions. Keep the old host as the
@@ -392,8 +385,7 @@ informational warning on the PODxt tab and stays outside live admission.
    begins.
    - **3a, offline shell.** The registry and tab manager open a separate
      editor instance for each file or new tab. HD500X uses its own
-     `HdEditFile` type and tab. The shell coordinates dirty tabs and the
-     Test recording take on quit. The start panel exposes the offline
+     `HdEditFile` type and tab. The shell coordinates dirty tabs on quit. The start panel exposes the offline
      entry points and the disabled Detect devices button. The original
      `--tab` startup option still opens the requested Variax view.
    - **3b, detection with simulated sources.** Add device keys, the
