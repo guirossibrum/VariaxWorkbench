@@ -230,7 +230,7 @@ pub(super) fn run_prepared<B: Backend>(
         if !location.standalone_variax {
             let bridge_trace = trace.child(Endpoint::Podxt);
             let identity = bridge_trace.observe_device(|| {
-                backend.with_link(
+                backend.with_status_link(
                     &lease,
                     location,
                     ProductProfile::PodxtLive,
@@ -248,7 +248,7 @@ pub(super) fn run_prepared<B: Backend>(
         if stopping() {
             return Err(Failure::cancelled());
         }
-        backend.with_link(&lease, location, ProductProfile::Variax600, trace, |link| {
+        backend.with_variax_editor_link(&lease, location, trace, |link| {
             let mut log = trace.clone();
             let mut session = Session::new(link, &request.action, &mut log);
             session.log_packets = false;

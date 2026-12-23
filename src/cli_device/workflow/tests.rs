@@ -43,6 +43,8 @@ struct Fake {
     store: Option<store::Scenario>,
     unverified_guitar: bool,
     guitar_500_route: Option<RouteClass>,
+    guitar_route: Option<RouteClass>,
+    fail_guitar_write: Option<Vec<u8>>,
     guitar_identity_read_fails: bool,
     guitar_script: RefCell<Option<Vec<Exchange>>>,
     preset_select: Option<(u8, bool)>,
@@ -89,6 +91,11 @@ impl Link for Script<'_> {
         let (expected, reply) = self.steps.pop_front().expect("unexpected device request");
         assert_eq!(bytes, expected);
         self.queued = reply;
+        if self.path == Path::VariaxViaPodxt
+            && self.fake.fail_guitar_write.as_deref() == Some(bytes)
+        {
+            return Err("Fake guitar write failed.".into());
+        }
         if let Some((program, fails)) = self.fake.preset_select
             && self.path == Path::VariaxViaPodxt
             && bytes == [0xc0, program]
@@ -254,7 +261,9 @@ impl Backend for Fake {
                 route: if profile == ProductProfile::PodxtLive {
                     RouteClass::Unspecified
                 } else {
-                    self.guitar_500_route.unwrap_or(RouteClass::Unspecified)
+                    self.guitar_500_route
+                        .or(self.guitar_route)
+                        .unwrap_or(RouteClass::Unspecified)
                 },
                 steps: steps.into(),
                 queued: None,

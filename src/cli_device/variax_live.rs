@@ -17,7 +17,7 @@ const CONSENT: &str = "Live editing is declined by default. Supply --yes for dev
 
 #[derive(Default)]
 pub struct VariaxLiveEdit {
-    #[cfg(all(not(test), feature = "usb", target_os = "linux"))]
+    #[cfg(all(not(test), feature = "usb", any(target_os = "linux", windows)))]
     buffers: super::workflow::variax_live::Buffers,
 }
 
@@ -98,7 +98,7 @@ pub(super) fn request(options: &[String], mode: Mode) -> Result<Request<'_>, Str
 
 impl VariaxLiveEdit {
     pub fn selection_changed(&mut self) {
-        #[cfg(all(not(test), feature = "usb", target_os = "linux"))]
+        #[cfg(all(not(test), feature = "usb", any(target_os = "linux", windows)))]
         self.buffers.selection_changed();
     }
 
@@ -208,7 +208,7 @@ impl VariaxLiveEdit {
                     );
                 }
                 record(Disposition::Accepted);
-                #[cfg(all(not(test), feature = "usb", target_os = "linux"))]
+                #[cfg(all(not(test), feature = "usb", any(target_os = "linux", windows)))]
                 {
                     super::workflow::variax_live::run_native(
                         (unit, mode),
@@ -217,11 +217,11 @@ impl VariaxLiveEdit {
                         operation,
                     )
                 }
-                #[cfg(not(all(not(test), feature = "usb", target_os = "linux")))]
+                #[cfg(not(all(not(test), feature = "usb", any(target_os = "linux", windows))))]
                 {
                     let _ = (unit, document);
                     record(Disposition::Blocked);
-                    Err("Variax live editing requires a supported Linux USB build.".into())
+                    Err("Variax live editing requires a supported USB route.".into())
                 }
             }
         }

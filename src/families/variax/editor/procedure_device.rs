@@ -8,7 +8,7 @@ use super::{
     live_edit::{EditBaseline, EditBufferDevice, ProgramSend, submit_event},
 };
 use line6_devices::family::variax::{Preset, procedures::Image};
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", windows, test))]
 use line6_devices::session::Session;
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(test)]
@@ -224,8 +224,8 @@ fn read_winusb_buffer(attachment: &Attachment, cancel: &AtomicBool) -> Result<Pr
     })
 }
 
-#[cfg(all(target_os = "linux", not(test)))]
-mod linux {
+#[cfg(all(any(target_os = "linux", windows), not(test)))]
+mod scoped {
     use super::*;
     use crate::editor::variax_panel::device_sync::{Action, Report};
     use line6_devices::{
@@ -268,16 +268,30 @@ mod linux {
         execute: impl FnOnce(&mut Session<'_, UsbInterfaceLink<&DeviceLock>>) -> Result<T, String>,
     ) -> Result<T, String> {
         check_cancel(cancel)?;
-        let location = (&*attachment.path, attachment.address);
-        let link = if attachment.key.attachment.standalone_variax {
-            variax_workbench::usb::check_variax_interface(
-                rig,
-                location,
-                attachment.key.attachment.usb_attachment_token(),
-                || cancel.load(Ordering::Relaxed),
-            )?
-        } else {
-            variax_workbench::usb::open_variax_bridge_borrowed(rig, location)?
+        #[cfg(windows)]
+        let link = {
+            if attachment.key.attachment.standalone_variax {
+                return Err(
+                    "Variax library device actions are unavailable on this Windows route.".into(),
+                );
+            }
+            attachment
+                .open_direct_checked(rig, &|| cancel.load(Ordering::Relaxed))
+                .map_err(|error| error.message)?
+        };
+        #[cfg(target_os = "linux")]
+        let link = {
+            let location = (&*attachment.path, attachment.address);
+            if attachment.key.attachment.standalone_variax {
+                variax_workbench::usb::check_variax_interface(
+                    rig,
+                    location,
+                    attachment.key.attachment.usb_attachment_token(),
+                    || cancel.load(Ordering::Relaxed),
+                )?
+            } else {
+                variax_workbench::usb::open_variax_bridge_borrowed(rig, location)?
+            }
         };
         let mut log = Quiet;
         let mut session = Session::new(link, &policy, &mut log);
@@ -332,8 +346,8 @@ mod linux {
     }
 }
 
-#[cfg(all(target_os = "linux", not(test)))]
-pub(super) use linux::sync;
+#[cfg(all(any(target_os = "linux", windows), not(test)))]
+pub(super) use scoped::sync;
 
 #[cfg(test)]
 pub(super) mod tests;

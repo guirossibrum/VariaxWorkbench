@@ -156,7 +156,7 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
         args,
         super::require_native_devices,
         |request, trace| {
-            #[cfg(all(not(test), feature = "usb", target_os = "linux"))]
+            #[cfg(all(not(test), feature = "usb", any(target_os = "linux", windows)))]
             {
                 let data_root = crate::session_log::default_data_root();
                 workflow::variax_sync::run(
@@ -167,7 +167,7 @@ pub(super) fn run(command: WorkbenchCommand, args: &[OsString]) -> Result<(), Co
                     data_root.as_deref(),
                 )
             }
-            #[cfg(not(all(not(test), feature = "usb", target_os = "linux")))]
+            #[cfg(not(all(not(test), feature = "usb", any(target_os = "linux", windows))))]
             {
                 let _ = (request, trace);
                 Report::failed(CommandError::refused(
