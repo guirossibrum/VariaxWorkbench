@@ -43,12 +43,12 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(manifest["CFBundleExecutable"], "variax-workbench-gui")
         self.assertEqual(manifest["CFBundleIconFile"], "AppIcon.icns")
 
-    def test_disk_image_rejects_retired_app(self):
+    def test_disk_image_rejects_retired_app_with_string_mount(self):
         with tempfile.TemporaryDirectory() as folder:
             mount = Path(folder)
             (mount / "Rig Check.app").mkdir()
             with self.assertRaisesRegex(ValueError, "retired Rig Check"):
-                package.verify(mount, mount, mount / "fixture.dmg")
+                package.verify(folder, folder, str(mount / "fixture.dmg"))
 
     def test_runtime_artwork_in_relocated_bundle(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -113,12 +113,12 @@ class PackageTests(unittest.TestCase):
 
             with patch("package.xcrun", side_effect=tools), contextlib.redirect_stdout(io.StringIO()):
                 unavailable_slice = None
-                package.verify(mount, folder, image, "owner-usb")
+                package.verify(str(mount), folder, str(image), "owner-usb")
                 cli = mount / "Variax Workbench.app/Contents/MacOS/variax-workbench"
                 self.assertTrue(cli.is_file())
                 cli.unlink()
                 with self.assertRaisesRegex(ValueError, "missing or invalid executable.*variax-workbench$"):
-                    package.verify(mount, folder, image, "owner-usb")
+                    package.verify(str(mount), folder, str(image), "owner-usb")
                 cli.write_bytes(b"universal")
                 cli.chmod(0o755)
                 for name in sorted(package.BINARIES):
@@ -127,7 +127,7 @@ class PackageTests(unittest.TestCase):
                         with self.subTest(slice=unavailable_slice), self.assertRaisesRegex(
                             ValueError, "missing defined Mach-O symbol"
                         ):
-                            package.verify(mount, folder, image, "owner-usb")
+                            package.verify(str(mount), folder, str(image), "owner-usb")
 
 
 if __name__ == "__main__":
