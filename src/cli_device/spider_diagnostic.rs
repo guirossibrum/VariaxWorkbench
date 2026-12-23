@@ -37,11 +37,13 @@ fn run_native(_: &std::path::Path) -> Result<(), CommandError> {
 #[cfg(any(test, all(target_os = "linux", feature = "usb")))]
 mod capture {
     use crate::hardware_gates::{
-        Gate, SPIDER_V30_DIAGNOSTIC_IDENTITY_LOCKED, SPIDER_V30_DIAGNOSTIC_PASSIVE_LOCKED,
-        run_if_unlocked,
+        Gate, SPIDER_V30_DIAGNOSTIC_CURRENT_READ_LOCKED, SPIDER_V30_DIAGNOSTIC_IDENTITY_LOCKED,
+        SPIDER_V30_DIAGNOSTIC_PASSIVE_LOCKED, run_if_unlocked,
     };
     use line6_devices::{
-        family::spider_v::{self, BufferedReply, IdentityLink, IdentityResult, Member, ReadError},
+        family::spider_v::{
+            self, BufferedReply, IdentityLink, IdentityResult, Member, ReadError, ReadFailure,
+        },
         gate::{GatePolicy, Operation},
         midi::hex,
         session::{Quiet, Stage, observe_boundary},
@@ -52,6 +54,7 @@ mod capture {
     pub(super) enum Step {
         Passive,
         Identity,
+        CurrentBuffer,
     }
 
     impl Step {
@@ -61,6 +64,9 @@ mod capture {
                     "Passive listening. Opens MIDI and listens for one second without sending."
                 }
                 Self::Identity => "Identity. Sends one inquiry asking the amp to identify itself.",
+                Self::CurrentBuffer => {
+                    "Current preset read. Asks for the working sound without changing or saving it."
+                }
             }
         }
 
@@ -68,6 +74,7 @@ mod capture {
             let locked = match self {
                 Self::Passive => SPIDER_V30_DIAGNOSTIC_PASSIVE_LOCKED,
                 Self::Identity => SPIDER_V30_DIAGNOSTIC_IDENTITY_LOCKED,
+                Self::CurrentBuffer => SPIDER_V30_DIAGNOSTIC_CURRENT_READ_LOCKED,
             };
             if locked {
                 return Err("This diagnostic step is disabled in this build.".into());
@@ -75,6 +82,7 @@ mod capture {
             run_if_unlocked(Gate::OsDiscovery, || match self {
                 Self::Passive => Ok(()),
                 Self::Identity => run_if_unlocked(Gate::IdentityRequest, || Ok(())),
+                Self::CurrentBuffer => run_if_unlocked(Gate::CurrentSettingsRead, || Ok(())),
             })
         }
     }
@@ -86,10 +94,10 @@ mod capture {
         Stop,
     }
 
-    struct IdentityOnly;
-    impl GatePolicy for IdentityOnly {
+    struct StepPolicy(Operation);
+    impl GatePolicy for StepPolicy {
         fn allows(&self, operation: Operation) -> bool {
-            operation == Operation::SpiderV30Identity
+            operation == self.0
         }
     }
 
@@ -131,7 +139,8 @@ mod capture {
         let mut link = None;
         let result = (|| {
             let mut failure = None;
-            for step in [Step::Passive, Step::Identity] {
+            let mut normal_identity = false;
+            for step in [Step::Passive, Step::Identity, Step::CurrentBuffer] {
                 writeln!(output, "\n{}", step.label()).unwrap();
                 if stopping() {
                     return Err("Stopped by operator.".into());
@@ -152,6 +161,14 @@ mod capture {
                     failure = Some(error);
                     continue;
                 }
+                if step == Step::CurrentBuffer && !normal_identity {
+                    writeln!(
+                        output,
+                        "Skipped: a normal Spider V30 identity from this run is required."
+                    )
+                    .unwrap();
+                    continue;
+                }
                 if link.is_none() {
                     let opened = open().inspect_err(|_| {
                         writeln!(output, "Failed: could not acquire the rig lease or open the verified Spider V30 MIDI attachment. No inquiry was sent.").unwrap();
@@ -170,7 +187,12 @@ mod capture {
                 let start = link.elapsed();
                 let result = match step {
                     Step::Passive => listen(link, output, &stopping),
-                    Step::Identity => identity(link, output, &stopping),
+                    Step::Identity => {
+                        let result = identity(link, output, &stopping);
+                        normal_identity = result.is_ok();
+                        result
+                    }
+                    Step::CurrentBuffer => current(link, output, &stopping),
                 };
                 writeln!(
                     output,
@@ -188,6 +210,7 @@ mod capture {
             }
             failure.map_or(Ok(()), Err)
         })();
+        writeln!(output, "\nDrive edit skipped: the effective live Amp and Drive indexes await a reviewed binding.").unwrap();
         if let Some(mut link) = link {
             let release = observe_boundary(link.route_class(), Stage::Release, || {
                 link.release_checked()
@@ -276,7 +299,7 @@ mod capture {
         let reply = spider_v::observe_identity(
             Member::V30,
             link,
-            &IdentityOnly,
+            &StepPolicy(Operation::SpiderV30Identity),
             &mut Quiet,
             stopping,
             |at, frame| {
@@ -347,6 +370,54 @@ mod capture {
                 };
                 let detail = match other {
                     IdentityResult::Transport(detail) => detail,
+                    _ => summary.into(),
+                };
+                Err(StepFailure::stop(summary, detail))
+            }
+        }
+    }
+    fn current(
+        link: &mut impl IdentityLink,
+        output: &mut String,
+        stopping: &impl Fn() -> bool,
+    ) -> Result<(), StepFailure> {
+        writeln!(
+            output,
+            "Request: Parker librarian port 1, command 0x0b, current index ff ff ff ff."
+        )
+        .unwrap();
+        match spider_v::read_current(link, &StepPolicy(Operation::SpiderV30CurrentRead), stopping) {
+            Ok(body) => {
+                writeln!(
+                    output,
+                    "Current-buffer body ({} bytes): {}",
+                    body.len(),
+                    hex(&body)
+                )
+                .unwrap();
+                Ok(())
+            }
+            Err(failure) => {
+                let summary = match failure {
+                    ReadFailure::WrongAttachment => "The attachment did not match the Spider V30.",
+                    ReadFailure::Stopped => "Stopped by operator.",
+                    ReadFailure::Timeout => {
+                        "No complete current-buffer reply arrived before the timeout."
+                    }
+                    ReadFailure::Disconnected => {
+                        "The MIDI attachment disconnected during the read."
+                    }
+                    ReadFailure::Transport(_) => "The MIDI transport failed during the read.",
+                    ReadFailure::InvalidReply => {
+                        "The librarian reply did not match the expected framing or length."
+                    }
+                    ReadFailure::DeviceStatus(status) => {
+                        writeln!(output, "Librarian status: {status}.").unwrap();
+                        "The amp returned an error status for the read."
+                    }
+                };
+                let detail = match failure {
+                    ReadFailure::Transport(detail) => detail,
                     _ => summary.into(),
                 };
                 Err(StepFailure::stop(summary, detail))
@@ -491,6 +562,7 @@ mod tests {
         elapsed: Duration,
         input: VecDeque<Vec<u8>>,
         replies: VecDeque<Vec<u8>>,
+        current_reply: VecDeque<Vec<u8>>,
         read_error: Option<ReadError>,
         release_fails: bool,
     }
@@ -503,9 +575,25 @@ mod tests {
             RouteClass::LinuxSpiderV30RawMidi
         }
         fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
-            assert!(self.events.borrow().writes.is_empty());
-            self.events.borrow_mut().writes.push(bytes.to_vec());
-            self.input = std::mem::take(&mut self.replies);
+            let mut events = self.events.borrow_mut();
+            self.input = match events.writes.as_slice() {
+                [] => {
+                    assert_eq!(bytes, line6_devices::identity::REQUEST);
+                    std::mem::take(&mut self.replies)
+                }
+                [_] if !self.current_reply.is_empty() => {
+                    assert_eq!(
+                        bytes,
+                        [
+                            0xf0, 0, 1, 12, 0x22, 0, 0x4d, 1, 0, 0, 0, 11, 0, 0x0b, 0, 0, 0, 4, 0,
+                            0, 0x3c, 0, 0x7f, 0x7f, 0x7f, 0x7f, 0, 0, 0xf7
+                        ]
+                    );
+                    std::mem::take(&mut self.current_reply)
+                }
+                _ => panic!("unexpected diagnostic write"),
+            };
+            events.writes.push(bytes.to_vec());
             Ok(())
         }
         fn read(&mut self, _: Duration) -> Result<Option<Vec<u8>>, String> {
@@ -553,6 +641,7 @@ mod tests {
             elapsed: Duration::ZERO,
             input: [vec![0xb0, 1, 2]].into(),
             replies: [first.to_vec(), detail].into(),
+            current_reply: VecDeque::new(),
             read_error: None,
             release_fails: false,
         }
@@ -565,6 +654,9 @@ mod tests {
         capture::run_steps(
             &mut output,
             |step| {
+                if step == Step::CurrentBuffer {
+                    return Ok(Choice::Skip);
+                }
                 assert!(events.borrow().writes.is_empty(), "{step:?}");
                 Ok(Choice::Run)
             },
@@ -616,7 +708,7 @@ mod tests {
             |_| panic!("no skipped step is admitted"),
         )
         .unwrap();
-        assert_eq!(output.matches("Skipped.").count(), 2);
+        assert_eq!(output.matches("Skipped.").count(), 3);
     }
 
     #[test]
@@ -629,7 +721,7 @@ mod tests {
             || false,
         );
         assert!(result.is_err());
-        assert_eq!(output.matches("disabled in this build").count(), 2);
+        assert_eq!(output.matches("disabled in this build").count(), 3);
     }
 
     #[test]
@@ -656,7 +748,13 @@ mod tests {
             let mut error = Some(error);
             let result = capture::run_steps(
                 &mut output,
-                |_| Ok(Choice::Run),
+                |step| {
+                    Ok(if step == Step::CurrentBuffer {
+                        Choice::Skip
+                    } else {
+                        Choice::Run
+                    })
+                },
                 || {
                     Ok(Fake {
                         read_error: error.take(),
@@ -726,5 +824,43 @@ mod tests {
         ));
         assert!(!output.contains("/private/"));
         assert!(!output.contains(Step::Identity.label()));
+    }
+    #[test]
+    fn current_buffer_requires_normal_identity_and_records_only_the_librarian_body() {
+        for verify_identity in [false, true] {
+            let events = Rc::new(RefCell::new(Events::default()));
+            let mut output = String::new();
+            capture::run_steps(
+                &mut output,
+                |step| {
+                    Ok(if step == Step::Identity && !verify_identity {
+                        Choice::Skip
+                    } else {
+                        Choice::Run
+                    })
+                },
+                || {
+                    let mut link = fake(events.clone());
+                    link.current_reply.push_back(vec![
+                        0xf0, 0, 1, 12, 0x22, 0, 0x4d, 1, 9, 0, 0, 12, 0, 1, 0, 0, 0, 5, 0, 0,
+                        0x02, 0, 0, 0, 0, 0, 3, 0, 0xf7,
+                    ]);
+                    Ok(link)
+                },
+                || false,
+                |_| Ok(()),
+            )
+            .unwrap();
+            assert_eq!(
+                events.borrow().writes.len(),
+                if verify_identity { 2 } else { 0 }
+            );
+            assert!(events.borrow().released);
+            assert_eq!(
+                output.contains("Current-buffer body (1 bytes): 83"),
+                verify_identity
+            );
+            assert!(output.contains("Drive edit skipped"));
+        }
     }
 }

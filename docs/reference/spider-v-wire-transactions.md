@@ -101,7 +101,9 @@ on hardware. [V30 owner result](https://github.com/guirossibrum/VariaxWorkbench/
 Windows identity uses the WinMM path below. The driver INF names no
 endpoint address. Linux has no host image in the pinned set. After
 identity, Windows still builds the Parker port in the static trace.
-Editor, librarian, and echo port numbers stay open.
+The librarian current-buffer read uses Parker envelope port 1 and the editor
+uses port 0. This binding comes from the reviewed static trace. Linux
+current-buffer behavior remains untested on hardware. [#708](https://github.com/guirossibrum/VariaxWorkbench/issues/708)
 
 ## Windows identity transport
 

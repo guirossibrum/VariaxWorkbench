@@ -61,7 +61,7 @@ const DESKTOP_METADATA: &[(&str, Coverage)] = &[
         workbench(W::DeviceVariaxConnectTest),
     ),
     (
-        "Spider V30 owner diagnostic · passive MIDI and identity",
+        "Spider V30 owner diagnostic · passive MIDI, identity and current preset",
         workbench(W::DeviceSpiderDiagnostic),
     ),
     ("Atomic file copy", workbench(W::FileCopy)),

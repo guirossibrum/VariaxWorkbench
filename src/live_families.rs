@@ -63,6 +63,7 @@ impl GatePolicy for DeviceCheckPolicy {
             | Operation::PodxtEditBufferWrite
             | Operation::SpiderV30Identity
             | Operation::SpiderVIdentity
+            | Operation::SpiderV30CurrentRead
             | Operation::WorkbenchHdIdentity
             | Operation::WorkbenchHdPresetSwitch
             | Operation::WorkbenchHdLibraryRead => false,
