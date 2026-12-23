@@ -42,6 +42,7 @@ pub const FOCUS_RING: f32 = 2.0;
 /// Install the dark shell theme. Family editors can still paint the light
 /// Variax inspector with [`INK`] on a metal fill.
 pub fn apply(ctx: &egui::Context) {
+    ctx.set_theme(egui::ThemePreference::Dark);
     ctx.set_style(style());
 }
 
