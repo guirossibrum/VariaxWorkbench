@@ -32,6 +32,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- The session log and Variax editor use the adapter route recorded on the attachment. Offline fixtures cover Windows PODxt and relayed Variax WinUSB route labels, an unavailable route, and editor routing without a macOS registry ID. [#656](https://github.com/guirossibrum/VariaxWorkbench/issues/656)
+
 - The shared Workbench, Rig Check and UI gallery shell uses the app's dark theme for light and dark system settings. An offline egui regression test checks panel and text colors for both settings. Native Windows light-mode screenshot acceptance is pending. [#651](https://github.com/guirossibrum/VariaxWorkbench/issues/651)
 
 - Windows GNU all-target Clippy covers both the release and USB feature profiles. The USB check compiles the shared ordered PODxt and CLI fake-transport fixtures. [#653](https://github.com/guirossibrum/VariaxWorkbench/issues/653)

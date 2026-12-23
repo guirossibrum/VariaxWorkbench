@@ -750,6 +750,7 @@ fn initial_variax_wire_and_publication_share_one_child_without_changing_traffic(
             address: Some(7),
             generation: 1,
             standalone_variax: false,
+            routes: line6_devices::attachment_key::AttachmentRoutes::MAC_PODXT,
             registry_id: Some(42),
         },
     };

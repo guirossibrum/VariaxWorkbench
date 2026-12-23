@@ -1138,6 +1138,7 @@ mod tests {
             address: Some(10),
             generation: 1,
             standalone_variax: false,
+            routes: line6_devices::attachment_key::AttachmentRoutes::MAC_PODXT,
             registry_id: None,
         };
         let key = DeviceKey {
@@ -1167,6 +1168,7 @@ mod tests {
                 address: Some(10),
                 generation: 1,
                 standalone_variax: false,
+                routes: line6_devices::attachment_key::AttachmentRoutes::MAC_PODXT,
                 registry_id: None,
             },
             family_id: "variax",
@@ -1191,6 +1193,7 @@ mod tests {
                 address: Some(10),
                 generation: 1,
                 standalone_variax: false,
+                routes: line6_devices::attachment_key::AttachmentRoutes::MAC_PODXT,
                 registry_id: None,
             },
             family_id: "variax",
@@ -1219,6 +1222,7 @@ mod tests {
                 address: Some(10),
                 generation: 1,
                 standalone_variax: false,
+                routes: line6_devices::attachment_key::AttachmentRoutes::MAC_PODXT,
                 registry_id: None,
             },
             family_id: "variax",
@@ -1256,6 +1260,7 @@ mod tests {
                 address: Some(10),
                 generation: 1,
                 standalone_variax: false,
+                routes: line6_devices::attachment_key::AttachmentRoutes::MAC_PODXT,
                 registry_id: None,
             },
             family_id: "variax",
@@ -1319,6 +1324,7 @@ mod tests {
             address: Some(10),
             generation: 1,
             standalone_variax: false,
+            routes: line6_devices::attachment_key::AttachmentRoutes::MAC_PODXT,
             registry_id: None,
         };
         let guitar = DeviceKey {

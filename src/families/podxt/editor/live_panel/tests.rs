@@ -149,6 +149,13 @@ impl OsMetadataSource for Presence {
 }
 
 impl PresenceSource for Presence {
+    fn attachment_routes(
+        &self,
+        device: &variax_workbench::device_probe::UsbDevice,
+    ) -> variax_workbench::attachment_key::AttachmentRoutes {
+        crate::editor::detection::fixture_routes(self.registry_id.get(), device)
+    }
+
     fn metadata(&self) -> &dyn OsMetadataSource {
         self
     }

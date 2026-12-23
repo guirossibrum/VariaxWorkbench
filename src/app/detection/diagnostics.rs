@@ -7,20 +7,9 @@ use variax_workbench::session_log::{
 };
 
 pub(in crate::editor) fn route(key: &AttachmentKey, endpoint: Endpoint) -> ConnectionRoute {
-    if key.standalone_variax {
-        return if cfg!(windows) {
-            ConnectionRoute::WindowsVariaxUsbInterface
-        } else if key.usb_registry_id().is_some() {
-            ConnectionRoute::MacVariaxUsbInterface
-        } else {
-            ConnectionRoute::LinuxVariaxUsbInterface
-        };
-    }
-    match (key.usb_registry_id().is_some(), endpoint) {
-        (true, Endpoint::Variax) => ConnectionRoute::MacVariaxViaPodxtUsb,
-        (true, Endpoint::Podxt) => ConnectionRoute::MacUsbInterrupt,
-        (false, Endpoint::Variax) => ConnectionRoute::LinuxVariaxViaPodxtUsb,
-        (false, Endpoint::Podxt) => ConnectionRoute::LinuxPodxtRawMidi,
+    match endpoint {
+        Endpoint::Variax => key.routes.variax.into(),
+        Endpoint::Podxt => key.routes.podxt_identity.into(),
         _ => ConnectionRoute::Unspecified,
     }
 }
@@ -60,7 +49,10 @@ pub(super) fn started(trace: &Operation, job: &Job) {
 }
 
 pub(super) fn timed_purpose(job: &Job) -> Option<TimedCheckPurpose> {
-    if !job.kind.is_linux_poll() || job.attachment.usb_registry_id().is_some() {
+    if !job.kind.is_linux_poll()
+        || job.attachment.routes.variax
+            != line6_devices::session::RouteClass::LinuxVariaxViaPodxtUsb
+    {
         return None;
     }
     Some(if job.kind == JobKind::PollLinuxBinding {
@@ -171,8 +163,8 @@ fn verification(
     outcome: ConnectionOutcome,
     reason: Option<ConnectionReason>,
 ) {
-    let route = if job.kind == JobKind::Listen && job.attachment.usb_registry_id().is_some() {
-        ConnectionRoute::MacPodxtInterrupt
+    let route = if job.kind == JobKind::Listen {
+        job.attachment.routes.podxt_listener.into()
     } else {
         route(&job.attachment, endpoint)
     };

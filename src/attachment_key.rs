@@ -1,6 +1,6 @@
 //! Attachment identity shared by device transports and desktop discovery.
 
-pub use line6_devices::attachment_key::AttachmentKey;
+pub use line6_devices::attachment_key::{AttachmentKey, AttachmentRoutes};
 
 /// Identity supplied by a native USB notification before Workbench has
 /// assigned an attachment generation.

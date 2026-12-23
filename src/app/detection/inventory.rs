@@ -13,6 +13,7 @@ use variax_workbench::session_log::{
 };
 
 pub(super) struct Observation {
+    pub routes: super::AttachmentRoutes,
     pub usb: UsbDevice,
     pub automatic: bool,
     pub address: Option<u8>,
@@ -55,6 +56,11 @@ pub(super) fn capture(source: &dyn PresenceSource, profiles: &[DiscoveryProfile]
         listed.insert(
             path,
             Observation {
+                routes: if automatic {
+                    source.attachment_routes(&usb)
+                } else {
+                    Default::default()
+                },
                 usb,
                 automatic,
                 address,

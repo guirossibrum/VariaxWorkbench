@@ -74,6 +74,13 @@ fn passive_candidate_classification_is_logged_without_attachment_details() {
 }
 
 impl PresenceSource for UsbFixture {
+    fn attachment_routes(
+        &self,
+        device: &variax_workbench::device_probe::UsbDevice,
+    ) -> variax_workbench::attachment_key::AttachmentRoutes {
+        super::fixture_routes(self.2, device)
+    }
+
     fn metadata(&self) -> &dyn OsMetadataSource {
         &self.0
     }
@@ -1659,6 +1666,13 @@ mod launch_recovery {
     }
 
     impl PresenceSource for LaunchInventory {
+        fn attachment_routes(
+            &self,
+            device: &variax_workbench::device_probe::UsbDevice,
+        ) -> variax_workbench::attachment_key::AttachmentRoutes {
+            super::fixture_routes(None, device)
+        }
+
         fn metadata(&self) -> &dyn OsMetadataSource {
             &self.relay
         }

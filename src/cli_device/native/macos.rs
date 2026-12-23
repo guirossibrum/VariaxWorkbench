@@ -77,6 +77,7 @@ pub(super) fn with_podxt_live<T>(
         generation: GENERATION.fetch_add(1, Ordering::Relaxed),
         registry_id: Some(registry_id),
         standalone_variax: false,
+        routes: line6_devices::attachment_key::AttachmentRoutes::MAC_PODXT,
     };
     let owned_rig = Arc::clone(rig);
     let open_expected = expected.clone();

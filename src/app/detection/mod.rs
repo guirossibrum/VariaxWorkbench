@@ -81,6 +81,7 @@ pub(super) struct DiscoveryProfile {
 }
 
 pub(crate) use variax_workbench::attachment_key::AttachmentKey;
+use variax_workbench::attachment_key::AttachmentRoutes;
 use variax_workbench::attachment_key::PhysicalUsbIdentity;
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -97,6 +98,7 @@ impl DeviceKey {
         self.family_id == other.family_id
             && self.attachment.standalone_variax == other.attachment.standalone_variax
             && self.attachment.path == other.attachment.path
+            && self.attachment.routes == other.attachment.routes
             && self.attachment.is_macos_attachment() == other.attachment.is_macos_attachment()
             && self.linked_generation.is_some() == other.linked_generation.is_some()
     }
@@ -132,6 +134,11 @@ pub(crate) fn fixture_device_key(
             generation,
             registry_id,
             standalone_variax: false,
+            routes: if registry_id.is_some() {
+                AttachmentRoutes::MAC_PODXT
+            } else {
+                AttachmentRoutes::LINUX_PODXT
+            },
         },
         family_id: family,
         linked_generation: linked,
@@ -179,6 +186,41 @@ pub(super) struct DetectedDevice {
     pub podxt_identity_in_progress: bool,
 }
 
+#[cfg(any(test, target_os = "linux", all(target_os = "macos", feature = "usb")))]
+fn adapter_routes(
+    device: &UsbDevice,
+    podxt: AttachmentRoutes,
+    standalone_variax: line6_devices::session::RouteClass,
+) -> AttachmentRoutes {
+    if DetectionService::usb_id(device) == variax_workbench::device_probe::VARIAX_USB_INTERFACE {
+        AttachmentRoutes::standalone_variax(standalone_variax)
+    } else {
+        podxt
+    }
+}
+
+#[cfg(test)]
+pub(in crate::editor) fn fixture_routes(
+    registry_id: Option<u64>,
+    device: &UsbDevice,
+) -> AttachmentRoutes {
+    use line6_devices::session::RouteClass;
+
+    if registry_id.is_some() {
+        adapter_routes(
+            device,
+            AttachmentRoutes::MAC_PODXT,
+            RouteClass::MacVariaxUsbInterface,
+        )
+    } else {
+        adapter_routes(
+            device,
+            AttachmentRoutes::LINUX_PODXT,
+            RouteClass::LinuxVariaxUsbInterface,
+        )
+    }
+}
+
 pub(super) trait PresenceSource {
     #[cfg(any(test, target_os = "linux"))]
     fn metadata(&self) -> &dyn variax_workbench::device_probe::OsMetadataSource;
@@ -201,6 +243,8 @@ pub(super) trait PresenceSource {
     fn usb_registry_id(&self, _path: &str) -> Option<u64> {
         None
     }
+
+    fn attachment_routes(&self, _device: &UsbDevice) -> AttachmentRoutes;
 
     fn usb_open_candidate(&self, _path: &str) -> bool {
         true
@@ -239,8 +283,39 @@ struct WindowsUsbPresence {
     podxt: std::cell::RefCell<BTreeMap<String, (u8, u64)>>,
 }
 
+#[cfg(all(feature = "usb", any(test, target_os = "windows")))]
+pub(in crate::editor) fn windows_attachment_routes(
+    device: &UsbDevice,
+    winusb_candidate: bool,
+) -> AttachmentRoutes {
+    use line6_devices::{session::RouteClass, transport::usb::podxt_windows::Interface};
+    use variax_workbench::device_probe::{PODXT_LIVE_USB, VARIAX_USB_INTERFACE};
+
+    match (winusb_candidate, DetectionService::usb_id(device)) {
+        (true, PODXT_LIVE_USB) => AttachmentRoutes {
+            podxt_identity: Interface::PodxtMidi.route_class(),
+            variax: Interface::Variax.route_class(),
+            ..AttachmentRoutes::default()
+        },
+        (true, VARIAX_USB_INTERFACE) => {
+            AttachmentRoutes::standalone_variax(RouteClass::WindowsVariaxUsbInterface)
+        }
+        _ => AttachmentRoutes::default(),
+    }
+}
+
 #[cfg(all(target_os = "windows", not(test)))]
 impl PresenceSource for WindowsUsbPresence {
+    fn attachment_routes(&self, _device: &UsbDevice) -> AttachmentRoutes {
+        #[cfg(feature = "usb")]
+        return windows_attachment_routes(
+            _device,
+            self.winusb_location(&_device.sysfs_name).is_some(),
+        );
+        #[cfg(not(feature = "usb"))]
+        AttachmentRoutes::default()
+    }
+
     fn usb_devices(&self) -> Result<Vec<UsbDevice>, MetadataError> {
         use variax_workbench::hardware_gates::{Gate, run_if_unlocked};
         #[allow(unused_mut)]
@@ -369,6 +444,16 @@ impl WindowsUsbPresence {
 
 #[cfg(all(target_os = "linux", not(test)))]
 impl PresenceSource for CachedUsbPresence {
+    fn attachment_routes(&self, device: &UsbDevice) -> AttachmentRoutes {
+        use line6_devices::session::RouteClass;
+
+        adapter_routes(
+            device,
+            AttachmentRoutes::LINUX_PODXT,
+            RouteClass::LinuxVariaxUsbInterface,
+        )
+    }
+
     fn metadata(&self) -> &dyn variax_workbench::device_probe::OsMetadataSource {
         &self.0
     }
@@ -403,6 +488,16 @@ struct MacUsbObservation {
 
 #[cfg(all(target_os = "macos", feature = "usb", not(test)))]
 impl PresenceSource for MacUsbPresence {
+    fn attachment_routes(&self, device: &UsbDevice) -> AttachmentRoutes {
+        use line6_devices::session::RouteClass;
+
+        adapter_routes(
+            device,
+            AttachmentRoutes::MAC_PODXT,
+            RouteClass::MacVariaxUsbInterface,
+        )
+    }
+
     fn usb_devices(&self) -> Result<Vec<UsbDevice>, MetadataError> {
         use variax_workbench::hardware_gates::{Gate, run_if_unlocked};
         let (records, direct, other) = run_if_unlocked(
@@ -1635,6 +1730,7 @@ impl DetectionService {
                 automatic,
                 address,
                 registry_id,
+                routes,
                 open_candidate,
                 readiness_reason,
                 observed_coordinates,
@@ -1645,7 +1741,8 @@ impl DetectionService {
                 Some(mut existing)
                     if Self::usb_id(&existing.usb) == id
                         && existing.key.address == address
-                        && existing.key.registry_id == registry_id =>
+                        && existing.key.registry_id == registry_id
+                        && existing.key.routes == routes =>
                 {
                     #[cfg(feature = "usb")]
                     if !open_candidate {
@@ -1739,6 +1836,7 @@ impl DetectionService {
                         address,
                         generation: self.generation,
                         registry_id,
+                        routes,
                         standalone_variax: id
                             == variax_workbench::device_probe::VARIAX_USB_INTERFACE,
                     };

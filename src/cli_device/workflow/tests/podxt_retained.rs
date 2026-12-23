@@ -121,6 +121,7 @@ impl Backend for RetainedFake {
                 generation: 1,
                 registry_id: None,
                 standalone_variax: false,
+                routes: Default::default(),
             },
             wire,
             trace,
@@ -144,6 +145,7 @@ fn receiver_factory_reports_failed_open_cleanup_without_offering_live() {
         generation: 1,
         registry_id: Some(42),
         standalone_variax: false,
+        routes: Default::default(),
     };
     let result = podxt_live::with_link_factory::<Wire, ()>(
         attachment,

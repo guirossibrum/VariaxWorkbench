@@ -24,7 +24,7 @@ mod podxt;
 /// Owner decision 2026-12-22 (#642): add the Windows route behind a closed switch.
 pub const WINDOWS_PODXT_LIVE_USB_LOCKED: bool = true;
 
-#[cfg(any(test, windows))]
+#[cfg(any(test, windows, feature = "test-support"))]
 pub mod podxt_windows;
 pub mod variax_interface;
 #[cfg(any(test, windows))]
