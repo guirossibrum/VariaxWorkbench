@@ -23,7 +23,6 @@ use line6_devices::family::podxt::LiveControl;
 use serde::Serialize;
 
 use crate::device_probe::{Consent, Stage, StageStatus};
-use crate::rig_check::diagnostics as rig_check;
 use crate::workbench_hd_editor::{ParameterKey, PresetSlot};
 use crate::workbench_hd_tuning::SelectionMode;
 use transport::serialize_observation;
@@ -59,7 +58,6 @@ pub use widget::{
 #[serde(rename_all = "snake_case")]
 pub enum Endpoint {
     Workbench,
-    RigCheck,
     Variax,
     Podxt,
     Hd500x,
@@ -1113,13 +1111,6 @@ enum Event {
         event: WindowEvent,
         source: WindowSource,
     },
-    RigCheck {
-        phase: rig_check::Phase,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        step: Option<[u8; 2]>,
-        #[serde(flatten)]
-        event: rig_check::Event,
-    },
     SessionStarted,
     SessionFinished,
     QueueOverflow {
@@ -1361,16 +1352,6 @@ impl Operation {
     #[cfg(feature = "gui")]
     pub(crate) fn window(&self, event: WindowEvent, source: WindowSource) {
         self.record(Severity::Info, Event::Window { event, source });
-    }
-
-    pub(crate) fn rig_check(
-        &self,
-        severity: Severity,
-        phase: rig_check::Phase,
-        step: Option<[u8; 2]>,
-        event: rig_check::Event,
-    ) {
-        self.record(severity, Event::RigCheck { phase, step, event });
     }
 
     pub(crate) fn windows_driver_binding(&self, node: &'static str, service: &'static str) {

@@ -128,8 +128,7 @@ jobs:
           linux-apps/variax-workbench-gui --version > version.txt
           grep -Fq 'Variax Workbench' version.txt
           grep -Fq "(build $VARIAX_BUILD_NUMBER)" version.txt
-          linux-apps/rig-check --catalogue > catalogue.txt
-          grep -q '^0\.1 ' catalogue.txt
+          test ! -e linux-apps/rig-check
           test -s linux-apps/assets/ui/shell/variax.png
           printf 'Packaged Linux command-line smoke checks passed.\nPackage SHA-256 %s\n' \
             "$(sha256sum "$archive" | cut -d' ' -f1)" >> "$RUNNER_TEMP/package/linux-verification.txt"
@@ -221,4 +220,4 @@ jobs:
           gh release create "$RELEASE_TAG" --verify-tag release/linux/*.tar.gz release/macos/*.dmg release/windows/*.zip release/*/*-verification.txt release/release-manifest.json \
             --target "$RELEASE_REVISION" --prerelease \
             --title "Variax Workbench $RELEASE_TAG — untested alpha" \
-            --notes "Untested offline alpha from $RELEASE_REVISION. Includes Linux x64, macOS universal and Windows x64 builds of Workbench and Rig Check."
+            --notes "Untested offline alpha from $RELEASE_REVISION. Includes Linux x64, macOS universal and Windows x64 builds of Workbench."

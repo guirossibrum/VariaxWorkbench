@@ -267,20 +267,6 @@ impl SessionLog {
         (log, guard)
     }
 
-    /// Run a scripted producer against the real bounded queue before its
-    /// writer starts. The producer can saturate the queue deterministically.
-    #[cfg(test)]
-    pub(crate) fn capture_with_paused_writer(folder: &Path, produce: impl FnOnce(&Self)) {
-        crate::test_path_guard::check_unit_log(folder);
-        let (log, receiver) = Self::bounded_channel(Some(folder.into()), Severity::Trace);
-        produce(&log);
-        thread::scope(|scope| {
-            let writer = scope.spawn(|| log.run(folder, receiver));
-            log.0.sender.send(Message::Shutdown).unwrap();
-            writer.join().unwrap();
-        });
-    }
-
     fn channel(folder: Option<PathBuf>, level: Severity) -> (Self, Receiver<Message>) {
         if level == Severity::Trace {
             let (sender, receiver) = mpsc::channel();

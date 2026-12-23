@@ -149,7 +149,7 @@ A successful write to the starting slot replaces that snapshot.
 | `Ok(())` | Report the verified target. Return and verify a different starting preset when needed. |
 | `BeforeCommit` | The slot request was never attempted. A verified reload can discard a partial working-buffer upload. |
 | `Verification` | Acknowledged with an unverified image. Stop the batch and report the verification error. |
-| `SilentTimeout` | The procedure already notified the caller and paused for two minutes after normal session cleanup. Stop the batch and send no further commands. Ask the tester to check the guitar, take a Rig Check backup if it responds, and report. |
+| `SilentTimeout` | The procedure already notified the caller and paused for two minutes after normal session cleanup. Stop the batch and send no further commands. Ask the tester to check the guitar, use **Back up the Variax** in Workbench Device Check if it responds, and report the result with an exported Workbench session log. |
 | `Unknown` | A slot request may have reached the guitar. Stop the batch and send no further commands. Report the unknown outcome. |
 
 The wait checks cancellation on each poll. Cancellation before the slot request

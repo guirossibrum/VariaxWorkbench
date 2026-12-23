@@ -158,16 +158,6 @@ fn inventory_rows() -> Vec<(String, Coverage)> {
             workbench(WorkbenchCommand::DevicePodxtEdit),
         ));
     }
-    for step in crate::rig_check::catalogue::STEPS {
-        rows.push((
-            format!("Rig Check {} {} (Practice)", step.id, step.title),
-            workbench(WorkbenchCommand::RigCheckPractice),
-        ));
-        rows.push((
-            format!("Rig Check {} {} (Real)", step.id, step.title),
-            workbench(WorkbenchCommand::RigCheckRun),
-        ));
-    }
     for profile in ProductProfile::ALL {
         let id = family_id(profile.family());
         let label = profile.label();

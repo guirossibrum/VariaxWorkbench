@@ -12,7 +12,7 @@ from verify_podxt_macos_linkage import (
 )
 
 MINIMUM = "      cmd LC_BUILD_VERSION\n    minos 10.15\n"
-SYSTEM_LIBS = "rig-check:\n  /usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n"
+SYSTEM_LIBS = "variax-workbench-gui:\n  /usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n"
 
 
 class LinkageTest(unittest.TestCase):

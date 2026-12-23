@@ -59,7 +59,7 @@ if [[ $mode == windows ]]; then
     offline_profile=(--features gui,portable-math)
     step windows-clippy cargo clippy "${target[@]}" "${offline_profile[@]}" --all-targets -- -D warnings
     step windows-usb-clippy cargo clippy "${target[@]}" --features gui,portable-math,usb --all-targets -- -D warnings
-    step windows-build cargo build "${target[@]}" "${offline_profile[@]}" --release --bin variax-workbench-gui --bin rig-check --bin variax-workbench
+    step windows-build cargo build "${target[@]}" "${offline_profile[@]}" --release --bin variax-workbench-gui --bin variax-workbench
     exit
 fi
 step clippy cargo clippy --offline --all-features --all-targets -- -D warnings

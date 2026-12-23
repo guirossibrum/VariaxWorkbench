@@ -53,9 +53,7 @@ The Spider V30 tab design is
 wireframes, and the parity audit is
 [spider-v30-parity-audit.md](research/spider-v30-parity-audit.md)
 ([#623](https://github.com/guirossibrum/VariaxWorkbench/issues/623)).
-[Test cards](test-cards/) are procedures. The Spider V30 identity
-draft is pending and is not an owner run:
-[spider-v30-identity-test-card.md](test-cards/spider-v30-identity-test-card.md).
-[Rig Check](rig-check/) contains the catalogue and [wizard design](rig-check/design.md).
+[Test cards](test-cards/) cover the current Workbench workflows.
+[Rig Check archive](archive/rig-check/) preserves the retired application and its guides.
 [Archive](archive/) contains finished notes, including the
 [retired coordinator roles](archive/roles/).

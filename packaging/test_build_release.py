@@ -157,7 +157,7 @@ if [[ "$TEST_FAILURE" != legacy-copy ]]; then
     test "${#sets[@]}" = 1
     test -s "${sets[0]}/release-manifest.json"
     test -s "${sets[0]}/windows/windows.zip"
-    test -s "${sets[0]}/linux/rig-check"
+    test ! -e "${sets[0]}/linux/rig-check"
     test -s "${sets[0]}/macos/Variax Workbench - Owner USB.dmg"
 fi
 export PATH="$TEST_REMOTE_BIN:$PATH"
@@ -235,8 +235,7 @@ printf '%s\n' "$checksum"
     def make_private_pair(self):
         pair = self.private_pair
         for name in (
-            "linux/rig-check", "linux/variax-workbench-gui", "linux/variax-workbench", "linux/catalogue.md",
-            "linux/coverage.md", "linux/release-notes.md", "linux/assets/ui/SOURCES.md",
+            "linux/variax-workbench-gui", "linux/variax-workbench", "linux/assets/ui/SOURCES.md",
             "linux/assets/ui/shell/fixture.png", "linux/assets/ui/pod-farm/fixture.png",
             f"macos/{DMG}",
         ):
@@ -411,7 +410,7 @@ printf '%s\n' "$checksum"
         self.assert_failed_without_delivery(self.run_release(), "dispatch", "watch", "download")
 
     def test_corrupt_private_binary_leaves_no_delivery(self):
-        (self.private_pair / "linux/rig-check").write_bytes(b"corrupted")
+        (self.private_pair / "linux/variax-workbench").write_bytes(b"corrupted")
         result = self.run_release()
         self.assert_failed_without_delivery(result, "dispatch", "watch", "download", "private")
         self.assertIn("SHA256SUMS does not match", result.stderr)
@@ -571,7 +570,7 @@ printf '%s\n' "$checksum"
         self.env["TEST_FAILURE"] = "ssh"
         delivery = self.assert_transfer_failure_retains_set(self.run_release(mode="--owner-delivery"))
         self.env["TEST_FAILURE"] = ""
-        for name in ("linux/rig-check", f"macos/{DMG}", "windows/windows.zip", "release-manifest.json"):
+        for name in ("linux/variax-workbench-gui", f"macos/{DMG}", "windows/windows.zip", "release-manifest.json"):
             with self.subTest(name=name):
                 path = delivery / name
                 contents = path.read_bytes()

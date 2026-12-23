@@ -66,14 +66,12 @@ revision="$(git rev-parse HEAD)"
 build_slice() {
     local target="$1" arch="$2" minimum="$3" reported
     local -a cargo_options=(--locked --release --no-default-features --features "$features"
-        --target "$target" --bin variax-workbench-gui --bin variax-workbench --bin rig-check)
+        --target "$target" --bin variax-workbench-gui --bin variax-workbench)
     export MACOSX_DEPLOYMENT_TARGET="$minimum"
     reported="$(rustc --print deployment-target --target "$target")"
     printf '%s %s\n' "$target" "$reported" | tee -a "$report"
     [[ "$reported" == "MACOSX_DEPLOYMENT_TARGET=$minimum" ]] ||
         die "$RUSTUP_TOOLCHAIN cannot target macOS $minimum on $target."
-    export RIG_CHECK_GIT_COMMIT="$revision" RIG_CHECK_RUSTC_VERSION="$(rustc --version)" \
-        RIG_CHECK_TARGET="$target"
     if [[ "$profile" == owner-usb ]]; then
         local cargo_log="$scratch/$arch-cargo.jsonl"
         cargo build "${cargo_options[@]}" --offline --message-format=json-render-diagnostics \
@@ -117,7 +115,6 @@ make_app() {
     codesign --sign - --force --deep "$app"
 }
 make_app "Variax Workbench" variax-workbench-gui io.github.guirossibrum.variax-workbench workbench.png
-make_app "Rig Check" rig-check io.github.guirossibrum.rig-check rig-check.png
 cp "$here/How to open.txt" "$stage/How to open.txt"
 
 # Build-only wheel dependencies, verified against the pinned hashes.
@@ -155,7 +152,6 @@ cmp "$here/How to open.txt" "$mount/How to open.txt"
 cmp "$here/background.png" "$mount/.background.png"
 [[ -s "$mount/.DS_Store" ]]
 codesign --verify --deep --strict "$mount/Variax Workbench.app"
-codesign --verify --deep --strict "$mount/Rig Check.app"
 python3 "$here/package.py" verify "$mount" "$scratch" "$image" "$profile" | tee -a "$report"
 workbench="$mount/Variax Workbench.app/Contents/MacOS/variax-workbench-gui"
 for arch in x86_64 arm64; do
@@ -177,8 +173,6 @@ if [[ "$profile" == offline ]]; then
     if [[ -n "${VARIAX_BUILD_NUMBER:-}" ]]; then
         [[ "$workbench_version" == *"(build $VARIAX_BUILD_NUMBER)"* ]]
     fi
-    "$mount/Rig Check.app/Contents/MacOS/rig-check" --catalogue > "$scratch/catalogue.txt"
-    grep -q '^0\.1 ' "$scratch/catalogue.txt"
     printf 'Command-line startup checks passed on %s\n' "$(uname -m)" | tee -a "$report"
 fi
 hdiutil detach "$mount"

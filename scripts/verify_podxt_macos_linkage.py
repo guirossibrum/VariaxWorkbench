@@ -13,7 +13,7 @@ PACKAGE_SPEC = spec_from_file_location("macos_package", ROOT / "packaging/macos/
 PACKAGE = module_from_spec(PACKAGE_SPEC)
 PACKAGE_SPEC.loader.exec_module(PACKAGE)
 TARGETS = {"aarch64-apple-darwin": "arm64", "x86_64-apple-darwin": "x86_64"}
-BINARIES = ("rig-check", "variax-workbench-gui")
+BINARIES = ("variax-workbench-gui",)
 ARCHIVE_SYMBOLS = PACKAGE.USB_SYMBOLS
 build_outputs = PACKAGE.build_usb_outputs
 require_defined_symbols = PACKAGE.require_defined_symbols
@@ -29,7 +29,7 @@ def inspect(target, arch, evidence, expect_owner_link):
     cargo = [
         "cargo", "+1.99.1", "build", "--locked", "--offline", "--release",
         "--no-default-features", "--features", "gui,pinned-math,usb",
-        "--target", target, "--bin", "rig-check", "--bin", "variax-workbench-gui",
+        "--target", target, "--bin", "variax-workbench-gui",
         "--message-format=json-render-diagnostics",
     ]
     log = evidence / f"{arch}-cargo.jsonl"

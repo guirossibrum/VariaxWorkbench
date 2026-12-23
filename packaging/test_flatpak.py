@@ -82,6 +82,11 @@ class RecipeTests(unittest.TestCase):
             self.assertEqual(math_profile, "pinned-glibc-corpus-v1")
             with self.assertRaisesRegex(ValueError, "compiled Workbench log default"):
                 build.verify_build(tree, "TRACE", SHA)
+            retired = tree / "files/bin/rig-check"
+            retired.touch()
+            with self.assertRaisesRegex(ValueError, "retired Rig Check"):
+                build.verify_build(tree, "ERROR", SHA)
+            retired.unlink()
             metadata = tree / "metadata"
             metadata.write_text(metadata.read_text().replace("dri;usb;", "all;"))
             with self.assertRaisesRegex(ValueError, "sandbox permissions"):

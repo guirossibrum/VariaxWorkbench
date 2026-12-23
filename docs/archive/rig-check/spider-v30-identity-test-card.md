@@ -4,7 +4,7 @@
 This card covers one read-only identity exchange for
 [#542](https://github.com/guirossibrum/VariaxWorkbench/issues/542).
 The inquiry and reply checks come from the pinned Spider V Remote
-2.01 binaries. See [Spider V wire transactions](../reference/spider-v-wire-transactions.md).
+2.01 binaries. See [Spider V wire transactions](../../reference/spider-v-wire-transactions.md).
 The identity exchange on the owner's amp remains unmeasured.
 
 ## Attachment and tool prerequisites

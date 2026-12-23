@@ -673,9 +673,13 @@ impl VariaxEditor {
                 );
                 return;
             }
-            use variax_workbench::rig_check::record::{unix_now, utc_stamp};
+            use std::time::{SystemTime, UNIX_EPOCH};
+            let seconds = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |duration| duration.as_secs());
+            let (stamp, _) = line6_devices::backup::utc(seconds);
             let request = super::PickRequest::SaveWorkbenchFile {
-                name: format!("Variax backup {}.vwb", utc_stamp(unix_now())),
+                name: format!("Variax backup {stamp}.vwb"),
                 extension: "vwb".into(),
             };
             Self::with_operation(&trace, || {

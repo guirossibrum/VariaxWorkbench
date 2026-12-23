@@ -27,7 +27,7 @@ splits that still need a child issue. The owner approved 50 exemptions on
 [Owner decision summary](https://github.com/guirossibrum/VariaxWorkbench/issues/316#issuecomment-7258731876)
 
 The inventory uses the typed Shell, Device Check, Variax, PODxt, HD500X,
-Recording, shared widget, and Rig Check actions from the
+Recording and shared widget actions from the
 [session log](session-log.md). Gestures, shortcuts, target slots, and argument
 values can share a command for the same operation. For example, six tuning
 strings can use one command with a string selector. Menu and dialog choices
@@ -63,26 +63,9 @@ variax-workbench diagnostics log-default-level
 ```
 
 New device commands must reuse the GUI's family operations, compile-time
-switches, `run_if_unlocked` gates, consent and confirmation rules, Rig Check
-prerequisites, and typed session logging. Destructive commands must require
+switches, `run_if_unlocked` gates, consent and confirmation rules, and typed session logging. Destructive commands must require
 explicit confirmation flags. Use fake transports in tests and leave real runs
 to the owner.
-
-Spider V identity checks on Linux use standalone Rig Check steps and the
-[per-member switch inventory](switch-state.md). Each asks the selected
-member for identity once and checks MIDI release.
-
-| Model | CLI command | Hardware evidence |
-| --- | --- | --- |
-| V30 | `rig-check spider-v30-identity` | [Owner pass, build 1152](https://github.com/guirossibrum/VariaxWorkbench/issues/542#issuecomment-7930126398) |
-| V60 | `rig-check spider-v60-identity` | Untested on hardware |
-| V120 | `rig-check spider-v120-identity` | Untested on hardware |
-| V240 | `rig-check spider-v240-identity` | Untested on hardware |
-| V240HC | `rig-check spider-v240hc-identity` | Untested on hardware |
-| V20 | `rig-check spider-v20-identity` | Untested on hardware |
-
-Users can [report results or open a new issue for a failure](../CONTRIBUTING.md)
-with a redacted session trace and the model and build. See [#630](https://github.com/guirossibrum/VariaxWorkbench/issues/630).
 
 The Workbench HD branch of the shared Open File action uses the same parser
 as `preset inspect FILE`. It prints the format and names from WB2P presets,
@@ -135,7 +118,7 @@ widgets that handle input internally also need ordinary code review.
 ## Audit of controls outside the typed vocabulary
 
 The #374 audit follows widget responses through their callers. Existing
-shell, editor, Recording and Rig Check operations are cross-referenced in the
+shell, editor and Recording operations are cross-referenced in the
 [session log coverage](reference/session-log-inventory.md#coverage). The controls below include
 activation of a panel or menu whose contents already emit typed actions.
 Automatic dismissal, focus traversal and private unsubmitted text retain
@@ -153,7 +136,6 @@ the existing logging rules.
 | PODxt file editor | Stomp Whammy Heel and Toe | Typed knob outcomes map to `podxt edit --whammy-heel POSITION` and `--whammy-toe POSITION` with normalized positions. CLI inspection also shows the source-formatted label; mapped `--set` values remain separate. |
 | PODxt channel sidebar | Secondary-click channel actions menu | Records `PodxtAction::OpenChannelMenu` for the pointer activation. Opening a file copy retains its own action. |
 | PODxt live panels and Locker | PODxt Live diagnostics, Global settings, Show control values, Playing tone comparison, store confirmation headers and Locker bank headers | Records `PodxtAction::ToggleLiveDiagnostics`, `ToggleGlobalSettings`, `ToggleToneControlValues`, `ToggleRecallComparison`, `ToggleStoreConfirmation` and `ToggleLockerBank`. |
-| Rig Check | Show or Hide technical details in result and summary views | Records `RigCheckControl::TechnicalDetails` with the resulting visibility. |
 | Variax selector popups | Volume taper, model and electrical choices, library bank, preset placement and standard pickup position | Popup opens and selected choices use separate typed actions. See [Variax selector views](#presentation-controls). |
 | PODxt selector popups | Stage parameter choices and Store destination bank and slot | Stage and Store popup opens and selected choices use separate typed actions. See [PODxt selector views](#presentation-controls). |
 | PODxt Tone Locker drag sources | Start a file or device entry drag before release resolves the target | Typed file and device drag starts precede the existing `PodxtDropDirection` outcomes. See [explicit Locker copy and move commands](#presentation-controls). |
@@ -707,7 +689,6 @@ the panel, menu, selector and drag-start rows in the [#374 audit](#audit-of-cont
 | PODxt Live diagnostics Store confirmation and destination selectors | `podxt store-destinations [BANK]` lists banks or slots. `podxt store-preview BACKUP_DIR BANK:TONE` shows the verified original, candidate and confirmation phrase. Add `--playing` to preview the captured playing tone at a tone-channel destination. For staged Sync slots, use `podxt device-locker prepare SLOT|batch` in `session`. These previews only read local data. Current-tone and saved-slot Store actions are in PODxt Live diagnostics. |
 | PODxt Tone Locker bank headers | `podxt backup-list BACKUP_DIR --bank BANK` lists a captured bank. Use `tones`, `amp-setups` or `fx-setups`, or a one-based bank number. |
 | PODxt Tone Locker file and device drag starts | In `session`, use `podxt locker-copy-file` for a listed file and `podxt locker-save-copy` for a captured device slot. Use `podxt move` for a move within an editable file bank or folder, or `podxt locker-preview-drop file\|device` to compare the candidate at the captured destination. |
-| Rig Check technical details | `rig-check report-show REPORT` includes the result and summary technical lines in the saved report. |
 
 The captured PODxt views use local backups. Showing the captured playing
 tone requires a manifest-listed `current-before.syx`. Popup activations
@@ -847,53 +828,6 @@ the take, or explicitly discard it with `cancel --confirm-discard` or
 `quit --confirm-discard`. A rejected command leaves the session open and
 causes a nonzero exit status. EOF with an unsaved take also fails and reports
 that the in-memory take was not saved.
-
-### Rig Check
-
-```sh
-variax-workbench rig-check practice rig-check-practice.txt
-variax-workbench rig-check report-show rig-check-practice.txt
-variax-workbench rig-check report-last REPORT_DIR
-variax-workbench rig-check report-copy rig-check-practice.txt new-copy.txt
-```
-
-Practice accepts the same terminal responses as the standalone runner. Enter
-`accept` at the start notice, then use `Back` to review a result. On an
-eligible skipped result, enter `run skipped`, `open check card` and `run`.
-Continue returns to the pending step. Declining the start notice leaves no
-report. A stopped run keeps its results. Practice publishes the report
-atomically when the runner returns. Use a `.txt` filename for discovery
-with `report-last`. The save requires a new path.
-
-`report-show` and `report-copy` accept an explicit Practice or Real report,
-including reports saved under macOS Application Support. `report-last`
-takes the folder to search and reads the newest valid `.txt` report there.
-Review and copying work without the companion checkpoint. Omit the destination
-from `report-copy` for a path prompt, where an empty line or EOF cancels.
-[#348](https://github.com/guirossibrum/VariaxWorkbench/issues/348)
-
-### Rig Check real continuation
-
-```sh
-variax-workbench rig-check run
-variax-workbench rig-check continue REPORT
-```
-
-Real Rig Check starts at the same consent notice as the GUI, uses its
-readiness and recovery checks, and asks before each step. Save steps require
-all applicable earlier steps to pass and the exact confirmation shown for
-the slot. Use `stop` at a step or result to keep a partial report. In an
-interactive terminal, press Enter after typing `stop` during cancellable
-device activity. Rig Check still offers the final rig guard when applicable.
-
-Real runs write a working report and checkpoint to the same default folder
-as the standalone app. The command prints the working report path. Keep the
-original report, its companion `.state` file and its evidence together for
-continuation. Use `report-show` to review the source. The continuation checks
-the report and checkpoint before offering to revalidate the rig, then saves
-the attempt in a separate report. Run `rig-check run` explicitly to start
-fresh. The first physical CLI check is pending.
-[#350](https://github.com/guirossibrum/VariaxWorkbench/issues/350)
 
 ### Device reads
 

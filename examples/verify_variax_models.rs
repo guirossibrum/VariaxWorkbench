@@ -6,9 +6,8 @@ use variax_workbench::{
     PresetMetadata,
     document::save_new,
     dsp::PACKED_BYTES,
-    host::ModelLibrary,
+    host::{HostEngine, HostOptions, HostParameters, ModelLibrary},
     preset::PresetFile,
-    rig_check::engine_check::{AUDITION_SHA256, audition_preset, compare, render_preset},
 };
 
 const CASES: usize = 1148;
@@ -47,7 +46,7 @@ fn run() -> Result<(), String> {
             }
             let sweep = format!("{:x}", digest.finalize());
             println!("Math profile {}", variax_workbench::math::PROFILE);
-            println!("Rig Check audition SHA-256 {audition_sha}");
+            println!("Drop-D audition SHA-256 {audition_sha}");
             println!("{CASES} generated validation programs SHA-256 {sweep}");
             if audition_sha != AUDITION_SHA256 || sweep != SYNTHETIC_SHA256 {
                 return Err("generated model-check checksums changed".into());
@@ -100,11 +99,20 @@ fn verify_oracle(
         if program == reference {
             matches += 1;
         } else {
-            let diffs = compare(reference, &program);
+            let mut words = reference
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .zip(program.as_chunks::<3>().0)
+                .enumerate()
+                .filter(|(_, (expected, actual))| expected != actual);
+            let (first, _) = words
+                .next()
+                .expect("different programs have a differing word");
             eprintln!(
                 "Case {index}: {} differing words, first at {}",
-                diffs.len(),
-                diffs[0].word
+                1 + words.count(),
+                first
             );
         }
     }
@@ -217,4 +225,26 @@ fn synthetic_settings(models: &ModelLibrary) -> Result<Vec<PresetMetadata>, Stri
     }
     assert_eq!(cases.len(), CASES);
     Ok(cases)
+}
+
+/// Render a preset file through the complete host pipeline.
+fn render_preset(library: &ModelLibrary, preset: &PresetFile) -> Result<Vec<u8>, String> {
+    let parameters = HostParameters::from_preset(preset)?;
+    let settings = parameters.map(HostOptions::default())?;
+    let generated = HostEngine::new(library).generate(&settings)?;
+    Ok(parameters
+        .finish(preset.name(), &settings, generated.packed())
+        .to_vec())
+}
+
+/// Workbench oracle digest for the generated drop-D audition.
+const AUDITION_SHA256: &str = "dd5e2acd4c39d28d97c421a764c1927b08acb1106df9599c7b4a4695aca659f5";
+
+/// Generated audition settings, with no saved preset in the bundle.
+fn audition_preset() -> Result<PresetFile, String> {
+    let mut preset = PresetFile::default_legacy_model()?;
+    preset.set_stored_name("Rig Check Drop D")?;
+    preset.set_parameter(variax_workbench::edit::TUNING, 0x200000, 0, (-2i32) as u32)?;
+    preset.set_enabled(variax_workbench::edit::TUNING, true)?;
+    Ok(preset)
 }

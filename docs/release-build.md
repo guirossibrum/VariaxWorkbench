@@ -1,10 +1,9 @@
-# Build Workbench and Rig Check
+# Build Workbench
 
 For routine hardware testing, use the [local three-platform build](#owner-comparison-across-operating-systems).
 GitHub Actions dispatch requires explicit owner authorization.
 
-The Linux package includes the `variax-workbench` CLI next to the GUI and
-Rig Check executables. The macOS package includes the universal CLI at
+The Linux package includes the `variax-workbench` CLI next to the GUI executable. The macOS package includes the universal CLI at
 `Variax Workbench.app/Contents/MacOS/variax-workbench`. See the
 [CLI user guide](reference/cli.md) for invocation.
 
@@ -17,7 +16,7 @@ bash packaging/build-release.sh
 ```
 
 The command fetches `origin/master` and resolves it to one full commit SHA.
-GitHub Actions builds Workbench and Rig Check on native Linux, macOS and
+GitHub Actions builds Workbench on native Linux, macOS and
 Windows runners. Every worker checks out the pinned SHA. The release command
 uses that commit's first-parent count as its build number, so rebuilding the
 same revision on any platform gives the same number. A direct Cargo
@@ -39,10 +38,8 @@ The command waits for the exact run and returns its result. Open the run URL
 it prints and download the
 `release-set-<full SHA>` artifact after success. It contains the Linux
 x64 tarball, universal macOS DMG and Windows x64 ZIP, verification reports
-and a set manifest. Each package includes Workbench and Rig Check. The
-Mac disk image carries both universal app bundles. The Linux archive omits
-USB and uses pinned coefficient math because its Rig Check retains the PODxt
-ALSA raw-MIDI route. The macOS and Windows offline packages use software-wide
+and a set manifest. The Mac disk image carries a universal Workbench app.
+The Linux archive omits USB and uses pinned coefficient math. The macOS and Windows offline packages use software-wide
 math. [Packaged device routes](#packaged-device-routes)
 An artifact-only run creates no GitHub release. For an authorized untested
 alpha, append `--alpha-number N` with an unused positive number. All
@@ -97,7 +94,7 @@ and USB feature profiles.
 
 `release-manifest.json` records the SHA, build number, per-platform build
 and math profiles, targets, checksums, and supported tests. Windows supports UI and file
-operations and Rig Check Practice only. Its verification covers unsigned x64
+operations offline. Its verification covers unsigned x64
 PE files, Windows system imports, ZIP contents, and internal and detached
 SHA-256 checksums. The manifest records the Linux cross-build origin and
 marks native Windows smoke verification pending. Local owner delivery requires
@@ -147,27 +144,26 @@ build dependencies. The command prepares packages for hardware testing.
 
 | Build | Shipped entry points | Coefficient profile and device routes |
 | --- | --- | --- |
-| Linux owner USB | Workbench GUI, Workbench CLI, Rig Check | `pinned-glibc-corpus-v1`. Native Variax USB relay and PODxt routes are compiled. |
-| macOS owner USB (arm64 and x86-64) | Workbench GUI, Workbench CLI, Rig Check | `pinned-glibc-corpus-v1`. Native direct USB routes for both roles are compiled. |
-| Linux Flatpak (`public` and `owner`) | Workbench GUI, Workbench CLI, Rig Check | `pinned-glibc-corpus-v1`. USB is compiled. Runtime device access depends on the sandbox and host permissions below. |
-| Hosted Linux archive (`offline` worker) | Workbench GUI, Workbench CLI, Rig Check | `pinned-glibc-corpus-v1`. USB is omitted. Rig Check can open PODxt ALSA raw MIDI. |
-| Standalone Linux Rig Check folder | Rig Check | `host-std-v1` from the Cargo defaults. Native Linux device routes are compiled. |
-| macOS offline DMG (arm64 and x86-64) | Workbench GUI, Workbench CLI, Rig Check | `software-wide-v1/libm-0.2.16`. No native device route is compiled. |
-| Windows offline ZIP (GNU and MSVC) | Workbench GUI, Rig Check, bundled Zadig 2.9 | `software-wide-v1/libm-0.2.16`. No native device route is compiled and the Workbench CLI is absent. |
+| Linux owner USB | Workbench GUI, Workbench CLI | `pinned-glibc-corpus-v1`. Native Variax USB relay and PODxt routes are compiled. |
+| macOS owner USB (arm64 and x86-64) | Workbench GUI, Workbench CLI | `pinned-glibc-corpus-v1`. Native direct USB routes for both roles are compiled. |
+| Linux Flatpak (`public` and `owner`) | Workbench GUI, Workbench CLI | `pinned-glibc-corpus-v1`. USB is compiled. Runtime device access depends on the sandbox and host permissions below. |
+| Hosted Linux archive (`offline` worker) | Workbench GUI, Workbench CLI | `pinned-glibc-corpus-v1`. USB is omitted. |
+| macOS offline DMG (arm64 and x86-64) | Workbench GUI, Workbench CLI | `software-wide-v1/libm-0.2.16`. No native device route is compiled. |
+| Windows offline ZIP (GNU and MSVC) | Workbench GUI, bundled Zadig 2.9 | `software-wide-v1/libm-0.2.16`. No native device route is compiled and the Workbench CLI is absent. |
 
 The Windows ZIP carries Zadig 2.9 from libwdi v1.5.1 unchanged, with its
 GPLv3 license and a source link, under `zadig/` (#646). The package script
 downloads each pinned file once into `target/shared-builds/zadig/` and checks
 its SHA-256 there and again in the ZIP; a changed byte stops the build.
 
-Ordinary Linux and macOS Cargo defaults build the GUI, CLI and Rig Check with
+Ordinary Linux and macOS Cargo defaults build the GUI and CLI with
 `gui,usb` and `host-std-v1`. The unified command supersedes the historical
 `scripts/package_linux.py` archive recipe, whose original hardware-lock
 preflight prevents it from building on current source.
 
 ## Local Linux Flatpak
 
-The x86-64 Flatpak contains Variax Workbench, its CLI, and Rig Check.
+The x86-64 Flatpak contains the Variax Workbench GUI and CLI.
 The app ID is `io.github.guirossibrum.VariaxWorkbench`. Build it on x86-64
 Linux with the following inputs already installed.
 
@@ -193,7 +189,7 @@ and updates disabled. The bundle export uses the source commit time. For
 reproduction, use the same Git revision, recorded SDK and platform commits,
 Rust compiler, and packaging tools. The public profile compiles ERROR
 logging and the owner profile compiles TRACE. Both use
-`gui,pinned-math,usb,rusb/vendored` for Workbench, its CLI, and Rig Check.
+`gui,pinned-math,usb,rusb/vendored` for the Workbench GUI and CLI.
 During staging, the compiled CLI reports `pinned-glibc-corpus-v1`. The
 builder verifies that result and records it in `verification.txt` and
 `release-manifest.json`. The output directory contains the bundle, generated build manifest, effective
@@ -221,7 +217,7 @@ touch -h -- "$XDG_RUNTIME_DIR/variax-workbench-podxt-live.lock"     "$XDG_RUNTIM
 
 The sandbox bind-mounts both files read-only and all three launchers check
 for them. Linux flock on those shared files coordinates the Flatpak with
-native Workbench and Rig Check under the same user and desktop session.
+native Workbench under the same user and desktop session.
 Keep the files in place during that session.
 
 For hardware access, install the shipped rule on the **host**, reload the rules,
@@ -238,7 +234,6 @@ Start Workbench from the launcher or run one of the packaged entry points.
 ```sh
 flatpak run io.github.guirossibrum.VariaxWorkbench
 flatpak run --command=variax-workbench io.github.guirossibrum.VariaxWorkbench --help
-flatpak run --command=rig-check io.github.guirossibrum.VariaxWorkbench --help
 ```
 
 The sandbox's `XDG_DATA_HOME` is normally

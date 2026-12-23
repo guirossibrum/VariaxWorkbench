@@ -337,36 +337,16 @@ fn cancel_has_no_filesystem_effect_and_missing_decisions_are_refused() {
     assert!(data.path().read_dir().unwrap().next().is_none());
 }
 
-#[cfg(target_os = "linux")]
 #[test]
-fn spider_v30_identity_is_in_help_and_refuses_when_closed() {
+fn retired_rig_check_commands_are_absent() {
     let data = tempfile::tempdir().unwrap();
+    assert!(!success(cli(data.path()).arg("--help")).contains("rig-check"));
     assert!(
-        success(cli(data.path()).args(["rig-check", "--help"]))
-            .contains("rig-check spider-v30-identity")
+        !cli(data.path())
+            .args(["rig-check", "--help"])
+            .output()
+            .unwrap()
+            .status
+            .success()
     );
-    if !variax_workbench::hardware_gates::SPIDER_V30_IDENTITY_APPROVED {
-        failure(
-            cli(data.path()).args(["rig-check", "spider-v30-identity"]),
-            "Spider V30 identity is unavailable in this build.",
-        );
-    }
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn spider_v_family_identity_commands_are_listed_as_untested() {
-    let data = tempfile::tempdir().unwrap();
-    let group = success(cli(data.path()).args(["rig-check", "--help"]));
-    for command in [
-        "spider-v60-identity",
-        "spider-v120-identity",
-        "spider-v240-identity",
-        "spider-v240hc-identity",
-        "spider-v20-identity",
-    ] {
-        assert!(group.contains(command), "{group}");
-        let help = success(cli(data.path()).args(["rig-check", command, "--help"]));
-        assert!(help.contains("untested on hardware"), "{help}");
-    }
 }

@@ -2,11 +2,11 @@
 # Runs inside the build sandbox against the staged source and Rust toolchain.
 set -euo pipefail
 
-: "${FLATPAK_DEST:?}" "${VARIAX_BUILD_NUMBER:?}" "${VARIAX_LOG_PROFILE:?}" "${RIG_CHECK_GIT_COMMIT:?}"
+: "${FLATPAK_DEST:?}" "${VARIAX_BUILD_NUMBER:?}" "${VARIAX_LOG_PROFILE:?}" "${VARIAX_BUILD_REVISION:?}"
 export RUSTC="$PWD/rust-toolchain/bin/rustc"
-binaries=(variax-workbench-gui variax-workbench rig-check)
+binaries=(variax-workbench-gui variax-workbench)
 "$PWD/rust-toolchain/bin/cargo" build --offline --locked --release --no-default-features \
-    --features gui,pinned-math,usb,rusb/vendored --bin "${binaries[0]}" --bin "${binaries[1]}" --bin "${binaries[2]}"
+    --features gui,pinned-math,usb,rusb/vendored --bin "${binaries[0]}" --bin "${binaries[1]}"
 
 id=io.github.guirossibrum.VariaxWorkbench
 libexec="$FLATPAK_DEST/libexec/variax-workbench"

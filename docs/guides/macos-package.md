@@ -1,9 +1,9 @@
 # macOS package
 
-The phase-one disk image places **Variax Workbench**, **Rig Check** and an
-Applications shortcut in a Finder window. Drag both apps onto Applications.
+The phase-one disk image places **Variax Workbench** and an
+Applications shortcut in a Finder window. Drag Workbench onto Applications.
 The disk image includes [How to open.txt](../../packaging/macos/How%20to%20open.txt)
-for authorizing the first launch. Both apps use ad-hoc signatures and ship
+for authorizing the first launch. Workbench uses an ad-hoc signature and ships
 without notarization. The app icons and disk image background were created
 for this package.
 
@@ -17,7 +17,7 @@ it raises that setting to 11.0, the earliest macOS release for Apple silicon.
 The script sets each slice's effective target explicitly and checks the linked
 binaries. [Rust Darwin targets](https://doc.rust-lang.org/rustc/platform-support/apple-darwin.html)
 
-Both Mac apps choose eframe's Glow/OpenGL renderer. Apple deprecated OpenGL
+Workbench uses eframe's Glow/OpenGL renderer. Apple deprecated OpenGL
 but ships it on Intel Catalina and Apple silicon. Glow uses the existing renderer
 and avoids introducing wgpu's Metal backend and its separate adapter and
 feature-level requirements on the 2012 iMac. Metal is the long-term API on
@@ -29,24 +29,9 @@ the test Macs remain to be verified.
 ## What is available
 
 The offline Mac disk image includes offline editing and omits USB. The owner
-USB image includes direct USB device actions. The computer-only Rig Check
-steps below describe the offline image. Mac file dialogs use macOS Standard Additions through
+USB image includes direct USB device actions. Mac file dialogs use macOS Standard Additions through
 `osascript`, which avoids a dependency on save-panel APIs introduced after
 Catalina. File types are checked when the app opens the selected path.
-
-Rig Check still offers **Practice**. Choose **This Mac** for steps 0.1
-(system and build information), 0.2 (USB and driver inventory from
-`system_profiler`, `kextstat` and `systemextensionsctl`), 0.3 (offline engine
-comparison, with the built byte hashes and any differences in the report)
-and 8.1 (Core Audio device listing from `system_profiler`). It sends no device
-commands and starts no audio stream. New reports, companion checkpoints and
-evidence default to `~/Documents/Rig Check/report/`. Workbench backups and
-session logs use the adjacent `backup/` and `log/` folders. At launch,
-**Choose report…** starts in the output folder. **Browse earlier reports…**
-opens reports left directly under `~/Documents/Rig Check/`. **Browse Application Support…** opens
-`~/Library/Application Support/Rig Check/reports` when the earlier folder
-exists. Compatible earlier reports can be resumed in place, with the
-continuation saved to the current output folder.
 
 ## Build on a Mac
 

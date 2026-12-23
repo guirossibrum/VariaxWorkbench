@@ -10,8 +10,7 @@ from pathlib import Path
 
 
 ARCHITECTURES = {"x86_64": (10, 15), "arm64": (11, 0)}
-APPS = {"Variax Workbench": ("variax-workbench-gui", "variax-workbench"),
-        "Rig Check": ("rig-check",)}
+APPS = {"Variax Workbench": ("variax-workbench-gui", "variax-workbench")}
 BINARIES = {binary for names in APPS.values() for binary in names}
 USB_SYMBOLS = ("libusb_open", "libusb_claim_interface", "libusb_interrupt_transfer")
 ARTWORK_SOURCE = Path(__file__).resolve().parents[2] / "assets" / "ui"
@@ -113,7 +112,7 @@ def plist(path, title, binary, identifier, version):
 def image(path, stage, background):
     from dmgbuild import build_dmg
 
-    filenames = ["Variax Workbench.app", "Rig Check.app", "How to open.txt"]
+    filenames = ["Variax Workbench.app", "How to open.txt"]
     build_dmg(
         path,
         "Variax Workbench",
@@ -128,7 +127,6 @@ def image(path, stage, background):
             "text_size": 14,
             "icon_locations": {
                 "Variax Workbench.app": (150, 132),
-                "Rig Check.app": (150, 276),
                 "Applications": (557, 204),
                 "How to open.txt": (557, 327),
             },
@@ -237,6 +235,8 @@ def verify_binary(bundle, binary, scratch, profile):
 
 
 def verify(mount, scratch, dmg, profile="offline"):
+    if (mount / "Rig Check.app").exists():
+        raise ValueError("The retired Rig Check app is in the disk image.")
     for title, binaries in APPS.items():
         bundle = Path(mount, f"{title}.app")
         if title == "Variax Workbench":

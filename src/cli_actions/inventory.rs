@@ -4,9 +4,6 @@
 
 use crate::{
     device_probe::Stage as DeviceCheckStage,
-    rig_check::diagnostics::{
-        Choice as RigCheckChoice, Control as RigCheckControl, Prompt as RigCheckPrompt,
-    },
     session_log::{
         Command as VariaxCommand, Control, Decision as VariaxDecision, DeviceCheckAuxAction,
         DeviceCheckIntent, Dialog as VariaxDialog, EditorAction, Hd500xChoices, Hd500xDefaultGroup,
@@ -1086,81 +1083,6 @@ gui_inventory! {
       workbench(W::RecordingSession) => [
         Wav,
         Aiff,
-      ];
-    }
-    RigCheckControl {
-      workbench(W::RigCheckReportShow) => [TechnicalDetails,];
-      workbench(W::RigCheckPractice) => [
-        StartNew,
-        Mode,
-        ReviewResult,
-        ReturnToCurrentStep,
-        RunSkippedCheck,
-        OpenSkippedCheck,
-        ReportDifference,
-      ];
-      workbench(W::RigCheckReportLast) => [
-        OpenLastReport,
-      ];
-      workbench(W::RigCheckReportShow) => [
-        ChooseReport,
-        BrowseLegacyReports,
-        PreviewReport,
-        OpenSourceReport,
-      ];
-      workbench(W::RigCheckReportCopy) => [
-        SaveReport,
-      ];
-      workbench(W::RigCheckContinue) => [
-        ResumeReport,
-      ];
-      workbench(W::RigCheckRun) => [
-        StartFresh,
-      ];
-    }
-    RigCheckPrompt {
-      workbench(W::RigCheckPractice) => [
-        Start,
-        Stage,
-        Result,
-        Evidence,
-        Save,
-        GuidedReady,
-        GuidedAdvance,
-        GuidedRetry,
-        CableConnected,
-        Listen,
-        History,
-        RecoverSkipped,
-        Stop,
-        ListeningNote,
-      ];
-      workbench(W::RigCheckReportCopy) => [
-        ReportCopy,
-      ];
-      workbench(W::RigCheckContinue) => [
-        Resume,
-      ];
-      workbench(W::RigCheckRun) => [
-        BeforeRun,
-      ];
-    }
-    RigCheckChoice {
-      workbench(W::RigCheckPractice) => [
-        Accept,
-        Decline,
-        Run,
-        Skip,
-        Stop,
-        Continue,
-        Repeat,
-        Different,
-        Yes,
-        No,
-        NotSure,
-        Back,
-        Mismatch,
-        Extend,
       ];
     }
 }
