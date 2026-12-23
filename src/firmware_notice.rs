@@ -101,8 +101,10 @@ impl FirmwareNotice {
         self.read_only_profile && !crate::hardware_gates::VARIAX_500_STRING_VOLUME_LOCKED
     }
 
-    pub fn variax_500_write_selected_allowed(self) -> bool {
-        self.read_only_profile && !crate::hardware_gates::VARIAX_500_WRITE_SELECTED_LOCKED
+    pub fn variax_500_editor_library_allowed(self) -> bool {
+        use crate::variax_device_sync::Action;
+        self.read_only_profile
+            && (Action::WriteSelected.permits_500() || Action::Sync.permits_500())
     }
 
     pub fn device(self) -> Device {
@@ -127,9 +129,9 @@ impl FirmwareNotice {
     pub fn message(self) -> String {
         if self.read_only_profile {
             let firmware = self.reported_version().unwrap_or_default();
-            if self.variax_500_write_selected_allowed() {
+            if self.variax_500_editor_library_allowed() {
                 return format!(
-                    "Variax 500/700 firmware {firmware} recognized for editor library refresh and Write to device."
+                    "Variax 500/700 firmware {firmware} recognized for editor library refresh."
                 );
             }
             if self.variax_500_string_volume_allowed() {

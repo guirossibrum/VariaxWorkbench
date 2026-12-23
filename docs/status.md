@@ -32,6 +32,8 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
 
 ## Verified offline, hardware still pending
 
+- Variax 500/700 Sync admits the exact 3.10 identity to the shared editor and CLI procedure. Fake routes verify that it writes each dirty bank name before that bank's selected presets and stops on a preset store timeout. Physical Sync remains untested. [#679](https://github.com/guirossibrum/VariaxWorkbench/issues/679) · [Switch state](switch-state.md)
+
 - Variax 500/700 Write to device uses the shared single-preset store at the exact 3.10 identity. Connection refresh binds the editor library and recalls the working program once under the owner-approved startup deviation. Physical startup, editing and stores remain untested. [#678](https://github.com/guirossibrum/VariaxWorkbench/issues/678) · [Switch state](switch-state.md)
 
 - The Variax 500/700 String Volume Setup uses the shared six-slider editor and CLI procedure at the exact 3.10 identity. Fake standalone USB Interface and PODxt Live relay routes exercise the starting read, slider preview, Cancel restoration and OK store. Physical editing and flash persistence remain untested. [#681](https://github.com/guirossibrum/VariaxWorkbench/issues/681) · [Switch state](switch-state.md)

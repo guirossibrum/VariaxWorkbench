@@ -927,6 +927,9 @@ fn variax_500_refuses_write_and_sync_before_mutating_the_guitar_on_all_routes() 
             tmp.path(),
             &["--slot", "2", "0", "--yes", "--confirm"],
         );
+        if request.action.permits_500() {
+            continue;
+        }
         for route in VARIAX_500_ROUTES {
             let fake = Fake {
                 guitar_500_route: Some(route),
@@ -952,6 +955,85 @@ fn variax_500_refuses_write_and_sync_before_mutating_the_guitar_on_all_routes() 
             };
             assert_eq!(fake.opened.borrow().len(), opens);
             assert_eq!(fake.closed.get(), opens);
+        }
+    }
+}
+
+#[cfg(feature = "usb")]
+#[test]
+fn variax_500_sync_stores_the_bank_name_before_its_presets_on_each_route() {
+    use crate::variax_device_sync::{BankTarget, Batch, sync_with_playback};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let request = request(
+        W::DeviceVariaxSync,
+        tmp.path(),
+        &["--slot", "2", "0", "--slot", "2", "1", "--yes", "--confirm"],
+    );
+    let prepared = prepared_stores(&request);
+    let stores = prepared.stores.as_deref().unwrap();
+    let bank = BankTarget {
+        bank: 2,
+        name: "Synced bank".into(),
+    };
+    let position = Preset::new(bank.bank, 0).unwrap();
+    let mut name_frame = [0; 19];
+    name_frame[0] = 0x6c;
+    name_frame[1..1 + bank.name.len()].copy_from_slice(bank.name.as_bytes());
+
+    for route in VARIAX_500_ROUTES {
+        for first_ack in [false, true] {
+            let mut script = Vec::new();
+            enter_block(&mut script);
+            script.push((vec![0xc0, position.program_number()], None));
+            wrapped(&mut script, &name_frame);
+            store_script(
+                &mut script,
+                prepared.targets[0].position,
+                &stores[0],
+                first_ack,
+            );
+            if first_ack {
+                store_script(&mut script, prepared.targets[1].position, &stores[1], true);
+            }
+            leave_block(&mut script);
+            let fake = Fake {
+                guitar_500_route: Some(route),
+                guitar_script: RefCell::new(Some(route_script(script, route))),
+                ..Fake::default()
+            };
+            let inventory = variax_route_fixture(route);
+            let location = inventory[0].location.as_ref().unwrap();
+            let trace = trace();
+            let report = fake
+                .with_link(&(), location, ProductProfile::Variax600, &trace, |link| {
+                    let identity = verify_on(link, ProductProfile::Variax600, &|| false)?;
+                    assert!(procedures::is_variax_500_read_only_identity(&identity));
+                    let mut log = Quiet;
+                    let mut session = Session::new(link, &Action::Sync, &mut log);
+                    Ok(sync_with_playback(
+                        &mut session,
+                        Batch {
+                            models: &prepared.targets,
+                            banks: std::slice::from_ref(&bank),
+                            stores: Some(stores),
+                        },
+                        None,
+                        || false,
+                        |_| {},
+                    ))
+                })
+                .unwrap();
+
+            assert_eq!(report.sent_banks, [bank.bank], "{route:?}");
+            assert_eq!(
+                report.verified.len(),
+                if first_ack { 2 } else { 0 },
+                "{route:?}"
+            );
+            assert_eq!(report.store_unknown, !first_ack, "{route:?}");
+            assert_eq!(report.error.is_some(), !first_ack, "{route:?}");
+            assert_eq!(fake.closed.get(), 1, "{route:?}");
         }
     }
 }

@@ -285,7 +285,7 @@ impl Refresh {
                 crate::editor::detection::DeviceSupport::PresenceUncertain
             )
         });
-        let attachment = device.and_then(Attachment::write_selected);
+        let attachment = device.and_then(Attachment::editor_library);
         #[cfg(test)]
         if self.attachment != attachment {
             self.test_trigger = trace.cloned();
@@ -1822,10 +1822,7 @@ fn read_connection_exchange<L: line6_devices::session::Link>(
     let mut session = Session::new(link, &policy, &mut log);
     session.log_packets = false;
     if let Err(error) = identify_for_refresh_checked(&mut session, cancelled, |identity| {
-        variax_workbench::variax_device_sync::check_write_selected_identity(
-            identity,
-            Some(variax_500),
-        )
+        variax_workbench::variax_device_sync::check_library_identity(identity, variax_500)
     }) {
         let release_error = finish(session.link);
         let cleanup_failed = release_error.is_some();

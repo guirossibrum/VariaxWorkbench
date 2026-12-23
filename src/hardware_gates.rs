@@ -76,6 +76,10 @@ pub const VARIAX_500_LIVE_EDIT_LOCKED: bool = true;
 // Closed pending contributor hardware verification (#678).
 pub const VARIAX_500_WRITE_SELECTED_LOCKED: bool = true;
 
+// Switch path: Variax 500/700 Sync to device
+// Closed pending contributor hardware verification (#679).
+pub const VARIAX_500_SYNC_LOCKED: bool = true;
+
 // Switch path: Variax 500/700 String Volume Setup
 // Closed pending contributor hardware verification (#681).
 pub const VARIAX_500_STRING_VOLUME_LOCKED: bool = true;
