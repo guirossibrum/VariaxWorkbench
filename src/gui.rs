@@ -1304,25 +1304,20 @@ impl Workbench {
                 let saved = |path: &Path| {
                     let _ = tx.send(DeviceOperationEvent::Saved(path.to_owned()));
                 };
-                let standalone = target
-                    .as_ref()
-                    .filter(|key| key.attachment.standalone_variax)
-                    .and_then(|key| {
-                        key.attachment.usb_location().map(|(path, address)| {
-                            (path, address, key.attachment.usb_attachment_token())
-                        })
-                    });
                 let mut result = match choice {
-                    BackupChoice::Variax => {
-                        library_backup::run(Which::Variax, &root, standalone, progress, saved)
-                    }
-                    BackupChoice::Podxt => {
-                        let attachment = target.as_ref().and_then(|key| {
-                            key.attachment.usb_location().map(|(path, address)| {
-                                (path, address, key.attachment.usb_attachment_token())
-                            })
-                        });
-                        library_backup::run(Which::Podxt, &root, attachment, progress, saved)
+                    BackupChoice::Variax | BackupChoice::Podxt => {
+                        let which = if choice == BackupChoice::Variax {
+                            Which::Variax
+                        } else {
+                            Which::Podxt
+                        };
+                        library_backup::run(
+                            which,
+                            &root,
+                            target.as_ref().map(|key| &key.attachment),
+                            progress,
+                            saved,
+                        )
                     }
                     BackupChoice::VariaxFull => target
                         .as_ref()

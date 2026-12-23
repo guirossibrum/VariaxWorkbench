@@ -111,7 +111,7 @@ pub(super) fn run<B: Backend>(
         };
         match which {
             Which::Podxt => backend.with_podxt_workbench_link(lease, location, trace, capture),
-            Which::Variax => backend.with_link(lease, location, profile, trace, capture),
+            Which::Variax => backend.with_variax_backup_link(lease, location, trace, capture),
         }
     };
     let mut outcome = read(&mut folder);
