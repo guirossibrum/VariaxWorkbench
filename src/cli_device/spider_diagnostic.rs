@@ -381,48 +381,65 @@ mod capture {
         output: &mut String,
         stopping: &impl Fn() -> bool,
     ) -> Result<(), StepFailure> {
+        let policy = StepPolicy(Operation::SpiderV30CurrentRead);
+        writeln!(
+            output,
+            "Request: Parker librarian port 1, command 1 (open)."
+        )
+        .unwrap();
+        let status = spider_v::open_librarian(link, &policy, stopping)
+            .map_err(|failure| librarian_failure(failure, true))?;
+        writeln!(output, "Librarian open status: {status}.").unwrap();
+        if status < 0 {
+            let detail = format!("Librarian open failed (status {status})");
+            writeln!(output, "{detail}.").unwrap();
+            return Err(StepFailure::stop(
+                "The amp refused the librarian open.",
+                detail,
+            ));
+        }
+
         writeln!(
             output,
             "Request: Parker librarian port 1, command 0x0b, current index ff ff ff ff."
         )
         .unwrap();
-        match spider_v::read_current(link, &StepPolicy(Operation::SpiderV30CurrentRead), stopping) {
-            Ok(body) => {
-                writeln!(
-                    output,
-                    "Current-buffer body ({} bytes): {}",
-                    body.len(),
-                    hex(&body)
-                )
-                .unwrap();
-                Ok(())
-            }
-            Err(failure) => {
-                let summary = match failure {
-                    ReadFailure::WrongAttachment => "The attachment did not match the Spider V30.",
-                    ReadFailure::Stopped => "Stopped by operator.",
-                    ReadFailure::Timeout => {
-                        "No complete current-buffer reply arrived before the timeout."
-                    }
-                    ReadFailure::Disconnected => {
-                        "The MIDI attachment disconnected during the read."
-                    }
-                    ReadFailure::Transport(_) => "The MIDI transport failed during the read.",
-                    ReadFailure::InvalidReply => {
-                        "The librarian reply did not match the expected framing or length."
-                    }
-                    ReadFailure::DeviceStatus(status) => {
-                        writeln!(output, "Librarian status: {status}.").unwrap();
-                        "The amp returned an error status for the read."
-                    }
-                };
-                let detail = match failure {
-                    ReadFailure::Transport(detail) => detail,
-                    _ => summary.into(),
-                };
-                Err(StepFailure::stop(summary, detail))
-            }
+        let reply = spider_v::read_current(link, &policy, stopping)
+            .map_err(|failure| librarian_failure(failure, false))?;
+        writeln!(output, "Librarian status: {}.", reply.status).unwrap();
+        writeln!(
+            output,
+            "Current-buffer body ({} bytes): {}",
+            reply.body.len(),
+            hex(&reply.body)
+        )
+        .unwrap();
+        if reply.status < 0 {
+            let summary = "The amp returned an error status for the read.";
+            return Err(StepFailure::stop(summary, summary.into()));
         }
+        Ok(())
+    }
+
+    fn librarian_failure(failure: ReadFailure, opening: bool) -> StepFailure {
+        let summary = match failure {
+            ReadFailure::WrongAttachment => "The attachment did not match the Spider V30.",
+            ReadFailure::Stopped => "Stopped by operator.",
+            ReadFailure::Timeout if opening => {
+                "No complete librarian open reply arrived before the timeout."
+            }
+            ReadFailure::Timeout => "No complete current-buffer reply arrived before the timeout.",
+            ReadFailure::Disconnected => "The MIDI attachment disconnected during the exchange.",
+            ReadFailure::Transport(_) => "The MIDI transport failed during the exchange.",
+            ReadFailure::InvalidReply => {
+                "The librarian reply did not match the expected framing or length."
+            }
+        };
+        let detail = match failure {
+            ReadFailure::Transport(detail) => detail,
+            _ => summary.into(),
+        };
+        StepFailure::stop(summary, detail)
     }
 }
 
@@ -562,6 +579,7 @@ mod tests {
         elapsed: Duration,
         input: VecDeque<Vec<u8>>,
         replies: VecDeque<Vec<u8>>,
+        open_reply: VecDeque<Vec<u8>>,
         current_reply: VecDeque<Vec<u8>>,
         read_error: Option<ReadError>,
         release_fails: bool,
@@ -581,7 +599,17 @@ mod tests {
                     assert_eq!(bytes, line6_devices::identity::REQUEST);
                     std::mem::take(&mut self.replies)
                 }
-                [_] if !self.current_reply.is_empty() => {
+                [_] if !self.open_reply.is_empty() => {
+                    assert_eq!(
+                        bytes,
+                        [
+                            0xf0, 0, 1, 12, 0x22, 0, 0x4d, 1, 0, 0, 0, 7, 0, 1, 0, 0, 0, 0, 0, 0,
+                            0, 0, 0, 0, 0, 0, 0, 0, 0xf7,
+                        ]
+                    );
+                    std::mem::take(&mut self.open_reply)
+                }
+                [_, _] if !self.current_reply.is_empty() => {
                     assert_eq!(
                         bytes,
                         [
@@ -641,6 +669,7 @@ mod tests {
             elapsed: Duration::ZERO,
             input: [vec![0xb0, 1, 2]].into(),
             replies: [first.to_vec(), detail].into(),
+            open_reply: VecDeque::new(),
             current_reply: VecDeque::new(),
             read_error: None,
             release_fails: false,
@@ -813,7 +842,7 @@ mod tests {
         assert!(!output.contains(Step::Identity.label()));
     }
     #[test]
-    fn current_buffer_requires_normal_identity_and_records_only_the_librarian_body() {
+    fn current_buffer_requires_normal_identity_and_records_open_status_and_read_reply() {
         for verify_identity in [false, true] {
             let events = Rc::new(RefCell::new(Events::default()));
             let mut output = String::new();
@@ -828,9 +857,13 @@ mod tests {
                 },
                 || {
                     let mut link = fake(events.clone());
+                    link.open_reply.push_back(vec![
+                        0xf0, 0, 1, 12, 0x22, 0, 0x4d, 1, 8, 0, 0, 11, 0, 1, 0, 0, 0, 4, 0, 0, 0,
+                        0, 1, 0, 0, 0, 0, 0, 0xf7,
+                    ]);
                     link.current_reply.push_back(vec![
                         0xf0, 0, 1, 12, 0x22, 0, 0x4d, 1, 9, 0, 0, 12, 0, 1, 0, 0, 0, 5, 0, 0,
-                        0x02, 0, 0, 0, 0, 0, 3, 0, 0xf7,
+                        0x02, 0, 2, 0, 0, 0, 3, 0, 0xf7,
                     ]);
                     Ok(link)
                 },
@@ -839,14 +872,44 @@ mod tests {
             .unwrap();
             assert_eq!(
                 events.borrow().writes.len(),
-                if verify_identity { 2 } else { 0 }
+                if verify_identity { 3 } else { 0 }
             );
             assert!(events.borrow().released);
             assert_eq!(
                 output.contains("Current-buffer body (1 bytes): 83"),
                 verify_identity
             );
+            assert_eq!(
+                output.contains("Librarian open status: 1."),
+                verify_identity
+            );
+            assert_eq!(output.contains("Librarian status: 2."), verify_identity);
             assert!(output.contains("Drive edit skipped"));
         }
+    }
+
+    #[test]
+    fn negative_librarian_open_status_skips_current_buffer_read() {
+        let events = Rc::new(RefCell::new(Events::default()));
+        let mut output = String::new();
+        let result = capture::run(
+            &mut output,
+            |_| Ok(Choice::Run),
+            || {
+                let mut link = fake(events.clone());
+                link.open_reply.push_back(vec![
+                    0xf0, 0, 1, 12, 0x22, 0, 0x4d, 1, 8, 0, 0, 11, 0, 1, 0, 0, 0, 4, 0, 0, 0x3c, 0,
+                    0x7a, 0x7f, 0x7f, 0x7f, 0, 0, 0xf7,
+                ]);
+                Ok(link)
+            },
+            || false,
+        );
+        assert_eq!(result.unwrap_err(), "Librarian open failed (status -6)");
+        assert!(output.contains("Librarian open status: -6."));
+        assert!(output.contains("Librarian open failed (status -6)"));
+        assert!(!output.contains("command 0x0b"));
+        assert_eq!(events.borrow().writes.len(), 2);
+        assert!(events.borrow().released);
     }
 }
