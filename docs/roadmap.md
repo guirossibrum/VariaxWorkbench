@@ -2,6 +2,12 @@
 
 GitHub issues and the [project board](https://github.com/users/guirossibrum/projects/17) track priorities and dependencies.
 
+- [ ] Variax Bass 705 contributor validation for active-buffer, one-slot and
+  all-slot reads. Report the tested route and exported Workbench session log on
+  [#620](https://github.com/guirossibrum/VariaxWorkbench/issues/620). See the
+  [read-only test procedure](research/variax-bass.md#workbench-read-only-testing).
+  Bass 700 reply and name evidence remain pending.
+
 ## Pending implementation or validation
 
 - [ ] [#572](https://github.com/guirossibrum/VariaxWorkbench/issues/572) still needs post-router initialization across model-dependent layouts, bundle and live-editor selections, and the firmware companion catalogue.

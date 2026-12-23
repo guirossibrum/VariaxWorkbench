@@ -185,6 +185,10 @@ enum PickerAction {
     OpenFile,
     OpenWorkbenchHd(variax_workbench::workbench_hd_preview::FileKind),
     ExportSessionLog,
+    BassRead {
+        read: line6_devices::family::variax::bass::Read,
+        attachment: variax_workbench::attachment_key::AttachmentKey,
+    },
     LibraryHome,
     Backup {
         choice: BackupChoice,
@@ -485,6 +489,7 @@ struct Workbench {
     picker: Picker<PickerAction>,
     // Present only while the shared slot belongs to a logged shell command.
     shell_picker: Option<shell::ShellInvocation>,
+    bass_read_job: Option<shell::BassReadJob>,
     help: bool,
     editor_chrome: shell::EditorChrome,
     session_log_panel: shell::SessionLogPanel,
@@ -650,6 +655,9 @@ impl eframe::App for Workbench {
 
 impl Workbench {
     fn finish_exit(&mut self) {
+        if let Some(job) = self.bass_read_job.take() {
+            job.stop_and_join();
+        }
         self.release_devices_on_exit();
         if self.permit_close
             && let Some(window) = &self.window_preferences

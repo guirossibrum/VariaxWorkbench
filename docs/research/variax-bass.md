@@ -1,8 +1,7 @@
 # Variax Bass 700/705: protocol and model-block word map
 
 Research for [#620](https://github.com/guirossibrum/VariaxWorkbench/issues/620).
-The app has no bass support yet: this page records what is known so that
-read-only support can be scoped later. Everything was found on one Variax
+The protocol evidence below comes from one Variax
 Bass 705 with firmware 2.01, through the Variax USB Interface, by a community
 contributor. The firmware archive and its disassembly stay local and are not
 committed. The standalone editor, the full lab notebook and the listening-test
@@ -67,6 +66,32 @@ when full (P:001514), the same trap as on the guitars. A host that stops
 reading mid-reply can leave PE4 set. The string-gain calibration done with the
 bass's buttons writes lower-half sector 04 through P:0139A3 without clearing
 PE4, so a power cycle is advisable after an interrupted read. **Code.**
+
+## Workbench read-only testing
+
+[#694](https://github.com/guirossibrum/VariaxWorkbench/issues/694) adds three
+read paths under the [compiled switches](../switch-state.md). On Home, select
+an action below the detected bass, then choose a fresh JSON filename. The CLI
+offers the same actions with explicit consent.
+
+```sh
+variax-workbench device bass-read-current current.json --yes
+variax-workbench device bass-read-slot 40 slot-40.json --yes
+variax-workbench device bass-read-all stored-models.json --yes
+```
+
+Add `--unit ID` when several attachments match. The JSON capture carries
+a version and a list of blocks, each with the identity member, numeric slot
+index and complete decoded words, including the checksum word. An all-slot
+capture contains 48 blocks in index order. The capture is published after
+successful reads and checked release. Existing files are preserved.
+
+The same read exchange runs on standalone Variax USB Interface and PODxt
+Live VDI routes on Linux, macOS and Windows. The app verifies the bass
+identity before a read and stops on an invalid or incomplete reply, timeout
+or cancellation. If a reply is interrupted, switch the bass off and on
+before trying again. The new read paths await the contributor's Bass 705
+hardware results on #620. The Bass 700 name position remains unverified.
 
 ## Model block
 

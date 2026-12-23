@@ -1,0 +1,188 @@
+use super::{PickerAction, Workbench, command_button};
+use crate::editor::PickRequest;
+use eframe::egui;
+use line6_devices::family::variax::{
+    bass::{BassSlot, Read, block_words},
+    member_name,
+};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::JoinHandle,
+};
+use variax_workbench::{
+    attachment_key::AttachmentKey,
+    cli_device::bass,
+    session_log::{Disposition, ShellInput},
+    ui::interaction::button_input,
+};
+
+pub(in crate::editor) struct BassReadJob {
+    stop: Arc<AtomicBool>,
+    invocation: super::ShellInvocation,
+    handle: JoinHandle<Result<usize, String>>,
+}
+
+impl BassReadJob {
+    pub(in crate::editor) fn stop_and_join(self) {
+        self.stop.store(true, Ordering::Relaxed);
+        let _ = self.handle.join();
+    }
+}
+
+impl Workbench {
+    pub(super) fn show_bass_reads(&mut self, ui: &mut egui::Ui) {
+        use super::super::detection::DeviceSupport;
+        let targets: Vec<_> = self
+            .connection_inventory
+            .devices()
+            .filter_map(|device| {
+                let DeviceSupport::UnverifiedGuitarFirmware(notice) = device.support else {
+                    return None;
+                };
+                let (family, member, _) = notice.identity_details();
+                (device.key.family_id == "variax" && family == 7 && block_words(member).is_some())
+                    .then(|| (device.key.attachment.clone(), member_name(member)))
+            })
+            .collect();
+        for (attachment, model) in targets {
+            ui.push_id(&attachment, |ui| {
+                ui.label(model);
+                ui.horizontal_wrapped(|ui| {
+                    self.bass_read_button(ui, "Read active buffer…", Read::Current, &attachment);
+                    ui.menu_button("Read one slot…", |ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(300.0)
+                            .show(ui, |ui| {
+                                for slot in BassSlot::all_stored() {
+                                    self.bass_read_button(
+                                        ui,
+                                        &slot.to_string(),
+                                        Read::Slot(slot),
+                                        &attachment,
+                                    );
+                                }
+                            });
+                    });
+                    self.bass_read_button(ui, "Read all slots…", Read::AllSlots, &attachment);
+                });
+                if !bass::any_available() {
+                    ui.label("Variax Bass reads are unavailable in this build.");
+                }
+            });
+        }
+        if let Some(job) = &self.bass_read_job {
+            let stopping = job.stop.load(Ordering::Relaxed);
+            if button_input(&command_button(ui, "Cancel bass read", !stopping)).is_some() {
+                job.stop.store(true, Ordering::Relaxed);
+                job.invocation.record(Disposition::Cancelled);
+            }
+        }
+    }
+
+    fn bass_read_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        label: &str,
+        read: Read,
+        attachment: &AttachmentKey,
+    ) {
+        let enabled =
+            bass::available(read) && self.bass_read_job.is_none() && !self.picker.is_open();
+        if button_input(&command_button(ui, label, enabled)).is_none() {
+            return;
+        }
+        let invocation = self.shell_invocation(bass::action(read), ShellInput::Button, "variax");
+        let request = PickRequest::SaveWorkbenchFile {
+            name: "Variax Bass read".into(),
+            extension: "json".into(),
+        };
+        if self.request_picker(
+            ui.ctx(),
+            request,
+            PickerAction::BassRead {
+                read,
+                attachment: attachment.clone(),
+            },
+        ) {
+            self.observe_shell_picker(invocation);
+        }
+    }
+
+    pub(super) fn start_bass_read(
+        &mut self,
+        ctx: &egui::Context,
+        read: Read,
+        attachment: AttachmentKey,
+        path: PathBuf,
+        invocation: Option<super::ShellInvocation>,
+    ) {
+        let invocation = invocation.unwrap_or_else(|| {
+            self.shell_invocation(bass::action(read), ShellInput::Button, "variax")
+        });
+        let trace = invocation.operation.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let cancellation = stop.clone();
+        let ctx = ctx.clone();
+        let result = std::thread::Builder::new()
+            .name("variax-bass-read".into())
+            .spawn(move || {
+                let result = bass::read_to_file(
+                    read,
+                    bass::Target::Attachment(&attachment),
+                    &path,
+                    ShellInput::Button,
+                    &trace,
+                    || cancellation.load(Ordering::Relaxed),
+                );
+                ctx.request_repaint();
+                result
+            });
+        match result {
+            Ok(handle) => {
+                self.bass_read_job = Some(BassReadJob {
+                    stop,
+                    handle,
+                    invocation,
+                });
+                self.shell_status = "Reading Variax Bass…".into();
+                self.shell_error = None;
+            }
+            Err(error) => self.shell_error = Some(error.to_string()),
+        }
+    }
+
+    pub(super) fn poll_bass_read(&mut self, ctx: &egui::Context) {
+        if self.bass_read_job.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        if !self
+            .bass_read_job
+            .as_ref()
+            .is_some_and(|job| job.handle.is_finished())
+        {
+            return;
+        }
+        let job = self.bass_read_job.take().unwrap();
+        match job
+            .handle
+            .join()
+            .unwrap_or_else(|_| Err("Variax Bass read failed.".into()))
+        {
+            Ok(count) => self.shell_status = format!("Saved {count} Variax Bass blocks."),
+            Err(error) => {
+                self.shell_status.clear();
+                self.shell_error = Some(error);
+            }
+        }
+    }
+
+    pub(super) fn record_bass_picker_cancel(&self, invocation: Option<super::ShellInvocation>) {
+        if let Some(invocation) = invocation {
+            invocation.record(Disposition::Cancelled);
+        }
+    }
+}
