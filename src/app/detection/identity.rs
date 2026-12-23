@@ -688,6 +688,69 @@ pub(in crate::editor) mod pod {
             }
         }
 
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn podxt_power_on_permission_wait_reaches_identity_or_stops_on_cancel() {
+            use line6_devices::transport::rawmidi::open_podxt_with;
+            use std::{cell::Cell, io, path::Path};
+
+            for cancel_during_wait in [false, true] {
+                let cancel = AtomicBool::new(false);
+                let attempts = Cell::new(0);
+                let waits = Cell::new(0);
+                let (publish, _) = mpsc::channel();
+                let node = Path::new("/dev/snd/midiC3D0");
+                let result = identify_and_release(
+                    &cancel,
+                    &TraceOperation::begin(variax_workbench::session_log::Endpoint::Podxt),
+                    &publish,
+                    (),
+                    || {
+                        open_podxt_with(
+                            node,
+                            || {
+                                attempts.set(attempts.get() + 1);
+                                if waits.get() < 2 {
+                                    return Err(io::Error::from_raw_os_error(libc::EACCES));
+                                }
+                                Ok(FakeMidi {
+                                    replies: vec![bridge_reply()],
+                                    ..Default::default()
+                                })
+                            },
+                            || cancel.load(Ordering::Relaxed),
+                            |duration| {
+                                assert_eq!(duration, Duration::from_millis(100));
+                                waits.set(waits.get() + 1);
+                                cancel.store(cancel_during_wait, Ordering::Relaxed);
+                            },
+                        )
+                    },
+                    |link| {
+                        assert_eq!(link.writes, [REQUEST]);
+                        Ok::<_, String>(())
+                    },
+                    Duration::from_secs(2),
+                );
+                if cancel_during_wait {
+                    let Err(Outcome::Finished {
+                        guitar: Guitar::Unavailable(message),
+                        ..
+                    }) = result
+                    else {
+                        panic!("expected the cancelled open to terminate identity");
+                    };
+                    assert!(
+                        message.contains(&io::Error::from(io::ErrorKind::Interrupted).to_string())
+                    );
+                    assert_eq!((attempts.get(), waits.get()), (1, 1));
+                } else {
+                    assert!(result.is_ok(), "{result:?}");
+                    assert_eq!((attempts.get(), waits.get()), (3, 2));
+                }
+            }
+        }
+
         #[test]
         fn checked_identity_finishes_once_after_success_timeout_or_cancellation() {
             for (replies, cancelled, release_fails) in [

@@ -341,9 +341,10 @@ fn identify_startup(
             publish,
             Arc::clone(&rig),
             || {
-                RawMidiLink::open_device(
+                RawMidiLink::open_device_cancellable(
                     PODXT_LIVE_MIDI.device_node(card.index),
                     PODXT_LIVE_MIDI.path,
+                    || cancel.load(Ordering::Relaxed),
                 )
             },
             RawMidiLink::finish,
