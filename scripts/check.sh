@@ -18,9 +18,9 @@ case "$src/$fs" in
 esac
 mode=${1:-}; shift || true
 case "$mode" in
-    quick) (( $# > 0 )) || { echo 'quick requires at least one test filter' >&2; exit 2; } ;;
+    quick|portable) (( $# > 0 )) || { echo "$mode requires at least one test filter" >&2; exit 2; } ;;
     full|windows|macos) (( $# == 0 )) || { echo "$mode takes no arguments" >&2; exit 2; } ;;
-    *) echo 'Usage: scripts/check.sh quick TEST_FILTER... | full | windows | macos' >&2; exit 2 ;;
+    *) echo 'Usage: scripts/check.sh {quick|portable} TEST_FILTER... | full | windows | macos' >&2; exit 2 ;;
 esac
 log=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/variax-check.XXXXXXXX")
 trap 'rm -f -- "$log"' EXIT
@@ -38,8 +38,12 @@ step() {
 }
 cd "$repo"
 step fmt cargo fmt --all -- --check
-if [[ $mode == quick ]]; then
-    for filter in "$@"; do step "test $filter" cargo test --offline --all-features "$filter"; done
+if [[ $mode == quick || $mode == portable ]]; then
+    features=(--all-features)
+    if [[ $mode == portable ]]; then
+        features=(--no-default-features --features portable-math)
+    fi
+    for filter in "$@"; do step "test $filter" cargo test --offline --locked "${features[@]}" "$filter"; done
     exit
 fi
 if [[ $mode == macos ]]; then
