@@ -41,7 +41,7 @@ mod capture {
         run_if_unlocked,
     };
     use line6_devices::{
-        family::spider_v::{self, BufferedReply, IdentityLink, IdentityResult, Member},
+        family::spider_v::{self, BufferedReply, IdentityLink, IdentityResult, Member, ReadError},
         gate::{GatePolicy, Operation},
         midi::hex,
         session::{Quiet, Stage, observe_boundary},
@@ -93,6 +93,22 @@ mod capture {
         }
     }
 
+    struct StepFailure {
+        summary: &'static str,
+        detail: String,
+        recoverable: bool,
+    }
+
+    impl StepFailure {
+        fn stop(summary: &'static str, detail: String) -> Self {
+            Self {
+                summary,
+                detail,
+                recoverable: false,
+            }
+        }
+    }
+
     const WINDOW: Duration = Duration::from_secs(1);
     const POLL: Duration = Duration::from_millis(20);
 
@@ -120,7 +136,10 @@ mod capture {
                 if stopping() {
                     return Err("Stopped by operator.".into());
                 }
-                match choose(step)? {
+                let choice = choose(step).inspect_err(|_| {
+                    writeln!(output, "Failed: could not read the operator's choice.").unwrap();
+                })?;
+                match choice {
                     Choice::Stop => return Err("Stopped by operator.".into()),
                     Choice::Skip => {
                         writeln!(output, "Skipped.").unwrap();
@@ -134,7 +153,9 @@ mod capture {
                     continue;
                 }
                 if link.is_none() {
-                    let opened = open()?;
+                    let opened = open().inspect_err(|_| {
+                        writeln!(output, "Failed: could not acquire the rig lease or open the verified Spider V30 MIDI attachment. No inquiry was sent.").unwrap();
+                    })?;
                     writeln!(
                         output,
                         "Route: {:?}; USB {:04x}:{:04x}",
@@ -157,7 +178,13 @@ mod capture {
                     link.elapsed().saturating_sub(start).as_millis()
                 )
                 .unwrap();
-                result?;
+                if let Err(error) = result {
+                    writeln!(output, "Failed: {}", error.summary).unwrap();
+                    if !error.recoverable {
+                        return Err(error.detail);
+                    }
+                    failure = Some(error.detail);
+                }
             }
             failure.map_or(Ok(()), Err)
         })();
@@ -172,6 +199,7 @@ mod capture {
             )
             .unwrap();
             if let Err(error) = release {
+                writeln!(output, "Failed: MIDI port release could not be confirmed.").unwrap();
                 return Err(match result {
                     Ok(()) => error,
                     Err(original) => format!("{original} Release failed: {error}"),
@@ -185,7 +213,7 @@ mod capture {
         link: &mut impl IdentityLink,
         output: &mut String,
         stopping: &impl Fn() -> bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), StepFailure> {
         let start = link.elapsed();
         let mut frame = [0; 256];
         let mut count = 0;
@@ -201,13 +229,34 @@ mod capture {
                     count += 1;
                 }
                 Ok(BufferedReply::Empty | BufferedReply::Late) => {}
-                Err(error) => return Err(format!("Passive MIDI input failed: {error:?}")),
+                Err(ReadError::InvalidFrame(detail)) => {
+                    return Err(StepFailure {
+                        summary: "Malformed passive MIDI input. Identity can still run.",
+                        detail,
+                        recoverable: true,
+                    });
+                }
+                Err(ReadError::Disconnected) => {
+                    return Err(StepFailure::stop(
+                        "The MIDI attachment disconnected during passive listening.",
+                        "The MIDI attachment disconnected during passive listening.".into(),
+                    ));
+                }
+                Err(ReadError::Transport(detail)) => {
+                    return Err(StepFailure::stop(
+                        "The MIDI transport failed during passive listening. The run stopped.",
+                        detail,
+                    ));
+                }
             }
             link.pause(POLL);
         }
         writeln!(output, "Passive messages observed: {count}.").unwrap();
         if stopping() {
-            Err("Stopped by operator.".into())
+            Err(StepFailure::stop(
+                "Stopped by operator.",
+                "Stopped by operator.".into(),
+            ))
         } else {
             Ok(())
         }
@@ -217,7 +266,7 @@ mod capture {
         link: &mut impl IdentityLink,
         output: &mut String,
         stopping: &impl Fn() -> bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), StepFailure> {
         writeln!(
             output,
             "Inquiry: {}",
@@ -264,8 +313,44 @@ mod capture {
                 }
                 Ok(())
             }
-            IdentityResult::Stopped => Err("Stopped by operator.".into()),
-            other => Err(format!("Identity did not verify: {other:?}.")),
+            other => {
+                let summary = match other {
+                    IdentityResult::Timeout => {
+                        "No valid identity reply arrived before the timeout."
+                    }
+                    IdentityResult::Stopped => "Stopped by operator.",
+                    IdentityResult::Disconnected => {
+                        "The MIDI attachment disconnected during identity."
+                    }
+                    IdentityResult::Transport(_) => "The MIDI transport failed during identity.",
+                    IdentityResult::LateReply => {
+                        "An identity reply arrived outside the inquiry window."
+                    }
+                    IdentityResult::UpdaterMode => "The amp reported updater mode.",
+                    IdentityResult::UnknownMode => {
+                        "The identity reply reported an unsupported mode."
+                    }
+                    IdentityResult::IncompleteMode => {
+                        "The identity reply did not contain complete mode text."
+                    }
+                    IdentityResult::WrongUsbId { .. } => {
+                        "The USB attachment did not match the Spider V30."
+                    }
+                    IdentityResult::WrongManufacturer => "The reply did not identify Line 6.",
+                    IdentityResult::WrongFamily { .. } => {
+                        "The reply did not identify the Spider V family."
+                    }
+                    IdentityResult::WrongSubtype { .. } => {
+                        "The reply did not identify the Spider V30 subtype."
+                    }
+                    IdentityResult::Normal { .. } => unreachable!("normal identity handled above"),
+                };
+                let detail = match other {
+                    IdentityResult::Transport(detail) => detail,
+                    _ => summary.into(),
+                };
+                Err(StepFailure::stop(summary, detail))
+            }
         }
     }
 }
@@ -406,6 +491,8 @@ mod tests {
         elapsed: Duration,
         input: VecDeque<Vec<u8>>,
         replies: VecDeque<Vec<u8>>,
+        read_error: Option<ReadError>,
+        release_fails: bool,
     }
 
     impl Link for Fake {
@@ -437,6 +524,9 @@ mod tests {
             USB_ID
         }
         fn read_buffered(&mut self, buffer: &mut [u8]) -> Result<BufferedReply, ReadError> {
+            if let Some(error) = self.read_error.take() {
+                return Err(error);
+            }
             let Some(bytes) = self.input.pop_front() else {
                 return Ok(BufferedReply::Empty);
             };
@@ -445,7 +535,11 @@ mod tests {
         }
         fn release_checked(&mut self) -> Result<(), String> {
             self.events.borrow_mut().released = true;
-            Ok(())
+            if self.release_fails {
+                Err("Fixture close failed for /private/port".into())
+            } else {
+                Ok(())
+            }
         }
     }
 
@@ -459,6 +553,8 @@ mod tests {
             elapsed: Duration::ZERO,
             input: [vec![0xb0, 1, 2]].into(),
             replies: [first.to_vec(), detail].into(),
+            read_error: None,
+            release_fails: false,
         }
     }
 
@@ -534,5 +630,101 @@ mod tests {
         );
         assert!(result.is_err());
         assert_eq!(output.matches("disabled in this build").count(), 2);
+    }
+
+    #[test]
+    fn passive_framing_error_continues_but_transport_failure_stops() {
+        for (error, expected, sends) in [
+            (
+                ReadError::InvalidFrame("/private/frame".into()),
+                "Malformed passive MIDI input",
+                1,
+            ),
+            (
+                ReadError::Transport("/private/port".into()),
+                "The MIDI transport failed during passive listening",
+                0,
+            ),
+            (
+                ReadError::Disconnected,
+                "The MIDI attachment disconnected during passive listening",
+                0,
+            ),
+        ] {
+            let events = Rc::new(RefCell::new(Events::default()));
+            let mut output = String::new();
+            let mut error = Some(error);
+            let result = capture::run_steps(
+                &mut output,
+                |_| Ok(Choice::Run),
+                || {
+                    Ok(Fake {
+                        read_error: error.take(),
+                        ..fake(events.clone())
+                    })
+                },
+                || false,
+                |_| Ok(()),
+            );
+            assert!(result.is_err());
+            assert!(output.contains(expected), "{output}");
+            assert!(!output.contains("/private/"));
+            assert_eq!(events.borrow().writes.len(), sends);
+            assert!(events.borrow().released);
+        }
+    }
+
+    #[test]
+    fn report_distinguishes_identity_timeout_wrong_mode_and_checked_release_failure() {
+        for (reply, expected) in [
+            (None, "No valid identity reply arrived before the timeout"),
+            (
+                Some(b"updater\0\xf7".as_slice()),
+                "The amp reported updater mode",
+            ),
+        ] {
+            let events = Rc::new(RefCell::new(Events::default()));
+            let mut output = String::new();
+            let result = capture::run_steps(
+                &mut output,
+                |_| Ok(Choice::Run),
+                || {
+                    let mut link = fake(events.clone());
+                    link.release_fails = true;
+                    if let Some(reply) = reply {
+                        link.replies[1].truncate(22);
+                        link.replies[1].extend_from_slice(reply);
+                    } else {
+                        link.replies.clear();
+                    }
+                    Ok(link)
+                },
+                || false,
+                |_| Ok(()),
+            );
+            assert!(result.is_err());
+            assert!(events.borrow().released);
+            assert!(output.contains(expected), "{output}");
+            assert!(output.contains("MIDI port release could not be confirmed"));
+            assert!(!output.contains("/private/"));
+        }
+    }
+
+    #[test]
+    fn acquisition_failure_is_saved_without_its_private_path() {
+        let mut output = String::new();
+        let result = capture::run_steps::<Fake>(
+            &mut output,
+            |_| Ok(Choice::Run),
+            || Err("MIDI port /private/port could not be opened".into()),
+            || false,
+            |_| Ok(()),
+        );
+        assert!(result.unwrap_err().contains("/private/port"));
+        assert!(output.contains(
+            "could not acquire the rig lease or open the verified Spider V30 MIDI attachment"
+        ));
+        assert!(!output.contains("/private/"));
+        assert!(!output.contains(Step::Identity.label()));
     }
 }

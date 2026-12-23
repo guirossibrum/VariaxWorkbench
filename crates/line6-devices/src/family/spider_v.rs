@@ -104,6 +104,7 @@ pub enum BufferedReply {
 #[derive(Debug, PartialEq, Eq)]
 pub enum ReadError {
     Disconnected,
+    InvalidFrame(String),
     Transport(String),
 }
 
@@ -357,7 +358,9 @@ fn poll<'a, L: IdentityLink>(
         }),
         Ok(BufferedReply::Late) => Err(IdentityResult::LateReply),
         Err(ReadError::Disconnected) => Err(IdentityResult::Disconnected),
-        Err(ReadError::Transport(error)) => Err(IdentityResult::Transport(error)),
+        Err(ReadError::InvalidFrame(error) | ReadError::Transport(error)) => {
+            Err(IdentityResult::Transport(error))
+        }
     }
 }
 

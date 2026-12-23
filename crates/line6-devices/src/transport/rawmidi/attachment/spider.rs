@@ -201,7 +201,7 @@ impl<P: TimestampPort> IdentityLink for SpiderLink<P> {
                             &mut self.assembler,
                             self.sent.is_none(),
                         )
-                        .map_err(ReadError::Transport)?,
+                        .map_err(ReadError::InvalidFrame)?,
                     );
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
