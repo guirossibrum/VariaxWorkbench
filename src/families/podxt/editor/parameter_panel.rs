@@ -50,6 +50,15 @@ impl PodxtEditor {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) fn table_edit_for_test(
+        &mut self,
+        index: usize,
+        edit: impl FnOnce(&mut PodTone) -> Result<PodModelChange, ToneError>,
+    ) -> Result<(), ToneError> {
+        self.table_edit(index, edit)
+    }
+
     fn with_tone_history<T>(
         &mut self,
         index: usize,

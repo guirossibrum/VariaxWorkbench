@@ -329,6 +329,140 @@ fn same_family_tabs_keep_separate_documents_and_dirty_close_resolves_one_tab() {
 }
 
 #[test]
+fn variax_tab_undo_redo_tracks_saved_baseline_and_multiple_edits() {
+    use variax_workbench::{HistoryAction, session_log::Operation};
+
+    let ctx = egui::Context::default();
+    let mut app = empty_shell(&ctx);
+    app.new_tab(registry::LEGACY_STARTUP);
+    let tab = app.tabs.active.unwrap();
+
+    guitar_editor(&mut app, tab, "First edit");
+    guitar_editor(&mut app, tab, "Second edit");
+    assert!(app.tabs.entries[0].editor.dirty());
+
+    app.tabs.entries[0].editor.run_history(
+        HistoryAction::Undo,
+        &Operation::begin(variax_workbench::session_log::Endpoint::Variax),
+    );
+    assert_eq!(
+        app.variax().document.as_ref().unwrap().preset().name(),
+        "First edit"
+    );
+    assert!(app.tabs.entries[0].editor.dirty());
+
+    app.tabs.entries[0].editor.run_history(
+        HistoryAction::Undo,
+        &Operation::begin(variax_workbench::session_log::Endpoint::Variax),
+    );
+    assert!(!app.tabs.entries[0].editor.dirty());
+
+    app.tabs.entries[0].editor.run_history(
+        HistoryAction::Redo,
+        &Operation::begin(variax_workbench::session_log::Endpoint::Variax),
+    );
+    assert_eq!(
+        app.variax().document.as_ref().unwrap().preset().name(),
+        "First edit"
+    );
+    assert!(app.tabs.entries[0].editor.dirty());
+
+    app.tabs.entries[0].editor.run_history(
+        HistoryAction::Redo,
+        &Operation::begin(variax_workbench::session_log::Endpoint::Variax),
+    );
+    assert_eq!(
+        app.variax().document.as_ref().unwrap().preset().name(),
+        "Second edit"
+    );
+    assert!(app.tabs.entries[0].editor.dirty());
+}
+
+#[test]
+fn podxt_tab_undo_redo_tracks_saved_baseline_and_multiple_edits() {
+    use crate::pod_preset::PodModelChange;
+
+    let ctx = egui::Context::default();
+    let mut app = empty_shell(&ctx);
+    let family = registry::FAMILIES
+        .iter()
+        .copied()
+        .find(|family| family.info().id == "podxt")
+        .unwrap();
+    app.new_tab(family);
+    let tab = app.tabs.active.unwrap();
+    let mut index = None;
+    let mut saved_name = None;
+    app.with_tab(tab, |entry, _| {
+        let editor = (entry.editor.as_mut() as &mut dyn std::any::Any)
+            .downcast_mut::<PodxtEditor>()
+            .unwrap();
+        let imported_index = editor.pod_library.import_bytes(sample_pod_tone()).unwrap();
+        index = Some(imported_index);
+        editor.pod_selected = Some(imported_index);
+        saved_name = Some(
+            editor
+                .pod_library
+                .tone(imported_index)
+                .unwrap()
+                .name()
+                .to_owned(),
+        );
+        editor
+            .table_edit_for_test(imported_index, |tone| {
+                tone.rename("First edit")?;
+                Ok(PodModelChange::default())
+            })
+            .unwrap();
+        editor
+            .table_edit_for_test(imported_index, |tone| {
+                tone.rename("Second edit")?;
+                Ok(PodModelChange::default())
+            })
+            .unwrap();
+    });
+    let index = index.unwrap();
+    let saved_name = saved_name.unwrap();
+    assert!(
+        app.tabs.entries[app.tabs.index(tab).unwrap()]
+            .editor
+            .dirty()
+    );
+
+    let entry_index = app.tabs.index(tab).unwrap();
+    let entry = &mut app.tabs.entries[entry_index];
+    entry.editor.undo();
+    let editor = (entry.editor.as_mut() as &mut dyn std::any::Any)
+        .downcast_mut::<PodxtEditor>()
+        .unwrap();
+    assert_eq!(editor.pod_library.tone(index).unwrap().name(), "First edit");
+    assert!(entry.editor.dirty());
+
+    entry.editor.undo();
+    let editor = (entry.editor.as_mut() as &mut dyn std::any::Any)
+        .downcast_mut::<PodxtEditor>()
+        .unwrap();
+    assert_eq!(editor.pod_library.tone(index).unwrap().name(), saved_name);
+    assert!(!entry.editor.dirty());
+
+    entry.editor.redo();
+    let editor = (entry.editor.as_mut() as &mut dyn std::any::Any)
+        .downcast_mut::<PodxtEditor>()
+        .unwrap();
+    assert_eq!(editor.pod_library.tone(index).unwrap().name(), "First edit");
+    assert!(entry.editor.dirty());
+    entry.editor.redo();
+    let editor = (entry.editor.as_mut() as &mut dyn std::any::Any)
+        .downcast_mut::<PodxtEditor>()
+        .unwrap();
+    assert_eq!(
+        editor.pod_library.tone(index).unwrap().name(),
+        "Second edit"
+    );
+    assert!(entry.editor.dirty());
+}
+
+#[test]
 fn app_quit_checks_every_dirty_tab_and_keeps_all_tabs_when_cancelled() {
     let ctx = egui::Context::default();
     ctx.style_mut(|style| style.animation_time = 0.0);
