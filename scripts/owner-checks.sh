@@ -170,7 +170,7 @@ owner_check '#421 #454 #571 #635' 'Startup library and playing sound' "$read_swi
     'After launch, open the Variax document tab, choose the bank from Editing bank if needed, click the numbered preset card you noted before launch, and play a note.' \
     'The guitar library shows 60 presets, the starting slot is selected, and playback returns after startup reads finish.'
 owner_check '#399 #435' 'Read and save a copy of the current guitar model' "$edit_switches GET_EDIT_BUFFER_PLAYBACK_LOCKED" change \
-    'On the Variax tab, open Guitar actions → Read current model from guitar…. When it finishes, click Save As and choose a new .vwm filename.' \
+    'On the Variax tab, open Guitar actions → Read current model from guitar…. When it finishes, click Save As… and choose a new .vwm filename.' \
     'The current model opens in the editor and Save As creates the named file.'
 owner_check '#153' 'Full guitar program backup' "$read_switches G5_DEVICE_CHECK_BACKUP_LOCKED G5_FULL_BACKUP_READ_LOCKED" change \
     'Open Tools → Device check…. Under Variax backup options, select Yes, back up all program bytes if offered. Choose a new folder and wait for the check to finish.' \
@@ -185,7 +185,7 @@ owner_check '#321 #433 #434 #568' 'Open an offline tab and cancel a guitar read'
     'On the Variax tab, open Guitar actions → Download from guitar…. While it runs, click Home, then New offline tab. Return to the connection window and click Cancel read. When idle, start another download and close its tab.' \
     'The offline editor and connection window respond, the first read stops, the second tab closes through its prompt, and the guitar reconnects after cleanup.'
 owner_check '#204 #400 #431 #511' 'Change a body and pickup while playing' "$edit_switches VARIAX_LIVE_EDIT_SEND_LOCKED" change \
-    'On the Variax tab with Follow selector on, play a note and choose another body from Bodies. Open Pickups, change pickup position and tone, then select the original preset slot.' \
+    'On the Variax tab with Follow selector on, play a note, open Body type, click the current body name, and choose another body from the model list. Open Pickups, change pickup position and tone, then select the original preset slot.' \
     'Each chosen model change is heard, the editor remains usable, and selecting the original slot restores its sound.'
 owner_check '#402 #463 #469' 'Preview a library model and keep the edited model' "$edit_switches LIBRARIAN_AUDITION_LOCKED FOLLOW_DRAFT_REPLAY_LOCKED" change \
     'In an open Variax library browser, select a model row and click Preview. If an unsaved-changes prompt appears, click Keep editing. In the live Variax tab, change the model name, turn the guitar selector, then click Keep editing in the prompt.' \
