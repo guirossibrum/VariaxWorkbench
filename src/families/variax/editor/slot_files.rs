@@ -145,7 +145,7 @@ impl VariaxEditor {
     }
 
     fn file_mode_actions(&mut self, ui: &mut egui::Ui, available: bool) {
-        ui.horizontal_wrapped(|ui| {
+        ui.horizontal(|ui| {
             ui.add_enabled_ui(available, |ui| self.library_position(ui));
             let enabled = self.parked_library.as_ref().is_some_and(|library| {
                 self.document
