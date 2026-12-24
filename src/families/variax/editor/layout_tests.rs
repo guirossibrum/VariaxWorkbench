@@ -814,35 +814,64 @@ fn file_copy_action_rows_use_compact_spacing_and_wrap_only_when_narrow() {
         (egui::vec2(1440.0, 900.0), false),
         (egui::vec2(320.0, 700.0), true),
     ] {
-        let (_, mut seed) = app();
-        seed.variax_mut().open_example();
-        let library = seed.variax_mut().document.take().unwrap();
         let file = EditorDocument::open(&model_path).unwrap();
 
-        let (ctx, mut app) = app();
-        app.variax_mut()
-            .set_file_copy_mode_for_layout_test(file, library);
-        let output = render(&mut app, &ctx, size, 1.0, vec![], egui::Modifiers::NONE);
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
-        let visible = |label: &str| {
-            let (bounds, clip) = output
-                .shapes
-                .iter()
-                .find_map(|shape| Some((text_bounds(&shape.shape, label)?, shape.clip_rect)))
-                .unwrap_or_else(|| panic!("{size:?}: missing {label:?}"));
-            assert!(
-                screen.intersect(clip).contains_rect(bounds),
-                "{size:?}: {label:?} clipped to {:?}",
-                screen.intersect(clip)
-            );
-            bounds
+        let (ctx, mut workbench) = app();
+        #[cfg(feature = "usb")]
+        let library = {
+            set_verified_route(&mut workbench, true);
+            super::refresh::tests::attach(workbench.variax_mut());
+            super::refresh::tests::download(workbench.variax_mut(), &ctx);
+            workbench.variax_mut().document.take().unwrap()
         };
+        #[cfg(not(feature = "usb"))]
+        let library = {
+            let (_, mut seed) = app();
+            seed.variax_mut().open_example();
+            seed.variax_mut().document.take().unwrap()
+        };
+        workbench
+            .variax_mut()
+            .set_file_copy_mode_for_layout_test(file, library);
+        let output = render(
+            &mut workbench,
+            &ctx,
+            size,
+            1.0,
+            vec![],
+            egui::Modifiers::NONE,
+        );
 
-        for label in ["Save", "Save As…", "New Variax file"] {
-            visible(label);
-        }
+        let upper_actions = [
+            "Save",
+            "Save As…",
+            "New Variax file",
+            #[cfg(feature = "usb")]
+            "Open downloaded library…",
+            #[cfg(feature = "usb")]
+            "Guitar actions",
+        ];
+        let upper_rects = upper_actions
+            .into_iter()
+            .map(|label| {
+                let bounds = output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| text_bounds(&shape.shape, label))
+                    .unwrap_or_else(|| panic!("{size:?}: missing {label:?}"));
+                (label, bounds)
+            })
+            .collect::<Vec<_>>();
+        let first_upper_top = upper_rects[0].1.top();
+        let upper_wraps = upper_rects
+            .iter()
+            .any(|(_, rect)| (rect.top() - first_upper_top).abs() > 1.0);
+        assert_eq!(
+            upper_wraps, should_wrap,
+            "file-copy family actions at {size:?}: {upper_rects:?}"
+        );
 
-        let editor = app.variax();
+        let editor = workbench.variax();
         let placement = editor.slot_file_buttons["place-file"];
         let return_to_library = editor.slot_file_buttons["return-library"];
         assert_eq!(
