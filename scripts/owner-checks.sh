@@ -91,7 +91,7 @@ owner_note() {
     if [[ "$dry_run" == 0 ]]; then
         printf 'Optional note for %s (press Enter for none): ' "$label"
         IFS= read -r note || note=
-        [[ -n "$note" ]] && report "$3 | $issues | $label | Note: $note"
+        [[ -n "$note" ]] && report "$1 | $issues | $label | Note: $note"
     fi
 }
 
@@ -152,9 +152,9 @@ owner_check() {
     printf 'Did the stated pass condition occur? [yes/no/skip] '
     if ! IFS= read -r reply; then reply=skip; fi
     case "$reply" in
-        yes) result pass 'Owner confirmed the pass condition.'; owner_note "$reply" ;;
-        no) result owner-flagged 'Pass condition did not occur.'; failed=1; owner_note "$reply" ;;
-        *) result skipped 'No result supplied.'; owner_note skip ;;
+        yes) result pass 'Owner confirmed the pass condition.'; owner_note pass ;;
+        no) result owner-flagged 'Pass condition did not occur.'; failed=1; owner_note owner-flagged ;;
+        *) result skipped 'No result supplied.'; owner_note skipped ;;
     esac
 }
 
@@ -189,7 +189,7 @@ owner_check '#204 #400 #431 #511' 'Change a body and pickup while playing' "$edi
     'Each chosen model change is heard, the editor remains usable, and selecting the original slot restores its sound.'
 owner_check '#402 #463 #469' 'Preview a library model and keep the edited model' "$edit_switches LIBRARIAN_AUDITION_LOCKED FOLLOW_DRAFT_REPLAY_LOCKED" change \
     'In an open Variax library browser, select a model row and click Preview. If an unsaved-changes prompt appears, click Keep editing. In the live Variax tab, change the model name, turn the guitar selector, then click Keep editing in the prompt.' \
-    'The library selection does not open after Keep editing. The edited live model remains open after the selector prompt and its sound is sent to the guitar working buffer.'
+    'The library selection does not open after Keep editing. The edited live model remains open after the selector prompt and its sound is sent to the guitar.'
 owner_check '#178 #205 #436' 'Write one Custom model and restore it' "$store_switches WRITE_TO_DEVICE_LOCKED" change \
     'Use the approved #178 backup plan. On the Variax tab, edit the approved Custom slot and click Write to device. Confirm the write, recall the slot, and click Read unmodified from device. Restore the original using the approved plan.' \
     'The changed slot is saved and read back. Restoring it returns the original sound.'
