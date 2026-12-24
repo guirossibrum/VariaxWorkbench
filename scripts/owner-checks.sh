@@ -164,10 +164,10 @@ store_switches="$edit_switches G7_STORE_RESTORE_LOCKED"
 
 report '[Variax 600]'
 owner_check '#512' 'First backup offer during startup' "$read_switches G5_DEVICE_CHECK_BACKUP_LOCKED" change \
-    'Look for the first-backup dialog after Workbench connects. Select a device family checkbox, click Back up, and choose a new folder. On another run, click Skip.' \
+    'Look for the first-backup dialog after Workbench connects. Select a device family checkbox, click Back up to another folder…, and choose a new folder. On another run, click Skip.' \
     'The dialog lists verified device families. Back up shows progress and a result for each selected family. Skip closes the dialog and startup continues.'
 owner_check '#421 #454 #571 #635' 'Startup library and playing sound' "$read_switches" observe \
-    'After launch, click the Variax tab, select the preset slot you noted before launch, and play a note.' \
+    'After launch, open the Variax document tab, choose the bank from Editing bank if needed, click the numbered preset card you noted before launch, and play a note.' \
     'The guitar library shows 60 presets, the starting slot is selected, and playback returns after startup reads finish.'
 owner_check '#399 #435' 'Read and save a copy of the current guitar model' "$edit_switches GET_EDIT_BUFFER_PLAYBACK_LOCKED" change \
     'On the Variax tab, open Guitar actions → Read current model from guitar…. When it finishes, click Save As and choose a new .vwm filename.' \
