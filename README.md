@@ -7,7 +7,10 @@ and device maintenance into one app that can work offline.
 The first target is a Variax 600 connected by VDI to a PODxt Live on Linux.
 Offline alpha packages are available to build for Windows and macOS. A
 contributor tested Variax 500 reads through the Windows Variax USB Interface.
-One macOS owner session completed library sync. [Product vision](docs/product-vision.md)
+Read-only Variax Bass 700/705 active-buffer, single-slot and all-slot reads are
+available in the app window and CLI. Bass 705 CLI reads are hardware-confirmed;
+the GUI path remains untested on hardware. One macOS owner session completed
+library sync. [Product vision](docs/product-vision.md)
 
 [New contributor? Start here](CONTRIBUTING.md#start-here).
 
