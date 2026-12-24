@@ -1,4 +1,4 @@
-use super::{BODY, PICKUP1, SYSTEM, TUNING, Tab, egui};
+use super::{BODY, EditorDocument, PICKUP1, SYSTEM, TUNING, Tab, egui};
 use crate::editor::{EditorDefaults, Workbench, registry, tests::app};
 use variax_workbench::preset::{PresetText, legacy_text_issue};
 use variax_workbench::ui::{
@@ -801,6 +801,84 @@ fn bank_selection_and_file_actions_share_a_compact_header_at_supported_sizes() {
             tap(&mut app, egui::Key::Escape);
             assert!(text_rect(&frame(&mut app, vec![]), &origin).is_none());
         }
+    }
+}
+
+#[test]
+fn file_copy_action_rows_use_compact_spacing_and_wrap_only_when_narrow() {
+    // #727: the parked-library / single-model mode must share the bank
+    // toolbar's compact spacing without losing narrow-window wrapping.
+    let model_path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/editor-preset.vwm");
+    for (size, should_wrap) in [
+        (egui::vec2(1440.0, 900.0), false),
+        (egui::vec2(320.0, 700.0), true),
+    ] {
+        let file = EditorDocument::open(&model_path).unwrap();
+
+        let (ctx, mut workbench) = app();
+        #[cfg(feature = "usb")]
+        let library = {
+            set_verified_route(&mut workbench, true);
+            super::refresh::tests::attach(workbench.variax_mut());
+            super::refresh::tests::download(workbench.variax_mut(), &ctx);
+            workbench.variax_mut().document.take().unwrap()
+        };
+        #[cfg(not(feature = "usb"))]
+        let library = {
+            let (_, mut seed) = app();
+            seed.variax_mut().open_example();
+            seed.variax_mut().document.take().unwrap()
+        };
+        workbench
+            .variax_mut()
+            .set_file_copy_mode_for_layout_test(file, library);
+        let output = render(
+            &mut workbench,
+            &ctx,
+            size,
+            1.0,
+            vec![],
+            egui::Modifiers::NONE,
+        );
+
+        let upper_actions = [
+            "Save",
+            "Save As…",
+            "New Variax file",
+            #[cfg(feature = "usb")]
+            "Open downloaded library…",
+            #[cfg(feature = "usb")]
+            "Guitar actions",
+        ];
+        let upper_rects = upper_actions
+            .into_iter()
+            .map(|label| {
+                let bounds = output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| text_bounds(&shape.shape, label))
+                    .unwrap_or_else(|| panic!("{size:?}: missing {label:?}"));
+                (label, bounds)
+            })
+            .collect::<Vec<_>>();
+        let first_upper_top = upper_rects[0].1.top();
+        let upper_wraps = upper_rects
+            .iter()
+            .any(|(_, rect)| (rect.top() - first_upper_top).abs() > 1.0);
+        assert_eq!(
+            upper_wraps, should_wrap,
+            "file-copy family actions at {size:?}: {upper_rects:?}"
+        );
+
+        let editor = workbench.variax();
+        let placement = editor.slot_file_buttons["place-file"];
+        let return_to_library = editor.slot_file_buttons["return-library"];
+        assert_eq!(
+            placement.top() != return_to_library.top(),
+            should_wrap,
+            "file-copy placement actions at {size:?}: {placement:?}, {return_to_library:?}"
+        );
     }
 }
 
