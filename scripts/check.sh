@@ -12,9 +12,12 @@ t=$CARGO_TARGET_DIR
 while [[ ! -e $t && $t != / ]]; do t=$(dirname -- "$t"); done
 src=$(findmnt -no SOURCE -T "$t")
 fs=$(findmnt -no FSTYPE -T "$t")
-case "$src/$fs" in
-    *nvme1n1*|*/tmpfs) ;;
-    *) say "refused: $CARGO_TARGET_DIR is on $src (main SSD). Use /home/grbrum/Documents/Code/VariaxWorkbench/target/shared-builds/<name> (Storage SSD) or tmpfs."; exit 2 ;;
+uuid=$(findmnt -no UUID -T "$t")
+# Match the Storage SSD by filesystem UUID, not device name: NVMe kernel names
+# (nvme0/nvme1) can swap across reboots, which would otherwise fool the guard.
+case "$uuid/$fs" in
+    7adcfd8a-c22c-4e08-8740-85800206dcb9/*|*/tmpfs) ;;
+    *) say "refused: $CARGO_TARGET_DIR is on $src (not the Storage SSD). Use /home/grbrum/Documents/Code/VariaxWorkbench/target/shared-builds/<name> (Storage SSD) or tmpfs."; exit 2 ;;
 esac
 mode=${1:-}; shift || true
 case "$mode" in
