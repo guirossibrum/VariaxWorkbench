@@ -102,6 +102,27 @@ pub fn read_request(slot: BassSlot) -> [u8; 9] {
     ]
 }
 
+/// Encode the command 45 active-buffer store for a stored bank slot.
+pub fn store_request(slot: BassSlot, model: &BassBlock) -> Result<Vec<u8>, String> {
+    if slot.program().is_none() || model.member != MEMBER_BASS_705 {
+        return Err("Variax Bass store requires a stored slot and a Bass 705 model.".into());
+    }
+    let mut words = model.words.clone();
+    let checksum = words[..words.len() - 1]
+        .iter()
+        .fold(0u32, |sum, word| sum.wrapping_add(*word))
+        & 0xff_ffff;
+    *words.last_mut().expect("validated bass block has words") = checksum;
+    let mut request = Vec::with_capacity(9 + words.len() * 6);
+    request.extend_from_slice(&HEADER);
+    request.extend_from_slice(&[model.member as u8, 0x45, slot.value()]);
+    for word in words {
+        request.extend((0..6).map(|nibble| ((word >> (nibble * 4)) & 0x0f) as u8));
+    }
+    request.push(0xf7);
+    Ok(request)
+}
+
 /// One decoded bass model block.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BassBlock {

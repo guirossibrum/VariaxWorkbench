@@ -17,6 +17,9 @@ const APPROVED_BASS_READ_SLOT: bool = true;
 // Switch path: Variax Bass all stored-slot reads
 /// Owner authorized GUI read-only availability (#721); Bass 705 CLI passed hardware check (#694).
 const APPROVED_BASS_READ_ALL: bool = true;
+// Switch path: Variax Bass store to bank
+/// Kept closed until the command-45 store path completes issue #723 acceptance.
+const APPROVED_BASS_STORE: bool = false;
 
 pub enum Target<'a> {
     Unit(Option<&'a str>),
@@ -29,6 +32,10 @@ pub fn available(read: Read) -> bool {
         Read::Slot(slot) => slot.program().is_some() && APPROVED_BASS_READ_SLOT,
         Read::AllSlots => APPROVED_BASS_READ_ALL,
     }
+}
+
+pub fn store_available() -> bool {
+    APPROVED_BASS_STORE
 }
 
 pub fn any_available() -> bool {
@@ -230,7 +237,9 @@ pub(super) fn save_capture(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use line6_devices::family::variax::bass::{BassBlock, block_words};
+    use line6_devices::family::variax::bass::{
+        BassBlock, MEMBER_BASS_705, block_words, store_request,
+    };
 
     #[test]
     fn capture_preserves_words_and_refuses_to_replace() {
@@ -250,5 +259,27 @@ mod tests {
         );
         assert!(save_capture(&path, &[]).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn bass_store_request_bytes_and_closed_switch() {
+        let slot = BassSlot::stored(0x40).unwrap();
+        let mut words = vec![0; block_words(MEMBER_BASS_705).unwrap()];
+        words[1266..1272].fill(0x41_4141);
+        let checksum = words[..words.len() - 1]
+            .iter()
+            .fold(0u32, |sum, word| sum.wrapping_add(*word))
+            & 0xff_ffff;
+        *words.last_mut().unwrap() = checksum;
+        let model = BassBlock::from_words(MEMBER_BASS_705, slot, words.clone()).unwrap();
+
+        let mut expected = vec![0xf0, 0x00, 0x01, 0x0c, 0x07, 0x06, 0x45, 0x40];
+        for word in words {
+            expected.extend((0..6).map(|nibble| ((word >> (nibble * 4)) & 0x0f) as u8));
+        }
+        expected.push(0xf7);
+
+        assert_eq!(store_request(slot, &model).unwrap(), expected);
+        assert!(!store_available());
     }
 }
