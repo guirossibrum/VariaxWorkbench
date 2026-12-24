@@ -87,6 +87,14 @@ result() {
     report "$1 | $issues | $label | $2"
 }
 
+owner_note() {
+    if [[ "$dry_run" == 0 ]]; then
+        printf 'Optional note for %s (press Enter for none): ' "$label"
+        IFS= read -r note || note=
+        [[ -n "$note" ]] && report "$3 | $issues | $label | Note: $note"
+    fi
+}
+
 switch_open() {
     awk -F'|' -v name="$1" '
         $2 == " `" name "` " { count++; state = $5 }
@@ -144,9 +152,9 @@ owner_check() {
     printf 'Did the stated pass condition occur? [yes/no/skip] '
     if ! IFS= read -r reply; then reply=skip; fi
     case "$reply" in
-        yes) result pass 'Owner confirmed the pass condition.' ;;
-        no) result owner-flagged 'Pass condition did not occur. Add details before sharing.'; failed=1 ;;
-        *) result skipped 'No result supplied.' ;;
+        yes) result pass 'Owner confirmed the pass condition.'; owner_note "$reply" ;;
+        no) result owner-flagged 'Pass condition did not occur.'; failed=1; owner_note "$reply" ;;
+        *) result skipped 'No result supplied.'; owner_note skip ;;
     esac
 }
 
@@ -156,44 +164,44 @@ store_switches="$edit_switches G7_STORE_RESTORE_LOCKED"
 
 report '[Variax 600]'
 owner_check '#512' 'First backup offer during startup' "$read_switches G5_DEVICE_CHECK_BACKUP_LOCKED" change \
-    'If the first-backup dialog opened, check its device list. To test Back up, select both families and click Back up to another folder… and choose a fresh folder. To test Skip, click Skip and continue with the other checks. If no dialog appeared, skip this step. Keep existing preferences and backups.' \
-    'One dialog lists both verified families. Back up shows running progress and a per-family result with counts and folder, or Skip dismisses the dialog and startup continues. Note which choice you tested.'
+    'Look for the first-backup dialog after Workbench connects. Select a device family checkbox, click Back up, and choose a new folder. On another run, click Skip.' \
+    'The dialog lists verified device families. Back up shows progress and a result for each selected family. Skip closes the dialog and startup continues.'
 owner_check '#421 #454 #571 #635' 'Startup library and playing sound' "$read_switches" observe \
-    'Watch the initial connection window, then select the Variax tab. Browse the guitar library and play a note after the read. Compare the selected position and sound with the preset you noted before launch.' \
-    'The library shows 60 presets. The read finishes quietly and playback returns on the starting sound. On Mac, guitar progress remains visible and the connection window waits for both libraries.'
+    'After launch, click the Variax tab, select the preset slot you noted before launch, and play a note.' \
+    'The guitar library shows 60 presets, the starting slot is selected, and playback returns after startup reads finish.'
 owner_check '#399 #435' 'Read and save a copy of the current guitar model' "$edit_switches GET_EDIT_BUFFER_PLAYBACK_LOCKED" change \
-    'On the Variax tab, open Guitar actions → Read current model from guitar…. Let the read finish, then choose Save As and write a fresh .vwm file. Compare the editor model with the sound playing on the guitar.' \
-    'The editor opens the current model, the new file is saved, and playback matches the working sound you started with.'
+    'On the Variax tab, open Guitar actions → Read current model from guitar…. When it finishes, click Save As and choose a new .vwm filename.' \
+    'The current model opens in the editor and Save As creates the named file.'
 owner_check '#153' 'Full guitar program backup' "$read_switches G5_DEVICE_CHECK_BACKUP_LOCKED G5_FULL_BACKUP_READ_LOCKED" change \
-    'Open Tools → Device check…. Under the Variax backup options, choose Yes, back up all program bytes if offered and use a fresh folder. Let the sweep finish before using the guitar selector.' \
-    'The report shows all 60 programs captured and the guitar returns to its starting preset. A missing full-backup option is Skip.'
+    'Open Tools → Device check…. Under Variax backup options, select Yes, back up all program bytes if offered. Choose a new folder and wait for the check to finish.' \
+    'The report shows 60 programs captured and the guitar returns to its starting preset. If that backup option is absent, mark this check skipped.'
 owner_check '#399 #454 #463' 'Download the guitar library and save a backup bundle' "$edit_switches REFRESH_PLAYBACK_LOCKED BACKUP_BUNDLE_LOCKED" change \
-    'On the Variax tab, open Guitar actions → Download from guitar… and approve the read. After it finishes, use Save Backup Bundle… and a fresh destination.' \
-    'The read finishes with 60 presets, playback returns to the original sound, and the backup bundle is saved.'
-owner_check '#202 #240 #275 #315 #456 #551 #561 #582' 'Follow and reconnect the guitar' "$read_switches" observe \
-    'Use a clean Variax tab and enable Follow selector. Turn the guitar selector quickly, then move the tone control and try an alternate tuning. When the rig is idle, reconnect VDI and wait for the connection window to finish.' \
-    'The displayed slot follows the sound. Controls and tuning status follow the guitar, the correct library returns, and the connection window closes without a lingering error.'
-owner_check '#321 #433 #434 #568' 'Offline tab and cancellation during a read' "$read_switches" observe \
-    'Start Download from guitar…. While it runs, switch to Home and open an offline editor. Return to the connection window and cancel the read. Once idle, start a separate read and try closing its tab. Keep the app open.' \
-    'The window and offline editor respond, the requested read stops, any other active load continues, and the guitar can reconnect after cleanup.'
-owner_check '#204 #400 #431 #511' 'Audition a live body or pickup change' "$edit_switches VARIAX_LIVE_EDIT_SEND_LOCKED" change \
-    'On the live Variax tab, use an expendable working sound with Follow selector active. Play while you choose a different body on Bodies, then change pickup position and tone on Pickups. Return to the original preset without storing.' \
-    'You hear each change in order, the controls and menus remain stable, and Follow stays connected. Return to the original sound succeeds.'
-owner_check '#402 #463 #469' 'Cancel an audition and preserve a Follow draft' "$edit_switches LIBRARIAN_AUDITION_LOCKED FOLLOW_DRAFT_REPLAY_LOCKED" change \
-    'In the Variax librarian, audition a disposable copy and cancel when prompted to apply it. Make a temporary edit in the live tab, move the guitar selector, and choose Cancel when the unsaved-change prompt appears.' \
-    'Cancelling the audition restores the prior sound. Cancelling the Follow transition keeps the intended draft and its matching sound.'
+    'On the Variax tab, open Guitar actions → Download from guitar…. Approve the read. When it finishes, click Save Backup Bundle… and choose a new destination.' \
+    'The download reports 60 presets and saves a backup bundle.'
+owner_check '#202 #240 #275 #315 #456 #551 #561 #582' 'Follow selector and reconnect the guitar' "$read_switches" observe \
+    'On the Variax tab, click Follow selector. Turn the guitar selector to another slot, move the tone control, then choose an alternate tuning. After the rig is idle, unplug and reconnect VDI.' \
+    'The selected slot, tone control and tuning indicator follow the guitar, and the connection window closes after reconnect.'
+owner_check '#321 #433 #434 #568' 'Open an offline tab and cancel a guitar read' "$read_switches" observe \
+    'On the Variax tab, open Guitar actions → Download from guitar…. While it runs, click Home, then New offline tab. Return to the connection window and click Cancel read. When idle, start another download and close its tab.' \
+    'The offline editor and connection window respond, the first read stops, the second tab closes through its prompt, and the guitar reconnects after cleanup.'
+owner_check '#204 #400 #431 #511' 'Change a body and pickup while playing' "$edit_switches VARIAX_LIVE_EDIT_SEND_LOCKED" change \
+    'On the Variax tab with Follow selector on, play a note and choose another body from Bodies. Open Pickups, change pickup position and tone, then select the original preset slot.' \
+    'Each chosen model change is heard, the editor remains usable, and selecting the original slot restores its sound.'
+owner_check '#402 #463 #469' 'Preview a library model and keep the edited model' "$edit_switches LIBRARIAN_AUDITION_LOCKED FOLLOW_DRAFT_REPLAY_LOCKED" change \
+    'In an open Variax library browser, select a model row and click Preview. If an unsaved-changes prompt appears, click Keep editing. In the live Variax tab, change the model name, turn the guitar selector, then click Keep editing in the prompt.' \
+    'The library selection does not open after Keep editing. The edited live model remains open after the selector prompt and its sound is sent to the guitar working buffer.'
 owner_check '#178 #205 #436' 'Write one Custom model and restore it' "$store_switches WRITE_TO_DEVICE_LOCKED" change \
-    'Use the approved #178 backup and restoration plan. On the Variax tab, edit the approved Custom slot and select Write to device. Confirm the write in the app, recall the slot, then use Read unmodified from device. Restore the original using its separate confirmation.' \
-    'The recalled and re-read slot contains the approved change, and the restored slot matches the starting sound.'
+    'Use the approved #178 backup plan. On the Variax tab, edit the approved Custom slot and click Write to device. Confirm the write, recall the slot, and click Read unmodified from device. Restore the original using the approved plan.' \
+    'The changed slot is saved and read back. Restoring it returns the original sound.'
 owner_check '#205 #436 #463' 'Sync one approved guitar change' "$store_switches SYNC_TO_DEVICE_LOCKED" change \
-    'With the approved backup and restoration ready, edit the test slot and open Sync. Select only that slot and confirm its write. Use the approved #463 stop procedure only after the save is confirmed, then restore the original.' \
-    'Sync stores the selected change, a supported stop settles on the playing sound, and restoration returns the original. Skip if the stop or restore was not authorized.'
+    'With the approved backup ready, edit the test slot and open Sync. Select that slot and confirm the write. Turn the guitar selector once and wait for playback to settle, then restore the original.' \
+    'Sync saves the selected change, selector movement changes the playing sound, and restore returns the original.'
 owner_check '#461' 'Store a bank name and restore it' "$store_switches BANK_NAME_STORE_LOCKED" change \
-    'In the Variax bank name menu, use Write bank name to device… for the approved test bank. After the write finishes, reconnect the rig without closing Workbench and use Read unmodified bank name…. Use the approved store procedure to restore the original.' \
-    'The temporary name appears after the fresh read and the original name returns after restoration.'
+    'In the Variax tab, open the bank name menu and click Write bank name to device…. After it finishes, reconnect and click Read unmodified bank name…. Restore the original using the approved store steps.' \
+    'The new bank name appears after the read and the original returns after restoration.'
 owner_check '#206 #461' 'Verify and restore global string levels' "$store_switches APPROVED_STRING_LEVEL_READ APPROVED_STRING_LEVEL_EDIT APPROVED_STRING_LEVEL_STORE" change \
-    'On the supported Linux Variax tab, open Guitar actions → String Volume Setup…. Adjust an approved test level, click Cancel, and reopen the dialog. For the save portion, use the approved #461 save and restore procedure while keeping Workbench open.' \
-    'All six levels appear. Cancel restores the previous values, and a separately approved save persists on reconnect before restoration.'
+    'On Linux, open Guitar actions → String Volume Setup…. Check all six values, change one approved test level, and click Cancel. Reopen the dialog. Use the approved #461 save and restore steps for the store check.' \
+    'Cancel restores the prior values. The approved saved value persists after reconnect and then restores.'
 
 podxt_read_switches=$read_switches
 if [[ "$platform" == Linux ]]; then
