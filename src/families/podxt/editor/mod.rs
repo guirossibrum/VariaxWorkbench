@@ -4206,6 +4206,20 @@ impl FamilyTab for PodxtEditor {
         self.file_history_available(action)
     }
 
+    fn undo(&mut self) {
+        let trace = variax_workbench::session_log::Operation::begin(
+            variax_workbench::session_log::Endpoint::Podxt,
+        );
+        self.run_history(HistoryAction::Undo, &trace);
+    }
+
+    fn redo(&mut self) {
+        let trace = variax_workbench::session_log::Operation::begin(
+            variax_workbench::session_log::Endpoint::Podxt,
+        );
+        self.run_history(HistoryAction::Redo, &trace);
+    }
+
     fn history_while_busy(&self, action: HistoryAction) -> bool {
         #[cfg(feature = "usb")]
         {
