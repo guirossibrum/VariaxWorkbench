@@ -4,6 +4,13 @@ use super::{EditorDocument, EditorServices, PathBuf, PickRequest, PresetFile, Va
 use variax_workbench::document::save_new;
 pub(super) use variax_workbench::document::with_file_extension;
 
+fn compact_action_spacing(ui: &mut egui::Ui) {
+    let spacing = ui.spacing_mut();
+    spacing.interact_size.y = 22.0;
+    spacing.item_spacing = egui::vec2(6.0, 2.0);
+    spacing.button_padding = egui::vec2(6.0, 2.0);
+}
+
 pub(super) struct SlotReplacement {
     selection: (usize, usize),
     previous_name: String,
@@ -24,29 +31,29 @@ impl VariaxEditor {
         let library = self.library_label();
         let selection = document.selection();
         if self.parked_library.is_some() || selection.is_none() {
-            ui.horizontal_wrapped(|ui| services.show_family_actions(ui, self));
-            // Clear the selector reference when there is no active bank.
-            self.factory_selector_reference(ui);
-            if let Some(library) = library {
-                ui.label(library);
-            }
-            if self.parked_library.is_some() {
-                self.file_mode_actions(ui, available);
-            } else {
-                ui.horizontal(|ui| {
-                    self.html_export_button(ui, services, available);
-                    self.current_patch_actions(ui, available);
-                });
-            }
-            self.device_edit_controls(ui);
+            ui.scope(|ui| {
+                compact_action_spacing(ui);
+                ui.horizontal_wrapped(|ui| services.show_family_actions(ui, self));
+                // Clear the selector reference when there is no active bank.
+                self.factory_selector_reference(ui);
+                if let Some(library) = library {
+                    ui.label(library);
+                }
+                if self.parked_library.is_some() {
+                    self.file_mode_actions(ui, available);
+                } else {
+                    ui.horizontal(|ui| {
+                        self.html_export_button(ui, services, available);
+                        self.current_patch_actions(ui, available);
+                    });
+                }
+                self.device_edit_controls(ui);
+            });
             return;
         }
         let enabled = available && document.selected_slot_model().is_ok();
         ui.scope(|ui| {
-            let spacing = ui.spacing_mut();
-            spacing.interact_size.y = 22.0;
-            spacing.item_spacing = egui::vec2(6.0, 2.0);
-            spacing.button_padding = egui::vec2(6.0, 2.0);
+            compact_action_spacing(ui);
             ui.horizontal_wrapped(|ui| {
                 services.show_family_actions(ui, self);
                 let model = ui
@@ -145,7 +152,7 @@ impl VariaxEditor {
     }
 
     fn file_mode_actions(&mut self, ui: &mut egui::Ui, available: bool) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add_enabled_ui(available, |ui| self.library_position(ui));
             let enabled = self.parked_library.as_ref().is_some_and(|library| {
                 self.document

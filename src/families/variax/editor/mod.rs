@@ -421,6 +421,17 @@ impl VariaxEditor {
     }
 
     #[cfg(test)]
+    pub(super) fn set_file_copy_mode_for_layout_test(
+        &mut self,
+        file: EditorDocument,
+        library: EditorDocument,
+    ) {
+        self.document = Some(library);
+        let path = file.source.clone();
+        self.adopt_opened_document(file, Some(&path));
+    }
+
+    #[cfg(test)]
     fn load_picked_file(&mut self, path: &Path) -> Disposition {
         if self.is_reading() {
             return Disposition::Blocked;

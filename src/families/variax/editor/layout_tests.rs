@@ -1,4 +1,4 @@
-use super::{BODY, PICKUP1, SYSTEM, TUNING, Tab, egui};
+use super::{BODY, EditorDocument, PICKUP1, SYSTEM, TUNING, Tab, egui};
 use crate::editor::{EditorDefaults, Workbench, registry, tests::app};
 use variax_workbench::preset::{PresetText, legacy_text_issue};
 use variax_workbench::ui::{
@@ -801,6 +801,55 @@ fn bank_selection_and_file_actions_share_a_compact_header_at_supported_sizes() {
             tap(&mut app, egui::Key::Escape);
             assert!(text_rect(&frame(&mut app, vec![]), &origin).is_none());
         }
+    }
+}
+
+#[test]
+fn file_copy_action_rows_use_compact_spacing_and_wrap_only_when_narrow() {
+    // #727: the parked-library / single-model mode must share the bank
+    // toolbar's compact spacing without losing narrow-window wrapping.
+    let model_path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/editor-preset.vwm");
+    for (size, should_wrap) in [
+        (egui::vec2(1440.0, 900.0), false),
+        (egui::vec2(320.0, 700.0), true),
+    ] {
+        let (_, mut seed) = app();
+        seed.variax_mut().open_example();
+        let library = seed.variax_mut().document.take().unwrap();
+        let file = EditorDocument::open(&model_path).unwrap();
+
+        let (ctx, mut app) = app();
+        app.variax_mut()
+            .set_file_copy_mode_for_layout_test(file, library);
+        let output = render(&mut app, &ctx, size, 1.0, vec![], egui::Modifiers::NONE);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        let visible = |label: &str| {
+            let (bounds, clip) = output
+                .shapes
+                .iter()
+                .find_map(|shape| Some((text_bounds(&shape.shape, label)?, shape.clip_rect)))
+                .unwrap_or_else(|| panic!("{size:?}: missing {label:?}"));
+            assert!(
+                screen.intersect(clip).contains_rect(bounds),
+                "{size:?}: {label:?} clipped to {:?}",
+                screen.intersect(clip)
+            );
+            bounds
+        };
+
+        for label in ["Save", "Save As…", "New Variax file"] {
+            visible(label);
+        }
+
+        let editor = app.variax();
+        let placement = editor.slot_file_buttons["place-file"];
+        let return_to_library = editor.slot_file_buttons["return-library"];
+        assert_eq!(
+            placement.top() != return_to_library.top(),
+            should_wrap,
+            "file-copy placement actions at {size:?}: {placement:?}, {return_to_library:?}"
+        );
     }
 }
 
