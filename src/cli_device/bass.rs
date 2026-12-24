@@ -9,14 +9,14 @@ use line6_devices::family::variax::bass::{BassSlot, Read};
 use std::path::Path;
 
 // Switch path: Variax Bass active buffer read
-/// Closed pending a contributor hardware check (#694).
-const APPROVED_BASS_READ_CURRENT: bool = false;
+/// Owner authorized GUI read-only availability (#721); Bass 705 CLI passed hardware check (#694).
+const APPROVED_BASS_READ_CURRENT: bool = true;
 // Switch path: Variax Bass single stored-slot read
-/// Closed pending a contributor hardware check (#694).
-const APPROVED_BASS_READ_SLOT: bool = false;
+/// Owner authorized GUI read-only availability (#721); Bass 705 CLI passed hardware check (#694).
+const APPROVED_BASS_READ_SLOT: bool = true;
 // Switch path: Variax Bass all stored-slot reads
-/// Closed pending a contributor hardware check (#694).
-const APPROVED_BASS_READ_ALL: bool = false;
+/// Owner authorized GUI read-only availability (#721); Bass 705 CLI passed hardware check (#694).
+const APPROVED_BASS_READ_ALL: bool = true;
 
 pub enum Target<'a> {
     Unit(Option<&'a str>),

@@ -79,10 +79,14 @@ Linux, Variax 600 firmware 3.10 through PODxt Live firmware 3.01:
   confirmed by a contributor on Bass 705 hardware (firmware 2.01, Windows 11,
   standalone Variax USB Interface with WinUSB) through the CLI. The 48 blocks
   covered slots 40–6F with valid checksums; factory slots 58–6F matched the
-  2.01 .vxf model blocks word for word. The app window (GUI) read path remains
-  untested on hardware. Fake transcripts cover both members, wrong identity,
-  short reply, checksum failure, timeout and cancellation. Write and Sync
-  remain untested on Bass hardware. The [switch inventory](switch-state.md)
+  2.01 .vxf model blocks word for word. The same three read paths are available
+  in the app window and CLI. The GUI read path remains untested on hardware;
+  offline GUI tests check all three controls, picker cancellation, read
+  progress, worker cancellation and preservation of an existing output file.
+  The contributor procedure is the [GUI read-only test card](test-cards/variax-bass-gui-read-test-card.md).
+  Fake protocol transcripts cover both members, wrong identity, short reply,
+  checksum failure, timeout and cancellation. Write and Sync remain untested
+  on Bass hardware. The [switch inventory](switch-state.md)
   lists path availability ([#620](https://github.com/guirossibrum/VariaxWorkbench/issues/620),
   [#621](https://github.com/guirossibrum/VariaxWorkbench/pull/621),
   [#694](https://github.com/guirossibrum/VariaxWorkbench/issues/694)).

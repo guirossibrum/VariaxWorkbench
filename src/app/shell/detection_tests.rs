@@ -1367,6 +1367,99 @@ fn unverified_guitar(revision: &[u8; 4]) -> SimulatedGuitar {
     )
 }
 
+fn unverified_bass() -> SimulatedGuitar {
+    let mut reply = variax_workbench::identity_stage::guitar_reply();
+    reply[10] = 6;
+    reply[12..16].copy_from_slice(b"0201");
+    let identity = line6_devices::identity::Identity::parse(&reply).unwrap();
+    SimulatedGuitar::Unverified(
+        variax_workbench::identity_stage::UnverifiedGuitarReply::from_identity(&identity).unwrap(),
+    )
+}
+
+#[test]
+fn bass_gui_read_controls_route_to_fresh_file_pickers_and_cancel_offline() {
+    let (ctx, mut app, source) = fixture();
+    source.usb(true, false);
+    tick(&ctx, &mut app);
+    let parent = entries(&app)[0].2.device.key.attachment.clone();
+    source.finish(parent, unverified_bass());
+    tick(&ctx, &mut app);
+
+    let bass = entries(&app)
+        .into_iter()
+        .find(|(family, _, _)| *family == "variax")
+        .expect("simulated Bass connection");
+    assert!(matches!(
+        bass.2.device.support,
+        DeviceSupport::UnverifiedGuitarFirmware(notice)
+            if notice.identity_details() == (7, 6, Some((2, 1)))
+    ));
+    app.startup_connection = false;
+    app.connections.dismiss();
+    app.tabs.active = None;
+    let completed = source.0.borrow().completed.len();
+    app.dialogs = Box::new(FakeDialogs {
+        save: [None, None, None].into(),
+        ..Default::default()
+    });
+
+    let initial = frame(&ctx, &mut app, vec![]);
+    for label in ["Read active buffer…", "Read one slot…", "Read all slots…"] {
+        assert!(
+            has_label(&initial.shapes, label),
+            "missing GUI action {label}"
+        );
+    }
+    assert!(!has_label(
+        &initial.shapes,
+        "Variax Bass reads are unavailable in this build."
+    ));
+
+    click_sync_label(&ctx, &mut app, "Read active buffer…");
+    app.poll_picker(&ctx);
+    assert!(!app.picker.is_open());
+
+    click_sync_label(&ctx, &mut app, "Read one slot…");
+    let menu = frame(&ctx, &mut app, vec![]);
+    assert!(has_label(&menu.shapes, "U1 green"));
+    click_sync_label(&ctx, &mut app, "U1 green");
+    app.poll_picker(&ctx);
+    assert!(!app.picker.is_open());
+
+    click_sync_label(&ctx, &mut app, "Read all slots…");
+    app.poll_picker(&ctx);
+    assert!(!app.picker.is_open());
+    assert!(app.bass_read_job.is_none());
+
+    let directory = tempfile::tempdir().unwrap();
+    let existing = directory.path().join("existing.json");
+    let original = b"keep this capture";
+    fs::write(&existing, original).unwrap();
+    for action in ["Read active buffer…", "Read all slots…"] {
+        app.dialogs = Box::new(FakeDialogs {
+            save: [Some(existing.clone())].into(),
+            ..Default::default()
+        });
+        click_sync_label(&ctx, &mut app, action);
+        app.poll_picker(&ctx);
+        for _ in 0..1000 {
+            app.poll_bass_read(&ctx);
+            if app.bass_read_job.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(app.bass_read_job.is_none(), "{action} did not finish");
+        assert_eq!(fs::read(&existing).unwrap(), original);
+        assert_eq!(
+            app.shell_error.as_deref(),
+            Some("Choose a new file for the Variax Bass capture.")
+        );
+    }
+    assert_eq!(source.0.borrow().completed.len(), completed);
+}
+
 #[test]
 fn variax_500_read_only_identity_offers_backup_without_granting_editor_control() {
     let (ctx, mut app, source) = fixture();

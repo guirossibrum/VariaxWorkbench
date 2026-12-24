@@ -75,6 +75,10 @@ impl Workbench {
             });
         }
         if let Some(job) = &self.bass_read_job {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Reading Variax Bass…");
+            });
             let stopping = job.stop.load(Ordering::Relaxed);
             if button_input(&command_button(ui, "Cancel bass read", !stopping)).is_some() {
                 job.stop.store(true, Ordering::Relaxed);
@@ -184,5 +188,136 @@ impl Workbench {
         if let Some(invocation) = invocation {
             invocation.record(Disposition::Cancelled);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::editor::EditorDefaults;
+    use std::time::Duration;
+
+    fn label(shape: &egui::Shape, text: &str) -> bool {
+        match shape {
+            egui::Shape::Text(value) => value.galley.text() == text,
+            egui::Shape::Vec(children) => children.iter().any(|child| label(child, text)),
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn active_read_shows_progress_and_cancel_stops_the_worker() {
+        let ctx = egui::Context::default();
+        let mut app = Workbench::new(
+            &ctx,
+            EditorDefaults {
+                artwork: PathBuf::new(),
+                preferences: None,
+                startup_panel: None,
+            },
+        );
+        app.startup_connection = false;
+        app.connections.dismiss();
+        app.tabs.active = None;
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker_stop = stop.clone();
+        let handle = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            while !worker_stop.load(Ordering::Relaxed) && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err("Variax Bass read cancelled.".into())
+        });
+        let invocation =
+            app.shell_invocation(bass::action(Read::AllSlots), ShellInput::Button, "variax");
+        app.bass_read_job = Some(BassReadJob {
+            stop: stop.clone(),
+            invocation,
+            handle,
+        });
+        app.shell_status = "Reading Variax Bass…".into();
+
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::Vec2::new(1200.0, 820.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| app.render(ctx),
+        );
+        assert_eq!(app.shell_status, "Reading Variax Bass…");
+        assert!(
+            output
+                .shapes
+                .iter()
+                .any(|shape| label(&shape.shape, "Reading Variax Bass…"))
+        );
+        assert!(
+            output
+                .shapes
+                .iter()
+                .any(|shape| label(&shape.shape, "Cancel bass read"))
+        );
+
+        let cancel = output
+            .shapes
+            .iter()
+            .find_map(|shape| {
+                fn position(shape: &egui::Shape, text: &str) -> Option<egui::Pos2> {
+                    match shape {
+                        egui::Shape::Text(value) if value.galley.text() == text => {
+                            Some(value.pos + value.galley.rect.center().to_vec2())
+                        }
+                        egui::Shape::Vec(children) => {
+                            children.iter().find_map(|child| position(child, text))
+                        }
+                        _ => None,
+                    }
+                }
+                position(&shape.shape, "Cancel bass read")
+            })
+            .unwrap();
+        let pointer = |pressed| egui::Event::PointerButton {
+            pos: cancel,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [
+            vec![egui::Event::PointerMoved(cancel), pointer(true)],
+            vec![pointer(false)],
+        ] {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::Vec2::new(1200.0, 820.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| app.render(ctx),
+            );
+        }
+        assert!(stop.load(Ordering::Relaxed));
+        for _ in 0..100 {
+            if app
+                .bass_read_job
+                .as_ref()
+                .is_some_and(|job| job.handle.is_finished())
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        app.poll_bass_read(&ctx);
+        assert!(app.bass_read_job.is_none());
+        assert_eq!(
+            app.shell_error.as_deref(),
+            Some("Variax Bass read cancelled.")
+        );
     }
 }
