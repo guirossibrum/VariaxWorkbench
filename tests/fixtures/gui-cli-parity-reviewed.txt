@@ -188,7 +188,7 @@ src/families/variax/editor/mod.rs VariaxEditor::actions clicked*3 menu_button
 src/families/variax/editor/mod.rs VariaxEditor::apply_numeric_control drag_started drag_stopped
 src/families/variax/editor/mod.rs VariaxEditor::boolean_control Checkbox::new changed
 src/families/variax/editor/mod.rs VariaxEditor::controls Button::selectable button_input
-src/families/variax/editor/mod.rs VariaxEditor::enabled_control Checkbox::new changed
+src/families/variax/editor/mod.rs VariaxEditor::two_position_control Button::new clicked
 src/families/variax/editor/mod.rs VariaxEditor::float_control Button::new Slider::new button_input
 src/families/variax/editor/mod.rs VariaxEditor::front_control Button::new
 src/families/variax/editor/mod.rs VariaxEditor::guitar_workspace button*3
