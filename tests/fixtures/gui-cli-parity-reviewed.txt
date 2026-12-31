@@ -7,8 +7,6 @@ src/app/detection/variax_companion.rs Dispatch::serve field:changed*2
 src/app/detection/variax_companion.rs Dispatch::stop field:changed
 src/app/detection/variax_companion.rs Dispatch::submit field:changed
 src/app/detection/variax_companion.rs Dispatch::withhold_guitar_verification field:changed
-src/app/shell/bass_reads.rs Workbench::bass_read_button button_input
-src/app/shell/bass_reads.rs Workbench::show_bass_reads button_input menu_button
 src/app/shell/detect.rs Workbench::detect_button clicked
 src/app/shell/detect.rs Workbench::detect_dialog clicked*2 should_close
 src/app/shell/detect.rs detect_choice Button::new
@@ -213,7 +211,7 @@ src/families/variax/editor/refresh.rs VariaxEditor::open_download_button Button:
 src/families/variax/editor/refresh.rs VariaxEditor::refresh_confirmation button*3 button_input*2
 src/families/variax/editor/slot_files.rs VariaxEditor::file_mode_actions Button::new*2
 src/families/variax/editor/slot_files.rs VariaxEditor::library_position ComboBox::from_id_salt button_input selectable_label
-src/families/variax/editor/slot_files.rs VariaxEditor::slot_file_actions Button::new button*2 button_input menu_button*2
+src/families/variax/editor/slot_files.rs VariaxEditor::slot_file_actions Button::new*2 button*2 button_input*2 menu_button*2
 src/families/variax/editor/slot_files.rs VariaxEditor::slot_replacement_dialog button*2 button_input*2
 src/families/variax/editor/slot_transfers.rs VariaxEditor::direct_transfer_dialog button*2 button_input*2
 src/families/variax/editor/slot_transfers.rs VariaxEditor::direct_transfer_menus Button::new*2 button_input*2 menu_button*2

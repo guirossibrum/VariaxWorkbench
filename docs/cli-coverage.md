@@ -770,12 +770,12 @@ The owner approved these nine desktop rows on 2026-11-29.
 
 ### Variax Bass reads
 
-The Home device view and the CLI share the active-buffer, single-slot and
-48-slot capture actions. Each CLI action takes a fresh JSON output path and
+The Device connections screen, Home and the CLI share the active-buffer,
+single-slot and 48-slot capture actions. Each CLI action takes a fresh JSON output path and
 `--yes`. The single-slot action also takes a hexadecimal index from `40`
 through `6F`. Use `--unit ID` to resolve several attachments.
 
-| Home action | CLI command |
+| Device connections and Home action | CLI command |
 | --- | --- |
 | Read active buffer | `device bass-read-current NEW_FILE --yes` |
 | Read one slot | `device bass-read-slot HEX_SLOT NEW_FILE --yes` |
@@ -1577,7 +1577,13 @@ Linux USB route through a PODxt Live. Their typed action entries also apply
 to macOS with USB support. On macOS, all four commands support PODxt Live
 VDI and the standalone Variax USB Interface. On Windows, the same four
 typed entries cover the standalone Variax USB Interface through WinUSB.
-These paths are untested on hardware. [#669](https://github.com/guirossibrum/VariaxWorkbench/issues/669) · [#670](https://github.com/guirossibrum/VariaxWorkbench/issues/670)
+A Variax 500/700 uses the same four entries when its
+[local switches](switch-state.md) are open; Read unmodified and Revert follow
+the Write to device and Sync switches. In the app, Write to device and Revert
+are in **Model actions** and in the slot menu.
+On a Variax 500, Write to device, Read unmodified and Sync of one model
+passed on hardware from the app; the CLI entries and the other paths are untested on
+hardware. [#669](https://github.com/guirossibrum/VariaxWorkbench/issues/669) · [#670](https://github.com/guirossibrum/VariaxWorkbench/issues/670)
 
 The same typed command entries cover Windows VDI through the
 [WinUSB route switches](switch-state.md). Offline transcripts cover device
