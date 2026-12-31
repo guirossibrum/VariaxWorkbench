@@ -1462,6 +1462,10 @@ fn pickups_tab_stacks_pickups_around_labeled_switches_and_full_width_volume() {
     let pickup_two = text_rect(&output, "Pickup 2").unwrap();
     assert!(pickup_one.center().y < phase.center().y);
     assert!(phase.center().y < pickup_two.center().y);
+    let editor = app.variax();
+    let pickup_model = text_rect(&output, &editor.model_name(PICKUP1)).unwrap();
+    let pickup_toggle = editor.pickup_controls[&(PICKUP1, "enabled")];
+    assert!(pickup_model.center().y < pickup_toggle.center().y);
     for state in ["OFF", "ON", "IN", "OUT", "PARALLEL", "SERIES"] {
         assert!(text_rect(&output, state).is_some(), "missing {state} state");
     }

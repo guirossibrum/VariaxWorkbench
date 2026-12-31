@@ -1691,6 +1691,7 @@ impl VariaxEditor {
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.strong(title);
+            self.model_control(ui, slot, "pickup");
             ui.horizontal(|ui| {
                 self.enabled_control(ui, slot, "Pickup");
                 if let Some(input) =
@@ -1712,7 +1713,6 @@ impl VariaxEditor {
                     );
                 }
             });
-            self.model_control(ui, slot, "pickup");
             self.standard_pickup_positions(ui, slot);
             for (parameter, label, format) in [
                 (0x200001, "ANGLE", ValueFormat::ANGLE),
