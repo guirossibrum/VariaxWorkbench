@@ -229,6 +229,8 @@ pub(super) struct VariaxEditor {
     #[cfg(test)]
     pickup_slider: Option<Rect>,
     #[cfg(test)]
+    pickup_volume_slider: Option<Rect>,
+    #[cfg(test)]
     pickup_centers: HashMap<u32, Pos2>,
     #[cfg(test)]
     tuning_toggle: Option<Rect>,
@@ -378,6 +380,8 @@ impl VariaxEditor {
             bank_dropdown: None,
             #[cfg(test)]
             pickup_slider: None,
+            #[cfg(test)]
+            pickup_volume_slider: None,
             #[cfg(test)]
             pickup_centers: HashMap::new(),
             #[cfg(test)]
@@ -1246,6 +1250,10 @@ impl VariaxEditor {
             if slot == PICKUP1 && id == 0x200000 {
                 self.pickup_slider = Some(response.rect);
             }
+            #[cfg(test)]
+            if slot == SYSTEM && id == 0x200000 {
+                self.pickup_volume_slider = Some(response.rect);
+            }
             self.apply_numeric_control(
                 &response,
                 diagnostics::NumberEdit {
@@ -1347,6 +1355,26 @@ impl VariaxEditor {
         }
     }
 
+    fn two_position_control(
+        ui: &mut egui::Ui,
+        value: bool,
+        first: &str,
+        second: &str,
+        enabled: bool,
+    ) -> (Option<(bool, egui::Response)>, Rect) {
+        let mut change = None;
+        let row = ui.horizontal(|ui| {
+            for (state, label) in [(false, first), (true, second)] {
+                let response =
+                    ui.add_enabled(enabled, egui::Button::new(label).selected(value == state));
+                if response.clicked() {
+                    change = Some((state, response));
+                }
+            }
+        });
+        (change, row.response.rect)
+    }
+
     fn taper_control(&mut self, ui: &mut egui::Ui) {
         let Some(mut value) = self.integer(WIRING, 0x200001) else {
             return;
@@ -1396,12 +1424,10 @@ impl VariaxEditor {
     fn enabled_control(&mut self, ui: &mut egui::Ui, slot: u32, label: &str) {
         if let Some(model) = self.document.as_ref().and_then(|d| d.preset().model(slot)) {
             let old = model.enabled;
-            let mut enabled = old;
-            let response = ui.add_enabled(
-                self.can_edit(slot, None),
-                egui::Checkbox::new(&mut enabled, label),
-            );
-            if response.changed() {
+            ui.label(label);
+            let (change, _rect) =
+                Self::two_position_control(ui, old, "OFF", "ON", self.can_edit(slot, None));
+            if let Some((enabled, response)) = change {
                 let outcome = if matches!(slot, PICKUP1 | PICKUP2) {
                     self.set_pickup_enabled(slot, enabled)
                 } else {
@@ -1419,8 +1445,7 @@ impl VariaxEditor {
             }
             #[cfg(test)]
             if matches!(slot, PICKUP1 | PICKUP2) {
-                self.pickup_controls
-                    .insert((slot, "enabled"), response.rect);
+                self.pickup_controls.insert((slot, "enabled"), _rect);
             }
         }
     }
@@ -1614,6 +1639,7 @@ impl VariaxEditor {
         #[cfg(test)]
         {
             self.pickup_controls.clear();
+            self.pickup_volume_slider = None;
             self.auto_select_checkbox = None;
         }
         let panel = Inspector::from(self.tab);
@@ -1645,15 +1671,16 @@ impl VariaxEditor {
                     self.body_outline(ui);
                 }
                 Tab::Pickups => {
-                    ui.columns(2, |columns| {
-                        self.pickup_column(&mut columns[0], PICKUP1, "Pickup 1");
-                        self.pickup_column(&mut columns[1], PICKUP2, "Pickup 2");
-                    });
+                    self.pickup_column(ui, PICKUP1, "Pickup 1");
                     ui.horizontal_wrapped(|ui| {
-                        use variax_workbench::variax_inspection::{PICKUP_PHASE, PICKUP_SERIES};
-                        self.boolean_control(ui, PICKUP2, 0x200002, PICKUP_PHASE);
-                        self.boolean_control(ui, PICKUP2, 0x200004, PICKUP_SERIES);
+                        self.pickup_switch(ui, "Phase", 0x200002, "IN", "OUT");
+                        self.pickup_switch(ui, "Wiring", 0x200004, "PARALLEL", "SERIES");
                     });
+                    self.pickup_column(ui, PICKUP2, "Pickup 2");
+                    ui.separator();
+                    ui.label("VOLUME");
+                    ui.spacing_mut().slider_width = ui.available_width();
+                    self.float_control(ui, SYSTEM, 0x200000, "", ValueFormat::TRIM);
                 }
                 Tab::Controls => self.electrical_controls(ui),
             }
@@ -1661,46 +1688,85 @@ impl VariaxEditor {
     }
 
     fn pickup_column(&mut self, ui: &mut egui::Ui, slot: u32, title: &str) {
-        ui.horizontal_wrapped(|ui| {
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.strong(title);
-            self.enabled_control(ui, slot, "Enabled");
-            if let Some(input) =
-                variax_workbench::ui::interaction::button_input(&self.front_control(ui, slot))
-            {
-                let old = self.pickup_front;
-                self.pickup_front = slot;
-                diagnostics::action(
-                    EditorAction::FrontPickup {
-                        old,
-                        new: slot,
-                        input,
+            self.model_control(ui, slot, "pickup");
+            ui.horizontal(|ui| {
+                self.enabled_control(ui, slot, "Pickup");
+                if let Some(input) =
+                    variax_workbench::ui::interaction::button_input(&self.front_control(ui, slot))
+                {
+                    let old = self.pickup_front;
+                    self.pickup_front = slot;
+                    diagnostics::action(
+                        EditorAction::FrontPickup {
+                            old,
+                            new: slot,
+                            input,
+                        },
+                        if old == slot {
+                            Disposition::NoOp
+                        } else {
+                            Disposition::Applied
+                        },
+                    );
+                }
+            });
+            self.standard_pickup_positions(ui, slot);
+            for (parameter, label, format) in [
+                (0x200001, "ANGLE", ValueFormat::ANGLE),
+                (0x200000, "POSITION", ValueFormat::POSITION),
+                (0x200003, "LEVEL", ValueFormat::LEVEL),
+            ] {
+                ui.label(label);
+                ui.spacing_mut().slider_width = ui.available_width();
+                self.float_control(ui, slot, parameter, "", format);
+            }
+        });
+    }
+
+    fn pickup_switch(
+        &mut self,
+        ui: &mut egui::Ui,
+        title: &str,
+        id: u32,
+        first: &str,
+        second: &str,
+    ) {
+        let Some(value) = self.integer(PICKUP2, id) else {
+            return;
+        };
+        let original = value != 0;
+        ui.group(|ui| {
+            ui.label(title);
+            let (change, _switch_rect) = Self::two_position_control(
+                ui,
+                original,
+                first,
+                second,
+                self.can_edit(PICKUP2, Some(id)),
+            );
+            #[cfg(test)]
+            self.pickup_controls.insert(
+                (PICKUP2, if id == 0x200002 { "phase" } else { "series" }),
+                _switch_rect,
+            );
+            if let Some((new, response)) = change {
+                let outcome = self
+                    .apply_change(|preset| preset.set_parameter(PICKUP2, id, 0, u32::from(new)));
+                self.record_edit(
+                    EditorAction::ParameterSwitch {
+                        slot: PICKUP2,
+                        parameter: id,
+                        old: original,
+                        new,
+                        input: diagnostics::input(&response),
                     },
-                    if old == slot {
-                        Disposition::NoOp
-                    } else {
-                        Disposition::Applied
-                    },
+                    outcome,
                 );
             }
         });
-        self.model_control(ui, slot, "pickup");
-        self.standard_pickup_positions(ui, slot);
-        if ui.available_width() >= 130.0 {
-            ui.spacing_mut().slider_width = (ui.available_width() - 100.0).clamp(30.0, 190.0);
-        } else {
-            ui.spacing_mut().slider_width = 40.0;
-        }
-        for ((parameter, label), format) in variax_workbench::variax_inspection::PICKUP_FIELDS
-            .into_iter()
-            .zip([
-                ValueFormat::POSITION,
-                ValueFormat::ANGLE,
-                ValueFormat::LEVEL,
-            ])
-        {
-            ui.label(label);
-            self.float_control(ui, slot, parameter, "", format);
-        }
     }
 
     pub(super) fn guitar_workspace(

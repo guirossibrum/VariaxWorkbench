@@ -346,7 +346,6 @@ fn variax_live_send_keeps_toolbar_stable_and_local_saves_available() {
 
 #[test]
 fn inspector_exposes_initial_and_final_controls_at_both_densities() {
-    const PHASE: &str = "Reverse pickup 2 phase";
     const AUTO: &str = "Auto-select Tone/Volume defaults when selecting pickup types";
 
     for size in SIZES {
@@ -430,13 +429,16 @@ fn inspector_exposes_initial_and_final_controls_at_both_densities() {
             let test_log = capture.activate();
             let output = click(&mut app, bounds(&output, "Pickups").center());
             bounds(&output, "Pickup 2");
-            bounds(&output, "Enabled");
-            if size.x == 1120.0 {
-                reveal(&mut app, output, "Position");
-            }
+            bounds(&output, "Pickup");
+            let output = if size.x == 1120.0 {
+                reveal(&mut app, output, "POSITION")
+            } else {
+                output
+            };
             let phase_before = app.variax().integer(super::PICKUP2, 0x200002).unwrap();
-            let output = scroll(&mut app, egui::MouseWheelUnit::Page, -2.0);
-            click(&mut app, bounds(&output, PHASE).center());
+            let phase_switch = if phase_before == 0 { "OUT" } else { "IN" };
+            let output = reveal(&mut app, output, phase_switch);
+            click(&mut app, bounds(&output, phase_switch).center());
             let phase_after = app.variax().integer(super::PICKUP2, 0x200002).unwrap();
             assert_ne!(phase_before, phase_after);
             for (shift, expected) in [(false, phase_before), (true, phase_after)] {
@@ -1439,6 +1441,80 @@ fn body_tab_keeps_the_outline_slot_when_art_is_unavailable() {
 
     app.variax_mut().tab = Tab::Controls;
     assert!(text_rect(&render_body_tab(&mut app, &ctx), NOTICE).is_none());
+}
+
+#[test]
+fn pickups_tab_stacks_pickups_around_labeled_switches_and_full_width_volume() {
+    let artwork = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = body_tab_app(artwork.path());
+    app.variax_mut().tab = Tab::Pickups;
+
+    let output = render(
+        &mut app,
+        &ctx,
+        OUTLINE_TEST_SIZE,
+        1.0,
+        vec![],
+        egui::Modifiers::NONE,
+    );
+    let pickup_one = text_rect(&output, "Pickup 1").unwrap();
+    let phase = text_rect(&output, "Phase").unwrap();
+    let pickup_two = text_rect(&output, "Pickup 2").unwrap();
+    assert!(pickup_one.center().y < phase.center().y);
+    assert!(phase.center().y < pickup_two.center().y);
+    let editor = app.variax();
+    let pickup_model = text_rect(&output, &editor.model_name(PICKUP1)).unwrap();
+    let pickup_toggle = editor.pickup_controls[&(PICKUP1, "enabled")];
+    assert!(pickup_model.center().y < pickup_toggle.center().y);
+    for state in ["OFF", "ON", "IN", "OUT", "PARALLEL", "SERIES"] {
+        assert!(text_rect(&output, state).is_some(), "missing {state} state");
+    }
+
+    let inspector = app.variax().workspace_cards.unwrap().1;
+    let mut output = output;
+    for _ in 0..40 {
+        if text_rect(&output, "VOLUME").is_some() {
+            break;
+        }
+        output = render(
+            &mut app,
+            &ctx,
+            OUTLINE_TEST_SIZE,
+            1.0,
+            vec![
+                egui::Event::PointerMoved(egui::pos2(
+                    inspector.center().x,
+                    inspector.bottom() - 16.0,
+                )),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -8.0),
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            egui::Modifiers::NONE,
+        );
+    }
+    let volume = text_rect(&output, "VOLUME").unwrap();
+
+    let editor = app.variax();
+    for control in ["enabled", "phase", "series"] {
+        let slot = if control == "enabled" {
+            PICKUP1
+        } else {
+            super::PICKUP2
+        };
+        assert!(editor.pickup_controls.contains_key(&(slot, control)));
+    }
+    let volume_slider = editor.pickup_volume_slider.unwrap();
+    assert!(volume_slider.width() >= inspector.width() - 50.0);
+    assert!(
+        volume_slider.top()
+            > editor.pickup_controls[&(super::PICKUP2, "enabled")]
+                .center()
+                .y
+    );
+    assert!(volume.bottom() <= volume_slider.top());
 }
 
 #[test]
