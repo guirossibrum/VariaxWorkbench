@@ -231,6 +231,14 @@ pub(super) struct VariaxEditor {
     #[cfg(test)]
     pickup_volume_slider: Option<Rect>,
     #[cfg(test)]
+    pickup_slider_rects: HashMap<(u32, u32), Rect>,
+    #[cfg(test)]
+    pickup_slider_tracks: HashMap<(u32, u32), Rect>,
+    #[cfg(test)]
+    model_combo_rects: HashMap<u32, Rect>,
+    #[cfg(test)]
+    taper_combo_rect: Option<Rect>,
+    #[cfg(test)]
     pickup_centers: HashMap<u32, Pos2>,
     #[cfg(test)]
     tuning_toggle: Option<Rect>,
@@ -382,6 +390,14 @@ impl VariaxEditor {
             pickup_slider: None,
             #[cfg(test)]
             pickup_volume_slider: None,
+            #[cfg(test)]
+            pickup_slider_rects: HashMap::new(),
+            #[cfg(test)]
+            pickup_slider_tracks: HashMap::new(),
+            #[cfg(test)]
+            model_combo_rects: HashMap::new(),
+            #[cfg(test)]
+            taper_combo_rect: None,
             #[cfg(test)]
             pickup_centers: HashMap::new(),
             #[cfg(test)]
@@ -1197,6 +1213,20 @@ impl VariaxEditor {
         (p.value_type == 0).then_some(p.bits as i32)
     }
 
+    fn fitted_slider_width(ui: &egui::Ui) -> f32 {
+        let spacing = ui.spacing();
+        let value_box = spacing.interact_size.x + 2.0 * spacing.button_padding.x;
+        (ui.available_width() - value_box - spacing.item_spacing.x - 4.0)
+            .max(spacing.interact_size.x)
+    }
+
+    fn fitted_combo_width(ui: &egui::Ui) -> f32 {
+        let spacing = ui.spacing();
+        let arrow_and_padding =
+            spacing.icon_width + spacing.icon_spacing + 2.0 * spacing.button_padding.x;
+        (ui.available_width() - arrow_and_padding).max(spacing.interact_size.x)
+    }
+
     fn float_control(
         &mut self,
         ui: &mut egui::Ui,
@@ -1254,6 +1284,16 @@ impl VariaxEditor {
             if slot == SYSTEM && id == 0x200000 {
                 self.pickup_volume_slider = Some(response.rect);
             }
+            #[cfg(test)]
+            self.pickup_slider_rects.insert((slot, id), response.rect);
+            #[cfg(test)]
+            self.pickup_slider_tracks.insert(
+                (slot, id),
+                Rect::from_min_size(
+                    response.rect.min,
+                    egui::vec2(ui.spacing().slider_width, response.rect.height()),
+                ),
+            );
             self.apply_numeric_control(
                 &response,
                 diagnostics::NumberEdit {
@@ -1384,7 +1424,7 @@ impl VariaxEditor {
         ui.vertical(|ui| {
             ui.label("Taper");
             let popup = egui::ComboBox::from_id_salt("volume-taper")
-                .width(ui.available_width())
+                .width(Self::fitted_combo_width(ui))
                 .selected_text(
                     variax_workbench::variax_inspection::VOLUME_TAPERS
                         .iter()
@@ -1401,6 +1441,10 @@ impl VariaxEditor {
                         }
                     }
                 });
+            #[cfg(test)]
+            {
+                self.taper_combo_rect = Some(popup.response.rect);
+            }
             diagnostics::popup_open(&popup, Command::OpenTaperChoices);
         });
         if let Some(input) = input {
@@ -1483,7 +1527,7 @@ impl VariaxEditor {
         let mut input = None;
         let popup = egui::ComboBox::from_id_salt(("model", slot))
             .selected_text(self.model_name(slot))
-            .width(ui.available_width())
+            .width(Self::fitted_combo_width(ui))
             .truncate()
             .show_ui(ui, |ui| {
                 for model in self.catalog.iter().filter(|a| a.kind == kind) {
@@ -1495,6 +1539,8 @@ impl VariaxEditor {
                     }
                 }
             });
+        #[cfg(test)]
+        self.model_combo_rects.insert(slot, popup.response.rect);
         diagnostics::popup_open(&popup, Command::OpenModelChoices);
         if let Some(input) = input {
             let outcome = if id == previous {
@@ -1640,6 +1686,10 @@ impl VariaxEditor {
         {
             self.pickup_controls.clear();
             self.pickup_volume_slider = None;
+            self.pickup_slider_rects.clear();
+            self.pickup_slider_tracks.clear();
+            self.model_combo_rects.clear();
+            self.taper_combo_rect = None;
             self.auto_select_checkbox = None;
         }
         let panel = Inspector::from(self.tab);
@@ -1679,7 +1729,7 @@ impl VariaxEditor {
                     self.pickup_column(ui, PICKUP2, "Pickup 2");
                     ui.separator();
                     ui.label("VOLUME");
-                    ui.spacing_mut().slider_width = ui.available_width();
+                    ui.spacing_mut().slider_width = Self::fitted_slider_width(ui);
                     self.float_control(ui, SYSTEM, 0x200000, "", ValueFormat::TRIM);
                 }
                 Tab::Controls => self.electrical_controls(ui),
@@ -1720,7 +1770,7 @@ impl VariaxEditor {
                 (0x200003, "LEVEL", ValueFormat::LEVEL),
             ] {
                 ui.label(label);
-                ui.spacing_mut().slider_width = ui.available_width();
+                ui.spacing_mut().slider_width = Self::fitted_slider_width(ui);
                 self.float_control(ui, slot, parameter, "", format);
             }
         });
