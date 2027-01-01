@@ -1518,6 +1518,61 @@ fn pickups_tab_stacks_pickups_around_labeled_switches_and_full_width_volume() {
 }
 
 #[test]
+fn pickup_sliders_and_combos_stay_inside_the_inspector_at_varied_widths() {
+    const PICKUP_PARAMETERS: [u32; 3] = [0x200001, 0x200000, 0x200003];
+    for size in SIZES {
+        for density in [1.0, 2.0] {
+            let artwork = tempfile::tempdir().unwrap();
+            let (ctx, mut app) = body_tab_app(artwork.path());
+            app.variax_mut().tab = Tab::Pickups;
+            render(&mut app, &ctx, size, density, vec![], egui::Modifiers::NONE);
+
+            let inspector = app.variax().workspace_cards.unwrap().1;
+            let content = inspector.shrink(10.0);
+            let editor = app.variax();
+            let within_content = |name: &str, rect: egui::Rect| {
+                assert!(
+                    rect.left() >= content.left() - 0.5 && rect.right() <= content.right() + 0.5,
+                    "{size:?} at {density}x: {name} {rect:?} outside {content:?}"
+                );
+            };
+
+            for parameter in PICKUP_PARAMETERS {
+                let first = editor.pickup_slider_rects[&(PICKUP1, parameter)];
+                let second = editor.pickup_slider_rects[&(super::PICKUP2, parameter)];
+                within_content("Pickup 1 slider", first);
+                within_content("Pickup 2 slider", second);
+                assert!((first.left() - second.left()).abs() <= 0.5);
+                let first_track = editor.pickup_slider_tracks[&(PICKUP1, parameter)];
+                let second_track = editor.pickup_slider_tracks[&(super::PICKUP2, parameter)];
+                assert!(
+                    (first_track.width() - second_track.width()).abs() <= 1.0,
+                    "{size:?} at {density}x, parameter {parameter:#x}: {first_track:?} vs {second_track:?}"
+                );
+                assert!(
+                    (first_track.left() - second_track.left()).abs() <= 1.0,
+                    "{size:?} at {density}x, parameter {parameter:#x}: {first_track:?} vs {second_track:?}"
+                );
+            }
+            within_content(
+                "VOLUME slider",
+                editor.pickup_slider_rects[&(SYSTEM, 0x200000)],
+            );
+            for slot in [PICKUP1, super::PICKUP2] {
+                within_content("pickup model combo", editor.model_combo_rects[&slot]);
+            }
+
+            app.variax_mut().tab = Tab::Controls;
+            render(&mut app, &ctx, size, density, vec![], egui::Modifiers::NONE);
+            let editor = app.variax();
+            let content = editor.workspace_cards.unwrap().1.shrink(10.0);
+            within_content("volume taper combo", editor.taper_combo_rect.unwrap());
+            assert!(editor.taper_combo_rect.unwrap().right() <= content.right() + 0.5);
+        }
+    }
+}
+
+#[test]
 fn body_outline_notice_and_loaded_art_fit_the_inspector_at_both_densities() {
     const NOTICE: &str = "Body outline unavailable";
     let missing = tempfile::tempdir().unwrap();
