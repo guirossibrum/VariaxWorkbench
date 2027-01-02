@@ -132,6 +132,12 @@ pub trait Link {
     fn check_receive_continuity(&mut self) -> Result<(), String> {
         Err("This link cannot check for MIDI input loss.".into())
     }
+    /// Clear an input endpoint that the last read found stalled, so that
+    /// reading can go on. Bytes may be missing. `false` when the last read did
+    /// not stall or the link cannot clear it.
+    fn clear_input_stall(&mut self) -> bool {
+        false
+    }
     /// Time since the link opened (a test link uses a virtual clock).
     fn elapsed(&self) -> Duration;
     fn pause(&mut self, duration: Duration);
@@ -173,6 +179,9 @@ impl<L: Link + ?Sized> Link for &mut L {
     }
     fn check_receive_continuity(&mut self) -> Result<(), String> {
         (**self).check_receive_continuity()
+    }
+    fn clear_input_stall(&mut self) -> bool {
+        (**self).clear_input_stall()
     }
     fn elapsed(&self) -> Duration {
         (**self).elapsed()
@@ -364,7 +373,7 @@ impl<'a, L: Link> Session<'a, L> {
     fn note_send(&mut self, bytes: &[u8]) {
         // Keep the existing text trace's command prefix for Rig Check reports.
         let header = match bytes {
-            [0xf0, 0, 1, 0x0c, 7, 0, 0x3b | 0x43, ..] => Some(&bytes[..7]),
+            [0xf0, 0, 1, 0x0c, 7, 0, 0x3b | 0x43 | 0x45, ..] => Some(&bytes[..7]),
             [0xf0, 0, 1, 0x0c, 3, 0x71, ..] => Some(&bytes[..6]),
             _ => None,
         };

@@ -38,10 +38,10 @@ message. `0x16` is an empty handler.
 | Op | Payload | Effect | Status |
 | --- | --- | --- | --- |
 | `44 idx` | – | Read. `7F` = active buffer, `40–57` = U1–U12, `58–6F` = factory. Reply `45 idx` + 1275 words | confirmed |
-| `45 idx` | 1275 words | Writes the active buffer; with a correct checksum stores slot `idx` and replies `71`, otherwise replies `72` without storing. The bass then reloads the current program from flash | confirmed |
-| `28` | words 1115–1205 | Both pickup filters, RAM only | code |
-| `15` | words 562–567 | Per-string model levels, RAM only | code |
-| `40` | word 1 masked with `0x29BFFF` | Block enables, RAM only | code |
+| `45 idx` | 1275 words | Writes the active buffer; with a correct checksum stores slot `idx` (send `00`–`17`, see below) and replies `71`, otherwise replies `72` without storing. The bass then reloads the current program from flash | confirmed |
+| `28` | words 1115–1205 | Both pickup filters, RAM only | confirmed |
+| `15` | words 562–567 | Per-string model levels, RAM only | confirmed |
+| `40` | word 1 masked with `0x29BFFF` | Block enables, RAM only | confirmed |
 | `2E`, `2F`, `37` | one word | Blend, Treble, Bass knob, RAM only | code |
 | `4C` | words 809–811 | RAM only, clamped by P:000ECC. Unlike the guitars, **not** a DSP bypass | code |
 | `1D` / `1E` | 6 words | Write / read a name area at Y:1356F | code |
@@ -49,6 +49,15 @@ message. `0x16` is an empty handler.
 | `60`, `62`, `63`, `67` | – | Firmware load, flash programming from sector 0, erase of sectors 0x3F–0x7F | never sent |
 
 ### Store path (`45` → P:001158)
+
+**Send index `00`–`17`, never `40`–`57`.** The temporary copy goes to sector
+`3C + idx / 20` with PE4 set (P:001163–P:00117E). The bass saves its own sounds
+with `00`–`17`, which puts the copy in the free sectors `7C` and `7D`. With
+`50`–`57` the copy goes to sector `40`, which is U1 green, and the store ends by
+erasing it (code). On a Bass 705, U1 green read all `FF` after stores to `57`
+(confirmed). PE4 makes `17` and `57` the same slot; a `44 04` read has shown the
+same mapping (confirmed). Stores sent as `17` changed U12 red and left U1 green
+intact (confirmed). The 700 has the same code at P:00112F.
 
 With PE4 set, the store programs a temporary copy, writes a marker, erases the
 slot's sector, programs the slot and erases the copy again: about one second.
@@ -58,6 +67,23 @@ guitars it is not, see [firmware-variax-dispatch.md](firmware-variax-dispatch.md
 The flash work happens before the trailing `F7` is checked, but only after the
 checksum matched, so a damaged message is refused with `72`. **Code** for the
 order; the `71`/`72` replies are confirmed.
+
+Word 1 bit `0x100000` must never be stored. On a Bass 705 a stored block with
+that bit stopped the knobs, the model selector and SysEx until a power cycle
+(confirmed). The firmware writes this value to word 1 of the active buffer at
+power-on and replaces it when a sound is loaded (code: P:001E89 → P:002562),
+and one active-buffer read held it.
+
+### Live edits
+
+`28`, `15` and `40` change the sound at once, `44 7F` shows the new values, the
+stored slot does not change and a program change restores the sound
+(confirmed). The bass sends no reply, and a message cut before its last word
+leaves it waiting: it stops answering until a power cycle (confirmed). They do not update the checksum word,
+but saving on the bass recomputes it and stores whatever is in RAM (code).
+`45` is not a live edit: with a wrong checksum the sound is heard for about a
+second before the bass reloads the current program (confirmed). No RAM-only
+command is known for the pickup positions (words 5–28).
 
 ### Read path (`44` → P:013EEA)
 
@@ -97,6 +123,42 @@ also mean a damaged slot, which has to be restored from a backup. If a reply is 
 before trying again. The CLI and app-window reads passed on a Bass 705
 with firmware 2.01 (#620, #721); the repeated read after an invalid reply is
 covered by offline tests only. The Bass 700 name position remains unverified.
+
+## Workbench writes
+
+[#723](https://github.com/guirossibrum/VariaxWorkbench/issues/723) adds a
+slot store and three live edits. Their [compiled switches](../switch-state.md)
+are closed, so shipped builds send nothing. They take their words from a JSON
+capture written by the reads above.
+
+```sh
+variax-workbench device bass-store 57 slot-57.json --yes --confirm
+variax-workbench device bass-store 57 stored-models.json --from 58 --yes --confirm
+variax-workbench device bass-live-edit filters slot-40.json --yes --confirm
+```
+
+Both verify a Bass 705 with firmware 2.01 on the same link first. A store
+accepts slots `40`–`57` and a complete block with a matching checksum, and
+refuses word 1 bit `0x100000`. It sends one `45`, waits up to 15 seconds for
+`71` and compares the slot read back word for word. A `72`, a missing reply or
+different data is a failure, and the store is never repeated. Once the message
+starts it cannot be cancelled. `bass-live-edit` sends `filters` (`28`),
+`levels` (`15`) or `enables` (`40`). `enables` also refuses a capture that
+holds the power-on value of word 1. `2E`, `2F`, `37` and `4C` are not used.
+
+On 2 January 2027 a contributor's Bass 705 passed the full run on Windows with
+the Variax USB Interface: a repaired U1 green, two stores in U12 red, and all 48
+slots equal to the backup afterwards (confirmed). Each live edit changed only
+its own words in the active buffer, and a program change restored them. A large
+level change was heard and then undone by a program change (confirmed). The
+filter and enable changes in the run were too small to hear. The
+[test card](../test-cards/variax-bass-write-test-card.md) covers the run.
+
+On Windows, the Variax USB Interface sometimes stalls its input in the middle of
+a reply (`USB read: Pipe error`), and the bass sometimes misses the first
+identity request on a new link. The Workbench clears the stall, reads until the
+bass is silent and repeats the same read, at most three reads in all. It sends a
+missed identity request once more. Writes are never repeated.
 
 ## Model block
 
